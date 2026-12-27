@@ -165,6 +165,7 @@ def test_the_mirror_is_read_by_box_in_the_route_s_crs_with_victoria_complete(mir
     (one,) = got.signs
     assert one.source == "VICTORIA" and one.xy == pytest.approx((x, y), abs=0.01) and one.board == (0.6, 0.8)
     assert posted_signs.complete_at([(x, y), (x, y + 500_000)], got.complete).tolist() == [True, False]
+    assert got.complete_rules is None  # its stop and give way signs stay OpenStreetMap's
 
 
 def test_no_mirror_or_another_state_gives_none(mirrored):

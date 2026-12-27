@@ -19,7 +19,7 @@ from mapcreator.core import profile as pf
 from mapcreator.core import reach
 from mapcreator.core import section as sec
 from mapcreator.job import Job
-from mapcreator.pipeline import route_stage
+from mapcreator.pipeline import race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import FINE_DEM_M, job_region
 
@@ -79,6 +79,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
     line = cl.smooth(route["xy"], closed=job.circuit, ease=True)
+    if race_track.venue(work) is None:  # a race track's layouts may each leave part of the line out
+        from mapcreator.pipeline import validate_stage  # it reads this stage's output
+
+        validate_stage.refuse_tight_bend(job, line.s, line.xy, line.curvature)
     # A circuit's filters run on past the join, so the road meets itself there as it does anywhere (`core.circuit`).
     wrap = circuit_core.Wrap(line.s, job.circuit)
     run_idx = route["seg_run"][np.clip(line.source_index, 0, len(route["seg_run"]) - 1)]

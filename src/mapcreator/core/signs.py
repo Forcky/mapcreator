@@ -906,9 +906,10 @@ class _Post:
     own: bool  # ours, or a signal, mast or blade post (`signals.Built.posts`)
     signs: list = field(default_factory=list)  # (bottom, top, facing (2D)) above the ground
 
-    def slot(self, height: float, facing: np.ndarray) -> float | None:
-        """Where a sign `height` tall facing `facing` goes on this post (its bottom, above the ground), or None."""
-        cap = OWN_POST_TOP_M if self.own else SIGNAL_POST_TOP_M
+    def slot(self, height: float, facing: np.ndarray, top: float | None = None) -> float | None:
+        """Where a sign `height` tall facing `facing` goes on this post (its bottom, above the ground), or None. `top`:
+        how high our own post may reach, `OWN_POST_TOP_M` by default."""
+        cap = (top or OWN_POST_TOP_M) if self.own else SIGNAL_POST_TOP_M
         bottom = SIGN_BOTTOM_M
         for b0, b1, f in sorted(self.signs, key=lambda t: t[0]):
             overlaps = bottom < b1 + STACK_GAP_M and bottom + height > b0 - STACK_GAP_M
@@ -929,18 +930,19 @@ class _Posts:
                 best, dist = p, d
         return best
 
-    def mount(self, e: float, n: float, h: float, height: float, facing) -> tuple[_Post, float] | None:
+    def mount(self, e: float, n: float, h: float, height: float, facing,
+              top: float | None = None) -> tuple[_Post, float] | None:
         """A post for a sign at (e, n): the one within SNAP_M if it has room, else a new one; None where the near one
         has no room."""
         p = self.near(e, n)
         if p is None:
             p = _Post(e, n, h, True)
-            bottom = p.slot(height, facing)
+            bottom = p.slot(height, facing, top)
             if bottom is None:
                 return None
             self.posts.append(p)
         else:
-            bottom = p.slot(height, facing)
+            bottom = p.slot(height, facing, top)
             if bottom is None:
                 return None
         p.signs.append((bottom, bottom + height, np.asarray(facing, float)))
@@ -1117,8 +1119,8 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             outs = ([-1.0] if ways in ("both", "ahead") else []) + ([1.0] if ways in ("both", "back") else [])
             places = [(1.0, outs), (-1.0, outs)]
         for lateral, faces in places:
-            got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, kind, faces, registry, keep, tree,
-                          half_max, height)
+            got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, FACES[kind][2], faces, registry,
+                          keep, tree, half_max, height)
             if got is None:
                 left_out(rec, "no_clear_place")
                 continue
@@ -1187,11 +1189,10 @@ def _at(line: np.ndarray, d: float) -> tuple[np.ndarray, np.ndarray]:
     return line[i] + t * (d - s[i]), t
 
 
-def _beside(line, d0, half, lateral, kind, faces, registry: _Posts, keep, tree, half_max, height):
+def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None):
     """A post beside a side road (module docstring): `lateral` +1 on the left of its outward line, -1 on the right,
-    from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for the sign facing each of `faces` (+1
-    outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
-    h_sign = FACES[kind][2]
+    from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for a sign `h_sign` tall facing each of
+    `faces` (+1 outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
     reach = float(cumulative(line)[-1])
     d = max(d0, 0.0)
     while d <= min(d0 + MAX_SHIFT_M, reach):
@@ -1216,8 +1217,8 @@ def _beside(line, d0, half, lateral, kind, faces, registry: _Posts, keep, tree, 
             facings = [t * sgn for sgn in faces]
             post = registry.near(q[0], q[1])
             trial = post or _Post(float(q[0]), float(q[1]), h, True)
-            if all(trial.slot(h_sign, f) is not None for f in facings):
-                got = registry.mount(float(q[0]), float(q[1]), h, h_sign, facings[0])
+            if all(trial.slot(h_sign, f, top) is not None for f in facings):
+                got = registry.mount(float(q[0]), float(q[1]), h, h_sign, facings[0], top)
                 if got is not None:
                     for f in facings[1:]:
                         got[0].signs.append((got[1], got[1] + h_sign, np.asarray(f, float)))

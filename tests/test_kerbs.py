@@ -883,6 +883,31 @@ def _road_square(frame, x0=0.0, x1=40.0, y0=-4.0, y1=4.0):
                 np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [0, 2, 3]]))
 
 
+def test_a_post_whose_corner_rounds_onto_the_road_is_dropped_whole():
+    """The finished track's check takes a collider's corners to the centimetre. A signal post in Ballarat stood 4 mm off
+    the road, and its box's faces, each with corners of its own, went one at a time (Dec 2026)."""
+    from mapcreator.core.scene import LocalFrame, Mesh
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+    road = _road_square(frame)
+
+    def box(name, x, near):
+        """A post's box, its near face `near` north of the origin: four walls, no corner shared between them."""
+        ring = [(x, near), (x + 0.1, near), (x + 0.1, near + 0.1), (x, near + 0.1)]
+        pos, tri = [], []
+        for (e0, n0), (e1, n1) in zip(ring, ring[1:] + ring[:1]):
+            tri += [[len(pos), len(pos) + 1, len(pos) + 2], [len(pos), len(pos) + 2, len(pos) + 3]]
+            pos += [frame.to_ac(e, n, h) for e, n, h in ((e0, n0, 0.0), (e1, n1, 0.0), (e1, n1, 2.5), (e0, n0, 2.5))]
+        pos = np.array(pos, np.float32).reshape(-1, 3)
+        return Mesh(name, "x", pos, np.zeros_like(pos), np.zeros((len(pos), 2), np.float32), np.array(tri))
+
+    near, clear = box("1WALL_SIGNAL_0", 10.0, 4.004), box("1WALL_SIGNAL_1", 20.0, 4.02)
+    assert not validate.RoadSurface(validate.mesh_nodes([road])["nodes"]).covers(near.positions[:, [0, 2]]).any()
+    kept, dropped = validate.drop_colliders_on_road([road, near, clear], [road])
+    assert [(d["what"], round(d["x"], 2)) for d in dropped] == [("signal post", 10.05)]
+    assert [m.name for m in kept] == ["1ROAD_000", "1WALL_SIGNAL_1"] and len(kept[1].positions) == 16
+
+
 def test_a_tree_or_post_collider_on_the_road_is_dropped_and_the_rest_kept(tmp_path, caplog):
     from mapcreator.core import scenery
     from mapcreator.core.scene import LocalFrame, Scene
@@ -969,6 +994,34 @@ def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_unc
             assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
 
 
+# -- a road authority's survey of which sides have a kerb --------------------------------------------------------------
+
+def surveyed(left, right, n=1001):
+    return {"L": np.full(n, float(left)), "R": np.full(n, float(right))}
+
+
+def test_a_survey_says_where_a_kerb_is_instead_of_the_town_rule():
+    s = straight()[0]
+    assert not plan_of(surveyed=surveyed(0, 0)).any()  # a town the survey has no kerb in
+    one = plan_of(surveyed=surveyed(1, 0))
+    assert (one.kerb["L"][10:-10] == 1).all() and not one.kerb["R"].any()  # with no buildings too, on that side alone
+    unsaid = plan_of(surveyed=surveyed(np.nan, np.nan))
+    np.testing.assert_array_equal(unsaid.kerb["L"], plan_of().kerb["L"])
+    # Only the town's own part has a footpath, unless OSM tags one.
+    town_part = (s > 320) & (s < 680)
+    assert (one.paved["L"][town_part] > 0).all() and not one.paved["L"][(s > 20) & (s < 200)].any()
+    tagged = plan_of({"highway": "residential", "sidewalk": "left"}, surveyed=surveyed(1, 1))
+    assert (tagged.paved["L"][20:-20] > 0).all() and not tagged.paved["R"].any()
+    assert one.summary["surveyed_m"] == {"kerb": {"L": 1001.0, "R": 0.0}, "none": {"L": 0.0, "R": 1001.0}}
+
+
+@pytest.mark.parametrize("cls, limit, kerbed", [("primary", "80", True), ("primary", "90", False), ("trunk", "80", True),
+                                                ("motorway", "80", False)])
+def test_a_surveyed_kerb_stands_on_roads_up_to_80_km_h(cls, limit, kerbed):
+    p = plan_of({"highway": cls, "maxspeed": limit}, centroids=np.zeros((0, 2)), surveyed=surveyed(1, 1))
+    assert p.any() == kerbed
+
+
 # -- a council's kerbs that aren't quite this road's --------------------------------------------------------------------
 
 def council_at(left, right):
@@ -984,6 +1037,9 @@ def test_a_divided_road_doesn_t_take_the_far_carriageway_s_kerb_for_its_own():
     assert p.half["L"][500] == pytest.approx(3.6 - kerbs.CHANNEL_M, abs=0.05)
     assert p.half["L"][500] + p.half["R"][500] + 2 * kerbs.CHANNEL_M == pytest.approx(kerbs.DIVIDED_KERB_TO_KERB_M, abs=0.1)
     assert not p.council_kerb["R"].any() and p.council_kerb["L"][500]
+    # Nor is it centred between its own kerb and that one.
+    nearer = plan_of(half=3.5, council=council_at(5.7, 11.2), divided_runs=[True])
+    assert nearer.half["L"][500] == pytest.approx(5.7 - kerbs.CHANNEL_M, abs=0.05) and not nearer.council_kerb["R"].any()
     alone = plan_of(half=3.5, council=council_at(None, 12.0), divided_runs=[True])
     assert not alone.council_kerb or not alone.council_kerb["R"].any()
     both_ways = plan_of(half=3.5, council=council_at(3.6, 12.0))  # not divided: a wide road is as wide as it is
@@ -992,8 +1048,11 @@ def test_a_divided_road_doesn_t_take_the_far_carriageway_s_kerb_for_its_own():
 
 def test_a_divided_road_s_lane_left_too_narrow_by_the_map_s_line_is_given_its_width_from_the_other():
     p = plan_of(half=3.5, council=council_at(2.7, 5.5), divided_runs=[True])
-    assert p.half["L"][500] == pytest.approx(kerbs.COUNCIL_LANE_M, abs=0.05)
+    assert p.half["L"][500] == pytest.approx(2.7 + kerbs.COUNCIL_CENTRE_M - kerbs.CHANNEL_M, abs=0.05)  # centred, as any road
     assert p.half["L"][500] + p.half["R"][500] == pytest.approx(2.7 + 5.5 - 2 * kerbs.CHANNEL_M, abs=0.05)
+    p = plan_of(half=3.5, council=council_at(2.7, 8.8), divided_runs=[True])  # too far off the middle for that
+    assert p.half["L"][500] == pytest.approx(kerbs.COUNCIL_LANE_M, abs=0.05)
+    assert p.half["L"][500] + p.half["R"][500] == pytest.approx(2.7 + 8.8 - 2 * kerbs.CHANNEL_M, abs=0.1)
     narrow = plan_of(half=2.0, council=council_at(2.7, 2.9), divided_runs=[True])  # a narrow street: shared alike, no wider
     assert narrow.half["L"][500] == pytest.approx(2.8 - kerbs.CHANNEL_M, abs=0.05)
 

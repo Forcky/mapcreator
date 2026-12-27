@@ -37,6 +37,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
+from mapcreator.core import classmap, in_parts
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.unique_rows import unique_rows
 
@@ -317,7 +318,9 @@ def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler, coars
         g = g.buffer(-MIN_WIDTH_M / 2).buffer(MIN_WIDTH_M / 2).simplify(0.3)
         return [p for p in _polygons(g) if p.area >= MIN_MAPPED_M2]
 
-    near = [m for m in shapes if m.shape.intersects(corridor)]
+    shapely.prepare(corridor)
+    meets = shapely.intersects(corridor, np.array([m.shape for m in shapes], dtype=object))
+    near = [m for m, yes in zip(shapes, meets) if yes]
     lakes = pieces([m.shape for m in near if not m.flowing and m.width_m is None])
     areas = [m.shape for m in near if m.flowing and m.width_m is None]
     lines = _lines(near, corridor, dem_sample, coarse)
@@ -403,6 +406,20 @@ def onto_banks(outlined, xy: np.ndarray, road_xy: np.ndarray) -> tuple[np.ndarra
     return out, keep
 
 
+def _quantiles(of: np.ndarray, values: np.ndarray, n: int, share: float) -> np.ndarray:
+    """`np.quantile(values[of == k], share)` for each k below `n`, to the last bit; NaN where it has no values."""
+    values = values[np.lexsort((values, of))]
+    many = np.bincount(of, minlength=n)
+    has = np.flatnonzero(many)
+    first, last = (np.cumsum(many) - many)[has], many[has] - 1
+    at = last * share
+    below = np.floor(at).astype(np.int64)
+    a, b, t = values[first + below], values[first + np.minimum(below + 1, last)], at - below
+    out = np.full(n, np.nan)
+    out[has] = np.where(t >= 0.5, b - (b - a) * (1 - t), a + (b - a) * t)
+    return out
+
+
 def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> np.ndarray | None:
     """A river's surface: points along its banks and their levels (n, 3), or None where the DEM has nothing there."""
     poly = shapely.segmentize(poly, STEP_M)
@@ -428,16 +445,14 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
     outer = outer[shapely.contains_xy(corridor, outer[:, 0], outer[:, 1])]
 
     def low(pts, share):
-        out = np.full(len(xy), np.nan)
         if not len(pts):
-            return out
+            return np.full(len(xy), np.nan)
         h = np.asarray(dem_sample(pts[:, 0], pts[:, 1]), float)
         pts, h = pts[np.isfinite(h)], h[np.isfinite(h)]
-        if len(pts):
-            for i, hits in enumerate(cKDTree(pts).query_ball_point(xy, LEVEL_REACH_M)):
-                if hits:
-                    out[i] = np.quantile(h[hits], share)
-        return out
+        if not len(pts):
+            return np.full(len(xy), np.nan)
+        at, hits = classmap._neighbours(cKDTree(pts), xy, LEVEL_REACH_M)
+        return _quantiles(at, h[hits], len(xy), share)
 
     level = np.fmin(low(wet, LEVEL_SHARE), low(outer, BANK_SHARE) - BANK_LIP_M)
     known = np.isfinite(level)
@@ -553,20 +568,18 @@ def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
     every = shapely.union_all([b.polygon for b in water])
     close = footprint.buffer(BANK_FAR_M, quad_segs=2)
     shapely.prepare(close)
-    out = []
-    for poly in mine:
-        wide = 2 * poly.area / poly.length  # and no further apart than the river is wide
-        for line in (poly.buffer(-BANK_IN_M).boundary, poly.buffer(BANK_OUT_M).boundary):
-            if not line.is_empty:
-                line = line.simplify(0.2)
-                if not close.intersects(line):  # all of it far from the road: most of a long road's
-                    parts = ((line, BANK_FAR_STEP_M),)
-                else:
-                    parts = ((line.intersection(close), BANK_STEP_M), (line.difference(close), BANK_FAR_STEP_M))
-                for part, step in parts:
-                    if not part.is_empty:
-                        out.append(shapely.get_coordinates(shapely.segmentize(part, float(np.clip(wide, 2.5, step)))))
-    pts = np.unique(np.round(np.vstack(out), 3), axis=0)
+    mine = np.array(mine, dtype=object)
+    lines = shapely.simplify(shapely.boundary(np.concatenate(
+        [shapely.buffer(mine, by, quad_segs=16) for by in (-BANK_IN_M, BANK_OUT_M)])), 0.2)
+    wide = np.tile(2 * shapely.area(mine) / shapely.length(mine), 2)
+    near = shapely.intersects(close, lines)  # most of a long road's lines have no part near the road
+    parts = np.concatenate([in_parts.in_parts(lambda some: shapely.intersection(some, close), lines[near], rows=4),
+                            in_parts.in_parts(lambda some: shapely.difference(some, close), lines[near], rows=4),
+                            lines[~near]])
+    # Points no further apart than the river is wide.
+    apart = np.concatenate([np.clip(wide[near], 2.5, BANK_STEP_M), np.clip(wide[near], 2.5, BANK_FAR_STEP_M),
+                            np.clip(wide[~near], 2.5, BANK_FAR_STEP_M)])
+    pts = np.unique(np.round(shapely.get_coordinates(shapely.segmentize(parts, apart)), 3), axis=0)
     clear = footprint.buffer(BANK_CLEAR_M)
     shapely.prepare(clear)
     shapely.prepare(corridor)

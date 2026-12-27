@@ -653,21 +653,24 @@ DEFAULT_JURISDICTION = "tas"  # with no state and no points: the service's first
 STATE_NAMES = {"tasmania": "tas", "new south wales": "nsw", "victoria": "vic", "queensland": "qld",
                "south australia": "sa", "western australia": "wa", "northern territory": "nt",
                "australian capital territory": "act"}
-# The borders, coarsely (lon, lat; to within about 10 km, enough to pick a prop). Most are meridians and parallels:
+# The borders, coarsely (lon, lat; to within a few km, enough to pick a prop and name a track's state: every city, town
+# and suburb OpenStreetMap maps is on its own side, and 99% of the smaller places). Most are meridians and parallels:
 # WA at 129 E; NT south to 26 S and east to 138 E; Queensland's west at 138 E to 26 S, then 141 E to 29 S; SA's east at
 # 141 E, then 140.97 E south of the Murray (the surveyed Victorian line). Queensland/NSW: 29 S to the Barwon at
 # Mungindi, then the rivers past Goondiwindi and Texas to Wallangarra and the ranges to Point Danger. NSW/Victoria:
 # the Murray from the SA border to its source, then the straight line to Cape Howe. West to east, both.
-QLD_NSW = ((141.0, -29.0), (148.97, -29.0), (149.45, -28.72), (150.31, -28.56), (150.85, -28.65), (151.17, -28.87),
-           (151.55, -28.95), (151.93, -28.90), (152.05, -28.60), (152.40, -28.35), (152.72, -28.34),
-           (153.10, -28.30), (153.35, -28.23), (153.55, -28.165))
-NSW_VIC = ((140.97, -34.03), (141.91, -34.11), (142.16, -34.17), (142.77, -34.57), (143.17, -34.72),
-           (143.35, -35.03), (143.57, -35.33), (144.13, -35.64), (144.75, -36.12), (144.96, -36.02),
-           (145.57, -35.82), (146.00, -36.00), (146.39, -36.00), (146.90, -36.10), (147.10, -36.10),
-           (147.70, -35.93), (147.98, -36.20), (148.12, -36.55), (148.20, -36.80), (149.976, -37.505))
+QLD_NSW = ((141.0, -29.0), (148.95, -29.0), (149.0, -28.965), (149.45, -28.72), (150.31, -28.56), (150.85, -28.65),
+           (151.17, -28.87), (151.55, -28.95), (151.93, -28.925), (152.05, -28.60), (152.31, -28.395), (152.40, -28.35),
+           (152.72, -28.34), (153.10, -28.30), (153.35, -28.23), (153.55, -28.165))
+NSW_VIC = ((140.97, -34.03), (141.91, -34.11), (142.16, -34.17), (142.74, -34.582), (142.755, -34.582),
+           (142.79, -34.57), (143.17, -34.72), (143.34, -35.04), (143.40, -35.17), (143.57, -35.33), (143.95, -35.52),
+           (144.12, -35.625), (144.75, -36.12), (144.96, -36.005), (145.57, -35.82), (145.70, -35.92), (146.00, -36.00),
+           (146.39, -36.00), (146.90, -36.10), (147.06, -36.09), (147.10, -36.10), (147.74, -35.955), (147.93, -36.035),
+           (147.99, -36.12), (148.12, -36.55), (148.20, -36.80), (149.976, -37.505))
 # The ACT, a coarse outline (lon, lat): Canberra in the north, Namadgi down to its southern tip.
 ACT = ((148.98, -35.13), (149.07, -35.12), (149.13, -35.13), (149.25, -35.20), (149.33, -35.26), (149.40, -35.31),
-       (149.37, -35.35), (149.27, -35.34), (149.22, -35.33), (149.21, -35.40), (149.20, -35.45), (149.13, -35.55),
+       (149.37, -35.35), (149.28, -35.34), (149.25, -35.33), (149.23, -35.345), (149.207, -35.345), (149.14, -35.43),
+       (149.15, -35.45), (149.135, -35.455), (149.15, -35.50), (149.13, -35.55),
        (149.13, -35.70), (149.10, -35.85), (149.05, -35.92), (148.95, -35.85), (148.85, -35.72), (148.80, -35.60),
        (148.77, -35.45), (148.80, -35.35), (148.90, -35.28), (148.95, -35.20))
 BASS_STRAIT_LAT = -39.2  # Tasmania and its islands lie south of this
@@ -725,6 +728,12 @@ def jurisdiction_for(region=None, lonlat=()) -> str:
     if not votes:
         return DEFAULT_JURISDICTION
     return max(votes, key=votes.get)  # dicts keep insertion order, so a tie goes to the first seen
+
+
+def state_name(region=None, lonlat=()) -> str:
+    """The full name of the state or territory `jurisdiction_for` finds: "New South Wales"."""
+    code = jurisdiction_for(region, lonlat)
+    return next(name for name, c in STATE_NAMES.items() if c == code).title()
 
 
 # -- drawing -----------------------------------------------------------------------------------------------------
