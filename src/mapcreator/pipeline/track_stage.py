@@ -25,7 +25,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
-from mapcreator.core import railways, road_survey
+from mapcreator.core import railways, road_survey, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, marshal_flags, race, sprites,
@@ -331,6 +331,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor in a tunnel: its walls stand where a gate's ends would.
     boxes = tunnels.boxes(mesh_stage.built_tunnels(work))
     kerbs = kerbs_core.Kerbs.from_section(sec)
+    survey = section_stage.road_survey(work) if race_track.venue(work) is None else None
+    shoulder = shoulders.widths(c["s"], survey) if survey is not None else None
     # Nor, for the stage boards alone, a driveway's, service road's or track's mouth (`junctions.find_driveways`).
     drive = junctions.mouths(route_stage.driveways(work, job), c["s"], c["xy"], c["heading"], sec["half_left"],
                              sec["half_right"])
@@ -377,6 +379,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if kerbs is not None:  # a gate on a kerbed town stretch stands GATE_BEHIND_M behind its kerb face
             wider += [(a, b, kerbs_core.CHANNEL_M + kerbs_core.GATE_BEHIND_M - GATE_OUTSIDE_EDGE_M)
                       for a, b in kerbs.intervals(c["s"], lay.reverse)]
+        if shoulder is not None:  # and one on a sealed shoulder reaches past it (`core.shoulders`)
+            wider += shoulders.intervals(c["s"], shoulder, lay.reverse)
         if place is not None and job.circuit:
             wider += wide_start_gate(road, scene.frame, built_road, wider, pits)
         board_avoid = (stage_boards.padded(junctions.layout_intervals(mouths, c["s"], lay.reverse), "side_road")
