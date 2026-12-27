@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import far_ground, grass, reach
+from mapcreator.core import far_ground, grass, mesh, reach
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import scenery_stage, track_stage
 from mapcreator.providers.esa import worldcover
@@ -115,6 +115,21 @@ def test_across_a_gorge_it_never_stands_above_the_edge_of_the_tracks_ground():
     assert np.isfinite(above).all() and above.max() < 0.0
 
 
+def test_no_strip_is_bare_where_the_tracks_ground_stops_short_of_its_reach():
+    """Its triangles are between points a lattice apart: past the last row that fits, sky showed through the hill."""
+    def slope(e, n):
+        return 0.6 * (np.asarray(n, float) - N0)
+
+    far = far_ground.plan(road(), slope, slope, out_m=3000.0)
+    for short in (1.0, 16.0, mesh.OUTER_LATTICE_M):
+        edge = shapely.LineString(road()).buffer(reach.TERRAIN_M - short).exterior
+        q = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(0.0, edge.length, 7.0)))
+        c = far.pts[far.tri]
+        under = shapely.STRtree(shapely.polygons(c)).query(shapely.points(q), predicate="intersects")[0]
+        assert len(np.unique(under)) == len(q)
+        assert (far.height(*q.T) < slope(*q.T)).all()
+
+
 def test_a_speck_takes_after_what_is_round_it():
     spot = np.array([E0 + 1000, N0 + 2500])
 
@@ -189,7 +204,7 @@ def test_from_a_mountain_road_the_land_goes_on_to_the_horizon(monkeypatch):
     def near_only(*a, overview=0):
         return broken() if overview else Raster()
 
-    found, meshes, summary, _ = country(monkeypatch, dem=near_only)
+    _, meshes, summary, _ = country(monkeypatch, dem=near_only)
     assert summary["reach_m"] == far_ground.OUT_M and {m.material for m in meshes} == {far_ground.TOWN}
 
 
