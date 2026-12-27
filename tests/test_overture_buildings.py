@@ -1,12 +1,15 @@
 """Microsoft's building outlines from Overture Maps: the mirror's file, reading it by box, and filling OSM's gaps."""
 
 import sqlite3
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import shapely
 from pyproj import Transformer
 
+from mapcreator import config, regions
+from mapcreator.core import buildings as bc
 from mapcreator.core import measured_buildings as mb
 from mapcreator.core.buildings import Building
 from mapcreator.providers.base import LONLAT_CRS
@@ -76,3 +79,32 @@ def test_outlines_stand_only_where_there_is_no_building_yet():
     assert mb.fill([mapped], [over, beside]) == [mapped, beside]
     assert mb.fill([], [over]) == [over]
     assert mb.fill([mapped], []) == [mapped]
+
+
+def _region_settings(path):
+    return SimpleNamespace(**{**vars(config.load()), "osm_index": None, "building_outlines": str(path)})
+
+
+def test_the_mainland_fills_its_gaps_from_the_file_and_credits_it(tmp_path):
+    region = regions.region_for(LON, LAT)
+    box = _box(LON - 0.001, LAT - 0.001, LON + 0.002, LAT + 0.001)
+    path = tmp_path / "outlines.sqlite"
+    ob.write_mirror(path, _squares([_house(LON, LAT), _house(LON + 0.001, LAT)]), {})
+    assert len(region.building_records(box, _region_settings(path))) == 2
+    footprints = region.buildings(box, _region_settings(path))
+    assert len(footprints) == 2 and footprints.sources == {ob.SOURCE}
+    assert bc.credits(footprints.sources, region) == [ob.ATTRIBUTION]
+    assert region.building_records(box, _region_settings("")) == []
+
+
+def test_a_file_that_cannot_be_read_costs_the_outlines_and_not_the_build(tmp_path, caplog):
+    region = regions.region_for(LON, LAT)
+    box = _box(LON - 0.001, LAT - 0.001, LON + 0.002, LAT + 0.001)
+    assert region.building_records(box, _region_settings(tmp_path / "missing.sqlite")) == []
+    (tmp_path / "broken.sqlite").write_text("not a database, however long this line may be" * 10)
+    assert region.building_records(box, _region_settings(tmp_path / "broken.sqlite")) == []
+    assert caplog.text.count("building outlines unavailable") == 2
+
+
+def test_the_licence_and_credit():
+    assert ob.ATTRIBUTION.licence == "ODbL 1.0" and ob.ATTRIBUTION.redistributable

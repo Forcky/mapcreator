@@ -41,7 +41,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Elevation | The State's 2 m model, LiDAR where it's been flown | Geoscience Australia's 5 m LiDAR where it covers the road; else New South Wales' 5 m or Victoria's 10 m model, or 30 m |
 | Trees | Each crown at its measured height, typed by TASVEG | In Melbourne, the Dandenongs and four Victorian towns, the state's own map of each tree and its height. Elsewhere ESA WorldCover, checked against Meta and WRI's canopy map. Typed by the NSW and Queensland vegetation maps, or NVIS |
 | Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
-| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
+| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well; elsewhere, Microsoft's building outlines where OpenStreetMap has none, if mirrored |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
 | Guard rails and lane widths | The ground's slope; OpenStreetMap and the road's class | On Victoria's arterial roads, the State's road survey; elsewhere the ground's slope, and OpenStreetMap and the road's class |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
@@ -78,7 +78,7 @@ Each stage writes its output to disk and can be rerun on its own. See [docs/arch
 ## Data principles
 
 - Only sources whose licences allow building and redistributing derived tracks: OpenStreetMap (ODbL), Creative Commons BY government data, CC0 textures. See [docs/data-sources.md](docs/data-sources.md).
-- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays.
+- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays. The one exception is Microsoft's building outlines, which Microsoft itself gives away under the ODbL (`providers/overture/buildings.py`).
 - Every track carries an `ATTRIBUTION.txt` and a `centreline.geojson` (ODbL) for the road data it was built from, and a `combined_data.geojson` (ODbL) where it mixes OpenStreetMap's data with other sources'.
 
 ## Running the hosted service locally
