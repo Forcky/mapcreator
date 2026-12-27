@@ -125,9 +125,12 @@ _SUPPORT_CODE = {"tower": "T", "portal": "T", "pole": "P"}
 ROAD_CLASSES = frozenset(DRIVABLE.split("|"))
 # The nodes of drivable roads the index keeps, with their tags (layout 4): those tagged `highway` with one of these,
 # or carrying any `crossing` or `traffic_sign` tag. Traffic signals and the crossings at them (and their
-# `traffic_signals:direction`), stop and give-way signs, and mapped signs, for the signals and signs a track draws.
+# `traffic_signals:direction`), stop and give-way signs, and mapped signs, for the signals and signs a track draws. Since
+# December 2026 any `traffic_calming` tag too, for speed humps, which nothing draws yet: an index built before says so in
+# its metadata (`has_traffic_calming`) and answers everything else.
 ROAD_NODE_HIGHWAY = frozenset({"traffic_signals", "stop", "give_way", "crossing"})
-ROAD_NODE_KEYS = ("crossing", "traffic_sign")
+TRAFFIC_CALMING = "traffic_calming"
+ROAD_NODE_KEYS = ("crossing", "traffic_sign", TRAFFIC_CALMING)
 # And from layout 6, on the roads and on the tracks a route may use: the gates and cattle grids a road passes through
 # (`barrier` with one of these), and the fords mapped on a node (`ford` with anything but `no`), which a build draws
 # (`core.gates`).
@@ -137,7 +140,8 @@ ROAD_NODE_FORD = "ford"
 ROAD_NODE_RAILWAY = frozenset({"level_crossing", "tram_level_crossing"})
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
-                  "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
+                  "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth",
+                  TRAFFIC_CALMING)
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
 # The bus stops the index keeps (layout 7), and what it keeps of their tags: which stop it is and what stands at it.
 BUS_STOP = "bus_stop"
@@ -846,6 +850,13 @@ def has_road_nodes(con: sqlite3.Connection) -> bool:
     """Whether an open index holds the tagged road nodes: layout 4, built since they were kept."""
     return _schema(con) not in ("1", "2", "3") and con.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'road_nodes'").fetchone() is not None
+
+
+def has_traffic_calming(index_path: str | os.PathLike) -> bool:
+    """Whether an index was built since the road nodes' `traffic_calming` tags were kept (its `road_node_keys`)."""
+    with closing(_connect(index_path)) as con:
+        found = con.execute("SELECT value FROM meta WHERE key = 'road_node_keys'").fetchone()
+    return found is not None and TRAFFIC_CALMING in found[0].split("|")
 
 
 _IN_BATCH = 900  # node ids per query, under SQLite's older limit of 999 parameters

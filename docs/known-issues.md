@@ -705,6 +705,14 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Not on:** a roundabout outside a town (a town one is kerbed round its outer edge: "Roundabouts", "Kerbs round a town roundabout"), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
+### Street lights from OpenStreetMap
+
+In use where the OSM index was built since they were added. Built on Halifax Street in Adelaide (all 31 lights at their own places), Redfern Street in Canberra (12 of 19) and Northgate Road in Brisbane (none: OSM has seven beside its 1.1 km, so the rule lights it) on 27 Dec 2026; not yet driven in the game.
+
+- **A mapper's light may be a few metres off,** and a street traced only on one side is lit only on that side.
+- **Heights and arms are estimates** for nearly all: OSM has a height for about 1 in 90.
+- **A light on a power pole gets a column of its own.** Where we draw the pole too, the light moves 1.5 m clear of it.
+
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 
 In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026; not yet driven in the game. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
