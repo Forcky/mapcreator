@@ -180,7 +180,8 @@ def plan(s, xy, heading, half_l, half_r, kerbs: kc.Kerbs, buildings: list, ways:
             shape = quad(side, sign, at, far, wide)
             others = [buildings[j] for j in solid.query(shape) if beside or j != n]
             if (any(shape.distance(o) < OTHER_GAP_M for o in others) or len(fences.query(shape, "intersects"))
-                    or len(drives.query(shape, "dwithin", distance=2.0)) or len(streets.query(shape, "dwithin", distance=4.0))
+                    or len(drives.query(shape, "dwithin", distance=2.0))
+                    or len(streets.query(shape, "dwithin", distance=4.0))
                     or any(shape.distance(d.shape) < OTHER_GAP_M for d in made[-6:])
                     or (trunks is not None and _trunk_on(trunks, shape))):
                 continue
