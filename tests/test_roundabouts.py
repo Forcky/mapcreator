@@ -666,6 +666,21 @@ def test_trees_keep_off_a_town_ring_s_footpath():
     assert zone.contains(plain.buffer(kerbs.CHANNEL_M + r["kerb"]["path_m"] - 0.05))
 
 
+def test_trees_keep_off_an_exit_s_road_past_a_stub_cut_short():
+    # In Caroline Springs, Vic (Dec 2026), an exit's stub was cut to 14 m and trees stood on its road 54 m out: the
+    # checks look at the road's first 100 m, so the build failed.
+    p = planned()[3]
+    r = p["roundabouts"][0]
+    st = r["exits"][0]
+    line = shapely.LineString(next(j["line"] for j in r["exit_junctions"] if j["id"] == st["junction"]))
+    st["outline"] = line.interpolate(5.0).buffer(3.0).exterior.coords[:]
+    st["rows"] = {**st["rows"], "xy": st["rows"]["xy"][:10]}
+    zone = roundabouts.zone([r], 4.0)
+    ((_, road), *_) = roundabouts.exit_roads(r)
+    assert line.length > 60.0 and road.area == pytest.approx(line.length * st["width_m"], rel=0.02)
+    assert zone.contains(road) and zone.contains(line.interpolate(line.length - 6.0).buffer(st["width_m"] / 2 + 1.0))
+
+
 # -- splitter islands: a divided approach's other carriageway ---------------------------------------------------------
 
 def divided_network(radius=30.0, step_deg=15.0, gap=12.0, merge=60.0, into_deg=-30.0, glancing=False):

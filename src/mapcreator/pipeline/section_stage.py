@@ -18,7 +18,7 @@ from mapcreator.config import Settings
 from mapcreator.core import ai_line
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
-from mapcreator.core import combined
+from mapcreator.core import coarse_ground, combined
 from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
@@ -122,6 +122,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Superelevation from the DEM just inside each edge (2 m cells, so not right at the edge).
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
+    dem = coarse_ground.to_road(dem, c)
     n = cl.normals(c["heading"])
     probe = np.maximum(half - 0.5, 1.0)
     zl = dem.sample(*(c["xy"] + n * probe[:, None]).T)

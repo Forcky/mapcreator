@@ -29,6 +29,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.providers import cache as cache_io
+from mapcreator.providers import refused
 from mapcreator.providers.base import LONLAT_CRS, Attribution
 
 log = logging.getLogger(__name__)
@@ -98,8 +99,8 @@ def _post(url: str, form: dict, settings: Settings) -> dict:
             if "error" in got or "features" not in got:
                 raise ServiceError(f"{url} failed: {str(got.get('error'))[:200]}")
             return got
-        except (httpx.HTTPError, ServiceError, ValueError):
-            if attempt == TRIES - 1:
+        except (httpx.HTTPError, ServiceError, ValueError) as e:
+            if attempt == TRIES - 1 or refused.by_proxy(e):
                 raise
             time.sleep(3 * (attempt + 1))
     raise AssertionError("unreachable")
