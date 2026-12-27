@@ -113,6 +113,37 @@ def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
     assert regions.TASMANIA.kerb_lines([box], settings) is None
 
 
+def test_the_seal_s_edge_is_a_kerb_only_where_no_kerb_line_is_near():
+    seals = [shapely.box(0, 0, 50, 8), shapely.box(50, 0, 100, 8)]  # one road, in two pieces
+    kerb = shapely.LineString([(0, 8.4), (100, 8.4)])
+    (edge,) = kl.seal_edges(seals, [kerb])
+    assert edge.bounds == pytest.approx((0, 0, 100, 8.4 - kl.PERTH_SEAL_CLEAR_M), abs=0.05)  # not across the join
+    assert kl.seal_edges([], [kerb]) == [] and sum(e.length for e in kl.seal_edges(seals, [])) == pytest.approx(216, abs=0.01)
+
+
+def test_an_esri_polygon_s_hole_is_cut_out():
+    outer, hole = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]
+    assert kl.polygon({"rings": [outer, hole]}).area == 96 and kl.polygon({"rings": [hole, outer]}).area == 96
+    assert kl.polygon({}) is None and kl.polygon({"rings": [[[0, 0], [1, 1], [0, 0]]]}) is None
+
+
+def test_launceston_s_and_perth_s_lines_are_all_kerbs(monkeypatch):
+    from types import SimpleNamespace
+
+    def get(url, params=None, **kw):
+        seal = kl.PERTH_SEAL_LAYER in url
+        g = ({"rings": [[[0, 0], [0, 8], [90, 8], [90, 0], [0, 0]]]} if seal else
+             {"paths": [[[0, 8], [90, 8]]]})
+        return SimpleNamespace(json=lambda: {"features": [{"attributes": {}, "geometry": g}, {"attributes": {}}]})
+
+    monkeypatch.setattr(kl, "_get", get)
+    assert [(k, line.length) for k, line in kl.launceston_lines()] == [(kl.KERB, 90.0)]
+    first, *more = kl.perth_lines((0, 0, 90, 8))
+    assert first[1].length == 90 and [k for k, _ in more] == [kl.KERB] and more[0][1].length == pytest.approx(100, abs=.2)
+    assert kl.areas_for((511000, 5411000, 512000, 5412000)) == [kl.LAUNCESTON]
+    assert kl.areas_for((391000, 6463000, 392000, 6464000), 28350) == [kl.PERTH]
+
+
 def test_council_kerb_lines_set_the_kerb_faces_even_with_no_buildings():
     p = plan_of(centroids=np.zeros((0, 2)), council=lambda boxes: lines(kerb_y=(5.2, -4.4)))
     assert p.any()
