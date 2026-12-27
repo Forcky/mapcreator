@@ -57,6 +57,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - The colour is slightly strong in full sun. The dates and the shares of deciduous trees are estimates, and winter trees keep their leaves, since CSP can't drop them.
 - whether the bark atlas holds up close: a column goes once around a branch, so a thick trunk's bark is stretched across (about 2.6 times on a 1 m-wide trunk)
 - a few canopy-model crowns in paddocks and towns are far taller than any forest beside them (100 m and 65 m on the Huon Highway, where the tallest wet-forest crowns are 57-58 m). They're probably artefacts in the canopy model (a mast, a cliff edge). Crowns outside forest codes are capped at 45 m, so they stand as 45 m trees rather than vanish (`species.height_caps`)
+- what cutting the leaf cards to the leaves gains in frame rate (`core/leaf_outline.py`, Dec 2026), and that crowns look as they did. In drawn views of a forest road, 0.2% of pixels changed by more than 16 levels of 256, all of them on leaf edges
 - whether Tree FX draws trees 600 m out, and what they cost in frame rate (see "Scenery reach" below)
 
 - **how tracks look in the rain** (`core/rain.py`, Dec 2026). Written from CSP's documentation and its published shader source, never seen: the CSP 0.2.11 used for testing logs "Extension `Rain FX` disabled: not available yet". Rain has come with CSP's paid preview builds; whether the public 0.3.0 has it on isn't checked. **To check with a CSP that has rain:**
