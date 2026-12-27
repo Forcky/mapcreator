@@ -1,5 +1,5 @@
 """Councils' own kerb lines (the kerbs and footpaths research's phase 2 data, pulled forward): the City of Hobart's
-Road Formation, Glenorchy City Council's kerbs, the City of Gold Coast's and two Adelaide councils', read
+Road Formation, and the kerbs of Glenorchy, Launceston, the Gold Coast, the City of Perth and two Adelaide councils, read
 from a local mirror.
 
 **A kerb is its own feature** (the research's Q6). These lines only say where a kerb stands beside the road; the road's
@@ -20,6 +20,16 @@ serves every one of its customers, so allowing it to the worker would open it to
   EPSG:28356. `ROAD_EDGE_TYPE` says what each is: barrier, semi-mountable and mountable kerbs are kerbs; a channel
   with no kerb and an edge restraint (a strip flush with the road) are unkerbed edges. Only the lines in service
   (`GIS_SYSTEM_STATUS` INST) are taken.
+- **City of Launceston Kerb_Channel** (ArcGIS Online, item "RoadAssets", CC BY 4.0, credited "City of Launceston", read
+  26 Dec 2026): layer 4 of `services.arcgis.com/yeXpdyjk3azbqItW/arcgis/rest/services/RoadAssets/FeatureServer`, 5,271
+  kerbs in EPSG:28355, all of them kerbs of one material or another. Against OSM's roads inside the council's area, a
+  kerb is found on both sides at 58% of places and on one at 92%, a median 9.0 m apart.
+- **City of Perth** (ArcGIS Online, CC BY 4.0, credited "City of Perth", read 26 Dec 2026): `INF_RD_KERBLINES_PV`, 1,784
+  lines, and `INF_RD_ROADSEAL_PV`, 1,000 polygons of road surface, both under
+  `services7.arcgis.com/v8XBa2naYNQGOjlG`, asked for in EPSG:28350. The kerb lines leave out most medians and some whole
+  streets, so the seal's own edge is a kerb too wherever no kerb line is within PERTH_SEAL_CLEAR_M of it (`seal_edges`):
+  kerbs on both sides at 64% of places on the council's roads, not 49%, and a divided road's carriageway no longer reaches
+  the far kerb of the other one. The city is the inner one alone: its neighbours' roads aren't in it.
 - **Waverley Council's kerbs** (Sydney's Bondi; Transport for NSW's Open Data Hub, CC BY 4.0), in EPSG:28356, the lines
   of `providers.councils.waverley`, with no type.
 - **The City of Adelaide's and Port Adelaide Enfield's** (Data.SA, CC BY 4.0), in EPSG:28354:
@@ -71,12 +81,14 @@ HOBART = "hobart"
 GLENORCHY = "glenorchy"
 GOLD_COAST = "gold_coast"
 WAVERLEY = "waverley"
+LAUNCESTON = "launceston"
+PERTH = "perth"
 ADELAIDE = "adelaide"
 PORT_ADELAIDE = "port_adelaide_enfield"
 ACT = "act"
 # Each source's lines' CRS, in the mirror and here.
-EPSGS = {HOBART: 28355, GLENORCHY: 28355, GOLD_COAST: 28356, WAVERLEY: 28356,
-         ADELAIDE: sa.EPSG, PORT_ADELAIDE: sa.EPSG}
+EPSGS = {HOBART: 28355, GLENORCHY: 28355, GOLD_COAST: 28356, WAVERLEY: 28356, LAUNCESTON: 28355,
+         PERTH: 28350, ADELAIDE: sa.EPSG, PORT_ADELAIDE: sa.EPSG}
 ATTRIBUTIONS = {
     HOBART: Attribution(
         dataset='"Road Formation" (Top of Kerb and Edge of Formation) from the City of Hobart',
@@ -95,6 +107,18 @@ ATTRIBUTIONS = {
         holder="City of Gold Coast",
         licence="CC BY 3.0",
         licence_url="https://creativecommons.org/licenses/by/3.0/",
+    ),
+    LAUNCESTON: Attribution(
+        dataset='"RoadAssets" (kerbs) from the City of Launceston',
+        holder="City of Launceston",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    PERTH: Attribution(
+        dataset='"Kerb Lines" and "Road Seal" from the City of Perth',
+        holder="City of Perth",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
     WAVERLEY: waverley.ATTRIBUTION,
     ADELAIDE: Attribution(
@@ -124,17 +148,26 @@ GOLD_COAST_TYPES = {**{k: KERB for k in ("BARRIER KERB AND CHANNEL", "BARRIER KE
                                          "SEMI-MOUNTABLE KERB & CHANNEL", "MOUNTABLE KERB AND CHANNEL",
                                          "MOUNTABLE KERB")},
                     "CHANNEL": EDGE, "EDGE RESTRAINT": EDGE}
+LAUNCESTON_ASSETS = "https://services.arcgis.com/yeXpdyjk3azbqItW/arcgis/rest/services/RoadAssets/FeatureServer"
+LAUNCESTON_LAYER = f"{LAUNCESTON_ASSETS}/4"
+PERTH_SERVICES = "https://services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services"
+PERTH_LAYER = f"{PERTH_SERVICES}/INF_RD_KERBLINES_PV/FeatureServer/0"
+PERTH_SEAL_LAYER = f"{PERTH_SERVICES}/INF_RD_ROADSEAL_PV/FeatureServer/0"
+# The seal's edge this near a kerb line is that kerb (a gutter or a paved parking lane between them), not another.
+PERTH_SEAL_CLEAR_M = 3.0
+PERTH_SEAL_MIN_M = 5.0  # a shorter piece of edge is a crumb between two kerb lines
+PERTH_SEAL_JOIN_M = 0.05  # polygons this near each other are one road surface, with no edge between them
 # The mirror keeps each line simplified to this (metres): Hobart's lines carry a vertex every centimetre or so, 84 MB
 # as they come; a return's arc is still drawn to within 2 cm.
 MIRROR_SIMPLIFY_M = 0.02
 GLENORCHY_ZIP = "https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip"
 # Each council's lines' extent (min x, min y, max x, max y in its CRS, `EPSGS`; Hobart's layer extent and Glenorchy's
-# GeoPackage contents, 24 Nov 2026; the Gold Coast's layer's and the Adelaide councils' lines', 26 Dec 2026) and
-# 200 m more: a road inside one has kerb
-# lines to expect, so going without them gets a warning, and a live read (`live`) asks only the councils whose area it
-# reaches.
+# GeoPackage contents, 24 Nov 2026; the Gold Coast's, Launceston's and Perth's layers' and the Adelaide councils' lines',
+# 26 Dec 2026) and 200 m more: a road inside one has kerb lines to expect, so going without them gets a warning, and a
+# live read (`live`) asks only the councils whose area it reaches.
 AREAS = {HOBART: (517800.0, 5245600.0, 529700.0, 5256500.0), GLENORCHY: (511200.0, 5254300.0, 526200.0, 5267100.0),
          GOLD_COAST: (517400.0, 6877000.0, 554300.0, 6935900.0), WAVERLEY: waverley.AREA,
+         LAUNCESTON: (499500.0, 5405000.0, 519400.0, 5433800.0), PERTH: (387400.0, 6459800.0, 395100.0, 6465800.0),
          ADELAIDE: (278600.0, 6130500.0, 283100.0, 6135800.0),
          PORT_ADELAIDE: (269100.0, 6136300.0, 287100.0, 6150200.0)}
 
@@ -202,10 +235,10 @@ def _get(url: str, params: dict | None = None, timeout: float = 120.0, user_agen
     raise RuntimeError("unreachable")
 
 
-def layer_features(layer: str, fields: str, where: str, epsg: int, page_size: int,
-                   bbox: tuple[float, float, float, float] | None, user_agent: str, what: str):
-    """An ArcGIS layer's lines, (attributes, line) each, all of them or those meeting `bbox` (in `epsg`): its
-    FeatureServer's query, paged, as Esri JSON in `epsg`. `what` names it where it fails."""
+def layer_rows(layer: str, fields: str, where: str, epsg: int, page_size: int,
+               bbox: tuple[float, float, float, float] | None, user_agent: str, what: str):
+    """An ArcGIS layer's features, (attributes, geometry as Esri JSON) each, all of them or those meeting `bbox` (in
+    `epsg`): its FeatureServer's query, paged, in `epsg`. `what` names it where it fails."""
     offset = 0
     while True:
         params = {"where": where, "outFields": fields, "returnGeometry": "true", "outSR": epsg,
@@ -218,12 +251,30 @@ def layer_features(layer: str, fields: str, where: str, epsg: int, page_size: in
         if "error" in page or "features" not in page:
             raise RuntimeError(f"{what} query failed: {str(page.get('error'))[:200]}")
         for f in page["features"]:
-            for path in (f.get("geometry") or {}).get("paths") or []:
-                if len(path) >= 2:
-                    yield f.get("attributes") or {}, shapely.LineString([p[:2] for p in path])
+            yield f.get("attributes") or {}, f.get("geometry") or {}
         if not page.get("exceededTransferLimit") or not page["features"]:
             return
         offset += len(page["features"])
+
+
+def layer_features(layer: str, fields: str, where: str, epsg: int, page_size: int,
+                   bbox: tuple[float, float, float, float] | None, user_agent: str, what: str):
+    """An ArcGIS layer's lines (`layer_rows`), (attributes, line) each."""
+    for attributes, geometry in layer_rows(layer, fields, where, epsg, page_size, bbox, user_agent, what):
+        for path in geometry.get("paths") or []:
+            if len(path) >= 2:
+                yield attributes, shapely.LineString([p[:2] for p in path])
+
+
+def polygon(geometry: dict):
+    """An Esri JSON polygon, its holes cut out; None for one with no area."""
+    out = None
+    for ring in geometry.get("rings") or []:
+        if len(ring) < 4:
+            continue
+        part = shapely.make_valid(shapely.Polygon([p[:2] for p in ring]))
+        out = part if out is None else out.symmetric_difference(part)  # a hole lies inside its outer ring
+    return out if out is not None and out.area > 0 else None
 
 
 def _typed(features, field_name: str, types: dict) -> list:
@@ -245,6 +296,36 @@ def gold_coast_lines(bbox: tuple[float, float, float, float] | None = None, user
     got = layer_features(GOLD_COAST_LAYER, "ROAD_EDGE_TYPE", "GIS_SYSTEM_STATUS = 'INST'", EPSGS[GOLD_COAST],
                          HOBART_PAGE, bbox, user_agent, "The Gold Coast's Kerb and Channel")
     return _typed(got, "ROAD_EDGE_TYPE", GOLD_COAST_TYPES)
+
+
+def launceston_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """Launceston's kerbs, (KERB, line) each, all of them or those meeting `bbox` (MGA55)."""
+    return [(KERB, line) for _, line in layer_features(LAUNCESTON_LAYER, "OBJECTID", "1=1", EPSGS[LAUNCESTON],
+                                                       HOBART_PAGE, bbox, user_agent, "Launceston's kerbs")]
+
+
+def perth_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """The City of Perth's kerbs, (KERB, line) each, all of them or those meeting `bbox` (MGA50): its kerb lines, and its
+    road seal's edges where it has none (`seal_edges`)."""
+    epsg = EPSGS[PERTH]
+    kerbs = [line for _, line in layer_features(PERTH_LAYER, "OBJECTID", "1=1", epsg, HOBART_PAGE, bbox, user_agent,
+                                                "Perth's kerb lines")]
+    seals = [polygon(g) for _, g in layer_rows(PERTH_SEAL_LAYER, "OBJECTID", "1=1", epsg, HOBART_PAGE, bbox, user_agent,
+                                               "Perth's road seal")]
+    return [(KERB, line) for line in kerbs + seal_edges([p for p in seals if p is not None], kerbs)]
+
+
+def seal_edges(seals: list, kerbs: list) -> list:
+    """The edges of a road's surface (`seals`, polygons) further than PERTH_SEAL_CLEAR_M from every one of `kerbs`, each
+    PERTH_SEAL_MIN_M long or more."""
+    if not seals:
+        return []
+    edge = shapely.union_all(seals).buffer(PERTH_SEAL_JOIN_M).buffer(-PERTH_SEAL_JOIN_M).boundary
+    if kerbs:
+        edge = edge.difference(shapely.union_all(kerbs).buffer(PERTH_SEAL_CLEAR_M))
+    parts = shapely.get_parts(edge)
+    parts = shapely.get_parts(shapely.line_merge(shapely.union_all(parts))) if len(parts) else parts
+    return [p for p in parts if p.geom_type == "LineString" and p.length >= PERTH_SEAL_MIN_M]
 
 
 def glenorchy_lines(data: bytes | None = None, user_agent: str = "mapcreator mirror"):
@@ -287,13 +368,15 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
                  parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None,
                  sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None,
+                 kerb_bays: dict[str, list] | None = None, lights: dict[str, list] | None = None,
                  waverley_bays: list | None = None, road_widths: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
     `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
     `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's, `walls` each
-    retaining wall source's, `waverley_bays` Waverley's parking and `road_widths` each road width source's, into the same
-    file (each module's `write_tables`)."""
+    retaining wall source's, `kerb_bays` each source of bays as kerb lengths' (`kerb_bays`), `lights` each street
+    light source's, `waverley_bays` Waverley's parking and `road_widths` each road width source's, into the same file
+    (each module's `write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -345,6 +428,14 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import retaining_walls as rw
 
             rw.write_tables(con, walls, meta)
+        if kerb_bays is not None:
+            from mapcreator.providers.councils import kerb_bays as kb
+
+            kb.write_tables(con, kerb_bays, meta)
+        if lights is not None:
+            from mapcreator.providers.councils import street_lights as sl
+
+            sl.write_tables(con, lights, meta)
         if waverley_bays is not None:
             waverley.write_tables(con, waverley_bays)
         if road_widths is not None:
@@ -369,8 +460,8 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
             out.sources.add(WAVERLEY)
     folder = Path(cache_dir) / "kerb_lines"
     folder.mkdir(parents=True, exist_ok=True)
-    for name, fetch in ((HOBART, hobart_lines), (GOLD_COAST, gold_coast_lines), (ADELAIDE, sa.adelaide_lines),
-                        (PORT_ADELAIDE, sa.port_adelaide_lines)):
+    for name, fetch in ((HOBART, hobart_lines), (GOLD_COAST, gold_coast_lines), (LAUNCESTON, launceston_lines),
+                        (PERTH, perth_lines), (ADELAIDE, sa.adelaide_lines), (PORT_ADELAIDE, sa.port_adelaide_lines)):
         if name not in areas:
             continue
         key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]

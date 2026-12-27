@@ -34,6 +34,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.core import spectators
+from mapcreator.core.along import Along
 from mapcreator.core.race import Context, Venue, stands
 
 CROWD_MAX = 240
@@ -65,6 +66,7 @@ NEAR_M = 60.0
 AREA_WORTH = 0.4  # and standing in one of the venue's own viewing areas
 CROWDED_WORTH, CROWDED_M = 0.12, 25.0  # what each knot taken takes from the places this near it, so they spread out
 RAYS = 14
+SIGHTS = 4096  # lines of sight tried at once
 BARRIER_M = 1.1
 
 
@@ -91,7 +93,7 @@ class _Places:
     """Whether people may stand at places on the ground."""
 
     def __init__(self, venue: Venue, ctx: Context, near: Surroundings):
-        self.ctx, self.route = ctx, shapely.LineString(ctx.xy)
+        self.ctx, self.route, self.along = ctx, shapely.LineString(ctx.xy), Along(np.asarray(ctx.xy, dtype=float))
         lines = _lines(ctx)
         self.barriers = shapely.union_all(lines) if lines else shapely.LineString()
         self.paths = shapely.union_all([shapely.LineString(p["xy"]) for p in venue.paths
@@ -104,12 +106,12 @@ class _Places:
         self.walls = shapely.union_all([self.barriers, *(g for g in built if g.area > 1.0)])
         # What a place keeps off, and by how much.
         self.off = [(shapely.STRtree(g), gap) for g, gap in (
-            ([ctx.tarmac], SET_BACK_M), (lines, BARRIER_CLEAR_M), (roads, ROAD_CLEAR_M),
+            (lines, BARRIER_CLEAR_M), (roads, ROAD_CLEAR_M),
             ([*built, *ctx.zones.values()], BUILT_CLEAR_M),
             (list(shapely.points(near.trunks)) if len(near.trunks) else [], spectators.TRUNK_CLEAR_M),
             ([shapely.Point(x, y).buffer(r) for x, y, r in [*near.bushes[:, :3], *near.branches]],
              spectators.BUSH_CLEAR_M)) if len(g)]
-        for g in (self.barriers, self.walls, self.areas, self.paths):
+        for g in (self.barriers, self.walls, self.areas, self.paths, ctx.tarmac):
             shapely.prepare(g)
 
     def region(self) -> shapely.Geometry:
@@ -117,8 +119,8 @@ class _Places:
         return shapely.union(self.areas, self.paths.buffer(PATH_REACH_M))
 
     def ok(self, xy: np.ndarray) -> np.ndarray:
-        good = np.ones(len(xy), dtype=bool)
         points = shapely.points(xy)
+        good = ~shapely.dwithin(self.ctx.tarmac, points, SET_BACK_M)
         for tree, gap in self.off:
             good[tree.query(points, predicate="dwithin", distance=gap)[0]] = False
         at = np.flatnonzero(good)
@@ -132,7 +134,7 @@ class _Places:
         at = np.flatnonzero(good)
         if len(at):
             h = self.height(xy[at])
-            d = shapely.line_locate_point(self.route, points[at])
+            d = self.along(xy[at])
             steep = np.hypot(self.height(xy[at] + (1, 0)) - self.height(xy[at] - (1, 0)),
                              self.height(xy[at] + (0, 1)) - self.height(xy[at] - (0, 1))) / 2
             good[at] = np.isfinite(h) & (h >= np.interp(d, self.ctx.s, self.ctx.z) - BELOW_M) & (steep <= SLOPE_MAX)
@@ -154,21 +156,32 @@ def _seen(places: _Places, at: np.ndarray, trunks: cKDTree | None) -> np.ndarray
     eye = places.height(at) + 1.6
     t = np.linspace(0.0, 1.0, RAYS + 1)[1:-1]
     out = np.zeros(len(at))
+    barriers = shapely.get_parts(places.barriers)
+    crossed = shapely.STRtree(barriers)
+    # Every place's lines of sight to the road: whose each is, and which of the road's points it goes to. The ground under
+    # them is asked for thousands at a time: place by place, Albert Park's crowd took over a minute (Dec 2026).
+    pairs = [np.flatnonzero(np.hypot(*(road - p).T) <= VIEW_M) for p in at]
+    who, to = np.repeat(np.arange(len(at)), [len(x) for x in pairs]), np.concatenate(pairs) if pairs else np.zeros(0, int)
+    over = np.zeros(len(who), dtype=bool)
+    for k in range(0, len(who), SIGHTS):
+        i, j = who[k:k + SIGHTS], to[k:k + SIGHTS]
+        q = at[i][:, None] + t[None, :, None] * (road[j] - at[i])[:, None]
+        sight = eye[i][:, None] + t * (z[j] - eye[i])[:, None]
+        over[k:k + SIGHTS] = ~(places.height(q.reshape(-1, 2)).reshape(sight.shape) > sight).any(axis=1)
+    first = np.cumsum([0, *(len(x) for x in pairs)])
     for i, p in enumerate(at):
-        far = np.hypot(*(road - p).T)
-        idx = np.flatnonzero(far <= VIEW_M)
-        if not len(idx):
+        idx, clear = pairs[i], over[first[i]:first[i + 1]]  # no ground known hides nothing
+        if not len(idx) or clear.mean() < VIEW_SHARE_MIN:
             continue
-        q = p + t[None, :, None] * (road[idx] - p)[:, None]
-        sight = eye[i] + t * (z[idx] - eye[i])[:, None]
-        ground = places.height(q.reshape(-1, 2)).reshape(sight.shape)
-        clear = ~(ground > sight).any(axis=1)  # no ground known hides nothing
-        lines = shapely.linestrings(np.stack([np.broadcast_to(p, (len(idx), 2)), road[idx]], axis=1))
-        cross = shapely.intersection(lines, places.barriers)
-        for k in np.flatnonzero(clear & ~shapely.is_empty(cross)):
-            c = shapely.get_coordinates(cross[k])
-            u = np.hypot(*(c - p).T) / max(far[idx[k]], 1e-6)
-            clear[k] = not (places.height(c) + BARRIER_M > eye[i] + u * (z[idx[k]] - eye[i])).any()
+        far = np.hypot(*(road - p).T)
+        ks = np.flatnonzero(clear)
+        lines = shapely.linestrings(np.stack([np.broadcast_to(p, (len(ks), 2)), road[idx[ks]]], axis=1))
+        a, b = crossed.query(lines, predicate="intersects")
+        if len(a):
+            c, of = shapely.get_coordinates(shapely.intersection(lines[a], barriers[b]), return_index=True)
+            k = ks[a[of]]
+            u = np.hypot(*(c - p).T) / np.maximum(far[idx[k]], 1e-6)
+            clear[k[places.height(c) + BARRIER_M > eye[i] + u * (z[idx[k]] - eye[i])]] = False
         if trunks is not None:
             near = trunks.query_ball_point(p, VIEW_M)
             if near:
