@@ -49,13 +49,19 @@ def test_a_ground_map_s_materials_are_paved_there_and_its_farmland_isn_t():
     assert validate.is_ground_mesh(f"1GRASS_T012{city.letter}")
 
 
-def test_the_strips_behind_the_kerbs_are_paved_with_it_and_split_at_its_edge():
+def kerb_strip():
     x = np.arange(0.0, 401.0, 10.0)
     e, n = np.concatenate([x, x]), np.repeat([0.0, 3.0], len(x))
     i = np.arange(len(x) - 1)
     tri = np.concatenate([np.column_stack([i, i + 1, i + len(x)]), np.column_stack([i + 1, i + 1 + len(x), i + len(x)])])
     up = np.tile([0.0, 1.0, 0.0], (len(e), 1))
-    strip = Mesh("1GRASS_K003", "terrain", FRAME.to_ac(e, n, 0 * e), up, np.column_stack([e, n]) / 8.0, tri)
+    uv = np.column_stack([e, n]) / grass.BY_KEY[grass.PASTURE].tile_m
+    return Mesh("1GRASS_K003", "terrain", FRAME.to_ac(e, n, 0 * e), up, uv, tri)
+
+
+def test_the_strips_behind_the_kerbs_are_paved_with_it_and_split_at_its_edge():
+    strip = kerb_strip()
+    up, tri = strip.normals, strip.triangles
     verge = Mesh("1GRASS_V003L", "grass", strip.positions, up, strip.uvs, tri)
     out = paved.strips([strip, verge], FRAME, lambda xy: xy[:, 0] > 250)
     assert [(m.name, m.material) for m in out] == [("1GRASS_K003", "terrain"), ("1GRASS_K003PV", "terrain_paved"),
@@ -67,3 +73,20 @@ def test_the_strips_behind_the_kerbs_are_paved_with_it_and_split_at_its_edge():
     assert grassy.positions[:, 0].max() == city.positions[:, 0].min() == 250
     np.testing.assert_allclose(city.uvs[:, 0] * 16.0, city.positions[:, 0], atol=1e-3)  # its own repeat
     assert paved.strips([strip], FRAME, lambda xy: xy[:, 0] < -1) == [strip]
+
+
+def test_a_kerb_s_grass_is_straw_whole_where_the_ground_round_it_mostly_is():
+    strip = kerb_strip()
+    near, far = shapely.box(-50, -50, 150, 50), shapely.box(150, -50, 450, 50)
+    dry = grass.GroundMap([(near, grass.PASTURE), (far, grass.PASTURE_DRY)])
+    (m,) = paved.strips([strip], FRAME, paved.cured(dry), grass.PASTURE_DRY)
+    assert (m.name, m.material) == ("1GRASS_K003L", "terrain_pasture_dry") and len(m.triangles) == len(strip.triangles)
+    np.testing.assert_array_equal(m.uvs, strip.uvs)  # still laid as the ground round it is
+    green = grass.GroundMap([(near, grass.PASTURE_DRY), (far, grass.PASTURE)])
+    assert paved.strips([strip], FRAME, paved.cured(green), grass.PASTURE_DRY) == [strip]
+    bush = grass.GroundMap([(near.union(far), grass.SAVANNA)])  # no cleared land there: as the look's verge is
+    bush.look = grass.SAVANNA_LOOK
+    assert paved.strips([strip], FRAME, paved.cured(bush), grass.PASTURE_DRY)[0].material == "terrain_pasture_dry"
+    for key in ("temperate", "temperate_fading", "temperate_straw_town"):  # nor is a part-green verge straw
+        bush.look = grass.LOOKS[key]
+        assert paved.strips([strip], FRAME, paved.cured(bush), grass.PASTURE_DRY) == [strip]

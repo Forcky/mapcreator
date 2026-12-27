@@ -312,8 +312,9 @@ def flat(name, x0, x1, y0, y1, h):
                 np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
 
 
-def beside_a_house(tmp_path, monkeypatch, p):
-    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house."""
+def beside_a_house(tmp_path, monkeypatch, p, *more):
+    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house, and
+    the meshes `more`."""
     lights, build = [], sl.build
     monkeypatch.setattr(sl, "build", lambda got, *rest: lights.extend(got) or build(got, *rest))
     work = WorkDir(tmp_path)
@@ -325,7 +326,7 @@ def beside_a_house(tmp_path, monkeypatch, p):
     out = tmp_path / track_stage.STAGE
     out.mkdir(exist_ok=True)
     scene = Scene(FRAME, [flat("1GRASS_T000", 0, 400, 4, 40, 10.75), flat("1FOOTWAY_000A", 0, 400, 4, 6, 10.25),
-                          flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0)])
+                          flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0), *more])
     track_stage._street_lights(work, c, sec, r.kerbs, [scene], {}, [model], out)
     return lights, json.loads((out / track_stage.STREET_LIGHTS).read_text())
 
@@ -347,6 +348,19 @@ def test_columns_set_back_and_mapped_ones_both_stand_on_the_built_ground(tmp_pat
     assert (real.e, real.n, real.h) == (25.0, 7.0, pytest.approx(10.75)) and not real.set_back
     assert back and all(q.h == pytest.approx(10.75) and q.e > 200 for q in back)
     assert told["mapped"] == 1 and told["set_back"] == len(back)
+
+
+def test_no_column_stands_in_a_street_drawn_on_the_ground_beside_the_road(tmp_path, monkeypatch):
+    """In Brisbane (Dec 2026) one in thirty stood in the asphalt of a street alongside."""
+    street = flat("1GRASS_T001", 65, 85, 4, 12, 10.75)
+    street.material = "terrain_street"
+    in_it = {}
+    for name, more in (("grass", ()), ("street", (street,))):
+        (tmp_path / name).mkdir()
+        _, told = beside_a_house(tmp_path / name, monkeypatch, planned(), *more)
+        in_it[name] = sum(64.9 < d["e"] < 85.1 and d["n"] > 0 for d in told["drawn"])
+        assert told["no_clear_place"] == 0
+    assert in_it == {"grass": 1, "street": 0}
 
 
 # -- mapped columns ----------------------------------------------------------------------------------------------------

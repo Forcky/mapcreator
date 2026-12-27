@@ -148,10 +148,22 @@ def _on(tree: shapely.STRtree, xy: np.ndarray) -> np.ndarray:
     return out
 
 
+def cured(gmap) -> Callable[[np.ndarray], np.ndarray]:
+    """For `strips`: whether the grass at a kerb is straw (`grass.PASTURE_DRY`), as the cleared ground of `gmap` round it
+    mostly is. One answer for all the points of a call (a mesh's), so a strip isn't patched along a class's edge."""
+    def there(xy: np.ndarray) -> np.ndarray:
+        keys = gmap.classes(xy)
+        dry, green = int((keys == grass.PASTURE_DRY).sum()), int((keys == grass.PASTURE).sum())
+        return np.full(len(xy), dry > green or (dry == green and gmap.look.verge not in ("grass", "verge_fading")))
+
+    return there
+
+
 def strips(meshes: Iterable[Mesh], frame: LocalFrame, paved: Callable[[np.ndarray], np.ndarray],
            key: str = grass.PAVED, edges: list = (), verges: bool = False) -> list[Mesh]:
     """The meshes, with the pasture among them that isn't terrain (the strips behind kerbs and round junctions) paved where
-    `paved` says the ground is, or of another class (`key`). A mesh partly on it is split in two, the paved part's name ending
+    `paved` says the ground is, or of another class (`key`; pasture's texture coordinates suit any that grass grows on).
+    A mesh partly on it is split in two, the paved part's name ending
     as the terrain's do. `edges`: shapes whose edges the meshes are cut along first (`mesh.cut_along`). `verges`: the mown
     verge too, which a driveway crosses to the road."""
     pasture, city = grass.BY_KEY[grass.PASTURE], grass.BY_KEY[key]
@@ -168,8 +180,8 @@ def strips(meshes: Iterable[Mesh], frame: LocalFrame, paved: Callable[[np.ndarra
             up = (up / np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-9)).astype(np.float32)
             m = replace(m, positions=pos, normals=up, uvs=uv, triangles=tri)
         on = np.asarray(paved(xy[tri].mean(axis=1)), bool)
-        for part, take in ((m, ~on), (replace(m, name=m.name + city.letter, material=city.material,
-                                              uvs=(m.positions[:, [0, 2]] / city.tile_m).astype(np.float32)), on)):
+        uvs = m.uvs if city.warp else (m.positions[:, [0, 2]] / city.tile_m).astype(np.float32)
+        for part, take in ((m, ~on), (replace(m, name=m.name + city.letter, material=city.material, uvs=uvs), on)):
             if take.all():
                 out.append(part)
             elif take.any():
