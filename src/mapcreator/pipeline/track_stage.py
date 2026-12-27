@@ -34,10 +34,10 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, lan
                              tunnels)
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
-from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
+from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, distance_signs, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, online, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines,
                              signals, signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
-                             stub_closures, stubs, textures, tram_wires, treefx, validate)
+                             school_zones, stub_closures, stubs, textures, town_names, tram_wires, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_EDGE_M, Layout, RaceGrid, RoadModel,
                                     gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
                                     logic_dummies, queue_m, spawn_xy)
@@ -223,6 +223,16 @@ def _railway_notes(work: WorkDir) -> list[str]:
         return []
     guessed = work.read_json(mesh_stage.STAGE, mesh_stage.RAILWAYS).get("estimated")
     return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
+
+
+def _sign_notes(work: WorkDir) -> list[str]:
+    """What's estimated of the signs with a town's name (`core.town_names`), with the towns ahead (`core.distance_signs`) and at school zones
+    (`core.school_zones`), where there are any."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.SIGN_BOARDS
+    stats = work.read_json(mesh_stage.STAGE, mesh_stage.SIGN_BOARDS) if path.exists() else {}
+    return [m.ATTRIBUTION_NOTE for m, key in ((town_names, "made_up_names"), (distance_signs, "made_up_distances"),
+                                           (school_zones, "school_zones"))
+            if stats.get(key)]
 
 
 def _survey_notes(work: WorkDir) -> list[str]:
@@ -698,8 +708,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
                        + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
+                       + _sign_notes(work)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
+                       + [TIMBER_LINE] * any(b.get("timber") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
@@ -1122,7 +1134,7 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     wide = np.flatnonzero(plan.wide["L"] | plan.wide["R"]) if plan.wide is not None else []
     around = [(*c["xy"][i] - WIDE_REACH_M, *c["xy"][i] + WIDE_REACH_M) for i in wide[::5]]
     roofs = stub_closures.TopSurface(meshes, frame, around, prefixes=("BUILDING_",)) if around else None
-    reach = street_lights.COLUMN_NUDGE_M + 1.0
+    reach = street_lights.POLE_REACH_M + 1.0  # further than a mapped column moves
     beside = around + [(e - reach, n - reach, e + reach, n + reach) for e, n in plan.columns[:, 2:4]]
     ground = (stub_closures.TopSurface(meshes, frame, beside, prefixes=stub_closures.GROUND_PREFIXES
                                        + (kerbs_core.FOOTWAY,)) if beside else None)
@@ -1141,7 +1153,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
         ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None,
-        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])))
+        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])),
+        poles=street_lights.power_poles(meshes, frame) if len(plan.columns) else ())
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1413,6 +1426,11 @@ RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no
 ARCHES_LINE = ("The stone or brick arches under this road's old bridges are partly estimated: their number, spans and "
                "material are as published or mapped where known, and the piers, rise, heights and stonework aren't "
                "measured.")
+
+
+# And of one that crosses a timber bridge (`core.timber_bridges`).
+TIMBER_LINE = ("The timber bridges on this road are listed as timber by the road authority, and drawn to the common "
+               "form in Queensland's maintenance manual: their piers, piles, girders and rails aren't measured.")
 
 
 # And of a track with deciduous trees (`treefx.seasons`).

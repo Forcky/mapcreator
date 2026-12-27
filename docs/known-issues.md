@@ -632,6 +632,18 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
 - **A level crossing's queue** isn't there: no trains run, so the lamps stay off and the booms up.
 
+## Moreton Bay's street lights (`providers/councils/street_lights.py`)
+
+- **Driven at night** (Dec 2026, MacDonnell Road, Margate): the lights on power poles light the road as those on columns do, and no AI car hit a pole. Where the council's lights are over 70 m apart, the road between is dark.
+- **Arms are estimated.** The council gives none: a metal pole of up to 5.5 m has its lantern on top, others the rule's arm for their height, which from a power pole set well back may not reach the road.
+- **A timber pole of its own carries no wires** where OpenStreetMap has no power line there.
+- **A dark street of over 120 m is lit by the rule**, as elsewhere: the council's list doesn't say where it's complete.
+
+## Moreton Bay's footpaths (`providers/councils/footpath_lines.py`)
+
+- **Driven** (Dec 2026, MacDonnell Road, Margate): only the kerb itself jolts a car that crosses the kerb, strip and footpath, and Grass FX grows on the strip and not on the concrete.
+- **A footpath may be missing on a main road:** one the State built isn't on the council's list, and where OpenStreetMap doesn't have it either that side is grass.
+
 ## Retaining walls (`core/retaining_walls.py`)
 
 - **Not seen in the game yet.** To check: a car stops at a wall's face and isn't thrown by its top edge, and Grass FX doesn't grow through it.

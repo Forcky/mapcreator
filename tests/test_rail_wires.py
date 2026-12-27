@@ -57,6 +57,15 @@ def test_three_tracks_have_a_beam_across_them():
     assert all(len(sup.holds) == 3 for sup in planned.supports)
 
 
+def test_a_yards_beam_has_a_mast_between_the_tracks_in_its_middle():
+    rows = [25.0 + 5.6 * k for k in range(8)]  # Elimbah's eight, 39 m across: none was held up at first
+    planned = rw.plan(doc(*map(straight, rows)), ROUTE)
+    assert {sup.kind for sup in planned.supports} == {rw.PORTAL} and len(planned.wires) == 8
+    assert all([p[1] for p in sup.masts] == [pytest.approx(v) for v in (67.4, 21.8, 44.6)] for sup in planned.supports)
+    close = rw.plan(doc(*(straight(25.0 + 4.0 * k) for k in range(8))), ROUTE)  # no room for one: the beam goes across
+    assert {len(sup.masts) for sup in close.supports} == {2} and len(close.wires) == 8
+
+
 def test_tracks_far_apart_are_two_lines():
     planned = rw.plan(doc(straight(40.0), straight(44.0), straight(60.0), straight(64.0)), ROUTE)
     assert {sup.kind for sup in planned.supports} == {rw.MAST} and len(planned.wires) == 4
@@ -207,6 +216,8 @@ class _Region:
     epsg = 28355
     grass = None
     speed_limits = None
+    bridge_register = None
+    bridge_register_attribution = None
     speed_limits_attributions = {}
     house = None
 
