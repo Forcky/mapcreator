@@ -525,7 +525,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Streets and driveways beside the road
 
-`core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney, and with footpaths and bike paths on five, two of them in Canberra; not seen in game.
+`core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney, and with footpaths and bike paths on six, two of them in Canberra; not seen in game.
 
 - **To check in game:** the frame rate in a suburb with many driveways; the seam where a side road's built part ends and the drawn ground begins; whether a driveway's mouth misleads a driver, since it looks like asphalt and grips like grass.
 - **It lies on the ground as the height data has it,** so a driveway up a bank follows the bank, and a street over a cutting its side.

@@ -59,9 +59,11 @@ grass strip at kerb height.
 Where OSM has the footpath itself (`core.streets.alongside`), it's built where that is. With its near edge more than
 NATURE_STRIP_MIN_M behind the kerb's face there's a nature strip in front of it: the ground at the kerb is grass, no wider
 than that, and the footpath is drawn behind (`core.streets.paths`). Nearer, it's the footpath at the kerb, in the mapped
-one's material. A side with none mapped is given the commonest of the two kinds (`usual_strip`): outside Tasmania a nature
-strip as wide as the mapped ones' on that side, or USUAL_STRIP_M, with a USUAL_PATH_M footpath behind it (`Plan.walk`), where
-there's room for both before the reserve's edge and the buildings; else, and where CBD-dense, a footpath at the kerb.
+one's material. Where shops stand on it (walls within SHOP_M of its back edge along most of SHOP_RUN_M) there's no strip:
+all the ground from the kerb is footpath. A side with none mapped is given the commonest of these kinds (`usual_strip`):
+outside Tasmania a nature strip as wide as the mapped ones' on that side, or USUAL_STRIP_M, with a USUAL_PATH_M footpath
+behind it (`Plan.walk`), where there's room for both before the reserve's edge and SHOP_M off the buildings; else, and where
+CBD-dense, a footpath at the kerb.
 
 **Junctions** (Q8): where a side road leaves a kerbed stretch its stub's flares follow a kerb return of RETURN_M (or
 RETURN_MAJOR_M where either road is secondary or above), the kerb runs round it and STUB_KERB_M up the stub's edges,
@@ -126,8 +128,8 @@ NATURE_STRIP_MIN_M, NATURE_STRIP_MAX_M = 1.0, 9.0
 # A made-up nature strip and the footpath behind it: in seven cities (Dec 2026) 69 to 90% of main roads' mapped footpaths
 # stand behind one, 2.7 to 4.1 m wide in the middle case; footpaths are 1.2 m wide in the middle case.
 USUAL_STRIP_M, USUAL_PATH_M = 3.2, 1.2
-WALL_CLEAR_M = 0.5  # and this far off a building
-STRIP_RUN_M = 40.0  # room for it over less than this along the road isn't used, nor is a lack of room over less filled
+STRIP_RUN_M = 40.0  # room for one over less than this along the road isn't used
+SHOP_M, SHOP_RUN_M = 2.5, 40.0
 WIDE_VERGE_M = 3.0  # wider than this outside the CBD: a PATH_DEFAULT_M path and grass behind
 RAY_START_M = 0.3  # rays for the reserve's edge start this far out from the centreline (the research's)
 RAY_REACH_M = 30.0
@@ -600,8 +602,8 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     boxes (`providers.councils.road_widths.Width`s, or None): a stretch the rule kerbs, with no kerb line of a council's
     on either side, is that wide (`measured_widths`). `no_kerb`: per side, the stations with no room for a kerb there
     (`own_legs.no_kerb`), or None. `footpaths`: a callable giving the footpaths mapped in a list of boxes
-    (`core.streets.Street`s), or None; `concrete_paths`: whether a footpath nobody says the surface of is concrete; `strips`: whether
-    one nobody has mapped stands behind a nature strip."""
+    (`core.streets.Street`s), or None; `concrete_paths`: whether a footpath nobody says the surface of is concrete;
+    `strips`: whether one nobody has mapped stands behind a nature strip."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
     run = np.asarray(run, int)
     n = len(s)
@@ -729,27 +731,33 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         if len(idx):
             width = np.interp(s, s[idx], sample)
             width = uniform_filter1d(width, max(int(round(PATH_SMOOTH_M / step)), 1), mode="nearest")
-        width = np.minimum(width, np.maximum(reach[side] - KC_WIDTH_M - half, PATH_MIN_M))
         # A footpath mapped behind a nature strip is drawn there, on the ground (`core.streets.paths`): here its strip alone.
         near, made = mapped[side]
-        strip[side] = kerbed & ~cbd & (near - face > NATURE_STRIP_MIN_M)
-        most = np.where(strip[side], np.maximum(near - face, PATH_MIN_M), PATH_CBD_MAX_M)
-        walk[side] = np.zeros(n)
+        behind = kerbed & ~cbd & (near - face > NATURE_STRIP_MIN_M)
+        shops, walk[side] = np.zeros(n, bool), np.zeros(n)
+        most = np.where(behind, np.maximum(near - face, PATH_MIN_M), PATH_CBD_MAX_M)
+        if len(idx):
+            walls = np.interp(s, s[idx], np.nan_to_num(wall, nan=RAY_REACH_M))
+        if behind.any():
+            close = (walls - near < USUAL_PATH_M + SHOP_M).astype(float)
+            shops = behind & (uniform_filter1d(close, max(int(round(SHOP_RUN_M / step)), 1), mode="nearest") > 0.5)
+            width = np.where(shops, np.maximum(np.minimum(near + USUAL_PATH_M, walls) - face, PATH_MIN_M), width)
+            most = np.where(shops, PATH_CBD_MAX_M, most)
+        strip[side] = behind & ~shops
         if strips and len(idx):
-            free = kerbed & ~cbd & has[side] & ~np.isfinite(near)
+            edge = np.interp(s, s[idx], np.nan_to_num(bound, nan=RAY_REACH_M))
+            room = np.minimum(np.minimum(edge, walls - SHOP_M), reach[side]) - face - USUAL_PATH_M
             usual = float(np.median((near - face)[strip[side]])) if strip[side].any() else USUAL_STRIP_M
-            room = np.nan_to_num(np.fmin(bound, wall - WALL_CLEAR_M), nan=RAY_REACH_M)  # out from the line
-            room = np.minimum(np.interp(s, s[idx], room), reach[side]) - face - USUAL_PATH_M
-            made = usual_strip(s, free, room, usual)
-            most = np.where(made > 0, made, most)
-            width = np.where(made > 0, made, width)
-            walk[side] = np.where(made > 0, USUAL_PATH_M, 0.0)
-            strip[side] |= made > 0
+            up = usual_strip(s, kerbed & ~cbd & has[side] & ~np.isfinite(near), room, usual)
+            width, most = (np.where(up > 0, up, w) for w in (width, most))
+            walk[side] = np.where(up > 0, USUAL_PATH_M, 0.0)
+            strip[side] |= up > 0
+        width = np.minimum(width, np.maximum(reach[side] - KC_WIDTH_M - half, PATH_MIN_M))
         if strip[side].any():
             m = max(int(round(PATH_SMOOTH_M / step)), 1)
             width = np.minimum(width, uniform_filter1d(minimum_filter1d(most, m, mode="nearest"), m, mode="nearest"))
         width = np.where(kerbed, width, 0.0)
-        wide_suburb = ~cbd & (width > WIDE_VERGE_M)
+        wide_suburb = ~cbd & ~shops & (width > WIDE_VERGE_M)
         pv = np.where(wide_suburb, PATH_DEFAULT_M, width)
         pv = np.where(has[side] & ~strip[side], pv, 0.0)
         mat = np.array([t if t is not None else None for t in tagged[side]], dtype=object)

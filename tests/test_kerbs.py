@@ -370,6 +370,17 @@ def test_a_footpath_mapped_behind_a_nature_strip_leaves_grass_at_the_kerb():
     assert p.path["L"][500] == pytest.approx(2.0, abs=0.01) and p.path["R"][500] == pytest.approx(5.0, abs=0.01)
 
 
+def test_there_is_no_nature_strip_in_front_of_shops_that_stand_on_the_footpath():
+    tags = {"highway": "tertiary", "width": "8"}
+    shops = [shapely.box(x, 4.0 + 2.5 + 1.2 + 0.4, x + 14, 30) for x in np.arange(300, 420, 18)]  # with lanes between
+    p = plan_of(tags=tags, footpaths=lambda boxes: [footpath(2.5)], buildings=shops)
+    assert p.paved["L"][360] == p.path["L"][360] == pytest.approx(2.5 + 1.2)
+    assert p.paved["L"][600] == 0 and p.summary["nature_strip_m"]["L"] > 200
+    # One house near the footpath takes no strip away.
+    p = plan_of(tags=tags, footpaths=lambda boxes: [footpath(2.5)], buildings=shops[:1])
+    assert (p.paved["L"][p.kerb["L"] > 0] == 0).all()
+
+
 def test_a_footpath_mapped_at_the_kerb_is_the_built_one_in_its_own_material():
     for ground, concrete in ((streets.CONCRETE, True), (streets.SEALED, False)):
         p = plan_of(tags={"highway": "tertiary", "width": "8"}, footpaths=lambda boxes: [footpath(0.4, ground=ground)],
