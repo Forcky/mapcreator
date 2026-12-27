@@ -979,6 +979,31 @@ def _road_square(frame, x0=0.0, x1=40.0, y0=-4.0, y1=4.0):
                 np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [0, 2, 3]]))
 
 
+def test_a_post_whose_corner_rounds_onto_the_road_is_dropped_whole():
+    """The finished track's check takes a collider's corners to the centimetre. A signal post in Ballarat stood 4 mm off
+    the road, and its box's faces, each with corners of its own, went one at a time (Dec 2026)."""
+    from mapcreator.core.scene import LocalFrame, Mesh
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+    road = _road_square(frame)
+
+    def box(name, x, near):
+        """A post's box, its near face `near` north of the origin: four walls, no corner shared between them."""
+        ring = [(x, near), (x + 0.1, near), (x + 0.1, near + 0.1), (x, near + 0.1)]
+        pos, tri = [], []
+        for (e0, n0), (e1, n1) in zip(ring, ring[1:] + ring[:1]):
+            tri += [[len(pos), len(pos) + 1, len(pos) + 2], [len(pos), len(pos) + 2, len(pos) + 3]]
+            pos += [frame.to_ac(e, n, h) for e, n, h in ((e0, n0, 0.0), (e1, n1, 0.0), (e1, n1, 2.5), (e0, n0, 2.5))]
+        pos = np.array(pos, np.float32).reshape(-1, 3)
+        return Mesh(name, "x", pos, np.zeros_like(pos), np.zeros((len(pos), 2), np.float32), np.array(tri))
+
+    near, clear = box("1WALL_SIGNAL_0", 10.0, 4.004), box("1WALL_SIGNAL_1", 20.0, 4.02)
+    assert not validate.RoadSurface(validate.mesh_nodes([road])["nodes"]).covers(near.positions[:, [0, 2]]).any()
+    kept, dropped = validate.drop_colliders_on_road([road, near, clear], [road])
+    assert [(d["what"], round(d["x"], 2)) for d in dropped] == [("signal post", 10.05)]
+    assert [m.name for m in kept] == ["1ROAD_000", "1WALL_SIGNAL_1"] and len(kept[1].positions) == 16
+
+
 def test_a_tree_or_post_collider_on_the_road_is_dropped_and_the_rest_kept(tmp_path, caplog):
     from mapcreator.core import scenery
     from mapcreator.core.scene import LocalFrame, Scene
