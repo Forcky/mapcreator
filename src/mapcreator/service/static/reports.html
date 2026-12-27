@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reported faults | mapcreator</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reports.css">
+  <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
+  <script src="reports.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <h1><a class="home-link" href="./">mapcreator</a></h1>
+    <p>Faults people reported on their tracks.</p>
+  </header>
+
+  <main class="reports">
+    <form id="key-form" class="key-form">
+      <p>This page is for whoever looks after the site.</p>
+      <input type="text" name="username" autocomplete="username" value="reports" readonly hidden>
+      <label for="key" class="field-label">Key</label>
+      <input type="password" id="key" name="password" class="text-input" autocomplete="current-password" required>
+      <button type="submit" class="button button-primary">Open the list</button>
+    </form>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div id="reports" hidden>
+      <h2 id="week" class="week"></h2>
+      <ul id="week-kinds" class="week-kinds"></ul>
+      <div class="reports-map"><div id="map" class="map"></div></div>
+      <div class="row" role="radiogroup" aria-label="Which reports">
+        <label class="radio"><input type="radio" name="view" value="open" checked> To look at</label>
+        <label class="radio"><input type="radio" name="view" value="done"> Done</label>
+        <button type="button" id="refresh" class="button button-small button-quiet">Refresh</button>
+      </div>
+      <p id="empty" class="hint" hidden></p>
+      <ol id="list" class="report-list"></ol>
+      <p class="hint">Reports are deleted 90 days after they're sent. A track's page goes 30 days after it was built, and its road's name with it.</p>
+    </div>
+  </main>
+</body>
+</html>

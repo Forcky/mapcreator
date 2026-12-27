@@ -18,6 +18,9 @@ A job that failed doesn't count towards the per-client daily limit, whether
 the build refused the route as it was drawn (`is_route_refusal`; the page lets
 people build when its preview can't check the route, and promises that) or the
 build failed on our side: only tracks built, or being built, count.
+
+A second table holds the faults people report on finished tracks (`reports`).
+Code from before it leaves it alone, so going back a release loses nothing.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mapcreator.job import Job
-from mapcreator.service import refusals
+from mapcreator.service import refusals, reports
 
 STATUSES = ("queued", "running", "done", "failed")
 # A job is tried this many times before a silent worker gets it marked failed.
@@ -88,6 +91,19 @@ CREATE TABLE IF NOT EXISTS examples (
     job_id TEXT PRIMARY KEY,
     name TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY,
+    job_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    lon REAL NOT NULL,
+    lat REAL NOT NULL,
+    along_m REAL,
+    build TEXT NOT NULL,
+    ip_hash TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    closed_at REAL
+);
+CREATE INDEX IF NOT EXISTS reports_created ON reports (created_at);
 CREATE INDEX IF NOT EXISTS jobs_status_created ON jobs (status, created_at);
 CREATE INDEX IF NOT EXISTS jobs_route_hash ON jobs (route_hash, status);
 CREATE INDEX IF NOT EXISTS jobs_ip_created ON jobs (ip_hash, created_at);
@@ -378,7 +394,9 @@ class JobStore:
 
         Finished jobs (done or failed) older than `keep_s` are deleted. Every
         job's client-IP hash is blanked once it's older than `ip_hash_s`: it's
-        only kept for the daily per-IP limit, so it shouldn't outlive that.
+        only kept for the daily per-IP limit, so it shouldn't outlive that. The
+        same goes for the reports' hashes. A report loses its link to a job
+        that's gone, and goes itself after `reports.KEEP_S`.
         """
         now = self.clock()
         with self._transaction() as con:
@@ -389,6 +407,9 @@ class JobStore:
             con.execute("DELETE FROM jobs WHERE status IN ('done', 'failed') AND finished_at < ?", (now - keep_s,))
             con.execute("DELETE FROM examples WHERE job_id NOT IN (SELECT id FROM jobs)")
             con.execute("UPDATE jobs SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", (now - ip_hash_s,))
+            con.execute("DELETE FROM reports WHERE created_at < ?", (now - reports.KEEP_S,))
+            con.execute("UPDATE reports SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", (now - ip_hash_s,))
+            con.execute("UPDATE reports SET job_id = '' WHERE job_id != '' AND job_id NOT IN (SELECT id FROM jobs)")
         return [json.loads(r["result_json"]) for r in old if r["result_json"]]
 
     # ----- the ready-made tracks (`example_tracks`) -----
@@ -437,6 +458,79 @@ class JobStore:
         with self._connect() as con:
             row = con.execute("SELECT name FROM examples WHERE job_id = ?", (job_id,)).fetchone()
         return row["name"] if row else None
+
+    # ----- faults people report (`reports`) -----
+
+    def add_report(self, record: JobRecord, *, kind: str, lon: float, lat: float, along_m: float | None,
+                   ip_hash: str) -> str:
+        """Store a fault on a finished track, atomically, so simultaneous ones can't slip past the limits.
+
+        Returns "created", "existing" (this visitor has just reported the same thing there), "ip_limit" (they've sent
+        `reports.PER_CLIENT_PER_DAY` in a day) or "full" (everyone together has sent `reports.PER_DAY`)."""
+        now = self.clock()
+        build = str(((record.result or {}).get("summary") or {}).get("build") or "")[:64]
+        with self._transaction() as con:
+            today = con.execute("SELECT job_id, kind, lon, lat, ip_hash FROM reports WHERE created_at >= ?",
+                                (now - 86400.0,)).fetchall()
+            mine = [r for r in today if r["ip_hash"] == ip_hash]
+            if any(r["job_id"] == record.id and r["kind"] == kind
+                   and reports.metres_between(r["lon"], r["lat"], lon, lat) <= reports.SAME_SPOT_M for r in mine):
+                return "existing"
+            if len(mine) >= reports.PER_CLIENT_PER_DAY:
+                return "ip_limit"
+            if len(today) >= reports.PER_DAY:
+                return "full"
+            con.execute("INSERT INTO reports (job_id, kind, lon, lat, along_m, build, ip_hash, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (record.id, kind, round(lon, 6), round(lat, 6), along_m, build, ip_hash, now))
+        return "created"
+
+    def list_reports(self, *, closed: bool = False, limit: int = reports.LISTED) -> list[dict]:
+        """Newest first: the ones still to look at, or the ones marked done. No client data. The road's title and
+        whether it's a ready-made track come from the job, while there is one."""
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT r.*, j.result_json, j.status, e.name AS example FROM reports r "
+                "LEFT JOIN jobs j ON j.id = r.job_id LEFT JOIN examples e ON e.job_id = r.job_id "
+                f"WHERE r.closed_at IS {'NOT ' if closed else ''}NULL ORDER BY r.created_at DESC, r.id DESC LIMIT ?",
+                (limit,)).fetchall()
+        out = []
+        for r in rows:
+            summary = (json.loads(r["result_json"]) if r["result_json"] else {}).get("summary") or {}
+            out.append({"id": r["id"], "kind": r["kind"], "lon": r["lon"], "lat": r["lat"], "along_m": r["along_m"],
+                        "build": r["build"], "created_at": r["created_at"], "closed_at": r["closed_at"],
+                        "job_id": r["job_id"] if r["status"] == "done" else None, "road": summary.get("title"),
+                        "ready_made": r["example"] is not None})
+        return out
+
+    def close_report(self, report_id: int, closed: bool) -> bool:
+        """Mark a report as done, or put it back. False if there's no such report."""
+        with self._connect() as con:
+            cur = con.execute("UPDATE reports SET closed_at = ? WHERE id = ?",
+                              (self.clock() if closed else None, report_id))
+        return cur.rowcount == 1
+
+    def report_counts(self) -> dict:
+        """How many reports came in the last week, of which kinds (the most first), and how many are still to look at."""
+        with self._connect() as con:
+            rows = con.execute("SELECT kind, COUNT(*) AS n FROM reports WHERE created_at >= ? GROUP BY kind "
+                               "ORDER BY n DESC, kind", (self.clock() - reports.WEEK_S,)).fetchall()
+            waiting = con.execute("SELECT COUNT(*) FROM reports WHERE closed_at IS NULL").fetchone()[0]
+        return {"new": sum(r["n"] for r in rows), "open": waiting, "kinds": {r["kind"]: r["n"] for r in rows}}
+
+    def report_week_due(self) -> bool:
+        """Whether it's a week since this last said so (or it never has): time for the weekly line in the log."""
+        now = self.clock()
+        with self._transaction() as con:
+            row = con.execute("SELECT value FROM meta WHERE key = 'reports_week'").fetchone()
+            last = row["value"] if row else None
+            if last is not None and now - last < reports.WEEK_S:
+                return False
+            # From the last one, not from now, so the line keeps its day of the week.
+            at = last + reports.WEEK_S if last is not None and now - last < 2 * reports.WEEK_S else now
+            con.execute("INSERT INTO meta (key, value) VALUES ('reports_week', ?) "
+                        "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (at,))
+        return True
 
     # ----- operator commands (mapcreator-admin) -----
 
