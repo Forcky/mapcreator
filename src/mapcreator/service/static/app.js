@@ -390,7 +390,7 @@
   function renderTracks() {
     const words = el.trackSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
     const found = state.tracks.filter((t) => {
-      const text = [t.name, t.place, t.state, t.climb ? "hillclimb" : "", ...t.also].join(" ").toLowerCase();
+      const text = [t.name, t.place, t.state, t.climb ? "hillclimb" : t.kart ? "kart track" : "", ...t.also].join(" ").toLowerCase();
       return words.every((word) => text.includes(word));
     });
     el.trackList.replaceChildren(...found.map((track) => {
@@ -404,7 +404,7 @@
       const about = document.createElement("span");
       about.className = "track-item-about";
       about.textContent = [track.place, track.state, formatKm(track.length_m).replace(" ", "\u00a0"),
-        ...(track.climb ? ["hillclimb"] : [])].join(" · ");
+        ...(track.climb ? ["hillclimb"] : track.kart ? ["kart track"] : [])].join(" · ");
       button.append(name, about);
       button.addEventListener("click", () => chooseTrack(track));
       item.append(button);
@@ -652,6 +652,7 @@
     const circuit = isCircuit();
     const raced = circuit && state.raceTrack && state.raceTrack.one_way;
     el.forwardLabel.textContent = raced ? "The way it's raced only"
+      : circuit && state.track ? "One way round only"
       : circuit ? "In the order of the points only" : "Start to finish only";
     el.reverseLabel.textContent = circuit ? "The other way round only" : "Finish to start only";
     if (isClimb()) {

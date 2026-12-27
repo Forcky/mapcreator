@@ -137,10 +137,11 @@ def start_line_at(route: osm_graph.Route, to_xy) -> float | None:
 
 def raced_way(route: osm_graph.Route, to_xy) -> osm_graph.Route:
     """The route turned round where the track's own start line says it's raced the other way: OpenStreetMap doesn't say
-    on every track, nor on any public road. A layout the other way is still built where it's asked for."""
+    on every track, nor on any public road. A layout the other way is still built where it's asked for. A track raced
+    either way (`either_way`) goes the way of the person's points."""
     way = circuit_way(route)
     line = venues.load(way, to_xy).get("start_line") if way is not None else None
-    if not line or along(route.xy, line["xy"]) is None:
+    if not line or line.get("either_way") or along(route.xy, line["xy"]) is None:
         return route
     left, right = np.asarray(line["xy"], dtype=float)[[0, -1]]  # the driver's
     s = cumulative(route.xy)
@@ -303,7 +304,7 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
     line = shapely.LineString(route.xy)
     driven = {route.ways[int(w)]["id"] for w in route.seg_way}
     pits = set((facts.get("pit_lane") or {}).get("ways", ()))
-    kart = any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
+    kart = bool(facts.get("karts")) or any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
     ways, nodes = [], {}
     seen: set[int] = set()
     for data in found:
@@ -385,7 +386,7 @@ def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
                            start_m(place, c.xy), shapely.Polygon())
         names = [w.name for w in item.walks(place, ctx)]
     return {"name": name, "layouts": names if len(names) > 1 else [],
-            "one_way": "start_line" in facts or all(osm_graph.one_way(w["tags"]) for w in raceways)}
+            "one_way": "start_line" in facts and not facts["start_line"].get("either_way") or all(osm_graph.one_way(w["tags"]) for w in raceways)}
 
 
 # ----- the items beside the road (`core.race`) -----

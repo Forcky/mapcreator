@@ -11,7 +11,8 @@
    are all there (`barriers_complete`). All of it is `estimated`: rail STRAIGHT_M beyond the tarmac on the straights
    and CORNER_M outside a corner, or BEHIND_TRAP_M behind whatever run-off the track has there, and nothing inside a
    corner. Tyres stand in front where a car leaving the road would meet it nearly head on (TYRE_ANGLE_DEG), and in
-   front of a mapped rail, or a wall nobody describes, by the same rule: as many rows as there's room for.
+   front of a mapped rail, or a wall nobody describes, by the same rule: as many rows as there's room for. Round a
+   kart track all of it stands KART_M from the tarmac, and none stands inside the lap, which is open grass.
 
 FIA Safety Bulletin 41 asks for tyres wherever a car can hit at more than 20 degrees. At Baskerville, measured on open
 imagery, bare rails are hit at about 28 degrees and tyre walls at 52 to 77, so the rule takes 45, between the two.
@@ -58,6 +59,8 @@ OSM_KINDS = {"guard_rail": "rail", "jersey_barrier": "concrete", "fence": "fence
 # The rule (estimates; Baskerville's own rails stand 6-15 m beyond the tarmac).
 STRAIGHT_M = 8.0  # beyond the tarmac
 CORNER_M = 25.0  # outside a corner with no run-off of its own
+KART_M = 10.0  # "the usual requirement": Karting Australia, Circuit Regulations (November 2024), section B, 8(d)(vi)
+KART_REACH_M = 25.0  # as RULE_REACH_M: a fence further off than this is the paddock's or the neighbour's
 BEHIND_TRAP_M = 3.0  # behind a run-off area's far edge: the path FIM's 2024 circuit standard asks for
 RULE_REACH_M = 60.0  # a barrier this near the tarmac on that side is that side's barrier
 RULE_CLEAR_M = 3.0  # from any tarmac, another part of the lap's included
@@ -135,7 +138,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         found = [b for b in found if not (street and b["kind"] == "fence")]
         ruled = _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
                           [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)],
-                          street, _links_driven(venue, ctx))
+                          street, _links_driven(venue, ctx), venue.karts)
         walls = shapely.union_all([shapely.LineString(r["xy"]).buffer(STREET_FENCE_M) for r in ruled])
         for b in own:
             left = shapely.get_parts(shapely.difference(shapely.LineString(b["xy"]), walls))
@@ -401,13 +404,16 @@ def _runs(mask) -> list[tuple[int, int]]:
     return list(zip(edges[::2].tolist(), (edges[1::2] - 1).tolist()))
 
 
-def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = None, links: list = ()) -> list[dict]:
+def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = None, links: list = (),
+             karts: bool = False) -> list[dict]:
     """Rail, and tyres in front of it, along each side of the road that has no barrier of its own. One that stands close
     round a corner (`close`) guards only what's behind it: the rule goes on beside it, round a trap for one. A `street`
-    circuit (the `street_walls` fact) has concrete walls instead, close by on both sides and inside its corners too."""
-    straight, corner = (street["straight_m"], street["corner_m"]) if street else (STRAIGHT_M, CORNER_M)
+    circuit (the `street_walls` fact) has concrete walls instead, close by on both sides and inside its corners too. One
+    for `karts` has nothing inside the lap."""
+    straight, corner = ((street["straight_m"], street["corner_m"]) if street else
+                        (KART_M, KART_M) if karts else (STRAIGHT_M, CORNER_M))
     clear = min(RULE_CLEAR_M, straight / 2)
-    reach_m = corner + RULE_CLEAR_M if street else RULE_REACH_M
+    reach_m = corner + RULE_CLEAR_M if street else KART_REACH_M if karts else RULE_REACH_M
     closed = bool(np.hypot(*(ctx.xy[0] - ctx.xy[-1])) < 1e-6)
     n = len(ctx.s) - 1 if closed else len(ctx.s)
     s, xy, head = ctx.s[:n], ctx.xy[:n], ctx.heading[:n]
@@ -420,6 +426,7 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
     road = shapely.union_all([shapely.buffer(ctx.tarmac, clear), *(shapely.buffer(t, 1.0) for t in traps)])
     behind = BEHIND_TRAP_M + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2
     stations = cKDTree(xy)
+    lap = shapely.Polygon(xy).buffer(0) if karts and closed else None
     # Less a little at each end, so that the rule's line laps behind it.
     guarded = shapely.union_all([shapely.ops.substring(g, LAP_M, max(g.length - LAP_M, LAP_M))
                                  for g in map(shapely.LineString, close)])
@@ -460,6 +467,8 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
                 gap, at = stations.query(p)
                 across = ((p - xy[at]) * left[at]).sum(axis=1) * sign
                 keep = ok[at] & (across > 0) & (gap > half[at] + clear)
+                if lap is not None:
+                    keep &= ~shapely.contains_xy(lap, p)
                 if len(close):
                     keep &= ~shapely.intersects(shapely.linestrings(np.stack([xy[at], p], axis=1)), guarded)
                 if not closed:  # not across the road's ends

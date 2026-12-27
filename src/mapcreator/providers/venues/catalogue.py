@@ -28,6 +28,9 @@ HUMP = "The height data puts a hump on one straight, and we don't think the real
 NO_PITS = "It has no pit lane: the map data doesn't show one."
 OLD_ROADS = "It's the old lap on today's roads, so how wide it was and where its rails stand are estimates."
 ENDS = "Its start and finish may be a little off the event's own."
+KARTS = "It's a kart track: narrow, and tight for a car."
+EITHER_WAY = "It's raced both ways round, so pick either."
+WAY_UNKNOWN = "We couldn't find which way it's raced, so pick either."
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,7 @@ class Track:
     also: tuple[str, ...] = ()  # other names people look for it by
     note: str = ""  # what to know before building it
     climb: bool = False  # a hillclimb, bottom to top, rather than a lap
+    kart: bool = False  # a kart track
 
     @property
     def waypoints(self) -> list[Waypoint]:
@@ -57,7 +61,7 @@ class Track:
         lap = self.preview
         line = shapely.LineString(np.asarray(lap["coordinates"])).simplify(SIMPLER_DEG)
         return {"key": self.key, "name": self.name, "place": self.place, "state": self.state, "also": list(self.also),
-                "note": self.note, "climb": self.climb, "length_m": lap["length_m"],
+                "note": self.note, "climb": self.climb, "kart": self.kart, "length_m": lap["length_m"],
                 "layouts": lap.get("race_track", {}).get("layouts", []),
                 "waypoints": [w.model_dump() for w in self.waypoints], "lap": [list(p) for p in line.coords]}
 
