@@ -20,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, sports_grounds
+from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -1396,10 +1396,12 @@ def _farm_note(work: WorkDir) -> tuple:
 
 
 def _parked_note(work: WorkDir) -> tuple:
-    """The same for its car parks' bays and cars (`core.car_parks.NOTE`), and its sports grounds
-    (`core.sports_grounds.NOTE`)."""
+    """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
+    `core.house_drives.NOTE`), and its sports grounds (`core.sports_grounds.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
-    return (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else ()) + (
+    parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
+              car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
+    return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
         sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
 
 
@@ -1459,14 +1461,14 @@ class _FarmGround:
         return Scene(self.frame, meshes, built.materials, textures=paths)
 
     def car_parks(self, out_root, summary: dict) -> Scene | None:
-        """The car parks' painted bays and parked cars (`core.car_parks`), or None."""
-        path = self.stage / scenery_stage.CAR_PARKS
-        if not path.exists():
+        """The car parks' painted bays and parked cars, and the cars on the houses' driveways (`core.car_parks`), or None."""
+        found = [p for p in (self.stage / f for f in (scenery_stage.CAR_PARKS, scenery_stage.HOUSE_CARS)) if p.exists()]
+        if not found:
             return None
         # Where the region has no ground classes a car park isn't paved, and has no lines.
         hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
         paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
-        meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
+        meshes, stats = car_parks.build(car_parks.joined(*map(car_parks.load, found)), self.frame, self.ground, self.water, paved)
         summary["car_parks"] = stats
         log.info("car parks built: %s", json.dumps(stats))
         return self._scene(meshes, car_parks.materials(), out_root)
