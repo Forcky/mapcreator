@@ -30,7 +30,7 @@ def heights(proxy, settings, monkeypatch):
 
 
 def land_parcels(proxy, settings, monkeypatch):
-    monkeypatch.setattr(httpx, "get", proxy)
+    monkeypatch.setattr(patience, "get", proxy)
     parcels.arcgis_features("https://example.org/0", (0, 0, 100, 100), 28356, "kind", settings, cache="lots", page=10)
 
 

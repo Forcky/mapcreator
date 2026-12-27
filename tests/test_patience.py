@@ -1,12 +1,20 @@
-"""A build waits for a site that isn't answering once, not once for each thing it asks."""
+"""A build waits for a site that isn't answering once, not once for each thing it asks, and two minutes in all for one
+that's slow."""
 
 from __future__ import annotations
+
+import gzip
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 
 from mapcreator import config
 from mapcreator.providers import parcels, patience
+from mapcreator.providers.vic import town_trees
 
 URL = "https://maps.example.org/wfs"
 
@@ -66,10 +74,39 @@ def test_a_short_fault_is_still_asked_again(monkeypatch):
     assert not patience._failing
 
 
-def test_a_slow_site_that_answers_is_never_given_up_on(monkeypatch):
-    site = Site(monkeypatch, 200, takes_s=80.0)
+def test_a_slow_site_that_answers_is_given_up_on_once_it_has_had_two_minutes_in_all(monkeypatch):
+    """Victoria's server on 27 Dec 2026, a little later: every tile of its trees, but a minute or more for each."""
+    site = Site(monkeypatch, 200, takes_s=50.0)
+    began, got = site.now, 0
     for _ in range(12):
+        try:
+            assert ask(site) == {"features": []}
+            got += 1
+        except patience.NotAnswering:
+            pass
+    assert got == 2 and len(site.asked) == 3 and site.now - began <= patience.TOTAL_S + patience.LEAST_S
+    site.now += patience.ASK_AGAIN_S
+    assert ask(site) == {"features": []}  # its two minutes start again too
+
+
+def test_a_healthy_site_is_asked_for_everything(monkeypatch):
+    site = Site(monkeypatch, 200, takes_s=0.5)
+    for _ in range(200):
         assert ask(site) == {"features": []}
+        site.now += 5.0  # what the build does in between doesn't count
+
+
+def test_requests_side_by_side_count_once(monkeypatch):
+    site = Site(monkeypatch, 200, takes_s=0.0)
+    with patience._asking(URL):
+        site.now += 10.0
+        with patience._asking(URL + "?tile=2"):
+            site.now += 20.0
+        site.now += 5.0
+        assert patience._left(URL, site.now) == patience.TOTAL_S - 35.0
+        assert patience._left("https://other.example.org/", site.now) == patience.TOTAL_S
+    site.now += 500.0
+    assert patience._left(URL, site.now) == patience.TOTAL_S - 35.0
 
 
 def test_another_site_is_asked_as_usual_and_the_first_again_later(monkeypatch):
@@ -99,10 +136,92 @@ def test_an_answer_thats_no_good_is_asked_for_again_but_isnt_silence(monkeypatch
 def test_trees_landmarks_and_parcels_of_one_state_share_the_wait(monkeypatch, tmp_path):
     monkeypatch.setenv("MAPCREATOR_CACHE_DIR", str(tmp_path / "cache"))
     site = Site(monkeypatch, None)
-    monkeypatch.setattr(httpx, "get", lambda url, *, timeout, **kw: site.send(timeout, url))
+    monkeypatch.setattr(patience, "get", lambda url, *, timeout, **kw: site.send(timeout, url))
     settings = config.load()
     for name in ("trees", "landmarks", "parcels"):
         with pytest.raises(httpx.TransportError):
             parcels.wfs_features(URL, name, (0, 0, 100, 100), 28355, "geom", settings, cache=name, page=10,
                                  sort_by="id")
     assert len(site.asked) == 2
+
+
+ANSWER = {"features": [{"properties": {"pfi": "1"}, "geometry": None}], "numberMatched": 1}
+
+
+class Trickle:
+    """A real server on this machine. While `slow`, it sends its answer a byte at a time and would take a minute."""
+
+    def __init__(self):
+        self.slow, self.asked = False, 0
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.asked += 1
+                body = gzip.compress(json.dumps(ANSWER).encode())
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    for i in range(len(body)):
+                        self.wfile.write(body[i:i + 1])
+                        if outer.slow:
+                            self.wfile.flush()
+                            time.sleep(60.0 / len(body))
+                except OSError:
+                    pass  # the build hung up
+
+            def log_message(self, *a):
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.http.server_address[1]}/wfs"
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def server(monkeypatch):
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "127.0.0.1")
+    s = Trickle()
+    yield s
+    s.http.shutdown()
+    s.http.server_close()
+
+
+@pytest.fixture
+def settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPCREATOR_CACHE_DIR", str(tmp_path / "cache"))
+    return config.load()
+
+
+def test_an_answer_that_only_trickles_in_is_dropped_and_what_came_before_is_kept(server, settings, monkeypatch):
+    def lots(x):
+        return parcels.wfs_features(server.url, "parcels", (x, 0, x + 100, 100), 28355, "pfi", settings, cache="lots",
+                                    page=10, sort_by="pfi")
+
+    assert lots(0) == ANSWER["features"]
+    monkeypatch.setattr(patience, "TOTAL_S", 0.5)
+    monkeypatch.setattr(patience, "LEAST_S", 0.2)
+    server.slow, began = True, time.monotonic()
+    with pytest.raises(patience.NotAnswering, match="has taken"):
+        lots(1000)
+    assert time.monotonic() - began < 10.0 and server.asked == 2
+    server.slow = False
+    with pytest.raises(patience.NotAnswering, match="given up on"):
+        lots(2000)
+    assert server.asked == 2 and lots(0) == ANSWER["features"]
+
+
+def test_a_slow_site_gives_up_all_of_a_roads_tiles_together(server, settings, monkeypatch):
+    monkeypatch.setattr(patience, "TOTAL_S", 0.5)
+    monkeypatch.setattr(patience, "LEAST_S", 0.2)
+    monkeypatch.setattr(town_trees, "URL", server.url)
+    monkeypatch.setattr(town_trees, "tiles", lambda *a: [(k, 0) for k in range(60)])
+    server.slow, began = True, time.monotonic()
+    with pytest.raises(patience.NotAnswering):
+        town_trees.trees([(0.0, 0.0), (1.0, 0.0)], 100.0, 28355, settings)
+    assert time.monotonic() - began < 15.0 and server.asked <= town_trees.FETCH_WORKERS
