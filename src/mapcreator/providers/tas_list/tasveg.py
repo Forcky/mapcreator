@@ -174,7 +174,7 @@ def _answer(geometry: dict, settings: Settings) -> list[dict]:
             cache_io.write_json(cache, got)  # only complete answers are cached
         return got
 
-    return corridor_memo.shared(("tasveg", str(cache)), load)
+    return corridor_memo.shared(("tasveg", str(cache)), load, downloads_to=settings.cache_dir)
 
 
 def communities(centre_xy: np.ndarray, reach_m: float, settings: Settings,
