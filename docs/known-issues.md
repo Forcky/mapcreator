@@ -543,7 +543,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the lines from a distance (they're 25 mm over the ground), and whether an oval's green suits the grass round it in every season.
 - **They lie on the ground as the height data has it**, so a court on a slope slopes, and an oval cut into a hill isn't quite level.
-- **No fences are made up** round tennis courts, and no rails round ovals: only those OSM maps are there (`core/mapped_fences.py`).
+- **A tennis court with no fence mapped gets one made up** (`docs/ac-format.md`), so an open court has a fence it shouldn't: 7 in 100 of Australia's courts have theirs mapped, and about 7 in 10 of a club's in Geelong, where nearly every yard's is. It has no gate, and is as high beside the court as behind it. None is made up round netball and basketball courts, and no rails round ovals.
 - **No floodlights, grandstands, scoreboards or cricket nets' cages.** Baseball diamonds, bowling greens, skate parks and athletics tracks have their ground at most.
 - **In a region with no ground classes** a sports ground has its posts and lines, but no ground of its own.
 
@@ -557,7 +557,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Footpaths are where OSM maps them** (`docs/ac-format.md`, "Kerbs and footpaths on town roads"), and from a fifth of main roads' sides (Sydney) to nine in ten (Logan) have none mapped. Those are given one behind a nature strip, as most are, but which streets have a wider strip, or a footpath on one side only, isn't known unless OSM's `sidewalk` tag says so. In Tasmania they stay at the kerb.
 - **A mapped footpath starts and ends where it's mapped,** so it can stop short of a side street's corner, and none crosses a side road or the route.
 - **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
-- **Driveways OSM doesn't map** aren't there: many suburbs have none.
+- **Driveways OSM doesn't map** are made up for the houses along a kerbed street (`core/house_drives.py`, `docs/ac-format.md`), but not for houses on corners, in Tasmania, or on side streets. **To check in game:** whether the cars on them look right from the road, and what a street full of them costs in frame rate.
 - **Sealed or gravel** is a guess for most driveways (`docs/ac-format.md`), and 28% of guesses are wrong where it could be checked.
 - **In a region with no ground classes** none is drawn.
 
@@ -566,7 +566,8 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 `core/mapped_fences.py`, `docs/ac-format.md` "Mapped fences, walls and hedges" (Dec 2026). Built and looked at in drawn views on six roads in Melbourne, Geelong and Sydney; not seen in game.
 
 - **To check in game:** the frame rate on a street with most yards fenced (8,000 triangles on a kilometre of John Fawkner Drive, Endeavour Hills); how chain link, bars and pickets look at a distance (alpha test; bars are kept in every mip, chain link fades to its posts and pipe from about 20 m); a car against a fence.
-- **Most yards have no fence:** few towns are mapped as fully as Geelong. Along main roads in seven cities, 5 to 17% of the length has one mapped. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
+- **Fences between houses and behind them** are made up where OSM has none (`core/yard_fences.py`), so a real one can stand a metre or two to the side, and the back fence a few metres nearer or further. **To check in game:** the frame rate on a street with a house on every block.
+- **Yards that back onto the road have no fence there** unless it's mapped: along main roads in seven cities, 5 to 17% of the length has one. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
 - **What a fence looks like is a guess** wherever it isn't mapped, so a real timber fence can be steel here, and a front fence that's really high can be low.
 - **No gates,** and a gap at a driveway only where OSM maps the driveway.
 - **They stand where OSM has them,** traced from aerial photos, so a metre or two off, and one can run a little into a house or stand off its corner.
@@ -617,9 +618,8 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Which sign** a Tasmanian crossing without signals has isn't in theLIST. GIVE WAY is drawn unless OSM tags a STOP sign, and the attribution file calls it an estimate.
 - **Outside Tasmania and NSW** the control comes from OSM alone, and the level crossings' tags are in the index only from layout 8 as built from this code on. Without them a crossing has its crossbuck and nothing else. Western Australia publishes a list, but its page gives two different licences, so it isn't used.
 - **Light rail in a road's median** is mostly left out: a line is drawn only where its bed is clear of both roads' verges, and never along the route's own kerb (Gold Coast Highway, Dec 2026).
-- **Trams need that index too.** Their stops and platforms aren't drawn; nor are a railway's.
+- **Trams need that index too.** Their stops and platforms aren't drawn; nor are a railway's, or its overhead wires.
 - **A tram's overhead wires** (`core/tram_wires.py`) hang from poles placed by a rule, not where the real ones stand: many real span wires are fixed to buildings, some streets have their poles down the middle, and the curves at a junction have more wires than ours. The poles aren't solid: a car drives through them. Not seen in the game yet.
-- **A railway's overhead wires** (`core/rail_wires.py`) hang from masts placed by a rule, not where the real ones stand: OSM has only about 2,100 mapped in the whole country, too few to use. Theirs is the look of a line with masts each side and arms over the tracks; older lines round Sydney and Melbourne have many more beams across. The wires over a junction's crossovers aren't drawn as they are, nor any on a longer bridge. The masts aren't solid. Not seen in the game yet.
 - **The line beside the road is visual only:** a car drives through the bed, on the ground under it.
 - **On a coarse DEM** (30 m) a bank or cutting isn't in the ground, so a line along a hillside is left out where the ground falls too steeply across it.
 - **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
@@ -719,7 +719,7 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
   - **Left to the rule:** streets with OSM's own `width`, divided roads' carriageways, and where no council line lies along the street.
   - **Roads without kerbs** in the four areas keep their class's width. The councils give theirs too, but a road's seal there is its lanes and shoulders together.
 - **The footpath reaches a side road's mouth only at its pram ramps** (Q8, phase 1; phase 3a's Q9): it's carried round each kerbed return to the return's pram ramp and ends a wing past it, and the kerb runs on round the return and 10 m up the stub. No footpath runs up the stub.
-- **Driveways only where OSM maps them** (Q9): 1-4 a km against a real 50-100. A real crossing missing from the kerb isn't noticed on a closed road.
+- **Driveways' crossings where OSM maps them** (Q9), 1-4 a km against a real 50-100, and outside Tasmania at the houses' made-up driveways ("Streets and driveways beside the road"). A real crossing missing from the kerb isn't noticed on a closed road.
 - **Footpaths at the standard widths** where the parcels don't give 1.2-6 m behind the kerb (about half the kerbed length on the examples: the parcels' boundary is further out on a wide reserve, or a junction's mouth or a car park is beside the road), and in South Australia, Western Australia, the Northern Territory and the ACT (no cadastre), or where the state's service doesn't answer. Victoria (Vicmap Property), Queensland (the DCDB) and New South Wales (Spatial Services' lots) give parcels like theLIST's.
 - **Prospect's and Burnside's street trees stand only where the rule kerbs the road.** Neither council publishes kerbs, and the rule wants 8 buildings within 80 m. OpenStreetMap has few of Prospect's, so Braund Road there gets kerbs on 227 m of its length and 7 council trees. A map of Adelaide's buildings would help: the State's 2022 one, listed on Data.SA, is gone from its server (404, checked 27 Dec 2026), and so is its tree height and cover. Prospect's list is from 2016 and Burnside's from 2019, so trees planted or felled since aren't as they stand now.
 - **Latrobe's and Wodonga's street trees stand on only some of their streets.** Neither council publishes kerbs, so their trees go beside the rule's, and the rule wants 8 buildings within 80 m. OpenStreetMap has few of those towns' buildings: of the council trees within 11 m of a street, 55% in Latrobe and 21% in Wodonga stand on one the rule kerbs, against 89% in Geelong (27 Dec 2026). A street the rule doesn't kerb keeps its made-up trees. A map of the towns' buildings would help.
