@@ -100,6 +100,21 @@ def test_the_sea_is_level_up_to_the_tracks_own_water_and_land_tucks_under_its_gr
     assert land.sum() > 10 and np.allclose(far.h[land], 20.0 - far_ground.SINK_M)
 
 
+def test_across_a_gorge_it_never_stands_above_the_edge_of_the_tracks_ground():
+    """A creek at the edge and a wall of rock behind it: a triangle straight up from under the creek stood clear of it, and
+    the sky showed below."""
+    def gorge(e, n):
+        d = shapely.distance(shapely.LineString(road()), shapely.points(np.column_stack([np.ravel(e), np.ravel(n)])))
+        bumps = 6.0 * np.sin(np.ravel(e) / 15.0)  # along the edge too
+        return (100.0 + bumps + 2.5 * np.maximum(d - reach.TERRAIN_M, 0.0)).reshape(np.shape(e))
+
+    far = far_ground.plan(road(), gorge, gorge, out_m=3000.0)
+    edge = shapely.LineString(road()).buffer(reach.TERRAIN_M).exterior
+    q = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(0.0, edge.length, 3.0)))
+    above = far.height(*q.T) - gorge(*q.T)
+    assert np.isfinite(above).all() and above.max() < 0.0
+
+
 def test_a_speck_takes_after_what_is_round_it():
     spot = np.array([E0 + 1000, N0 + 2500])
 
