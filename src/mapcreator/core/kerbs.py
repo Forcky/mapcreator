@@ -630,7 +630,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     target_l = np.where(np.isfinite(faces["L"]), np.maximum(faces["L"] - CHANNEL_M, COUNCIL_MIN_HALF_M), target_l)
     target_r = np.where(np.isfinite(faces["R"]), np.maximum(faces["R"] - CHANNEL_M, COUNCIL_MIN_HALF_M), target_r)
     if council_sources:
-        target_l, target_r = _laned(target_l, target_r, has_l, has_r)
+        target_l, target_r = _laned(target_l, target_r, has_l & divided, has_r & divided)
         target_l, target_r = (_tapered(target, COUNCIL_TAPER * step) for target in (target_l, target_r))
     # A change of width within a stretch (from one OSM way to the next) eased over WIDTH_EASE_M too, as the road's own
     # changes are (`section.eased`), so the kerb never steps; never narrower than the road was.
@@ -758,8 +758,9 @@ def _own_carriageway(faces: dict, divided: np.ndarray, today: np.ndarray) -> dic
 
 
 def _laned(left: np.ndarray, right: np.ndarray, has_l: np.ndarray, has_r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The halves moved over, both alike, where a council's kerb would leave a lane under COUNCIL_LANE_M: the map's line
-    is good to about a metre (`_centred`). By no more than it takes, than reaches the middle, or than
+    """The halves moved over, both alike, where a council's kerb (`has_l`, `has_r`: on a divided road's carriageway, whose
+    lanes are all its own) would leave a lane under COUNCIL_LANE_M: the map's line is good to about a metre (`_centred`).
+    Elsewhere a kerb that may be an island's stays where it is. By no more than it takes, than reaches the middle, or than
     COUNCIL_CENTRE_M."""
     room = np.minimum(np.abs(right - left) / 2, COUNCIL_CENTRE_M)
     out_l = np.where(has_l & (left < right), np.clip(COUNCIL_LANE_M - left, 0.0, room), 0.0)

@@ -891,11 +891,11 @@ def test_a_divided_road_doesn_t_take_the_far_carriageway_s_kerb_for_its_own():
     assert both_ways.half["R"][500] == pytest.approx(12.0 - kerbs.CHANNEL_M, abs=0.05)
 
 
-def test_a_lane_left_too_narrow_by_the_map_s_line_is_given_its_width_from_the_other():
-    p = plan_of(half=3.5, council=council_at(2.7, 5.5))
+def test_a_divided_road_s_lane_left_too_narrow_by_the_map_s_line_is_given_its_width_from_the_other():
+    p = plan_of(half=3.5, council=council_at(2.7, 5.5), divided_runs=[True])
     assert p.half["L"][500] == pytest.approx(kerbs.COUNCIL_LANE_M, abs=0.05)
     assert p.half["L"][500] + p.half["R"][500] == pytest.approx(2.7 + 5.5 - 2 * kerbs.CHANNEL_M, abs=0.05)
-    narrow = plan_of(half=2.0, council=council_at(2.7, 2.9))  # a narrow street: shared alike, no wider
+    narrow = plan_of(half=2.0, council=council_at(2.7, 2.9), divided_runs=[True])  # a narrow street: shared alike, no wider
     assert narrow.half["L"][500] == pytest.approx(2.8 - kerbs.CHANNEL_M, abs=0.05)
 
 
