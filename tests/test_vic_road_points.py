@@ -1,4 +1,4 @@
-"""Victoria's gates and fords (`providers.vic.road_points`): what is read from the service's answers, without it."""
+"""Victoria's gates and cattle grids (`providers.vic.road_points`): what is read from the service's answers, without it."""
 
 import types
 
@@ -36,15 +36,14 @@ def service(monkeypatch):
     return held
 
 
-def test_gates_and_fords_near_the_route_come_with_the_roads_through_them(service):
+def test_gates_near_the_route_come_with_the_roads_through_them_and_fords_are_left_out(service):
     service.points = [point(1, "gate", 1000, 4), point(2, "ford", 3000, -3), point(3, "bridge", 1500, 0),
                       point(4, "gate", 1200, 40)]
     service.roads = [road(10, (0, 4), (1000, 4)), road(11, (1000, 4), (2000, 4)), road(12, (3000, -3), (3000, 90)),
                      road(13, (1000, 8), (1500, 8))]
-    gate, ford = vic.near(ROUTE, 28355, None)
+    (gate,) = vic.near(ROUTE, 28355, None)
     assert (gate["id"], gate["kind"], gate["xy"]) == (1, "gate", (1000.0, 4.0))
-    assert (ford["id"], ford["kind"]) == (2, "ford")
-    assert len(gate["roads"]) == 2 and len(ford["roads"]) == 1  # 4 m away is another road
+    assert len(gate["roads"]) == 2  # 4 m away is another road
     assert all(isinstance(r, np.ndarray) and r.shape[1] == 2 for r in gate["roads"])
 
 
