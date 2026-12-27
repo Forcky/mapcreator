@@ -19,8 +19,8 @@ in `REPLACED` are this list's alone: `core.signs` puts up none of OpenStreetMap'
 **Where they stand** (`sort_out`, `build`): a sign belongs to the route or to a side road whose first metres are drawn (one
 with a stub, `core.stubs`), whichever line it's nearer, if it faces along it. Only its distance along the road and its
 side are kept: it stands on the verge, footpath or stub's edge as every other sign does (`core.signs`), moved by at most
-`signs.MAX_SHIFT_M` to be clear of mouths. The boards of one post that face the same way stay together, the sign above
-its plates.
+`signs.MAX_SHIFT_M` (WIDE_SHIFT_M where it names a place) to be clear of mouths. The boards of one post that face the same
+way stay together, the sign above its plates.
 
 **Faces** (`atlas`): drawn here from plain written descriptions (the Queensland Government's "Road warning signs" page
 says what each shows, read 26 Dec 2026); no artwork is traced or copied. Only the ones a track needs are in its texture.
@@ -74,6 +74,7 @@ WIDE_M = 1.4  # a board on the route's verge wider than this has two posts, 0.6 
 WIDE = (*town_names.KINDS, distance_signs.KIND)  # which may be
 OVER_SPEED_M = 2.45  # a name's bottom, over a speed sign (its top is 2.3 m up at most: `core.furniture`)
 BY_SPEED_M = 6.0
+WIDE_SHIFT_M = 30.0  # as far as one of them moves to stand clear: a wide side road's mouth
 
 
 @dataclass(frozen=True)
@@ -745,11 +746,11 @@ def _record(q: Board) -> dict:
 
 
 def _on_route(q: Board, road, registry, blocked, taken, others):
-    """A place on the route's verge at the board's station, or the nearest clear one within `signs.MAX_SHIFT_M`,
-    upstream first: (post, the boards' bottom, the way they face)."""
+    """A place on the route's verge at the board's station, or the nearest clear one within `signs.MAX_SHIFT_M`
+    (WIDE_SHIFT_M for a wide one), upstream first: (post, the boards' bottom, the way they face)."""
     i0, side = q.placed.station, q.placed.side
     step = float(road.s[1] - road.s[0]) if len(road.s) > 1 else 1.0
-    for k in range(int(signs.MAX_SHIFT_M / step) + 1):
+    for k in range(int((WIDE_SHIFT_M if q.placed.sign.kind in WIDE else signs.MAX_SHIFT_M) / step) + 1):
         for i in dict.fromkeys((i0 - k * q.placed.facing, i0 + k * q.placed.facing)):
             if not 0 <= i < len(road.s) or (blocked is not None and blocked[side][i]):
                 continue

@@ -79,6 +79,19 @@ def test_it_moves_on_to_level_ground_or_isnt_there():
     assert [(q.facing, S[q.station]) for q in got] == [(1, 3500.0)]
 
 
+def test_it_moves_on_or_else_back_to_where_no_board_of_the_tracks_hides_it():
+    fast = np.full(len(S), 100.0)
+
+    def at(hidden, **kw):  # past the junction at 3,000 m the rule wants one at 3,400 for one way and at 2,600 for the other
+        got, _ = _plan(fast, crossed={300}, seen=lambda i, facing: not hidden(S[i], facing), **kw)
+        return [(q.facing, S[q.station]) for q in got]
+
+    assert at(lambda s, facing: facing > 0 and 3380 <= s <= 3440) == [(1, 3450.0), (-1, 2600.0)]
+    assert at(lambda s, facing: facing > 0 and s >= 3350) == [(1, 3340.0), (-1, 2600.0)]  # none further on: back
+    assert at(lambda s, facing: s >= 3250) == [(-1, 2600.0)]
+    assert at(lambda s, facing: s >= 3350, room=lambda i, side, w: S[i] <= 3320) == [(1, 3320.0), (-1, 2600.0)]
+
+
 def test_the_board_is_as_big_as_its_words_need_and_drawn_white_on_green_with_a_yellow_number():
     short, long = (distance_signs.layout(t)[0] for t in ("B7|Ross\t9", "B7|Campbell Town\t109|Launceston\t170"))
     assert short[0] < long[0] < 4.0 and short[1] == pytest.approx(0.2 * (2 + 0.6 + 1.0)) and long[1] > short[1]

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from functools import partial
 
@@ -51,6 +52,7 @@ from mapcreator.core import hold_lines, signal_lines
 from mapcreator.core import sand as sand_core
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
+from mapcreator.core import stage_boards
 from mapcreator.core import distance_signs, rail_wires, school_zones, speed_humps, town_names, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
@@ -1118,7 +1120,20 @@ def _town_names(region, settings: Settings, c, runs, limits, limits_back,
         return []
     lo, hi = c["xy"].min(axis=0) - town_names.REACH_M[1], c["xy"].max(axis=0) + town_names.REACH_M[1]
     return town_names.plan(source((*lo, *hi), settings), c["s"], c["xy"], c["heading"], limits, limits_back,
-                           _one_way(c, runs))
+                           _one_way(c, runs), _seen_past_boards(c))
+
+
+def _seen_past_boards(c) -> Callable[[int, int], bool]:
+    """Whether a wide sign at a station, for the traffic going that way, is clear of the boards the track stage will put up
+    for a timed run that way (`core.stage_boards`): both ways, whichever the track has. A circuit has none."""
+    s = c["s"] - c["s"][0]
+    off = [] if circuit.is_closed(c["xy"]) else stage_boards.keeps_wide_signs_off(float(s[-1]))
+
+    def seen(i: int, facing: int) -> bool:
+        d = s[i] if facing > 0 else s[-1] - s[i]
+        return not any(a <= d <= b for a, b in off)
+
+    return seen
 
 
 def _distance_signs(region, settings: Settings, c, sec, runs, found, dem, limits, limits_back,
@@ -1150,7 +1165,7 @@ def _distance_signs(region, settings: Settings, c, sec, runs, found, dem, limits
         return bool(np.all(np.abs(dem.sample(*p.T) - c["z"][i]) <= 1.0))
 
     return distance_signs.plan(ahead, c["s"], c["xy"], limits, limits_back, numbers=at, crossed=crossed,
-                               oneway=_one_way(c, runs), room=room)
+                               oneway=_one_way(c, runs), room=room, seen=_seen_past_boards(c))
 
 
 def _beside_route(posts, c) -> list[tuple[int, str]]:

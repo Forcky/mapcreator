@@ -8,6 +8,8 @@ up by a rule. The towns, the road's number and the distances along it are OpenSt
 - **where:** on a road with a number and a limit of LIMIT_MIN km/h or more, PAST_LIMIT_M after the speed limit rises to
   that on the way out of a town, or PAST_JUNCTION_M after a junction with another numbered road. In that list half of
   them stand within 180 m of a sign of 80 km/h or more, and half of those past a numbered road's junction within 380 m;
+- **moved** by up to SHIFT_M on, or else BACK_M back, to level ground where none of the track's own boards hides it
+  (`core.stage_boards.keeps_wide_signs_off`), or left out;
 - **which towns** (`chosen`): the next village, town or city, then the towns after it as far as the first city, four at
   most (the first two and the last are kept), up to REACH_KM away.
 
@@ -25,7 +27,7 @@ Guidelines, 3.1); the space round the words and between the lines is the ACT's.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -42,7 +44,8 @@ LIMIT_MIN = 80
 PAST_LIMIT_M = 180.0
 PAST_JUNCTION_M = 400.0
 APART_M = 4000.0  # between two for the same traffic
-SHIFT_M = 300.0  # as far on as it's put to find level ground
+SHIFT_M = 300.0  # as far on as it's put to find level ground, clear of the track's own boards
+BACK_M = 100.0  # and as far back, where there's none further on
 REACH_KM = 250.0
 NEAR_KM = 2.0  # a town nearer than this isn't named
 MOST = 4
@@ -166,13 +169,24 @@ def _spots(s, limits, numbers, crossed, order) -> list[int]:
     return out
 
 
+def _near(s, i: int, facing: int) -> Iterator[int]:
+    """Station `i`, then those up to SHIFT_M on for that traffic, then those up to BACK_M back."""
+    for way, most in ((facing, SHIFT_M), (-facing, BACK_M)):
+        j = i
+        while 0 <= j < len(s) and abs(s[j] - s[i]) <= most:
+            yield j
+            j += way
+
+
 def plan(ahead: Callable[[int, int, str], Sequence[Ahead]], s, xy, limits, limits_back=None, *, numbers, crossed=(),
-         oneway=None, room: Callable[[int, str, float], bool] | None = None) -> list[Placed]:
+         oneway=None, room: Callable[[int, str, float], bool] | None = None,
+         seen: Callable[[int, int], bool] | None = None) -> list[Placed]:
     """The made-up signs along a route: a record each, as if the authority had it. `ahead(station, facing, number)`: the
     places ahead on that road (`providers.osm.ahead`); `limits` per station (km/h), `limits_back` those of the traffic
     against the stations' way; `numbers`: the road's number at each station, None without; `crossed`: the stations where
     another numbered road meets it; `oneway`: the stations with no traffic the other way; `room(station, side, width)`:
-    whether the ground beside the road there is level enough for a board that wide."""
+    whether the ground beside the road there is level enough for a board that wide; `seen(station, facing)`: whether none
+    of the track's own boards is in its way."""
     s, xy = np.asarray(s, float), np.asarray(xy, float)[:, :2]
     out = []
     for facing, lim in ((1, limits), (-1, limits if limits_back is None else limits_back)):
@@ -185,10 +199,9 @@ def plan(ahead: Callable[[int, int, str], Sequence[Ahead]], s, xy, limits, limit
                 continue
             text = words(numbers[i], [(a.name, max(int(round(a.km)), 1)) for a in named])
             size, _ = layout(text)
-            end = s[i] + facing * SHIFT_M
-            while room is not None and 0 <= i < len(s) and (end - s[i]) * facing >= 0 and not room(i, side, size[0]):
-                i += facing
-            if not 0 <= i < len(s) or (end - s[i]) * facing < 0 or min(s[i] - s[0], s[-1] - s[i]) < posted_signs.END_CLEAR_M:
+            i = next((j for j in _near(s, i, facing) if min(s[j] - s[0], s[-1] - s[j]) >= posted_signs.END_CLEAR_M
+                      and (seen is None or seen(j, facing)) and (room is None or room(j, side, size[0]))), None)
+            if i is None:
                 continue
             out.append(Placed(Sign(id=f"{KIND} {i} {side}", xy=(float(xy[i, 0]), float(xy[i, 1])), kind=KIND, board=size,
                                    source=SOURCE, text=text), i, side, facing))

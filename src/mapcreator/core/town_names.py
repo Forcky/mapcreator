@@ -8,7 +8,9 @@ is put up by a rule, with the town's real name from OpenStreetMap:
   sign. In that list 6 in 10 of the towns' signs are on the speed sign's own post;
 - where a town, village or hamlet is ahead, REACH_M away at most: they stand 600 m from its middle in the middle case,
   and 9 in 10 within 1,540 m;
-- one for each way in, at the first such place.
+- one for each way in, at the first such place;
+- up to BACK_M further out where one of the track's own boards would hide it (`core.stage_boards.keeps_wide_signs_off`),
+  or left out.
 
 **How often that's right:** of 230 South Australian towns, villages and hamlets on a main road with a speed limit of their
 own, 64 to 75 in 100 have a sign with their name (27 Dec 2026). A creek's isn't made up: there, 13 to 39 in 100 of the
@@ -21,7 +23,7 @@ on main roads); on a road that was no faster than SMALL_KMH, 260 mm high in all,
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,6 +41,7 @@ LIMIT_MAX = 80
 REACH_M = (100.0, 2000.0)
 AHEAD_DEG = 60.0
 BEFORE_M = 2.0  # the speed sign
+BACK_M = 100.0  # and as far before it as it's put to be seen past the track's own boards
 
 SMALL_KMH = 80
 BOARD_M = {"large": 0.44, "small": 0.26}  # its height
@@ -80,9 +83,11 @@ def _falls(limits: np.ndarray) -> list[tuple[int, float]]:
     return [(int(i), float(limits[i - 1])) for i in at]
 
 
-def plan(places: Sequence[Place], s, xy, heading, limits, limits_back=None, oneway=None) -> list[Placed]:
+def plan(places: Sequence[Place], s, xy, heading, limits, limits_back=None, oneway=None,
+         seen: Callable[[int, int], bool] | None = None) -> list[Placed]:
     """The made-up signs along a route: a record each, as if the authority had it. `limits` per station (km/h), and
-    `limits_back` those of the traffic against the stations' way where they differ; `oneway`: the stations with none."""
+    `limits_back` those of the traffic against the stations' way where they differ; `oneway`: the stations with none;
+    `seen(station, facing)`: whether none of the track's own boards is in a sign's way."""
     if not places:
         return []
     s, xy = np.asarray(s, float), np.asarray(xy, float)[:, :2]
@@ -95,8 +100,6 @@ def plan(places: Sequence[Place], s, xy, heading, limits, limits_back=None, onew
             i = int(order[k])
             if facing < 0 and oneway is not None and oneway[i]:
                 continue
-            if min(s[i] - s[0], s[-1] - s[i]) < posted_signs.END_CLEAR_M:
-                continue
             way = np.array([np.cos(heading[i]), np.sin(heading[i])]) * facing
             to = at - xy[i]
             far = np.hypot(*to.T)
@@ -106,8 +109,13 @@ def plan(places: Sequence[Place], s, xy, heading, limits, limits_back=None, onew
             name = name_on(places[int(np.where(ahead, far, np.inf).argmin())].name)
             if name is None or name in done:
                 continue
+            back = np.arange(BEFORE_M, BEFORE_M + BACK_M + 1.0) if seen is not None else (BEFORE_M,)
+            i = next((j for j in (int(np.clip(np.searchsorted(s, s[i] - facing * m), 0, len(s) - 1)) for m in back)
+                      if min(s[j] - s[0], s[-1] - s[j]) >= posted_signs.END_CLEAR_M and (seen is None or seen(j, facing))),
+                     None)
+            if i is None:
+                continue
             done.add(name)
-            i = int(np.clip(np.searchsorted(s, s[i] - facing * BEFORE_M), 0, len(s) - 1))
             sign = Sign(id=f"{name} {'forward' if facing > 0 else 'backward'}", xy=(float(xy[i, 0]), float(xy[i, 1])),
                         kind=TOWN, board=board(name, "small" if before <= SMALL_KMH else "large"), source=SOURCE,
                         text=name)

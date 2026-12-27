@@ -89,6 +89,14 @@ def test_none_for_the_traffic_that_isn_t_there_nor_at_the_track_s_ends():
     assert plan([Place("Oldfield", (500.0, 0.0))], limits((3, 60.0))) == []
 
 
+def test_a_name_stands_further_out_where_a_board_of_the_tracks_would_hide_it():
+    lim = limits((1000, 60.0))
+    assert plan([TOWN], lim, seen=lambda i, facing: True) == [(998, "L", 1, "OLDFIELD")]
+    assert plan([TOWN], lim, seen=lambda i, facing: not 960 <= i <= 1020) == [(959, "L", 1, "OLDFIELD")]
+    assert plan([TOWN], lim, seen=lambda i, facing: i < 850) == []
+    assert plan([TOWN], limits((75, 60.0)), seen=lambda i, facing: i < 70) == []  # nor at the track's end
+
+
 # -- as built ------------------------------------------------------------------------------------------------------------
 
 def road():
@@ -111,6 +119,15 @@ def test_a_wide_board_has_two_posts_and_a_narrow_one_has_one():
     z = np.concatenate([m.positions[:, 2] for m in face])
     assert z.max() - z.min() == pytest.approx(long_[0].sign.board[0], abs=0.05)
     assert min(abs(z)) > 3.5
+
+
+def test_a_name_moves_out_of_a_wide_mouth_that_would_leave_out_other_signs():
+    placed = town_names.plan([TOWN], S, XY, H, limits((1000, 60.0)))
+    mouth = (S >= 982) & (S <= 1018)  # as Macclesfield's: 17 m and more each way, where other signs move 15 m at most
+    got = built(placed, blocked={"L": mouth, "R": mouth})
+    assert got.stats["left_out"] == 0 and got.records[0]["e"] == pytest.approx(981.0, abs=0.1)
+    mouth = (S >= 960) & (S <= 1035)
+    assert built(placed, blocked={"L": mouth, "R": mouth}).records[0]["left_out"] == "no_clear_place"
 
 
 def test_a_name_beside_a_speed_sign_stands_over_it():
