@@ -332,7 +332,7 @@ def test_a_footpath_s_edge_over_lower_ground_has_a_face_under_it():
     assert mesh.ground_hems([road, piece("1GRASS_T000", "terrain", 50.0, 52.0, 10.0), piece("1GRASS_K000", "terrain", 47.0, 51.0, 9.8)]) == []
 
 
-def test_an_upright_bank_between_two_levels_of_a_road_has_its_face():
+def test_an_upright_bank_between_two_levels_of_a_road_has_its_face(monkeypatch):
     """Two legs of a hairpin road against each other: the bank between them is a line in plan, and the sky showed there."""
     def piece(name, x0, x1, y, material="terrain"):
         pos = np.array([(x0, y, 0.0), (x0, y, 9.0), (x1, y, 0.0), (x1, y, 9.0)], np.float32)
@@ -349,6 +349,10 @@ def test_an_upright_bank_between_two_levels_of_a_road_has_its_face():
     hem, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
     assert hem.material == "terrain_cut" and len(hem.triangles) == 4
     assert np.allclose(hem.normals, [-1.0, 0.0, 0.0])  # lit as the wall it is
+    # The same however few of the ground's triangles are looked through at a time.
+    monkeypatch.setattr(mesh, "HEM_TRIANGLES", 1)
+    again, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
+    assert np.array_equal(again.positions, hem.positions) and np.array_equal(again.normals, hem.normals)
     # Not where the lower ground runs on under it, nor over a road or at a tunnel's mouth, nor off a cliff.
     for lower in (piece("1GRASS_T001", -3.0, 1.0, 4.0), piece("1ROAD_001", -3.0, 0.01, 4.0, "road"),
                   piece("1GRASS_TU00", -3.0, 0.01, 4.0), piece("1GRASS_T001", -3.0, 0.01, -8.0)):
