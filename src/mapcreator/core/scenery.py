@@ -93,8 +93,29 @@ def candidates_from_cover(region: shapely.Geometry, rng: np.random.Generator,
                 continue
             gx, gy = np.meshgrid(bx, by)
             pts = np.column_stack([gx.ravel(), gy.ravel()]) + rng.uniform(-0.45, 0.45, (gx.size, 2)) * spacing
-            out.append(pts[shapely.contains_xy(region, pts[:, 0], pts[:, 1])])
+            out.append(pts[_in_region(region, pts, bx, by, spacing)])
     return np.vstack(out) if out else np.zeros((0, 2))
+
+
+COVER_PATCH = 16  # a block's points are looked at this many by this many together first
+
+
+def _in_region(region: shapely.Geometry, pts: np.ndarray, bx: np.ndarray, by: np.ndarray, spacing: float) -> np.ndarray:
+    """Which of a block's points (a jittered grid, a row to each of `by`) are inside `region`, a prepared geometry. A
+    patch of the grid all inside it, or all outside, is settled at once: along a road, most of a block's are."""
+    x, y = bx[::COVER_PATCH] - spacing, by[::COVER_PATCH] - spacing
+    gx, gy = np.meshgrid(x, y)
+    reach = (COVER_PATCH + 1) * spacing
+    patches = shapely.box(gx, gy, gx + reach, gy + reach)
+    some = shapely.intersects(region, patches)
+    every = some & shapely.contains_properly(region, patches)
+
+    def spread(mask):  # each point's patch
+        return np.repeat(np.repeat(mask, COVER_PATCH, axis=0), COVER_PATCH, axis=1)[:len(by), :len(bx)].ravel()
+
+    inside, look = spread(every), np.flatnonzero(spread(some & ~every))
+    inside[look] = shapely.contains_xy(region, pts[look, 0], pts[look, 1])
+    return inside
 
 
 def heights_for_cover(n: int, rng: np.random.Generator) -> np.ndarray:
