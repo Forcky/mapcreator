@@ -6,6 +6,9 @@ publishes.
 elsewhere, and as little as 6 m of an older track (Karting Australia, "Circuit Regulations and Guidelines", November
 2024, section B, 5(e)).
 
+**The rest of its roads.** Most kart tracks have short cuts and loops for other laps, which nobody publishes in a form we
+may use. They're sealed ground, with no lap of their own.
+
 **The start line** is a guess: on the longest straight, 80 m before its end where there's room, as section B, 5(c) asks.
 A track raced either way, or one whose direction we couldn't find, says so (`either_way`), and the person picks.
 """
@@ -15,6 +18,7 @@ from __future__ import annotations
 REGULATIONS = 'Karting Australia, "Circuit Regulations and Guidelines" (November 2024)'
 WIDTH_M = 8.0
 NOTHING_TO_LICENSE = "none needed: a fact"
+OURS = {"source": "Our estimate", "licence": "none needed: our own", "estimated": True}
 
 
 def facts(name: str, source: str, line: list[list[float]], *, width_m: float | None = None, either_way: bool = False,
@@ -30,4 +34,6 @@ def facts(name: str, source: str, line: list[list[float]], *, width_m: float | N
                        "source": ("Our guess, on OpenStreetMap's line" if either_way else
                                   f"The direction: {source}. The place is our guess, on OpenStreetMap's line"),
                        "licence": "ODbL 1.0", "estimated": True},
+        "other_links": {"built": False, **OURS},
+        "other_roads": {"width_m": width_m or WIDTH_M, **OURS},
         **more}

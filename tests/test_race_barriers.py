@@ -5,6 +5,7 @@ import pytest
 import shapely
 
 from mapcreator.core import race
+from mapcreator.core.layout import RACE_CAR_BACK_M
 from mapcreator.core.race import barriers
 from mapcreator.core.scene import LocalFrame
 from mapcreator.providers import venues
@@ -148,6 +149,18 @@ def test_a_barrier_stops_short_of_a_pit_box():
     left = lines(barriers.plan(venue([wall], **DONE), ctx))
     assert left.distance(shapely.Point(0.0, -63.0)) >= 3.0  # what validation asks
     assert left.length == pytest.approx(200.0, abs=8.0)
+
+
+def test_a_barrier_moves_out_round_a_car_on_the_grid():
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -56.5], [100.0, -56.5]]}
+    ctx = oval()
+    ctx.start_m = 120.0
+    ctx.records["markings"] = [{"kind": "start_line"}, {"kind": "car_box", "behind_line_m": 20.0, "offset_m": -4.0}]
+    car = shapely.Point(ctx.beside(100.0 - RACE_CAR_BACK_M, -4.0))
+    near = lines(barriers.plan(venue([wall], **DONE), oval())).distance(car)
+    left = lines(barriers.plan(venue([wall], **DONE), ctx))
+    assert near < 3.0 <= left.distance(car)
+    assert left.geom_type == "LineString"  # moved out, not opened
 
 
 def test_a_barrier_an_earlier_item_builds_is_left_to_it():
@@ -381,7 +394,7 @@ def test_tyres_before_a_close_wall_are_as_deep_as_there_is_room_for(gap, rows):
     ctx = oval()
     wall = barriers._record("w5", "rail", [(-50, -55 - gap), (50, -55 - gap)], source="OpenStreetMap",
                             licence="ODbL 1.0", estimated=True)
-    got = barriers._in_front(wall, wall["xy"], ctx.tarmac, ctx)
+    got = barriers._in_front(wall, wall["xy"], ctx.tarmac, ctx, {})
     assert (got and got["rows"]) == rows
 
 

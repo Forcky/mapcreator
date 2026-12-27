@@ -45,6 +45,7 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
+from mapcreator.core.layout import RACE_CAR_BACK_M
 from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.roadside import _strip
 from mapcreator.core.scene import Material, Mesh
@@ -78,7 +79,7 @@ RAY_MIN = 3
 TYRE_MIN_M = 10.0
 TYRE_GAP_M = 25.0
 
-BOX_CLEAR_M = 3.3  # from the middle of a pit box; validation asks for 3 m from where a car is put down
+BOX_CLEAR_M = 3.3  # from the middle of a pit box or a car on the grid: validation asks for 3 m of each
 LAP_M = 4.0  # the rule's barrier runs on this far behind the end of one close to the road
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
@@ -131,13 +132,14 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     """Every barrier, as records: id, kind, rows, backing, height_m, fence_m, source, licence, estimated, line."""
     found = _known(venue, ctx, {str(r["barrier"]) for rs in ctx.records.values() for r in rs if "barrier" in r})
     street = venue.facts.get("street_walls")
+    roads: dict[float, tuple] = {}
     if not (venue.facts.get("barriers_complete") or {}).get("value"):
         near = {str(f["id"]) for f in venue.facts.get("roadside_barriers", [])}
         # A park's own fence is no wall for a street circuit's cars: they get theirs in front of it, or in its place.
         own = [b for b in found if street and b["kind"] == "fence"]
         found = [b for b in found if not (street and b["kind"] == "fence")]
         ruled = _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
-                          [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)],
+                          [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx, roads)],
                           street, _links_driven(venue, ctx), venue.karts)
         walls = shapely.union_all([shapely.LineString(r["xy"]).buffer(STREET_FENCE_M) for r in ruled])
         for b in own:
@@ -147,7 +149,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         found += ruled
     fences = [f["xy"] for f in venue.facts.get("debris_fences", [])]
     out = []
-    for b, lines in _tyres_before_walls(venue, found, [_clear(b, ctx) for b in found], ctx):
+    for b, lines in _tyres_before_walls(venue, found, [_clear(b, ctx, roads) for b in found], ctx, roads):
         if b["kind"] == "rail" and _mapped(b):
             lines = _ends_turned(b, lines, [o["xy"] for o in found if o is not b], ctx)
         for part, (line, fenced) in enumerate(_split(lines, fences if b["kind"] != "fence" else [])):
@@ -163,8 +165,8 @@ def _mapped(b: dict) -> bool:
     return b["source"].startswith("OpenStreetMap")
 
 
-def _tyres_before_walls(venue: Venue, found: list[dict], lines: list[list[shapely.LineString]], ctx: Context
-                        ) -> list[tuple[dict, list[shapely.LineString]]]:
+def _tyres_before_walls(venue: Venue, found: list[dict], lines: list[list[shapely.LineString]], ctx: Context,
+                        roads: dict[float, tuple]) -> list[tuple[dict, list[shapely.LineString]]]:
     """Each barrier with its clear pieces (`lines`), and tyres in front of a mapped rail, or a wall nobody describes,
     where cars leaving the road would meet it nearly head on: OpenStreetMap seldom says that tyres stand there. As many
     rows as there's room for. None at a venue where a map or the facts do say where its tyres are."""
@@ -185,7 +187,7 @@ def _tyres_before_walls(venue: Venue, found: list[dict], lines: list[list[shapel
                 continue
             left = None  # the rail so far, up to a run of tyres
             for xy, head_on in pieces:
-                got = _in_front(b, xy, road, ctx) if head_on else None
+                got = _in_front(b, xy, road, ctx, roads) if head_on else None
                 if got is None:
                     left = xy if left is None else np.vstack([left, xy[1:]])
                     continue
@@ -197,7 +199,8 @@ def _tyres_before_walls(venue: Venue, found: list[dict], lines: list[list[shapel
     return out
 
 
-def _in_front(b: dict, xy: np.ndarray, road: shapely.Geometry, ctx: Context) -> dict | None:
+def _in_front(b: dict, xy: np.ndarray, road: shapely.Geometry, ctx: Context, roads: dict[float, tuple]
+              ) -> dict | None:
     """A tyre wall along the track side of a stretch of rail, which stays where it is as the backing: as many rows, up
     to the rule's, as stand clear of the tarmac and the pits. None where not even one does."""
     line = _facing(xy, road)
@@ -207,7 +210,7 @@ def _in_front(b: dict, xy: np.ndarray, road: shapely.Geometry, ctx: Context) -> 
                     licence=b["licence"], estimated=True)
         g = shapely.LineString(front)
         if (g.distance(ctx.tarmac) >= depth(t) / 2 + TARMAC_GAP_M - 0.01
-                and sum(p.length for p in _clear(t, ctx)) > g.length - 0.5):
+                and sum(p.length for p in _clear(t, ctx, roads)) > g.length - 0.5):
             return t
     return None
 
@@ -304,16 +307,31 @@ def _smooth(xy, every_m: float = SAMPLE_M) -> np.ndarray:
     return np.vstack(out)
 
 
-def _clear(b: dict, ctx: Context) -> list[shapely.LineString]:
-    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground. None stands on a
-    road that goes under the track: the bridge over it has parapets of its own."""
+def _kept_off(ctx: Context, deep: float) -> tuple[shapely.Geometry, shapely.Geometry]:
+    """The ground a barrier this deep keeps its middle off, all tarmac and the pit lane's, and the same drawn in by
+    0.1 m, which its line is cut with."""
     taken = [ctx.tarmac] + [z for k, z in ctx.zones.items() if k == "pit_lane" and z is not None]
-    # Nor so near a pit box that a car put down there stands against it.
-    boxes = [shapely.Point(r["e"], r["n"]).buffer(BOX_CLEAR_M + depth(b) / 2)
-             for r in ctx.records.get("pit_lane", []) if r["item"] == "box"]
-    road = shapely.union_all([shapely.buffer(shapely.union_all(taken), depth(b) / 2 + TARMAC_GAP_M), *boxes])
+    # Nor so near a pit box, or a spot on the grid, that a car put down there stands against it.
+    spots = [(r["e"], r["n"]) for r in ctx.records.get("pit_lane", []) if r["item"] == "box"]
+    spots += [ctx.beside(ctx.start_m - r["behind_line_m"] - RACE_CAR_BACK_M, r["offset_m"])
+              for r in ctx.records.get("markings", []) if r["kind"] == "car_box"]
+    boxes = [shapely.Point(p).buffer(BOX_CLEAR_M + deep / 2) for p in spots]
+    road = shapely.union_all([shapely.buffer(shapely.union_all(taken), deep / 2 + TARMAC_GAP_M), *boxes])
+    out = road, shapely.buffer(road, -0.1)
+    shapely.prepare(out)
+    return out
+
+
+def _clear(b: dict, ctx: Context, roads: dict[float, tuple]) -> list[shapely.LineString]:
+    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground. None stands on a
+    road that goes under the track: the bridge over it has parapets of its own. `roads`: `_kept_off` by depth, filled in
+    here, since it's the slow part on a track with many roads."""
+    deep = depth(b)
+    if deep not in roads:
+        roads[deep] = _kept_off(ctx, deep)
+    road, inner = roads[deep]
     line = shapely.LineString(_nudged(np.asarray(b["xy"], float), road))
-    keep = shapely.difference(line, shapely.buffer(road, -0.1))
+    keep = shapely.difference(line, inner)
     if ctx.crossing is not None:
         keep = shapely.difference(keep, shapely.buffer(ctx.crossing, depth(b) / 2 + TARMAC_GAP_M))
     out = []
