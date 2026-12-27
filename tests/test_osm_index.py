@@ -254,7 +254,8 @@ def _road_nodes_table(path) -> list[tuple]:
 FAR_AND_NEAR = (147.28, -42.82, 147.42, -42.78)
 COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 3, "paths": 3, "service_ways": 3,
           "raceways": 0, "venue_ways": 0, "skipped": 3, "road_nodes": 4,
-          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "tree": 0, "landmark": 0,
+          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "tree": 0, "pitch": 0,
+          "landmark": 0,
           "fuel": 0, "car_park": 0, "barrier": 0, "street_lamp": 0}
 
 
