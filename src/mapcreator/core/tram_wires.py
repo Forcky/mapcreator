@@ -161,7 +161,8 @@ class _Planner:
 
     def free(self, p: np.ndarray) -> bool:
         q = shapely.Point(p)
-        return not (shapely.dwithin(self.own, q, ROAD_CLEAR_M) or shapely.intersects(self.keep_out, q) or len(self.ribbon.query(q, "dwithin", distance=ROAD_CLEAR_M))
+        return not (shapely.dwithin(self.own, q, ROAD_CLEAR_M) or shapely.intersects(self.keep_out, q)
+                    or len(self.ribbon.query(q, "dwithin", distance=ROAD_CLEAR_M))
                     or len(self.walls.query(q, "dwithin", distance=WALL_CLEAR_M))
                     or len(self.tracks.query(q, "dwithin", distance=TRACK_CLEAR_M)))
 
