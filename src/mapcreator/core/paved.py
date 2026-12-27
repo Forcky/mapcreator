@@ -28,6 +28,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from mapcreator.core import grass, mesh
 from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.core.unique_rows import unique_rows
 
 ROUND_M = 30.0  # the standard deviation of what's "round about"
 PAVED_SHARE = 0.40
@@ -96,7 +97,10 @@ class Roofs:
 
     def on_bare(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on an unsealed car park, driveway or track."""
-        return _on(self._bare, xy) & ~self.on_street(xy)
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        out = _on(self._bare, xy)
+        out[out] = ~self.on_street(xy[out])
+        return out
 
     def on_street(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on asphalt."""
@@ -112,7 +116,7 @@ class Roofs:
 
     def on_yard(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on any of them."""
-        return (self.on_forecourt(xy) | self.on_street(xy) | self.on_bare(xy) | self.on_court(xy)
+        return (self.on_forecourt(xy) | self.on_street(xy) | _on(self._bare, xy) | self.on_court(xy)
                 | self.on_oval(xy))
 
     def paved(self, xy: np.ndarray) -> np.ndarray:
@@ -122,7 +126,7 @@ class Roofs:
         if not len(xy) or not len(self.footprints):
             return out
         tile = np.floor(xy / TILE_M).astype(int)
-        for key in np.unique(tile, axis=0):
+        for key in unique_rows(tile):
             paved = self._tile((int(key[0]), int(key[1])))
             if paved is None:
                 continue
@@ -138,8 +142,9 @@ class Roofs:
 def _on(tree: shapely.STRtree, xy: np.ndarray) -> np.ndarray:
     xy = np.asarray(xy, dtype=float).reshape(-1, 2)
     out = np.zeros(len(xy), bool)
-    if len(tree) and len(xy):
-        out[tree.query(shapely.points(xy), "intersects")[0]] = True
+    near = np.flatnonzero(mesh.may_touch(tree.geometries, xy, xy))
+    if len(near):
+        out[near[tree.query(shapely.points(xy[near]), "intersects")[0]]] = True
     return out
 
 

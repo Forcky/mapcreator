@@ -61,7 +61,7 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES
+from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_STREET_LIGHTS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -190,7 +190,7 @@ def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, li
         return None
     stations = petrol_stations(region, settings, xy)
     try:  # the scenery stage's own box, so one read serves both
-        bbox = shapely.LineString(xy).buffer(reach.SCENERY_M).bounds
+        bbox = reach.scenery_box(xy)
         footprints = region.buildings(bbox, settings)
         roofs = region.building_records(bbox, settings) if stations and region.building_records is not None else []
     except Exception as e:  # noqa: BLE001 - as above
@@ -776,6 +776,32 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
     return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in given]) for k in "LR"}
 
 
+def traced_lights(region, settings: Settings, c):
+    """OpenStreetMap's street lights round the route, (e, n, height, arm) each; none where they can't be read."""
+    source = getattr(region, "traced_lights", None)
+    try:
+        got = source(kerbs_core.stretch_boxes(c["xy"], np.ones(len(c["xy"]), bool)), settings) if source else None
+    except Exception as e:  # noqa: BLE001 - the rule places them instead
+        log.warning("OSM's street lights unavailable (%s: %s); spaced by the rule", type(e).__name__, e)
+        got = None
+    return () if got is None else got
+
+
+def with_traced_lights(plan, credits: list, traced, c, sec, region, out: Path) -> tuple:
+    """The street lights' `plan` and `credits` with OpenStreetMap's (`traced`) added where they run along the road, and
+    the list of both written where a council's stand beside it too (`core.combined`)."""
+    if not len(traced):
+        return plan, credits
+    councils = len(plan.columns) if plan is not None else 0
+    plan = lights_core.with_traced(plan, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"], traced)
+    if plan is None or len(plan.columns) == councils:
+        return plan, credits
+    combined.write(out, "street_lights", [
+        combined.Item(shapely.Point(row[2:4]), credits if k < councils else [OSM_STREET_LIGHTS], {"height_m": float(row[4])})
+        for k, row in enumerate(plan.columns)], region.to_lonlat())
+    return plan, [*credits, OSM_STREET_LIGHTS]
+
+
 def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, sec, *others) -> dict[str, np.ndarray]:
     """`blocked`, where no street light stands, but on a roundabout's arc only the side roads' mouths as paved, without
     their margin (`junctions.MOUTH_MARGIN_M`), the ring's own and `others` (the other masks in `blocked`). With the
@@ -1098,7 +1124,7 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
     footprints = []
     if region.buildings is not None:
         try:
-            footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
+            footprints = region.buildings(reach.scenery_box(c["xy"]), settings)
         except Exception as e:  # noqa: BLE001 - nor do the buildings
             log.warning("mapped fences not matched to the buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
     settled = mapped_core.settled(found, c["xy"], footprints, state)
@@ -1157,7 +1183,7 @@ def _paddock_fences(region, settings: Settings, c, sec, gmap, water, *, zones: l
     middles = None
     if region.buildings is not None:
         try:  # the scenery stage's own box, so one read serves both
-            footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
+            footprints = region.buildings(reach.scenery_box(c["xy"]), settings)
             middles = shapely.get_coordinates(shapely.centroid(footprints))
             shapely.prepare(corridor)
             zones += [p.buffer(fences_core.BUILDING_CLEAR_M) for p in footprints if corridor.intersects(p)]
@@ -1642,6 +1668,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                               sec["half_right"], columns)
     if light_plan is None or not len(light_plan.columns):
         light_credits = []
+    if place is None:
+        light_plan, light_credits = with_traced_lights(light_plan, light_credits, traced_lights(region, settings, c), c, sec,
+                                                       region, out)
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off

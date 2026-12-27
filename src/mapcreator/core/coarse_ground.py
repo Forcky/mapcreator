@@ -17,6 +17,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial import cKDTree
 
+from mapcreator import cpus
+
 STEP_M = 5.0  # the road's offsets are read this far apart along it
 MIN_M = 0.1  # a road this near its DEM everywhere needs nothing
 EASE_M = 60.0  # along the road, over which the shift comes in where fine heights turn coarse
@@ -78,7 +80,8 @@ class GroundToRoad:
         out = np.zeros(len(p))
         n = min(NEIGHBOURS, len(self._off))
         for a in range(0, len(p), CHUNK):
-            d, k = self._tree.query(p[a:a + CHUNK], k=n, distance_upper_bound=self._full + FADE_MAX_M + n * STEP_M)
+            d, k = self._tree.query(p[a:a + CHUNK], k=n, distance_upper_bound=self._full + FADE_MAX_M + n * STEP_M,
+                                    workers=cpus.count())
             d, k = d.reshape(-1, n), k.reshape(-1, n)
             near = np.flatnonzero(d[:, 0] < self._full + FADE_MAX_M)
             d, k = d[near], k[near]
