@@ -100,6 +100,18 @@ def test_mesh_files_parse_and_are_normalised_to_the_model_box(lib, tex):
         assert ((face * v["normal"][idx].mean(axis=1)).sum(axis=1) < 0).mean() > 0.99
 
 
+def test_a_trunk_on_a_steep_bank_has_wood_under_its_downhill_side(lib):
+    """Tree FX stands the trunk's middle on the ground. On a cutting's face of 2 to 1 a wet forest giant's flat end
+    hung 1.4 m clear on the side the driver sees."""
+    for name, model in lib.items():
+        for lod in model.lods:
+            pos = lod["bark"].pos
+            foot = pos[pos[:, 1] < -0.1]
+            r = np.hypot(foot[:, 0], foot[:, 2]).max()
+            assert foot[:, 1].max() <= -max(2.0 * r, 0.35), name
+            assert np.abs(foot[:, [0, 2]].mean(axis=0)).max() < 0.2 * r, name  # straight down
+
+
 def test_trunk_radius_is_the_trailer_in_metres(lib, tex):
     """The trunk colliders are sized from the same number the .mesh trailer gives Tree FX."""
     names = sorted(tex)

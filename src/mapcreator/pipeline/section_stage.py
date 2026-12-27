@@ -1009,7 +1009,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     for key in ("bridge", "tunnel", "under"):
         if key in c:
             blocked |= np.asarray(c[key], bool)
-    blocked |= _ring_and_ramp_stations(work, job, c)
+    rings, gores = _ring_and_ramp_stations(work, job, c)
+    blocked |= rings
     credits = []
     state = {"parcels": "none"}
 
@@ -1096,8 +1097,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
-                        footpaths=footpaths, concrete_paths=not at_kerb, strips=not at_kerb,
-                        surveyed=surveyed)
+                        gores={side: wrap.out(on) for side, on in gores.items()}, footpaths=footpaths,
+                        concrete_paths=not at_kerb, strips=not at_kerb, surveyed=surveyed)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -1196,20 +1197,20 @@ def _ring_arcs(work: WorkDir, job: Job, c) -> dict[int, tuple[int, int]]:
     return out
 
 
-def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
+def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> tuple[np.ndarray, dict]:
     """The stations no kerb is drawn on for a roundabout or a slip ramp (`core.kerbs`): each roundabout's arc the route
-    drives, each slip ramp's junction RAMP_BLOCK_M either side, and each shallow side road's (a fork's gore) as much.
-    Found from the route stage's records, before any stub, ring or ramp is planned (they're planned on the widths the
-    kerbs set)."""
+    drives; and per side ("L", "R"), where each slip ramp and each shallow side road (a fork's gore) runs beside the
+    road on its way off, RAMP_BLOCK_M the way it goes. The other side of the street keeps its kerb. Found from the route
+    stage's records, before any stub, ring or ramp is planned (they're planned on the widths the kerbs set)."""
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
     out = np.zeros(len(s), bool)
     for a, b in _ring_arcs(work, job, c).values():
         out[a:b + 1] = True
-    shallow = [j for j in route_stage.junctions(work, job) if jn.gore_only(j)]
-    for r in route_stage.ramps(work, job) + shallow:
+    beside = []
+    for r in route_stage.ramps(work, job) + [j for j in route_stage.junctions(work, job) if jn.gore_only(j)]:
         at = jn._station(xy, s, np.asarray(r["xy"], float), float(r["at_m"]))
-        out |= np.abs(s - at) <= kerbs_core.RAMP_BLOCK_M
-    return out
+        beside.append((at, r["side"], r.get("along") or (r.get("fork") or {}).get("along")))
+    return out, kerbs_core.gores(s, beside)
 
 
 def _with_return(j: dict, c, runs: list[dict], kerbed: kerbs_core.Kerbs) -> dict:

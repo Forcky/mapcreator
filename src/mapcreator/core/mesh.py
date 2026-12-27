@@ -78,12 +78,13 @@ CROSSING_TAKE_M = 2.0
 STEP_FACE_M = 0.02
 STEP_MESH = "GROUND_STEPS"
 STEP_POINT_M = 0.002  # a face's corner this near a footpath's is the footpath's (32-bit floats, as above)
-# The faces under footpaths' edges that stand over other ground (`path_hems`): this far below them, no less and no more
+# The faces under footpaths' edges that stand over other ground (`ground_hems`): this far below them, no less and no more
 # (a deck's path stands higher over the ground), looked for this far outside the edge.
 HEM_MIN_M, HEM_MAX_M = 0.02, 0.6
 HEM_OUT_M = 0.02
-HEM_NEAR_M = 6.0  # a footpath's triangles are no longer than this from their middles
+HEM_NEAR_M = 6.0  # a road's and a footpath's points are no further apart than this
 HEM_UV_M = 3.0
+FOLD_LEAST_M = 0.005
 # Terrain in ground classes (`terrain_meshes(ground=...)`): a class's mesh gathers its triangles from consecutive
 # 400 m chunks until it holds about CLASS_MESH_TRIANGLES, or spans CLASS_MESH_CHUNKS chunks (3.2 km) with at least a
 # quarter of that. So the track has about as many terrain meshes as without classes, not a mesh per class per chunk
@@ -1414,22 +1415,23 @@ def dress_steps(meshes: list[Mesh]) -> None:
                                   normals=m.normals[mine], uvs=m.uvs[mine], triangles=np.vstack([tri, tri[:, ::-1]])))
 
 
-def path_hems(meshes: list[Mesh]) -> list[Mesh]:
-    """The faces under the edges of footpaths that stand over other ground: where a corner's path runs on over the next
-    road's, a step lower, the sky showed through the step (`_step_faces` closes the ground's own, at the crossing).
-    Every edge of a footpath that no other piece of ground shares, with ground HEM_MIN_M to HEM_MAX_M below it just
-    outside, gets a face down to it in the path's material, seen from both sides and for the eye only."""
+def ground_hems(meshes: list[Mesh]) -> list[Mesh]:
+    """The faces under the edges of footpaths and grass that stand over other ground: where a corner's path runs on over
+    the next road's, a step lower, the sky showed through the step (`_step_faces` closes the ground's own, at the
+    crossing), and across the mouths of Perth's side streets as a pale line. Every edge near a road that no other piece
+    of ground shares, with ground HEM_MIN_M to HEM_MAX_M below it just outside, gets a face down to it in its own
+    material, seen from both sides and for the eye only. So does ground that folds over itself: its other side."""
     drawn = [m for m in meshes if m.renderable and m.name.startswith(("1FOOTWAY", "1GRASS", "1ROAD", "KERB_"))]
-    paths = [m for m in drawn if m.name.startswith("1FOOTWAY")]
-    if not paths:
+    hemmed = [m.name.startswith(("1FOOTWAY", "1GRASS")) for m in drawn]
+    roads = [m.positions[:, [0, 2]] for m in drawn if m.name.startswith(("1FOOTWAY", "1ROAD", "KERB_"))]
+    if not roads or not any(hemmed):
         return []
     out = []
-    at = np.concatenate([m.positions[m.triangles][:, :, [0, 2]].mean(axis=1) for m in paths])
-    near_path, corners = cKDTree(at), []
-    for m in drawn:  # the ground near a footpath, which is all that can lie beside one
+    near_road, corners = cKDTree(np.concatenate(roads)), []
+    for m in drawn:  # the ground near a road or a footpath: what a car drives by
         t = np.asarray(m.positions, float)[m.triangles]
         reach = np.hypot(*(t[:, :, [0, 2]] - t[:, :, [0, 2]].mean(axis=1, keepdims=True)).transpose(2, 0, 1)).max(axis=1)
-        gap, _ = near_path.query(t[:, :, [0, 2]].mean(axis=1), workers=cpus.count())
+        gap, _ = near_road.query(t[:, :, [0, 2]].mean(axis=1), workers=cpus.count())
         corners.append(t[gap < reach + HEM_NEAR_M])
     ground = np.concatenate(corners)
 
@@ -1440,14 +1442,29 @@ def path_hems(meshes: list[Mesh]) -> list[Mesh]:
         e[swap] = e[swap][:, ::-1]
         return e.reshape(-1, 6)
 
-    key, n = np.unique(edges(ground), axis=0, return_counts=True)
-    single = {k.tobytes() for k in key[n == 1]}
+    _, edge, uses = np.unique(edges(ground), axis=0, return_inverse=True, return_counts=True)
+    edge = np.ravel(edge)
+    cuts = np.cumsum([len(t) for t in corners])[:-1]
+    single = np.split((uses[edge] == 1).reshape(-1, 3), cuts)
+    # Where a verge folds over by a few centimetres (a side road's mouth), the two triangles at an edge lie on the same
+    # side of it, and the one between the layers shows the road its back.
+    order = np.argsort(edge, kind="stable")
+    k, c = np.divmod(order[uses[edge][order] == 2].reshape(-1, 2), 3)
+    a, b = ground[k[:, 0], c[:, 0]][:, [0, 2]], ground[k[:, 0], (c[:, 0] + 1) % 3][:, [0, 2]]
+    along = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-9)[:, None]
+    side = [np.einsum("ij,ij->i", ground[k[:, w], (c[:, w] + 2) % 3][:, [0, 2]] - a, along[:, ::-1] * [-1.0, 1.0])
+            for w in (0, 1)]
+    folded = np.zeros(len(ground), bool)
+    folded[k[(side[0] * side[1] > 0.0) & (np.minimum(*np.abs(side)) > FOLD_LEAST_M)]] = True
+    folded = np.split(folded, cuts)
     flat = shapely.polygons(ground[:, :, [0, 2]])
     tree = shapely.STRtree(flat)
     pieces: dict[str, list] = {}
-    for m in paths:
-        t = np.asarray(m.positions, float)[m.triangles]
-        open_ = np.array([k.tobytes() in single for k in edges(t)], bool).reshape(-1, 3)
+    for m, t, hem, open_, fold in zip(drawn, corners, hemmed, single, folded):
+        if not hem:
+            continue
+        if fold.any():
+            pieces.setdefault(m.material, []).append(t[fold].reshape(-1, 3))
         k, c = np.nonzero(open_)
         if not len(k):
             continue

@@ -6,8 +6,8 @@ that, so a track that stopped there would show bare sky where the hills are, and
 shadow.
 
 Heights are a national 30 m elevation model's, on a lattice of `FINE_M` near the edge and `COARSE_M` beyond `FINE_TO_M`.
-Its inner edge tucks `TUCK_M` under the track's own ground, `SINK_M` lower, so the two don't show a gap or fight over
-the same place. The sea isn't lowered there: the track's own water ends in an open edge, and from a road that curves
+Its inner edge tucks `TUCK_M` under the track's own ground, `SINK_M` lower, and a second rim follows the
+track's edge just under it (`EDGE_SINK_M`), so the two don't show a gap or fight over the same place. The sea isn't lowered there: the track's own water ends in an open edge, and from a road that curves
 round a bay the sky showed under it, a bright line right across the water (Dec 2026). Each triangle is open country,
 trees, town or water (`MATERIALS`), by whichever the land cover says, and where the elevation model has nothing it's the
 sea. No trees or houses stand on it: past 700 m a forest is a dark texture, and a town one of roofs and gardens.
@@ -45,6 +45,10 @@ SPECK_M2 = 25_000.0  # a patch of one material smaller than this takes the one b
 TUCK_M, SINK_M = 12.0, 3.0
 SEA_M = 1.5  # water no higher than this is the sea (as `water.SEA_LEVEL_M`)
 RIM_STEP_M = 40.0
+# In a gorge the ground can rise 100 m in the first step past the track's edge, and a triangle straight up from under the
+# edge would stand clear of the creek there, with sky under it (24 m of it near Jenolan, Dec 2026). So a second rim follows
+# the edge itself, this far under the lowest ground near each of its points.
+EDGE_STEP_M, EDGE_SINK_M = 20.0, 1.5
 MESH_M = 8000.0  # a mesh per square of this, so the game can skip those out of view
 PROPERTIES = {OPEN: {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
               TREES: {"ksAmbient": 0.33, "ksDiffuse": 0.36, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
@@ -82,14 +86,20 @@ def _lattice(area, step: float) -> np.ndarray:
     return p[shapely.contains_xy(area, p[:, 0], p[:, 1])]
 
 
-def _rim(area, step: float) -> np.ndarray:
-    """Points along an area's outlines."""
-    out = []
+def _rim(area, step: float, ground: Callable) -> tuple[np.ndarray, np.ndarray]:
+    """Points along an area's outlines, and the lowest `ground` along the outline as far as the next point each way (NaN
+    where there's none), which a line between two of them stays under."""
+    out, low = [], []
     for poly in shapely.get_parts(area):
         for ring in (poly.exterior, *poly.interiors):
             n = max(int(ring.length / step), 3)
-            out.append(shapely.get_coordinates(shapely.line_interpolate_point(ring, np.arange(n) * ring.length / n)))
-    return np.vstack(out)
+            at = (np.arange(n)[:, None] + np.linspace(-1.0, 1.0, 9)) * ring.length / n
+            q = shapely.get_coordinates(shapely.line_interpolate_point(ring, np.mod(at, ring.length).ravel()))
+            h = np.asarray(ground(q[:, 0], q[:, 1]), float).reshape(at.shape)
+            out.append(q.reshape(*at.shape, 2)[:, 4])
+            low.append(np.where(np.isfinite(h), h, np.inf).min(axis=1))
+    low = np.concatenate(low)
+    return np.vstack(out), np.where(np.isfinite(low), low, np.nan)
 
 
 def nowhere(e, n) -> np.ndarray:
@@ -105,11 +115,16 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
     inner = line.buffer(reach.TERRAIN_M - TUCK_M)
     fine_to = min(FINE_TO_M, out_m)
     fine_area = line.buffer(fine_to)
-    # A strip a step wide between the rim and the lattice keeps the triangles there from being slivers.
-    pts = [_rim(inner, RIM_STEP_M), _lattice(fine_area.difference(line.buffer(reach.TERRAIN_M + 0.4 * FINE_M)), FINE_M)]
+    # A strip a step wide between the rims and the lattice keeps the triangles there from being slivers.
+    edge = line.buffer(reach.TERRAIN_M)
+    (tucked, tucked_h), (edge, edge_h) = (
+        _rim(area, step, near_ground) for area, step in ((inner, RIM_STEP_M), (edge, EDGE_STEP_M)))
+    own = np.concatenate([tucked_h - SINK_M, edge_h - EDGE_SINK_M])
+    pts = [tucked, edge,
+           _lattice(fine_area.difference(line.buffer(reach.TERRAIN_M + 0.4 * FINE_M)), FINE_M)]
     if out_m > fine_to:
         pts.append(_lattice(line.buffer(out_m).difference(line.buffer(fine_to + 0.4 * COARSE_M)), COARSE_M))
-    rim = len(pts[0])
+    rim = len(own)
     p = np.vstack(pts)
 
     def elevation(xy: np.ndarray) -> np.ndarray:
@@ -117,7 +132,6 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
         return np.where(np.isfinite(h), h, 0.0)  # the sea
 
     h = elevation(p)
-    own = np.asarray(near_ground(p[:rim, 0], p[:rim, 1]), float)
     tri = Delaunay(p - p.mean(axis=0)).simplices
     c = p[tri].mean(axis=1)
     shapely.prepare(inner)
@@ -132,7 +146,7 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
         return kind
 
     sea = (kind_at(p[:rim]) == MATERIALS.index(WATER)) & (h[:rim] <= SEA_M)
-    h[:rim] = np.where(sea, h[:rim], np.where(np.isfinite(own), own, h[:rim]) - SINK_M)
+    h[:rim] = np.where(sea, h[:rim], np.where(np.isfinite(own), own, h[:rim] - SINK_M))
 
     c = p[tri].mean(axis=1)
     shapely.prepare(fine_area)
