@@ -1,12 +1,15 @@
 """Paddock fences (`core.fences`): where they go along the land parcels' boundary with the road reserve, and how they
 stand on the ground."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import fences, grass, kn5
+from mapcreator.core import fences, grass, kn5, water
 from mapcreator.core.scene import LocalFrame, Scene
+from mapcreator.pipeline import mesh_stage
 
 FRAME = LocalFrame(500.0, 0.0, 0.0)
 HALF = 3.0
@@ -69,6 +72,21 @@ def test_a_boundary_on_the_verge_has_its_fence_set_back_off_it(edge):
     assert [r.side for r in p.runs] == ["L"]
     assert offsets(p) == pytest.approx(HALF + fences.MIN_EDGE_M, abs=0.05)
     assert p.stats["fence_m"] > 950 and p.stats["set_back_m"] == pytest.approx(p.stats["fence_m"], abs=5)
+
+
+def test_the_grass_between_a_road_and_the_sea_isnt_a_paddock(monkeypatch):
+    monkeypatch.setattr(mesh_stage.section_stage, "read_parcels", lambda *a: (PADDOCKS, []))
+    c, sec = route()
+    region, ground = SimpleNamespace(buildings=None), SimpleNamespace(classes=pasture)
+
+    def sides(level, shore):
+        there = water.WaterBody(shapely.box(-5000, -20_000, 6000, -shore), level)
+        p, _ = mesh_stage._paddock_fences(region, None, c, sec, ground, [there], zones=[], blocked=np.zeros(len(c["s"]), bool))
+        return [r.side for r in p.runs]
+
+    assert sides(0.0, 60) == ["L"] and sides(0.0, 150) == ["L", "R"]
+    assert sides(0.0, 30) == ["L"]  # the paddock across the road keeps its own
+    assert sides(200.0, 60) == ["L", "R"]  # a lake or a dam
 
 
 def test_a_fence_joins_up_where_the_reserve_narrows():
