@@ -33,7 +33,7 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, mars
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, parking, pit_boxes, rain, shrubs, signals, signs, spectators,
+                             lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, signals, signs, spectators,
                              stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
                              treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
@@ -53,6 +53,7 @@ STAGE = "05_track"
 SHARED = "shared"  # the KN5 with what a track's layouts have in common
 STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
 STREET_LIGHTS = "street_lights.json"  # the street lights as placed (`core.street_lights`)
+WIDE_REACH_M = 25.0  # of the road's middle, for what a street light set back from the road may meet
 # The bridges over the route, by mesh name: no street light stands under one.
 OVER_THE_ROAD = (*validate.OVERHEAD_DECKS, crossing_roads.DECK_MESH)
 START_LINE_PNG = "start_line.png"  # a circuit's painted line (`core.start_line`), read back the same way
@@ -269,6 +270,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if (work.root / scenery_stage.STAGE / "scene.json").exists():
         scenes.append(Scene.load(work.root / scenery_stage.STAGE))
         _match_far_ground(scenes)
+    tree_ground = _tree_ground(work, scene)
+    _stand_trunks(scenes, tree_ground)
     # The safety net: a tree's or a post's collider that stands on the road is dropped, with its tree, and logged, so a
     # build never fails validation on one (the scenery and mesh stages keep them off it; this catches a miss).
     dropped = _drop_colliders_on_road(scenes)
@@ -288,7 +291,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ext.mkdir()
     tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"]
                                + crowding + off_farm,
-                               scene=scene)
+                               scene=scene, ground=tree_ground)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -1017,22 +1020,26 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
     built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
 
+    # Set back from where cars run wide, a column is out where buildings may be, and on ground of any shape, as a mapped
+    # one is at its own place.
+    wide = np.flatnonzero(plan.wide["L"] | plan.wide["R"]) if plan.wide is not None else []
+    around = [(*c["xy"][i] - WIDE_REACH_M, *c["xy"][i] + WIDE_REACH_M) for i in wide[::5]]
+    roofs = stub_closures.TopSurface(meshes, frame, around, prefixes=("BUILDING_",)) if around else None
+    reach = street_lights.COLUMN_NUDGE_M + 1.0
+    beside = around + [(e - reach, n - reach, e + reach, n + reach) for e, n in plan.columns[:, 2:4]]
+    ground = (stub_closures.TopSurface(meshes, frame, beside, prefixes=stub_closures.GROUND_PREFIXES
+                                       + (kerbs_core.FOOTWAY,)) if beside else None)
+
     def on_road(en):
         x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
         return built_road.covers(np.column_stack([x, z]))
 
-    ground = None
-    if len(plan.columns):
-        reach = street_lights.COLUMN_NUDGE_M + 1.0
-        ground = stub_closures.TopSurface(meshes, frame, [(e - reach, n - reach, e + reach, n + reach)
-                                                          for e, n in plan.columns[:, 2:4]], prefixes=stub_closures.GROUND_PREFIXES
-                                          + (kerbs_core.FOOTWAY,))
     lights, missed = street_lights.place(
         plan, road, rings=street_lights.rings_for(rings, plan), trunks=trunks,
         spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
-        ground=ground, mouths=mouths)
+        ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None)
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1125,11 +1132,36 @@ def _tyre_dirt(settings: Settings | None, road: str, verge: str) -> dict[str, st
                                       lambda: json.dumps(textures.tyre_dirt_colours(road, verge)).encode()))
 
 
+def _tree_ground(work: WorkDir, scene: Scene):
+    """Heights (AC y) of the ground trees stand on as built, at AC x/z points: the mesh stage's grass and footpaths, NaN
+    where neither is. None without a Tree FX list."""
+    if not (work.root / scenery_stage.STAGE / "treefx" / "placement.npz").exists():
+        return None
+    tri = [np.asarray(m.positions, float)[np.asarray(m.triangles)] for m in scene.meshes
+           if m.name.startswith(TREE_GROUND) and len(m.triangles)]
+    return validate._Cover(np.concatenate(tri)).top if tri else None
+
+
+def _stand_trunks(scenes: list[Scene], ground) -> None:
+    """Every trunk's collider in `scenes` stood on the ground as built (`scenery.stand_trunks`)."""
+    if ground is None:
+        return
+    moved = 0
+    for s in scenes:
+        s.meshes, n = scenery.stand_trunks(s.meshes, ground)
+        moved += n
+    if moved:
+        log.info("trees: %d trunks stood over %g m from the height data's ground, on the ground as built", moved,
+                 scenery.MOVED_M)
+
+
 def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
-                   scene: Scene | None = None) -> tuple[str, int, list[str]] | None:
+                   scene: Scene | None = None, ground=None) -> tuple[str, int, list[str]] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models). `without`: AC
-    x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. With the
-    mesh stage's `scene`, the bushes are stood on its ground (`_stand_bushes`)."""
+    x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. The trees are
+    stood on `ground` (`_tree_ground`), as their trunks' colliders are: the scenery stage, which places them on the height
+    data, runs beside the mesh stage, which raises and cuts the ground along the road. With the mesh stage's `scene`, the
+    bushes are stood on its ground by their whole spread (`_stand_bushes`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -1142,6 +1174,11 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
         keep = gap > DROPPED_TREE_M
         for key in ("pos", "model", "angle", "size", "width"):  # `street` isn't written
             p[key] = p[key][keep]
+    if ground is not None and len(p["model"]):
+        pos = np.array(p["pos"], float)
+        stand = ground(pos[:, [0, 2]])
+        pos[:, 1] = np.where(np.isfinite(stand), stand, pos[:, 1])
+        p["pos"] = pos
     if scene is not None:
         p = _stand_bushes(work, p, scene)
     if not len(p["model"]):
@@ -1157,8 +1194,8 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
 
 def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those on ground too
-    steep for them (`shrubs.settle`) or whose spread reaches a fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
-    builds the ground and the fences. Every tree stays as it is."""
+    steep for them (`shrubs.settle`) or whose spread reaches a fence. Done here because the scenery stage, which places
+    them, runs beside the mesh stage, which builds the ground and the fences. Every tree stays as it is."""
     names = [str(n) for n in p["names"]]
     size = {k: treefx.shrub_model(n).box for k, n in enumerate(names) if n in treefx.SHRUBS}
     mine = np.flatnonzero(np.isin(p["model"], list(size)))
@@ -1186,6 +1223,7 @@ def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     return p | {"pos": pos[keep]} | {key: p[key][keep] for key in ("model", "angle", "size", "width")}
 
 
+TREE_GROUND = ("1GRASS", kerbs_core.FOOTWAY)  # what a tree stands on
 DROPPED_TREE_M = 0.5  # a tree this near a trunk collider dropped off the road is that trunk's tree
 
 
