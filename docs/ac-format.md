@@ -601,6 +601,15 @@ Every footprint within the scenery reach, clear of the road, from 6 m² to 40,00
   - **Cars** (`CARPARK_CARS_<cell>`, material `parked_car`): a sedan, a hatch, an SUV and a ute in seven colours, one 1,024 px texture for all, 134 to 164 triangles each and 62 from 70 m off the road. At most 1,000, the nearest, and not drawn past 600 m. Each is tilted to the ground under its wheels, and left out where that's steeper than 18% or twisted. 25 to 70% of a car park's bays are taken (5 to 35% of an unsealed one's), by its place, so every build has the same cars. No make, badge or number plate is drawn.
   - **Solid** within 40 m of the road (`1WALL_PARKED_<cell>`): a box to the car's waist and one round its cabin.
   - **Estimates:** the bays, the cars, and the ground where OSM doesn't say. The shares of colours and shapes follow South Australia's register (`docs/data-sources.md`).
+- **Sports grounds** (`core/sports_grounds.py`; OSM's `leisure=pitch` areas with any part within 150 m of the road, in the open). The scenery stage plans what stands on them (`04b_scenery/sports_grounds.npz`) and the track stage builds it on the finished ground.
+  - **The ground** has a clean edge: mown grass (`terrain_oval`), a painted or artificial surface (`terrain_court`), asphalt, concrete or gravel, as `surface` says. Where it doesn't, football, soccer, rugby, hockey, cricket and bowls are on grass, tennis is painted, and netball and basketball are on asphalt. One with neither a surface nor a sport we know stays as the map has it. It drives like the grass it replaces. No made-up tree stands on it.
+  - **Australian football:** two 9 m goal posts 6.4 m apart and a 6 m behind post 6.4 m either side, at both ends of the oval's long axis; goal squares, centre square and circles, 50 m arcs where it's at least 130 m long, and the mapped outline as its boundary.
+  - **Rugby:** H posts 5.6 m apart with the bar at 3 m, on the goal lines (50 m from the middle where the area is long enough to have in-goals). **Soccer:** goals of 7.32 x 2.44 m, or 5 x 2 m on a field shorter than 85 m. **Hockey:** 3.66 x 2.14 m.
+  - **Tennis, netball, basketball:** each court at its real size with its lines, and its net, posts or hoops. An area mapped round several gets as many as fit it. A basketball area too small for a court gets one hoop.
+  - **Cricket:** an artificial strip, 3 x 25 m, north to south in the middle of the ground, unless one is mapped on it.
+  - **Of two fields mapped over each other** one has its posts and lines: football, then rugby, soccer, hockey.
+  - **Meshes:** `SPORTS_LINES_<cell>` (material `sports_paint`, 70 mm lines on courts and 120 mm on fields, 25 mm over the ground, not drawn past 300 m), `SPORTS_KIT_<cell>` (`sports_kit`, posts and bars, to 900 m), `SPORTS_SHEET<0 or 1>_<cell>` (`sports_net`, `sports_board`). Posts within 40 m of the road are solid (`1WALL_SPORTS_<cell>`).
+  - **Estimates:** the posts' heights, how courts lie in an area round several, which lines a field has, and the ground where it isn't mapped.
 - **On a slope** the floor stands at the highest ground round the walls, the road's own bank beside it included (`mesh.beside_road`), so no window is cut off by the ground. Under it, bay by bay, are as many storeys as the ground leaves room for, then a plain base; sheds and factories have the base alone.
 - **Physics:** an invisible collider round the walls of each building within 60 m of the centreline, from below the ground to 4 m above its highest ground (`1WALL_BUILDINGS`), so cars stop at buildings; the drawn walls and roofs are visual only. A car leaving the road gets no further (trunk colliders stop 20 m past the edge).
 - **On a slope:** the ground is read every 2 m along the walls, not only at the corners. The floor is level with the highest of it, and the walls reach 0.4 m below the lowest, so a long wall over a hump or a dip neither sinks into it nor stands off it.
@@ -695,11 +704,12 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
   - a stretch where a barrier is coded as ending carries the slope rule's rail, or the last stretch's barrier for 50 m;
   - a stretch surveyed with none has none, however steep it is;
   - a barrier mapped as a line (rather than coded for a stretch) stands where it's mapped.
-- **How far out:** a mapped barrier's own distance. A coded one's is a band, and the figure in it an estimate: 0.8 m in the 0-1 m band; in 1-5 m, 0.6 m behind the sealed shoulder and at least 1 m; 5 m in 5-10 m; 10 m or more isn't drawn. It keeps to the verge where the ground out there is over 0.6 m above or below the road's edge.
+- **How far out:** a mapped barrier's own distance. A coded one's is a band, and the figure in it an estimate: 0.8 m in the 0-1 m band; in 1-5 m, 0.6 m behind the sealed shoulder and at least 1 m; 5 m in 5-10 m; 10 m or more isn't drawn. Where the ground out there is more than 0.6 m above or below the road's edge, or a bank starts right behind it, the barrier bends in towards the road, never onto a sealed shoulder.
 - **Kinds:** W-beam; concrete (an 820 mm F-shape, material `bridge_concrete`); wire rope (four ropes on thin posts). Their heights and shapes are typical ones. Every kind has the same invisible collider (`1WALL_RAIL_*`), and `RAIL_*` meshes whatever it's made of.
 - None in a side road's or driveway's mouth, at a level crossing, or on a bridge (its parapet) or in a tunnel, as before.
 - **Files:** `03_section/road_survey.npz` (the survey along the stations; `Along.arrays`), and the mesh stage's summary `guard_rails.survey`: metres coded, mapped, by the slope alone, and where the slope wanted a rail the survey says isn't there.
 - **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band, on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships.
+- **Sealed shoulders** (`core/shoulders.py`): seal between the edge line and the grass, in the inner part of the verge and on its slope, named as road (`1ROAD_SH###L`/`R`, or `1ROAD_SHN###` on a road with no centre line; the grass left beside it is `1GRASS_SH###`). The road's own edge stays at the line, so the lanes, the AI's line and `section.npz` don't change. As wide as the middle of the survey's band, an estimate, but never within 0.3 m of the verge's outer edge: 1.7 m at the most, though the survey has some of 2.4 m and more. Guide posts and barriers stand at least 0.2 m behind it, and the timing gates and stage boards reach past it. None on gravel, beside a kerb, on a bridge, in a tunnel or in a side road's mouth: it narrows to nothing over 15 m before one.
 
 ## Traffic signals and street-name blades (`core/signals.py`)
 
@@ -857,6 +867,18 @@ Where a council maps a retaining wall above the road, the ground stands up behin
 - **Solid:** `1WALL_RETAINING_<L/R><k>`, invisible, on the wall's face to 0.3 m over its top.
 - **Trees** we make up keep off the wall and the ground before it; a council's own street trees stay where they are.
 - **Files:** `03_section/retaining_walls.json` has `walls`: `side`, `row0` and `row1` (stations), `from_m`, `to_m`, `d_m` (the face's distance from the centreline at each), `height_m` and `look`. The mesh stage's summary counts those drawn.
+
+## Trees where the map has them (`core/mapped_trees.py`)
+
+OSM's single trees (`natural=tree`) and rows of them (`natural=tree_row`) within the scenery's reach: street trees, parks, windbreaks between paddocks, avenues. Outside Tasmania only, whose canopy model shows the real crowns. Planned by the scenery stage, after the made-up trees and before any council's street trees.
+
+- **A row** has a tree at each end and one about every 7.5 m between, the middle case of the 174 rows whose trees are mapped too (four in five are 4 to 14.5 m). A row whose trees are mapped one by one as well is left out.
+- **Kind and height:** the mapped genus or species, else conifers or deciduous trees where `leaf_type` or `leaf_cycle` says so, else a street tree in a town (at least 8 buildings within 80 m, the kerbs' rule), else what the vegetation map has there. All of a row is one kind and about one height. The height is the mapped one, else its kind's. Its draws come from its OSM id, so a tree is the same from every road.
+- **How many:** every row, and every single tree within 250 m of the road. Past that 3 in 10 of the single ones stand, to spare the frame rate beside a city park.
+- **Where:** at its own place, but moved out by up to 2.5 m where that's nearer the road than trees may stand, and left out past that. Not in a building, a side street, a driveway or water, nor mapped on a roof or indoors. A mapped fence may run through a row.
+- **Made-up trees** within 5 m of one give way to it. Every other tree is as it was without them. A council's own trees take the place of both beside its kerbs, and within 60 m of a tree of the State's own map (Victoria's towns) OSM's are left out, as that map has them too, with their heights.
+- **Nature strips:** trees may stand anywhere on one, clear of the kerb and the footpath behind it, a council's too.
+- **Files:** the summary's `mapped_trees`, and `combined_data.geojson`'s `trees`.
 
 ## Kerbs and footpaths on town roads (`core/kerbs.py`)
 
