@@ -229,7 +229,11 @@ def _attributions(region, work: WorkDir):
     return out
 
 
-def _title(runs: list[dict], track_id: str) -> str:
+def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> str:
+    """The track's name: its venue's own where it's a race track, else that of the road most of it runs on. A circuit on
+    public roads is Albert Park, not Aughtie Drive."""
+    if place is not None and place.name:
+        return place.name
     names = Counter()
     for r in runs:
         if r["tags"].get("name"):
@@ -243,7 +247,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
-    title = _title(runs, job.track_id)
+    place = race_track.venue(work)
+    title = _title(runs, job.track_id, place)
     lonlat = region.to_lonlat()
 
     out_root = work.stage(STAGE)
@@ -322,7 +327,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # (`validate.gate_problems`, the rule validation checks), wherever the mouths above leave one.
     built_road = validate.RoadSurface([_physics_node(m) for m in scenes[0].meshes if validate.is_road_mesh(m.name)])
     logic = []
-    place = race_track.venue(work)
     line_at = race_track.start_m(place, c["xy"]) if place is not None else None
     race_ctx = drives = pits = None
     if place is not None:
