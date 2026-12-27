@@ -875,7 +875,48 @@ def dressed_stone(stone: str, size: int = 256, seed: int = 431) -> Image.Image:
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
-LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
+PLANK_ROWS = 9  # planks in the tile: `timber_bridges`' 228 mm ones, near enough, over its 2 m
+
+
+def _grain(size: int, beta: float, seed: int, stretch: int = 8) -> np.ndarray:
+    """Wood grain running along the columns: noise drawn out `stretch` times that way. It wraps both ways."""
+    noise = tileable_noise((size, size // stretch), beta, seed)
+    at = np.arange(size) / stretch
+    k, f = at.astype(int), at % 1.0
+    return noise[:, k] * (1 - f) + noise[:, (k + 1) % noise.shape[1]] * f
+
+
+def timber_planks(size: int = 512, seed: int = 661) -> Image.Image:
+    """A timber bridge's deck (`core.timber_bridges`), 2 m square: weathered hardwood planks across the road, side by
+    side along the columns, each its own tone, with dark gaps between."""
+    rng = np.random.default_rng(seed)
+    pos = np.arange(size) * PLANK_ROWS / size
+    k, f = pos.astype(int), pos % 1.0
+    tone = rng.uniform(0.82, 1.14, PLANK_ROWS)[k]
+    grain = _grain(size, 0.7, seed + 1).T
+    worn = tileable_noise(size, 1.6, seed + 2)
+    out = np.array([124.0, 114.0, 100.0]) * (tone[None, :] * (0.72 + 0.4 * grain + 0.2 * worn))[..., None]
+    out[:, f < 0.05] *= 0.35
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+def timber_log(size: int = 512, seed: int = 671) -> Image.Image:
+    """A timber bridge's girders, piles and headstocks: grey weathered hardwood, its grain and splits along the
+    columns."""
+    grain, long = _grain(size, 0.6, seed), _grain(size, 1.1, seed + 1, 32)
+    worn = tileable_noise(size, 1.5, seed + 2)
+    v = 0.62 + 0.35 * grain + 0.25 * long + 0.2 * worn
+    v = np.where(long < 0.2, v * 0.6, v)
+    return Image.fromarray(np.clip(np.array([112.0, 103.0, 92.0]) * v[..., None], 0, 255).astype(np.uint8))
+
+
+def timber_white(size: int = 256, seed: int = 681) -> Image.Image:
+    """White paint on a timber bridge's kerb and rails, weathered along the grain."""
+    v = 0.86 + 0.1 * _grain(size, 0.7, seed) + 0.08 * tileable_noise(size, 1.6, seed + 1)
+    return Image.fromarray(np.clip(np.array([226.0, 224.0, 214.0]) * v[..., None], 0, 255).astype(np.uint8))
+
+
+LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_white": timber_white, "asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
            "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,

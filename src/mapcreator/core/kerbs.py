@@ -736,7 +736,7 @@ def none_plan(half_l: np.ndarray, half_r: np.ndarray, summary: dict | None = Non
 def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=None, blocked=None,
          centroids=(), buildings=(), parcels=None, reversed_runs=None, council=None, divided_runs=None, widths=None,
          no_kerb=None, gores=None, footpaths=None, footways=None, concrete_paths: bool = False,
-         strips: bool = False, surveyed=None) -> Plan:
+         strips: bool = False, surveyed=None, whole=None) -> Plan:
     """Kerbs and footpaths along the route (module notes). `run` is each station's OSM run, `run_tags` each run's
     tags, `reversed_runs` whether the route drives each against its drawn direction (for its sides) and `divided_runs`
     whether each is one carriageway of a divided road (for its width, `kerb_to_kerb`). `half_l`,
@@ -753,9 +753,10 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     (`own_legs.no_kerb`), or None; `gores`: per side, the stations a slip ramp runs beside (`gores`), or None.
     `footpaths`: a callable giving the footpaths mapped in a list of boxes (`core.streets.Street`s), or None;
     `concrete_paths`: whether a footpath nobody says the surface of is concrete; `strips`: whether one nobody has mapped
-    stands behind a nature strip.
-    `footways`: a callable giving the councils' footpaths for a list of boxes (`Footways`, or None where there are none
-    to be had).
+    stands behind a nature strip. `whole`: a callable giving the stations where every footpath is mapped, so a side with
+    none there has none unless OSM's `sidewalk` tags say it does, or None.
+    `footways`: a callable giving the councils' footpaths as areas for a list of boxes (`Footways`, or None where there
+    are none to be had).
     `surveyed`: per side, 1 where a road authority's survey has a kerb, 0 where it has none and NaN where it doesn't say
     (`road_survey.Along.kerb`), or None."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
@@ -918,6 +919,12 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     sources = {"parcels": 0.0, "standard": 0.0}
     mapped = streets.alongside(footpaths(stretch_boxes(xy, kerbed)) if footpaths is not None else [], xy, heading, s,
                                {"L": new_l + CHANNEL_M + NATURE_STRIP_MAX_M, "R": new_r + CHANNEL_M + NATURE_STRIP_MAX_M})
+    everywhere = whole() if whole is not None else None  # after the mapped ones, which may not be read
+    if everywhere is not None:
+        for side in "LR":
+            told = np.array([footpath_tagged(t) and footpath_sides(t, rv)["LR".index(side)]
+                             for t, rv in zip(run_tags, reversed_runs)], bool)[run]
+            has[side] = has[side] & (~np.asarray(everywhere, bool) | told | cbd | np.isfinite(mapped[side][0]))
     strip, walk = {}, {}
     for side, half in (("L", new_l), ("R", new_r)):
         face = half + CHANNEL_M
@@ -940,14 +947,12 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
             wide, surface, there, at_kerb = paving[side]
             room = np.where(np.isfinite(wall) & (wall - face[idx] >= PATH_MIN_M), wall - face[idx], np.inf)
             wide = np.minimum(np.clip(wide, PATH_MIN_M, PATH_CBD_MAX_M), room)
-            pave = np.where(~cbd[idx] & (sample > WIDE_VERGE_M), PATH_DEFAULT_M, sample)  # the rule's paved width
             sample = np.where(there, np.where(ok, np.maximum(sample, wide), wide), sample)
             missing = ~there & paving["R" if side == "L" else "L"][2]
             for a, b in _runs(missing):
                 if (b - a) * every * step < FOOTWAY_NONE_M:
                     missing[a:b] = False
             missing &= ~tagged_yes[side][idx]
-            pave = np.where(there, wide, np.where(missing | ~has[side][idx], 0.0, pave))
             council_path_m[side] = round(float(there.sum()) * every * step, 1)
             council_none_m[side] = round(float(missing.sum()) * every * step, 1)
         sources["parcels"] += float((ok & ~there).sum()) * every * step
@@ -993,6 +998,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         conc = np.where(mat == None, unsaid, mat == True).astype(bool)  # noqa: E711 - an object array's None
         if paving:
             # The council's paving at the kerb, except where both have the footpath behind a nature strip.
+            pave = np.where(there, wide, np.where(missing, 0.0, pv[idx]))
             pave = uniform_filter1d(np.interp(s, s[idx], pave), max(int(round(PATH_SMOOTH_M / step)), 1), mode="nearest")
             pv = np.where(strip[side] | (pave < 0.05), 0.0, np.minimum(pave, width))
             ours, laid = (there | missing)[nearest] & ~strip[side], surface[nearest]

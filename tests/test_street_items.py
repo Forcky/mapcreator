@@ -10,6 +10,7 @@ import shapely
 from mapcreator.core import rain
 from mapcreator.core import street_items as si
 from mapcreator.core.scene import LocalFrame
+from mapcreator.pipeline import mesh_stage
 from mapcreator.providers.osm import street_items as osm
 from mapcreator.regions import TASMANIA, australia
 
@@ -47,6 +48,13 @@ def test_none_stands_in_a_building_a_side_road_against_another_or_on_a_bridge():
                       buildings=[shop], zones=[mouth, None], blocked=bridge)
     assert [p.xy[0] for p in got] == [50]
     assert stats["left_out"] == {"in_a_building": 1, "in_the_way": 1, "off_the_ground": 1, "against_another": 1, "past_the_ends": 1}
+
+
+def test_none_stands_in_a_side_street_but_one_on_a_paths_edge_does():
+    street, path = shapely.box(90, 4, 98, 60), shapely.box(0, 12, 400, 14.4)
+    zone = mesh_stage._well_inside(shapely.union_all([street, path]))
+    got, stats = plan(item(94, 8, si.FLAGPOLE), item(200, 12.2), item(300, 13.2), item(350, 9), zones=[zone, mesh_stage._well_inside(None)])
+    assert [p.xy[0] for p in got] == [200, 350] and stats["left_out"] == {"in_the_way": 2}
 
 
 def test_each_faces_as_mapped_or_away_from_the_road():
