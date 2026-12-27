@@ -90,6 +90,11 @@ def _brick_base(colour, mortar, storey_m: float, bay_m: float, seed: int) -> np.
     return img
 
 
+# The wall below the ground floor of a building on a slope is the storey's foot drawn out (`buildings.PLINTH_V`), up to a
+# storey high, so that much of every texture is plain: bricks or a window's edge there became streaks a storey tall.
+FOOT_M = 0.18
+
+
 def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0) -> Image.Image:
     if material == "weatherboard":
         img = _weatherboard_base((226, 220, 204), storey_m, 11)
@@ -100,7 +105,7 @@ def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0) -> Image.Ima
     else:  # render
         img = _canvas((222, 218, 208), 0.04, 14)
     _window(img, bay_m, storey_m, 1.8, 0.95, 2.15, frame=(238, 238, 234), bars=1)
-    _rect(img, 0, SIZE - _px(0.18, storey_m), SIZE, SIZE, (110, 100, 92))  # the footing
+    _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (110, 100, 92))  # the footing
     return _finish(img)
 
 
@@ -130,11 +135,12 @@ def office(material: str, bay_m: float, storey_m: float = 3.6) -> Image.Image:
         for k in range(2):
             x = _px(k * bay_m / 2, bay_m)
             _rect(img, x - mull // 2, 0, x + mull // 2 + 1, SIZE, (160, 164, 168))
-        _rect(img, 0, SIZE - _px(0.06, storey_m), SIZE, SIZE, (150, 156, 160))
+        _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (150, 156, 160))
         return _finish(img)
     if material == "office_brick":
         img = _brick_base((140, 70, 50), (185, 175, 160), storey_m, bay_m, 29)
         _window(img, bay_m, storey_m, 1.4, 0.8, 2.7, frame=(226, 222, 210), bars=1, lintel=(205, 196, 176))
+        _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (168, 162, 150))  # the floor slab's edge
     elif material == "office_sandstone":
         img = _canvas((198, 172, 128), 0.08, 31)
         course = SIZE // round(storey_m / 0.45)

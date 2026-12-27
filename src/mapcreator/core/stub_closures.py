@@ -53,7 +53,7 @@ import shapely
 import shapely.prepared
 from scipy.spatial import cKDTree
 
-from mapcreator.core import closures, police_car
+from mapcreator.core import closures, kerbs, police_car
 from mapcreator.core import mesh as mesh_core
 from mapcreator.core import stubs as stubs_core
 from mapcreator.core.scene import Z_SIGN, LocalFrame, Material, Mesh
@@ -223,6 +223,14 @@ def _road_near(c, section, centre: np.ndarray, tree: cKDTree) -> shapely.Geometr
     return shapely.union_all(shapely.make_valid(quads))
 
 
+def _kerb_m(section, centre: np.ndarray, tree: cKDTree) -> float:
+    """How far past the carriageway the road's own surface goes on within REACH_M of a point: a kerb's hidden ramp
+    (`kerbs.RAMP_M`), which is driven on like the rest of the road, or 0 where no kerb is near."""
+    near = tree.query_ball_point(centre, REACH_M)
+    kerbed = any(name in section and np.asarray(section[name], float)[near].any() for name in ("kerb_left", "kerb_right"))
+    return kerbs.RAMP_M if kerbed else 0.0
+
+
 @dataclass
 class _Stub:
     """A stub, as its closure needs it."""
@@ -232,6 +240,12 @@ class _Stub:
     pose: object  # stubs.pose
     half: float
     mates: shapely.Geometry | None = None  # the other side roads' carriageways in its cluster (`stubs._merge`)
+    kerb_m: float = 0.0  # how far the road's surface goes on past `road` (`_kerb_m`)
+
+    @property
+    def solid_clear_m(self) -> float:
+        """How far from `road` a solid thing stands: SOLID_CLEAR_M from the edge of all that's driven on."""
+        return SOLID_CLEAR_M + SOLID_SLACK_M + self.kerb_m
 
     def frame_at(self, d: float) -> tuple[np.ndarray, np.ndarray, float]:
         e, n, _, hd = self.pose(d)
@@ -421,7 +435,6 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
         return road
 
     kits, records, closure_meshes, candidates = [], [], [], []
-    clear = SOLID_CLEAR_M + SOLID_SLACK_M
     carriageways = {id(rec): _carriageway(rec) for rec in stubs if rec.get("cluster") is not None}
 
     def mates_of(rec):
@@ -434,8 +447,9 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
     for k, rec in enumerate(sorted(stubs, key=lambda r: (r["station_m"], r["junction"]))):
         j = by_id.get(rec["junction"], {"id": rec["junction"]})
         outline = shapely.Polygon(rec["outline"]).buffer(0)
-        st = _Stub(rec, outline, road_for(rec, np.asarray(outline.centroid.coords[0])),
-                   stubs_core.pose(rec), float(rec["rows"]["half_m"][0]), mates_of(rec))
+        middle = np.asarray(outline.centroid.coords[0])
+        st = _Stub(rec, outline, road_for(rec, middle), stubs_core.pose(rec), float(rec["rows"]["half_m"][0]),
+                   mates_of(rec), _kerb_m(section, middle, tree))
         level = rec.get("closure") if rec.get("closure") in closures.LEVELS else "minor"
         overshoot = is_overshoot(j, rec, s, heading, reverses) if "angle_deg" in j else False
         origin = st.origin()
@@ -449,7 +463,7 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
             half_depth = closures.BALE[2] / 2 + closures.BALE_STAGGER_M
             z = origin + lines["obstacle"]
             near = min(st.clearance(z + dz, lo, hi) for dz in (-half_depth, half_depth))
-            if not whole or near < clear:
+            if not whole or near < st.solid_clear_m:
                 obstacle, note = "boards", f"bales within {SOLID_CLEAR_M:.0f} m of the road: boards instead"
 
         def centre_of(z, st=st, spans=spans, lines=lines, origin=origin):
@@ -500,7 +514,7 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
             copy = _place_car(car, e, n, hd, top, frame, len(cars))
             xy = _xy([m for m in copy if not m.renderable], frame)
             pts = shapely.points(xy)
-            far = st.road.is_empty or float(shapely.distance(st.road, pts).min()) >= clear
+            far = st.road.is_empty or float(shapely.distance(st.road, pts).min()) >= st.solid_clear_m
             on_stub = bool(shapely.contains_xy(st.outline.buffer(CAR_ON_STUB_M), xy[:, 0], xy[:, 1]).all())
             if far and on_stub:
                 cars += copy
