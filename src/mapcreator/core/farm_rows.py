@@ -322,17 +322,17 @@ def trees(farms: list[Farm], centre_xy: np.ndarray, s: np.ndarray, blocked: shap
     return out.subset(stays)
 
 
-def own_crowns(farms: list[Farm], xy: np.ndarray, height: np.ndarray, real: bool) -> np.ndarray:
+def own_crowns(farms: list[Farm], xy: np.ndarray, height: np.ndarray, real) -> np.ndarray:
     """Which of the trees already placed stand for a farm's own rows, so go: in a vineyard, berry farm or orchard, those
-    too low to be anything else where they're `real` crowns, from a canopy model, and all of them where they're only
-    guesses from tree cover."""
+    too low to be anything else where they're `real` crowns, from a canopy model or a state's map of its trees, and all of
+    them where they're only guesses from tree cover. `real` is one answer for them all, or one each."""
     out = np.zeros(len(xy), bool)
     planted = [f for f in farms if f.kind in SPECS and f.kind not in CROPS and f.polygon.area >= MIN_AREA_M2]
     if not planted or not len(xy):
         return out
     pt, fa = shapely.STRtree(shapely.points(xy)).query([f.polygon for f in planted], predicate="intersects")[::-1]
     limit = np.array([KEEP_OVER_M.get(f.kind, KEEP_TREES_OVER_M) for f in planted])
-    out[pt[(height[pt] < limit[fa]) | (not real)]] = True
+    out[pt[(height[pt] < limit[fa]) | ~np.broadcast_to(real, len(xy))[pt]]] = True
     return out
 
 

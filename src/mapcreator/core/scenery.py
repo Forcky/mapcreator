@@ -17,7 +17,7 @@ ground point, so no building floats on a slope.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -47,6 +47,23 @@ MAX_TREES_PER_KM = 2500
 # only stops artefacts, not tall trees (it was 45 m before vegetation maps typed the tall eucalypts). Where the
 # region has a vegetation map, crowns outside forest are capped lower (`species.height_caps`).
 CROWN_HEIGHT_M = (4.0, 90.0)
+# A state's map of its trees (`with_mapped`; all three estimates). A made-up tree this near a mapped one is where the map
+# has been. It stands between the mapped ones at a distance or more (in closed canopy, and elsewhere: the map finds under a
+# third of the tree cover on open hills in the Dandenongs), this share of the nearest one's height.
+MAPPED_M = 60.0
+FILL_CLEAR_M = 4.0
+FILL_GAP_M = 12.0
+FILL_HEIGHT = (0.55, 1.0)
+# Mapped trees are as many far off as near, and in forest taller than made-up ones, so they're thinned to what a made-up
+# forest at their distance costs to draw (`as_a_forest`). A tree FOREST_TREE_M high, about a made-up one's height, counts as
+# one; a taller one as more, by its height to LEAF_POWER: between its one trunk and its leaf area (an estimate).
+FOREST_TREE_M = 17.0
+LEAF_POWER = 1.5
+THIN_CELL_M = 50.0
+# The space over a road kept clear of the mapped trees' branches, above the road and out from its edge, and the
+# narrowest a crown is drawn to keep out of it (estimates; a truck and its load may be 4.3 m high).
+LANE_CLEAR_M = (4.6, 0.3)
+CROWN_NARROWEST = 0.7
 # Trunk colliders (`trunk_colliders`). The reach is from the road edge: in run-offs leaving the road at 5-30
 # degrees, 80-90% of first hits on a trunk were within 20 m of the edge (Grasstree Hill, Esperance Coast Road,
 # Dandenong Tourist Rd; 4 Nov 2026), and each 5 m beyond added about a quarter more colliders for 5-7% more.
@@ -62,12 +79,82 @@ TRUNK_MESH = "1WALL_TRUNK"
 class Trees:
     xy: np.ndarray  # (n, 2) region CRS
     height: np.ndarray  # (n,)
+    measured: np.ndarray | None = None  # (n,) bool: whether its height was measured (`with_mapped`); None: not known
 
     def __len__(self) -> int:
         return len(self.height)
 
     def subset(self, mask: np.ndarray) -> "Trees":
-        return Trees(self.xy[mask], self.height[mask])
+        return Trees(self.xy[mask], self.height[mask], None if self.measured is None else self.measured[mask])
+
+    def moved_to(self, xy: np.ndarray) -> "Trees":
+        return replace(self, xy=xy)
+
+    def with_heights(self, height: np.ndarray) -> "Trees":
+        return replace(self, height=height)
+
+    @property
+    def is_measured(self) -> np.ndarray:
+        return np.zeros(len(self), bool) if self.measured is None else self.measured
+
+
+@dataclass
+class MappedTrees:
+    """A state's own map of its trees, one point each: `closed` marks those in closed canopy, where a map drawn from
+    above misses the trees whose crowns run together."""
+    xy: np.ndarray  # (n, 2) region CRS
+    height: np.ndarray  # (n,)
+    closed: np.ndarray  # (n,) bool
+
+    def __len__(self) -> int:
+        return len(self.height)
+
+    def subset(self, mask: np.ndarray) -> "MappedTrees":
+        return MappedTrees(self.xy[mask], self.height[mask], self.closed[mask])
+
+
+def with_mapped(made_up: Trees, mapped: MappedTrees, rng: np.random.Generator) -> tuple[Trees, int]:
+    """A state's mapped trees put in place of the made-up ones where it has mapped any, and how many made-up ones stay
+    among them.
+
+    A made-up tree stands where there's tree cover. Within MAPPED_M of a mapped one it goes, unless it's in a gap between
+    them: FILL_CLEAR_M from any where the nearest stands in closed canopy, FILL_GAP_M elsewhere. There it fills in for the
+    trees the map misses, at a share (FILL_HEIGHT) of the nearest one's height. Every mapped tree is kept, at its own
+    height and after the others. A road the map doesn't reach keeps `made_up` as it was."""
+    if not len(mapped):
+        return made_up, 0
+    share = rng.uniform(*FILL_HEIGHT, len(made_up))
+    d, near = (cKDTree(mapped.xy).query(made_up.xy, workers=cpus.count()) if len(made_up)
+               else (np.zeros(0), np.zeros(0, np.int64)))
+    beyond = d > MAPPED_M
+    fill = ~beyond & (d >= np.where(mapped.closed[near], FILL_CLEAR_M, FILL_GAP_M))
+    height = np.where(fill, np.maximum(mapped.height[near] * share, CROWN_HEIGHT_M[0]), made_up.height)
+    kept = Trees(made_up.xy, height, fill).subset(beyond | fill)
+    return Trees(np.vstack([kept.xy, mapped.xy]), np.r_[kept.height, mapped.height],
+                 np.r_[kept.measured, np.ones(len(mapped), bool)]), int(fill.sum())
+
+
+def as_a_forest(trees: Trees, centre_xy: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Which measured trees to keep so that no THIN_CELL_M square costs more to draw than made-up forest does at its distance
+    (TREE_BANDS), chosen at random. Every other tree is kept."""
+    keep = np.ones(len(trees), bool)
+    if not trees.is_measured.any():
+        return keep
+    d, _ = cKDTree(centre_xy).query(trees.xy, workers=cpus.count())
+    of = np.flatnonzero(trees.is_measured)
+    cell = np.floor(trees.xy[of] / THIN_CELL_M).astype(np.int64)
+    _, cell = np.unique(cell, axis=0, return_inverse=True)
+    order = np.lexsort((rng.random(len(of)), cell.ravel()))
+    of, cell = of[order], cell.ravel()[order]
+    # Its share of what its square may hold; the running total starts again in each square.
+    leaf = np.maximum(1.0, (trees.height[of] / FOREST_TREE_M) ** LEAF_POWER)
+    may = band_share(d[of]) * (THIN_CELL_M / COVER_SPACING_M) ** 2
+    part = np.divide(leaf, may, out=np.full(len(of), np.inf), where=may > 0)
+    before = np.r_[0.0, np.cumsum(part)[:-1]]
+    first = np.r_[True, cell[1:] != cell[:-1]] if len(cell) else np.zeros(0, bool)
+    before -= before[np.maximum.accumulate(np.where(first, np.arange(len(cell)), 0))]
+    keep[of] = before + part / 2 <= 1.0
+    return keep
 
 
 COVER_BLOCK_M = 512.0  # candidate grid made in blocks this size
