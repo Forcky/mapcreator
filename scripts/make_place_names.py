@@ -236,7 +236,6 @@ def list_places(extract: Extract, state_of: list[str]) -> list[list]:
     state, and the nearest city or town, if it isn't one itself."""
     tree = shapely.STRtree([shape for _, shape, _ in extract.suburbs])
     shapes = [shape for _, shape, _ in extract.suburbs]
-    kind_of = lambda place: place if place in PLACES else "hamlet"  # noqa: E731  (half the boundaries don't say)
     towns = [(name, lon, lat) for kind, name, lon, lat in extract.places if kind in ("city", "town")]
     states = shapely.STRtree([shape for _, shape in extract.states])
     out, have = [], set()
@@ -265,7 +264,8 @@ def list_places(extract: Extract, state_of: list[str]) -> list[list]:
         at = shapely.point_on_surface(shapes[i])
         west, south, east, north = shapes[i].bounds
         reach = max(east - west, north - south) * M_PER_DEG / 2
-        add(name, kind_of(place), at.x, at.y, int(np.clip(reach / 100, 8, 80)), state_of[i])
+        kind = place if place in PLACES else "hamlet"  # half the boundaries don't say
+        add(name, kind, at.x, at.y, int(np.clip(reach / 100, 8, 80)), state_of[i])
     return out
 
 
