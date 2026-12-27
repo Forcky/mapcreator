@@ -45,7 +45,7 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
-from mapcreator.core import canopies, garage_doors
+from mapcreator.core import canopies, garage_doors, roof_panels
 from mapcreator.core.in_parts import in_parts
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
@@ -516,6 +516,7 @@ def _pick(u: float, p) -> int:
 MATERIAL_PROPS = {
     "wall_office_glass": {"ksAmbient": 0.35, "ksDiffuse": 0.5, "ksSpecular": 0.6, "ksSpecularEXP": 60.0},
     "wall_shopfront": {"ksAmbient": 0.38, "ksDiffuse": 0.55, "ksSpecular": 0.35, "ksSpecularEXP": 40.0},
+    roof_panels.MATERIAL: roof_panels.KN5_PROPERTIES,
 }
 
 
@@ -529,6 +530,8 @@ def texture(material: str):
     """The texture for a scene material `materials_used` names (`core.facades`)."""
     from mapcreator.core import facades
 
+    if material == roof_panels.MATERIAL:
+        return roof_panels.texture()
     if material in (canopies.MATERIAL, canopies.LIGHT):
         return canopies.texture() if material == canopies.MATERIAL else canopies.light_texture()
     look = material.removeprefix("roof_").removeprefix("wall_")
@@ -543,6 +546,7 @@ COLLIDER_M = 4.0  # the collider reaches this far above the highest ground under
 # colliders stop 20 m past the edge), and a collider round every building out to 600 m was most of the physics mesh.
 COLLIDER_REACH_M = 60.0
 GROUND_STEP_M = 2.0
+SOLAR_MOST_M2 = 500.0  # what the mapped ones were measured up to
 BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.5, "shed_zincalume": 4.0,
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
          "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "base_brick": 2.4}
@@ -621,13 +625,14 @@ class _Builder:
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
                     centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = (),
-                    doors: dict | None = None) -> list[Mesh]:
+                    doors: dict | None = None, solar: float = 0.0) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
     draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
     the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do.
     `drawn_ground`: a sampler of the ground as drawn beside the road (`street_ground`), where it isn't the elevation
     model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`). `doors`:
-    the buildings' garage doors (`garage_doors.fit`)."""
+    the buildings' garage doors (`garage_doors.fit`). `solar`: the share of houses with solar panels on the roof
+    (`roof_panels.share`)."""
     near = line = None
     if centre_xy is not None and len(buildings):
         line = shapely.LineString(np.asarray(centre_xy)[:, :2])
@@ -637,7 +642,8 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     collider = _Builder()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
               "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {},
-              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0, "garage_doors": 0}
+              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0, "garage_doors": 0,
+              "solar_houses": 0, "solar_arrays": 0}
 
     def ac(e, n, h):
         """`frame.to_ac`, but as three values: called for every corner, and making an array each time was slow."""
@@ -714,22 +720,28 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
                                          (doors or {}).get(k))
         if near is None or near[k]:
             _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
-        roof = group("roof", p.roof_material)
+        roof, slopes = group("roof", p.roof_material), None
         if p.roof == "flat":
             _flat_or_none(roof, b.poly, eave, ac, counts)
             if p.parapet > 0:
                 _parapet(ring, eave, eave + p.parapet, p, group, ac, ac_dir)
         elif p.roof == "gable":
             try:
-                _gable(roof, group("wall", _plain(p.wall)), group("soffit", "soffit"), b.poly, eave, p, ac, ac_dir)
+                slopes = _gable(roof, group("wall", _plain(p.wall)), group("soffit", "soffit"), b.poly, eave, p, ac, ac_dir)
             except GEOSException:
                 counts["roof_fallback"] += 1
                 _flat_or_none(roof, b.poly, eave, ac, counts)
         elif roofs[k] is not None:
-            _hipped(roof, group("soffit", "soffit"), b.poly, roofs[k], eave, p, ac)
+            slopes = _hipped(roof, group("soffit", "soffit"), b.poly, roofs[k], eave, p, ac)
         else:
             counts["roof_fallback"] += 1  # a footprint GEOS can't skeletonise gets a flat roof, not a failed build
             _flat_or_none(roof, b.poly, eave, ac, counts)
+        if solar > 0 and slopes is not None and _may_have_solar(b, p) and (
+                line is None or shapely.dwithin(line, b.poly, roof_panels.WITHIN_M)):
+            drawn = roof_panels.draws(b.poly)
+            made = roof_panels.draw(group("solar", roof_panels.MATERIAL), slopes, drawn, ac, ac_dir) if drawn[0] < solar else 0
+            counts["solar_houses"] += made > 0
+            counts["solar_arrays"] += made
     for board in boards:
         counts["price_boards"] += canopies.draw_board(
             canopies.Drawer(grouped(*board[0]), collider, heights, ac, ac_dir), board)
@@ -737,7 +749,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     if collider.count:
         out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False))  # solid: cars stop at buildings
     names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT", "canopy": "BUILDING_OPEN",
-             "light": "BUILDING_LIGHT"}
+             "light": "BUILDING_LIGHT", "solar": "BUILDING_SOLAR"}
     for (kind, material, cell), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
         if g.count:
             short = material.removeprefix("roof_").removeprefix("wall_").upper()
@@ -1045,10 +1057,11 @@ def _roof_faces(roof, pts_enh: np.ndarray, poly_origin, ac) -> None:
                    np.column_stack([n[:, 0], n[:, 2], -n[:, 1]]), uv)
 
 
-def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac, ac_dir) -> None:
+def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac, ac_dir) -> np.ndarray:
     """A ridge along the minimum rectangle's long axis, two slopes down to eaves `p.overhang` past the long walls, and
     every wall carried up to the slopes over it: a triangle at each end of a rectangle, and on a footprint with a
-    notch, the wall set back in it too (a triangle on the rectangle's end hung clear of that one, in game, Dec 2026)."""
+    notch, the wall set back in it too (a triangle on the rectangle's end hung clear of that one, in game, Dec 2026).
+    Gives its slopes' triangles, (n, 3, 3) easting, northing, height."""
     rc, sides, _ = _rect(poly)
     if sides[0] < sides[1]:  # long edges 0-1 and 2-3
         rc = np.roll(rc, -1, axis=0)
@@ -1082,8 +1095,9 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
         parts.append((sign, _corners(shapely.constrained_delaunay_triangles(_clean(cover.intersection(half)))),
                       _corners(shapely.constrained_delaunay_triangles(_clean(past.intersection(half))))
                       if p.overhang > 0 else np.zeros((0, 3, 2))))
-    for sign, tops, unders in parts:
-        _roof_faces(roof, np.concatenate([tops, height(tops)[..., None]], axis=2), origin, ac)
+    slopes = [np.concatenate([tops, height(tops)[..., None]], axis=2) for _, tops, _ in parts]
+    for (sign, _, unders), faces in zip(parts, slopes):
+        _roof_faces(roof, faces, origin, ac)
         down = across * -sign * slope  # the slope's underside: it falls away from the ridge
         under = np.array([*down, -1.0]) / np.hypot(slope, 1.0)
         if len(unders):
@@ -1108,6 +1122,7 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
             corners = low + high
             (walls.triangle if len(corners) == 3 else walls.quad)(*(q for q, _ in corners), out_n,
                                                                   [uv for _, uv in corners])
+    return np.concatenate(slopes)
 
 
 RING_STEP_M = 0.3
@@ -1452,11 +1467,19 @@ def _hips_over(inner: np.ndarray, pitch: np.ndarray, overhang: np.ndarray) -> li
     return [Hip(f, c) for f, c in zip(faces, under)]
 
 
-def _hipped(roof, soffit, poly: shapely.Polygon, hip: Hip, eave: float, p: Plan, ac) -> None:
+def _may_have_solar(b: Building, p: Plan) -> bool:
+    """A house, not a shed, a block of flats or a row of shops."""
+    return p.wall in HOUSE_WALLS and p.storeys <= 2 and b.poly.area < SOLAR_MOST_M2 and b.coverage < CBD_COVERAGE
+
+
+def _hipped(roof, soffit, poly: shapely.Polygon, hip: Hip, eave: float, p: Plan, ac) -> np.ndarray:
+    """Draw it; its slopes' triangles, (n, 3, 3) easting, northing, height."""
     lo = eave - p.overhang * np.tan(p.pitch)
-    if len(hip.faces):
-        _roof_faces(roof, hip.faces + [0.0, 0.0, lo], np.floor(np.asarray(poly.bounds[:2])), ac)
+    faces = np.asarray(hip.faces, float).reshape(-1, 3, 3) + [0.0, 0.0, lo]
+    if len(faces):
+        _roof_faces(roof, faces, np.floor(np.asarray(poly.bounds[:2])), ac)
     _level(soffit, hip.soffit, lo, -1.0, (hip.soffit - np.floor(poly.bounds[:2])) / 4, ac)
+    return faces
 
 
 def split(meshes: list[Mesh]) -> list[Mesh]:
