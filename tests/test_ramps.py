@@ -276,6 +276,28 @@ def test_what_is_left_out_and_why():
     assert len(p["ramps"]) == 1 and p["skipped"][0]["reason"] == "overlaps"
 
 
+def slip_lane(x, out, turn, back, side=1.0):
+    """A one-way lane leaving the road at `x` at 12 degrees until it's `out` metres on, along beside it until `turn`,
+    and onto it again at `back`."""
+    y = out * math.tan(math.radians(12.0))
+    corners = np.array([(x, 0.0), (x + out, side * y), (x + turn, side * y), (x + back, 0.0)])
+    at = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(corners, axis=0).T))])
+    line = np.column_stack([np.interp(np.linspace(0.0, at[-1], 31), at, corners[:, k]) for k in (0, 1)])
+    return {**ramp(x, side * 12.0), "line": line.tolist(), "length_m": float(at[-1]), "ends": "meets_route"}
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_a_slip_lane_that_comes_back_to_the_road_stops_short_of_it(side):
+    c, sec = road()
+    p, r = plan_one(slip_lane(300.0, 70.0, 80.0, 110.0, side), c, sec)
+    assert r is not None and r["ends"] == "clipped" and p["skipped"] == []
+    beside = np.abs(np.asarray(r["rows"]["xy"])[r["island"]["ramp_row"]:, 1]) - HALF - r["width_m"] / 2
+    assert len(beside) > ramps.MIN_RIBBON_M and beside.min() >= 2 * mesh.VERGE_M  # its verge ends clear of the road's
+    # One that's back before there's enough of it to draw is left out, and the plan says why.
+    p, r = plan_one(slip_lane(300.0, 62.0, 64.0, 77.0, side), c, sec)
+    assert r is None and [s["reason"] for s in p["skipped"]] == ["near_route"]
+
+
 def test_a_ramp_keeps_off_the_piers_and_abutments_of_a_bridge_over_the_route():
     c, sec = road()
     _, r = plan_one(ramp(300.0, 6.0))
