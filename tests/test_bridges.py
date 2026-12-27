@@ -84,6 +84,12 @@ def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, an
         c["fine"] = np.broadcast_to(np.asarray(fine, bool), (N,)).copy()
     plan = bridges.plan(c, mouths=mouths, names=["Test Road"], masonry=masonry, timber=timber)
     decks = bridges.Decks(plan, c, sec, mouths)
+    return c, sec, plan, decks, *built_again(decks, dem, frame, corridor, skirt)
+
+
+def built_again(decks, dem, frame=FRAME, corridor=120.0, skirt=True):
+    """The road, the ground and `decks` as they now stand: the ribbon, its and the ground's meshes, and the decks'."""
+    c, sec = decks.c, decks.sec
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(dem), **decks.verges())
     extra = decks.footprint(rb, None)
@@ -92,7 +98,7 @@ def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, an
     meshes = mesh.ribbon_meshes(rb, c["s"], frame, skirt=skirt, cut=decks.cut(None), kerb=decks.kerb())
     meshes += mesh.terrain_meshes(rb, corridor, ground, frame, fold_skirt=not skirt, extra=extra)
     deck_meshes, stats = decks.meshes(rb, frame, ground)
-    return c, sec, plan, decks, rb, meshes, deck_meshes, stats
+    return rb, meshes, deck_meshes, stats
 
 
 def triangles(meshes, prefix=None):
@@ -468,6 +474,63 @@ def test_a_deck_tried_again_has_its_ground_held_closer_and_no_other_does():
     assert bridges.UNDER_CLEAR_OF_TIGHT_M - 1e-6 <= off < bridges.UNDER_CLEAR_OF_M
     assert len(again) > len(first)
     assert len(decks.clear_of(beside, only_tight=True)) == 1
+
+
+def a_spot_of_ground(decks, rb, row, over=0.0):
+    """A small piece of ground `over` m over the deck's underside about its centreline at `row`."""
+    e, n = decks.c["xy"][row]
+    h = float(rb.h[row, rb.road_cols].min()) - bridges.DECK_DEPTH_M + over
+    pos = ac(np.array([[e - 1.5, n - 1.5], [e + 1.5, n - 1.5], [e, n + 1.5]]), np.full(3, h)).astype(np.float32)
+    return mesh.Mesh("1GRASS_SPOT", "terrain", pos, np.tile([0.0, 1.0, 0.0], (3, 1)).astype(np.float32),
+                     np.zeros((3, 2), np.float32), np.array([[0, 2, 1]]))
+
+
+def test_a_deck_the_ground_stands_too_near_in_one_spot_is_cut_short_there_not_built_on_the_ground():
+    # CityLink's viaduct in Melbourne (28 Dec 2026): three spots 0.2 m under its underside near its far end put all
+    # 2 km of it on the ground, with the railway under it drawn across its lanes.
+    dem = gully()
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem)
+    (b,) = plan
+    k, (a, bb) = b["id"], b["open_rows"]
+    ground = meshes + deck_meshes + [a_spot_of_ground(decks, rb, bb - 12)]
+    records = decks.records(rb)
+    found = bridges.faults(records, ground, FRAME)
+    assert found == {k: ["ground_above"]}
+    near = bridges.ground_near(records, ground, FRAME)
+    assert set(near) == {k} and np.abs(a + near[k] - (bb - 12)).max() <= 2
+    assert bridges.ground_near(records, meshes + deck_meshes, FRAME) == {}
+    piers = list(b["piers_m"])
+
+    assert not decks.shorten({k: ["collider_gap", "ground_above"]}, near) and b["open_rows"] == [a, bb]
+    assert decks.shorten(found, near)
+    assert b["look"] == "open" and b["cut_short_from"] == [a, bb]
+    p, q = b["open_rows"]
+    assert p == a and q < bb - 12 and c["s"][bb - 12] - c["s"][q] >= bridges.SHORTEN_OFF_M - 1.0
+    assert b["piers_m"] and set(b["piers_m"]) <= set(piers) and max(b["piers_m"]) <= c["s"][q] - bridges.PIER_END_M
+    assert not decks.shorten(found, near)  # once only
+
+    # Built again, the rest of the span is on the ground: no fault, no hole, and the parapets run on over both.
+    rb, meshes, deck_meshes, _ = built_again(decks, dem)
+    records = decks.records(rb)
+    assert bridges.faults(records, meshes + deck_meshes, FRAME) == {}
+    assert len(records[0]["deck"]["underside"]) == q - p + 1 and len(records[0]["parapets"]["L"]) == 71
+    holes, _ = validate.ground_holes(validate.mesh_nodes(meshes + deck_meshes))
+    assert not len(holes), holes[:5]
+
+    # Still wrong: all of it on the ground, as before.
+    decks.close({k: ["ground_above"]})
+    assert b["look"] == "parapets" and b["on_ground"] == ["ground_above"] and "cut_short_from" not in b
+
+
+def test_a_deck_with_no_stretch_clear_of_the_ground_is_not_cut_short():
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (b,) = plan
+    a, bb = b["open_rows"]
+    everywhere = np.arange(0, bb - a, 10)
+    assert not decks.shorten({b["id"]: ["ground_above"]}, {b["id"]: everywhere})
+    assert b["open_rows"] == [a, bb] and "cut_short_from" not in b
+    b["arches"] = [{"from_m": 1.0, "to_m": 2.0, "rise_m": 1.0}]  # an arch bridge's arches fill the whole span
+    assert not decks.shorten({b["id"]: ["ground_above"]}, {b["id"]: np.array([2])})
 
 
 def test_a_hole_beside_a_deck_tried_again_is_found():

@@ -1907,6 +1907,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         rb, (built, ring_built), water, meshes, closed = rebuild()
         bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
                          | bridges_core.holes_beside(decks, meshes, frame))
+    if bridge_faults and decks.shorten(bridge_faults, bridges_core.ground_near(decks.records(rb), meshes, frame)):
+        # Then with only the stretch by those places on the ground, the rest of it left open.
+        log.info("open decks cut short where the ground stands too near them: %s",
+                 {b["id"]: [b["cut_short_from"], b["open_rows"]] for b in decks.bridges if b["id"] in decks.short})
+        rb, (built, ring_built), water, meshes, closed = rebuild()
+        bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
+                         | bridges_core.holes_beside(decks, meshes, frame))
     if bridge_faults:
         # An open deck that still fails its checks is built on the ground, with its parapets.
         log.warning("bridges built on the ground, their open decks failing checks: %s", bridge_faults)
