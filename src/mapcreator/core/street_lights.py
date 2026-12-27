@@ -1,8 +1,14 @@
 """Street lights on town roads: a column, an outreach arm and an LED lantern every so often along the kerb, lit at night.
 
-**Where a government maps its columns** (the ACT's, `region.street_lights`), those beside the road stand at their own
-places, at their own heights and with their own arms (`with_columns`, `_real`), whether or not the rule would light the road. The
-rule below lights only what's further than COVER_M along the road from any of them.
+**Where a government or council maps its columns** (`region.street_lights`: the ACT's, Launceston's, Perth's),
+those beside the road stand at their own places, at their own heights and with their own arms (`with_columns`), whether or
+not the rule would light the road; one whose height or arm isn't known gets its road's class's. The rule below lights
+only what's further than COVER_M along the road from any of them.
+
+**Where OpenStreetMap has a road's lights one by one** (`region.traced_lights`), they stand at their own places too
+(`with_traced`). Mappers trace a suburb here and a crossing there, so its lights count only where TRACED_RUN of them or more
+follow each other along the road, none further than TRACED_GAP_M from the next; the rule lights the road from TRACED_EDGE_M past
+such a run. Where a council's own stand, OSM's aren't used.
 
 **Elsewhere, where they stand is an estimate.** They are put up by a spacing rule, not where the real ones are. What
 OpenStreetMap does say is followed (`lit_sides`):
@@ -41,6 +47,10 @@ ramps included (at a sharp bend or a junction, the footpath beside one stretch c
 due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries the other side, and is left out if neither
 has room. So a real street tree never gives way to an estimated column.
 
+**A mapped column on a bridge** stands on the parapet, at the deck's height: the ground at its place is the river's, far
+below. One further than COLUMN_NUDGE_M from the parapet lights whatever passes under. And one at the foot of a bank, whose
+lantern would hang over the road less than LANTERN_CLEAR_M up, moves out until it's off the road, or is left out.
+
 **Roundabouts** (`rings_for`, `core.roundabouts`): one whose arc the route drives is lit (its `lit` tag, a kerb, or a
 lit street either side) has lights of its own about every RING_SPACING_M, at least one due on each part, all on its
 outer edge: along the route's arc, and along the rest of the ring. They take the place of the street's own lights on
@@ -68,7 +78,7 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation, binary_opening, uniform_filter1d
 from scipy.spatial import cKDTree
 
-from mapcreator.core import furniture, kerbs, roundabouts, signals
+from mapcreator.core import bridges, furniture, kerbs, roundabouts, signals
 from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -136,7 +146,13 @@ PAINT = ("parking_paint", "sign_paint")
 COLUMN_REACH_M = 9.0  # behind the road's edge: Canberra's wide verges have them up to 8 m or so back
 COLUMN_INSIDE_M = 1.5  # and inside it, where the road's drawn wider than it is: moved out to the verge
 COVER_M = 120.0  # a stretch this near along the road to a mapped column has the mapped ones alone
+TRACED_RUN = 4  # OSM's lights count where this many follow each other along the road
+TRACED_GAP_M = 90.0  # and no two in a row are further apart: a main road's are about 40-60 m, both sides counted
+TRACED_EDGE_M = 25.0  # the rule takes over this far past a run's ends: half a spacing
+TRACED_INSIDE_M = 3.0  # inside the road's edge: a street without kerb lines may be drawn this much wider than it is
 COLUMN_NUDGE_M = 3.0  # a mapped column moves this far at most to clear what's drawn beside the road
+LANTERN_CLEAR_M = 4.6  # a mapped column's lantern is no lower than this over the road: as high as a car carrier is
+LANTERN_OVER_M = 0.5  # further past the road's edge than this is over it
 MAIN_HEIGHT_M = 8.5  # a column this high or higher lights as a main road's
 POST_TOP_ARM_M = 0.2  # a lantern on top of its column
 HEIGHTS_M = (3.0, 15.0)  # lower are path bollards, higher the masts at interchanges and ovals
@@ -268,27 +284,62 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
 
 def with_columns(p: Plan | None, s, xy, heading, half_l, half_r, columns) -> Plan | None:
     """The plan with the mapped `columns` beside the road ((e, n, height, arm) each), and the rule's lights left only
-    where none is within COVER_M along it; `p` as it is where none stands beside the road."""
-    columns = np.asarray(columns, float).reshape(-1, 4)
-    s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
-    columns = columns[(columns[:, 2] >= HEIGHTS_M[0]) & (columns[:, 2] <= HEIGHTS_M[1])]
-    if not len(columns):
+    where none is within COVER_M along it; `p` as it is where none stands beside the road. A height or arm that's NaN
+    isn't known: it's MAIN's or LOCAL's, by the road there."""
+    s = np.asarray(s, float)
+    rows = _beside(p, xy, heading, half_l, half_r, columns, COLUMN_INSIDE_M)
+    if not len(rows):
         return p
+    p = _unlit(len(s)) if p is None else p
+    covered = np.abs(s[:, None] - s[rows[:, 0].astype(int)][None]).min(axis=1) <= COVER_M
+    return replace(p, lit=p.lit & ~covered, columns=rows)
+
+
+def with_traced(p: Plan | None, s, xy, heading, half_l, half_r, columns) -> Plan | None:
+    """The plan with OpenStreetMap's lights ((e, n, height, arm) each) added after the columns it has, in the runs
+    along the road that count (TRACED_RUN and TRACED_GAP_M, both sides together) and further than COVER_M from any it
+    has; and the rule's left only TRACED_EDGE_M or more past each run. `p` as it is where there's no such run."""
+    s = np.asarray(s, float)
+    rows = _beside(p, xy, heading, half_l, half_r, columns, TRACED_INSIDE_M)
+    at = s[rows[:, 0].astype(int)]
+    if p is not None and len(p.columns) and len(rows):
+        far = np.abs(at[:, None] - s[p.columns[:, 0].astype(int)][None]).min(axis=1) > COVER_M
+        rows, at = rows[far], at[far]
+    runs = [r for r in np.split(np.arange(len(at)), np.flatnonzero(np.diff(at) > TRACED_GAP_M) + 1) if len(r) >= TRACED_RUN]
+    if not runs:
+        return p
+    p = _unlit(len(s)) if p is None else p
+    lit = p.lit.copy()
+    for r in runs:
+        lit[(s >= at[r[0]] - TRACED_EDGE_M) & (s <= at[r[-1]] + TRACED_EDGE_M)] = False
+    return replace(p, lit=lit, columns=np.vstack([p.columns, rows[np.concatenate(runs)]]))
+
+
+def _unlit(n: int) -> Plan:
+    """A plan for a road the rule doesn't light."""
+    dark, none = np.zeros(n, bool), np.zeros(n)
+    return Plan({"L": dark, "R": dark}, dark, {"L": none, "R": none}, dark)
+
+
+def _beside(p: Plan | None, xy, heading, half_l, half_r, columns, inside_m: float) -> np.ndarray:
+    """The rows of `Plan.columns` for those of `columns` ((e, n, height, arm) each) that stand beside the road, no more
+    than `inside_m` within its edge, in order along it."""
+    columns = np.array(columns, float).reshape(-1, 4)
+    xy, heading = np.asarray(xy, float), np.asarray(heading, float)
+    columns = columns[~((columns[:, 2] < HEIGHTS_M[0]) | (columns[:, 2] > HEIGHTS_M[1]))]
+    if not len(columns):
+        return np.zeros((0, 6))
     i = cKDTree(xy).query(columns[:, :2])[1]
+    main = p.main if p is not None else np.asarray(half_l, float) + np.asarray(half_r, float) >= MAIN_WIDTH_M
+    for col, own in ((2, (MAIN.height_m, LOCAL.height_m)), (3, (MAIN.arm_m, LOCAL.arm_m))):
+        columns[:, col] = np.where(np.isnan(columns[:, col]), np.where(main[i], *own), columns[:, col])
     d = columns[:, :2] - xy[i]
     along = d[:, 0] * np.cos(heading[i]) + d[:, 1] * np.sin(heading[i])
     out = d[:, 1] * np.cos(heading[i]) - d[:, 0] * np.sin(heading[i])
     behind = np.abs(out) - np.where(out > 0, np.asarray(half_l, float)[i], np.asarray(half_r, float)[i])
-    near = (behind <= COLUMN_REACH_M) & (behind >= -COLUMN_INSIDE_M) & (np.abs(along) <= 2.0)  # not past the road's ends
-    if not near.any():
-        return p
+    near = (behind <= COLUMN_REACH_M) & (behind >= -inside_m) & (np.abs(along) <= 2.0)  # not past the road's ends
     order = np.flatnonzero(near)[np.argsort(i[near], kind="stable")]
-    rows = np.column_stack([i[order], np.where(out[order] > 0, 1.0, -1.0), columns[order]])
-    covered = np.abs(s[:, None] - s[i[order]][None]).min(axis=1) <= COVER_M
-    if p is None:
-        dark, none = np.zeros(len(s), bool), np.zeros(len(s))
-        return Plan({"L": dark, "R": dark}, dark, {"L": none, "R": none}, dark, rows)
-    return replace(p, lit=p.lit & ~covered, columns=rows)
+    return np.column_stack([i[order], np.where(out[order] > 0, 1.0, -1.0), columns[order]])
 
 
 # =====================================================================================================================
@@ -430,14 +481,15 @@ def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STAND
 
 
 def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=(), trunks=(), spawns=(),
-          under=None, on_road=None, ground=None, mouths=None, indoors=None) -> tuple[list[Light], int]:
+          under=None, on_road=None, ground=None, mouths=None, indoors=None, parapets=None) -> tuple[list[Light], int]:
     """The lights (module notes), and how many had no clear place. `rings`: the roundabouts to light
     (`rings_for`). `standing`, `trunks` and `spawns`: places (e, n) to keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M
     from; `under(e, n)`: whether a bridge stands over a place; `on_road(en)`: whether each of those places is on the
     road as built, any level of it; `ground(e, n)`: the built ground's height there, NaN off it; `mouths`: the
     ground of the side roads' and slip ramps' mouths, nose islands included, which the validator wants clear of columns
     (`junctions.mouth_area`, `ramps.mouth_area`): a real one may stand on a gore the road as built doesn't cover;
-    `indoors(en)`: whether each of those places is in a building, where no column set back from the road goes."""
+    `indoors(en)`: whether each of those places is in a building, where no column set back from the road goes;
+    `parapets`: the stations where a bridge's parapet stands on each side ("L", "R": `bridges.masks`)."""
     s = road.s
     if mouths is not None:
         shapely.prepare(mouths)
@@ -498,6 +550,22 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
         height, arm = float(row[4]), max(float(row[5]), POST_TOP_ARM_M)
         kind = replace(MAIN if height >= MAIN_HEIGHT_M else LOCAL, height_m=height, arm_m=arm)
         outward = road.left(i) * row[1]
+        edge_m, edge_h = road.half[side][i], road.z[i] - road.slope[side][i] * road.half[side][i]
+
+        def clear(e: float, n: float, h: float) -> bool:
+            """Whether its lantern, `h` the ground's height at its foot, is clear of what drives under it."""
+            out_m = float((np.array([e, n]) - road.xy[i]) @ outward) - (kind.arm_m + kind.lantern[0])
+            return out_m > edge_m - LANTERN_OVER_M or h + height - edge_h >= LANTERN_CLEAR_M
+
+        if parapets is not None and parapets[side][i]:
+            # Its foot, whichever way it's turned, clear of the kerb strip, which is drivable.
+            foot = ((kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M) * math.sqrt(2.0)
+            e, n = road.xy[i] + outward * (edge_m + bridges.KERB_M + max(bridges.PARAPET_W / 2, foot + 0.02))
+            far, h = float(np.hypot(*(row[2:4] - (e, n)))), float(edge_h + bridges.KERB_RISE_M)
+            got = at(road, i, side, kind, (float(e), float(n), h)) if far <= COLUMN_NUDGE_M and clear(e, n, h) else None
+            if got is not None:
+                got.mapped, got.shift_m = True, far
+            return got
         steps = np.arange(-COLUMN_NUDGE_M, COLUMN_NUDGE_M + 0.1, 0.5)
         moves = sorted(((float(np.hypot(a, b)), a, b) for a in steps for b in steps if b >= 0), key=lambda m: m[0])
         for far, a, b in moves:
@@ -507,7 +575,7 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
             h = float(ground(e, n)) if ground is not None else math.nan
             if not math.isfinite(h):
                 h = road.place(i, side, VERGE_OFFSET_M)[2]
-            got = at(road, i, side, kind, (float(e), float(n), h))
+            got = at(road, i, side, kind, (float(e), float(n), h)) if clear(e, n, h) else None
             if got is not None:
                 got.mapped, got.shift_m = True, far
                 return got

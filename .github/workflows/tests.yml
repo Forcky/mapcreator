@@ -23,7 +23,11 @@ jobs:
       - name: Install
         run: pip install -e ".[service,s3,osm,dev]"
       - name: Test
-        run: python -m pytest -q
+        # Six files at a time to four processes, one for each of the runner's CPUs. Each group's output comes in one piece,
+        # and one failure fails the step.
+        run: >-
+          ls -S tests/test_*.py | xargs -P 4 -n 6 sh -c
+          'python -m pytest -q "$@" > "$RUNNER_TEMP/$$.txt" 2>&1; code=$?; cat "$RUNNER_TEMP/$$.txt"; exit $code' _
 
   # gitleaks (MIT) from its release, checked against the release's SHA-256. The same version as the pre-commit hook
   # in .pre-commit-config.yaml. Running the binary needs no licence key and no token, whoever owns the repository.

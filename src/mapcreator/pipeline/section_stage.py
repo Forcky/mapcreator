@@ -98,6 +98,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             unsurveyed, width = width, surveyed
             half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
+    bare = np.array([r.bare for r in per_run], dtype=bool)[c["run"]]
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
@@ -208,6 +209,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
+                        **({"bare": bare} if bare.any() else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
     rings = route_stage.roundabouts(work, job)
@@ -386,13 +388,11 @@ def _bus_stops(work: WorkDir, job: Job, settings: Settings, region, c) -> dict |
         return None
     footprints, source = [], getattr(region, "buildings", None)
     if any(r["shelter"] or r["bench"] for r in found["stops"]):
-        import shapely
-
-        from mapcreator.core import scenery
+        from mapcreator.core import reach
 
         try:  # the scenery stage's own box, so its read of the same footprints is a cache hit
             if source is not None:
-                footprints = source(shapely.LineString(c["xy"]).buffer(scenery.BUILDING_REACH_M).bounds, settings)
+                footprints = source(reach.scenery_box(c["xy"]), settings)
         except Exception as e:  # noqa: BLE001 - any source failure costs the shelters, not the track
             logging.getLogger(__name__).warning("no bus shelters: building footprints unavailable (%s: %s)",
                                                 type(e).__name__, e)
@@ -735,11 +735,11 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     import shapely
 
     from mapcreator.core import buildings as buildings_core
-    from mapcreator.core import scenery
+    from mapcreator.core import reach
 
     centre = shapely.LineString(c["xy"])
     try:  # the scenery stage's own box, so its later read of the same footprints is a cache hit
-        footprints = buildings(centre.buffer(scenery.BUILDING_REACH_M).bounds, settings)
+        footprints = buildings(reach.scenery_box(c["xy"]), settings)
     except Exception as e:  # noqa: BLE001 - any source failure costs the kerbs, not the track
         log.warning("no kerbs: building footprints unavailable (%s: %s)", type(e).__name__, e)
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "buildings_unavailable"})
@@ -823,6 +823,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             credits.append(OSM_STREETS)
         return found
 
+    at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
     if legs is not None:
@@ -834,7 +835,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
-                        footpaths=footpaths, concrete_paths=not getattr(region, "asphalt_footpaths", False))
+                        footpaths=footpaths, concrete_paths=not at_kerb, strips=not at_kerb)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -882,16 +883,19 @@ def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
 
 def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.Item]:
     """The back edges of the ground at the kerb, for the track's combined data (`core.combined`): a footpath's, which the
-    land parcels give, or a nature strip's, no wider than OSM's own footpath behind it leaves room for."""
+    land parcels give, or a nature strip's, no wider than OSM's own footpath behind it leaves room for. A strip made up
+    where no footpath is mapped is as wide as the mapped ones' on its side, where there are any."""
     s, items = np.asarray(c["s"], float), []
     for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
-        on, strip = p.path[side] > 0, p.strip.get(side, np.zeros(len(s), bool))
+        on, mapped = p.path[side] > 0, p.strip.get(side, np.zeros(len(s), bool))
+        strip = mapped | (p.walk[side] > 0) if p.walk else mapped
         offset = sign * (p.half[side] + kerbs_core.CHANNEL_M + p.path[side])
-        for a, b in combined.runs(on, strip):
+        for a, b in combined.runs(on, strip, mapped):
             end = s[min(b + 1, len(s) - 1)]
             line = combined.along(c["xy"], s, s[a], end, c["heading"], offset) if on[a] else None
             if line is not None:
-                items.append(combined.Item(line.simplify(0.05), [OSM_STREETS, *parcels] if strip[a] else parcels, {
+                items.append(combined.Item(line.simplify(0.05), [OSM_STREETS, *parcels] if strip[a] and mapped.any()
+                                           else parcels, {
                     "side": name, "from_m": round(float(s[a]), 1), "to_m": round(float(end), 1),
                     "edge_of": "nature strip" if strip[a] else "footpath" if p.paved[side][a] > 0 else "verge"}))
     return items

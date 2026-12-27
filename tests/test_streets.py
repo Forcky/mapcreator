@@ -125,6 +125,33 @@ def test_a_shape_that_misses_or_covers_the_triangles_cuts_none():
         assert len(out) == 3 and out[0] is xy and out[1] is tri
 
 
+def test_only_triangles_and_points_near_a_shape_are_asked_about_and_none_that_touch_it_is_missed():
+    rng = np.random.default_rng(1)
+    low = rng.uniform(-200, 5200, (40_000, 2)) * (1, 0.2) + (E0, N0)
+    high = low + rng.uniform(0, 30, (40_000, 2))
+    shapes = [box(x, y, x + w, y + 9) for x, y, w in ((0, 0, 40), (900, 300, 60), (4700, 800, 9))]
+    boxes = shapely.box(*low.T, *high.T)
+    touch = shapely.STRtree(shapes).query_nearest(boxes, max_distance=1e-9)[0]
+    near = mesh.may_touch(shapes, low, high)
+    assert near[touch].all() and 20 < len(touch) < near.sum() < 400
+    # Boxes that only meet, a shape's corner itself, a point nowhere, and nothing to ask or to ask about.
+    assert mesh.may_touch(shapes, *(np.array([[E0 + x, N0 + y]]) for x, y in ((40, 9), (50, 20)))).all()
+    corners = shapely.get_coordinates(shapes)
+    assert mesh.may_touch(shapes, corners, corners).all()
+    assert not mesh.may_touch(shapes, np.full((2, 2), np.nan), np.full((2, 2), np.nan)).any()
+    assert not mesh.may_touch([], low, high).any() and mesh.may_touch(shapes, low[:0], high[:0]).shape == (0,)
+    # The same points as shapely finds on them.
+    tree, points = shapely.STRtree(shapes), np.vstack([low, corners, [(E0 + 25, N0 + 5)]])
+    want = shapely.intersects(shapely.union_all(shapes), shapely.points(points))
+    np.testing.assert_array_equal(paved._on(tree, points), want)
+    # A street lies over a track that crosses it, and either is a yard.
+    yards = paved.Roofs([], bare=shapes, streets=[box(20, 0, 30, 9)])
+    street = yards.on_street(points)
+    np.testing.assert_array_equal(yards.on_bare(points), want & ~street)
+    np.testing.assert_array_equal(yards.on_yard(points), want | street)
+    assert (want & street).any()
+
+
 def verge(name="1GRASS_V003L"):
     xy, tri = grid(30, 1, 2.0)
     pos = FRAME.to_ac(*xy.T, 0 * xy[:, 0]).astype(np.float32)
@@ -310,6 +337,21 @@ def test_a_path_starts_behind_a_street_s_built_footpath():
     back = 3 + kerbs.CHANNEL_M + 3 + streets.BEHIND_M
     assert not ground.intersects(box(149, 0, 151, back - 0.01)) and ground.intersects(box(149, 0, 151, back + 0.1))
     assert ground.intersects(box(149, -5.1, 151, 0)) and not ground.intersects(box(149, -4.99, 151, 0))
+
+
+def test_a_made_up_footpath_is_drawn_behind_its_nature_strip():
+    n = len(ROAD)
+    on = (np.arange(n) > 20) & (np.arange(n) < 60)
+    sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0), "kerb_left": np.ones(n), "kerb_right": np.ones(n),
+           "path_left": np.full(n, 3.0), "path_right": np.full(n, 2.0), "paved_left": np.zeros(n), "paved_right": np.zeros(n),
+           "concrete_left": np.ones(n, bool), "concrete_right": np.zeros(n, bool),
+           "walk_left": np.where(on, 1.2, 0.0), "walk_right": np.where(on, 1.2, 0.0)}
+    drawn = mesh_stage.beside_paths(object(), None, {"xy": ROAD, "heading": np.zeros(n)}, sec)
+    near = 3 + kerbs.CHANNEL_M
+    for kind, a, b in ((streets.CONCRETE, near + 3, near + 4.2), (streets.SEALED, -near - 3.2, -near - 2)):
+        (shape,) = drawn[kind]
+        x0, y0, x1, y1 = shape.bounds
+        assert np.allclose((y0 - ROAD[0, 1], y1 - ROAD[0, 1]), (a, b)) and np.allclose((x0, x1), ROAD[[21, 59], 0])
 
 
 def test_a_source_that_fails_costs_the_paths_not_the_track():
