@@ -567,6 +567,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the frame rate on a street with most yards fenced (8,000 triangles on a kilometre of John Fawkner Drive, Endeavour Hills); how chain link, bars and pickets look at a distance (alpha test; bars are kept in every mip, chain link fades to its posts and pipe from about 20 m); a car against a fence.
 - **Fences between houses and behind them** are made up where OSM has none (`core/yard_fences.py`), so a real one can stand a metre or two to the side, and the back fence a few metres nearer or further. **To check in game:** the frame rate on a street with a house on every block.
+- **Letterboxes are made up** (`core/letterboxes.py`), one for each house that faces the road: where they stand follows Australia Post's rules, not a survey, and a block of flats gets one, not a row. Not seen in game.
 - **Yards that back onto the road have no fence there** unless it's mapped: along main roads in seven cities, 5 to 17% of the length has one. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
 - **What a fence looks like is a guess** wherever it isn't mapped, so a real timber fence can be steel here, and a front fence that's really high can be low.
 - **No gates,** and a gap at a driveway only where OSM maps the driveway.

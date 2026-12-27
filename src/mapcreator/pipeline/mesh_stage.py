@@ -35,7 +35,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies, car_parks, farm_gates, sports_grounds, street_items
+from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, sports_grounds, street_items
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -2204,7 +2204,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     for name, image in items.textures.items():
         textures[name] = str(out / f"{name}.png")
         image.save(textures[name])
-    meshes += mapped.meshes + fenced.meshes + items.meshes
+    # The letterboxes, on the same ground (`core.letterboxes`).
+    boxes = letterboxes.build(section_stage.letterboxes(work), frame, _TopNear(meshes, frame, ("1GRASS",)))
+    for name, image in boxes.textures.items():
+        textures[name] = str(out / f"{name}.png")
+        image.save(textures[name])
+    meshes += mapped.meshes + fenced.meshes + boxes.meshes + items.meshes
     if fence_lines:
         parcel_credits, fence_credits = fence_credits, [*fence_credits, OSM_BARRIERS]
         work.write_json(STAGE, MAPPED_FENCES, {"version": mapped_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
@@ -2375,6 +2380,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **(gates_core.water_materials() if ford_water else {}),
             **fenced.materials,
             **mapped.materials,
+            **boxes.materials,
             **items.materials,
             **fade_materials,
             **race_materials,
@@ -2446,6 +2452,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "signs": sgn.stats,
         "fences": fenced.stats,
         "mapped_fences": mapped.stats,
+        **({"letterboxes": boxes.stats} if boxes.meshes else {}),
         **({"street_items": items.stats} if items.stats else {}),
         **({"solid_banks": bank_stats} if bank_stats is not None else {}),
         "water": water_summary,
