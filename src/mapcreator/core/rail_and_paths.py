@@ -22,6 +22,9 @@ continue it), the line on from the bridge's ends (the approaches, 40 m), and the
   CLEARANCE_M (4.6 m, the minimum for local roads in Australian practice; research Part 4c) everywhere. Otherwise the
   structure is left out with its reason: usually the DEM doesn't show the deck's height, because the bridge's
   approaches are ramps or stairs, not earth, or the DEM predates the bridge.
+- **A footbridge the DEM can't place, over a road with no sign**, stands at a footbridge's usual clearance
+  (FOOTBRIDGE_CLEAR_M) and is otherwise drawn as one over a signed road (next): most are, as their ramps and stairs
+  aren't earth.
 - **A signed clearance** (`crossings.signed_under`: the road under it carries `maxheight`). At 4.6 m or more, where
   the DEM can't place the deck, it's level at that clearance over the road and falls at the kind's ramp grade beyond
   (the maintainer, 18 Nov 2026: "Footbridges - yes"). Under 4.6 m it's a real low bridge, drawn at its signed height
@@ -32,6 +35,10 @@ continue it), the line on from the bridge's ends (the approaches, 40 m), and the
   bank falling at 1 in 40 to the ground. Its abutments may stand at the roadside, LOW_ABUT_CLEAR_M beyond the road's
   edge (an old low bridge's do, inside its verge), faced along the route, so a skewed bridge's clear its road too.
   A sign under `crossings.SIGNED_FLOOR_M` is taken for a slip.
+- **A footbridge's ramps and stairs.** From a deck level over the road, each side falls along the mapped bridge: at the
+  grade that brings it down to its end's ground, if that's between the kind's ramp grade and RAMP_MAX, else at the
+  ramp grade. An end still up in the air gets a flight of stairs (`_stairs`): along the path that goes on from it, or
+  straight on, or to either side, whichever is clear of the roads.
 - **Abutments** stand where the built ground (verge, skirt and terrain) comes up to the underside, walking out from
   the route, or at the bridge's ends: a concrete wall across the deck, from the ground to the underside, with a
   collider (`1WALL_ABUT_...`). One that would stand within ROAD_CLEAR_M of a road's verge leaves the structure out.
@@ -71,6 +78,15 @@ from mapcreator.core.scene import Mesh
 FORMAT_VERSION = 1
 
 CLEARANCE_M = 4.6  # Q8: a structure over the route is drawn only where its underside clears the road by this
+# How high a footbridge stands over a road that isn't signed: the median of the 168 over State roads in Transport for NSW's
+# list of vertical clearances (October 2026). Half of them are between 5.2 and 5.6 m, and nine in ten over 4.7 m.
+FOOTBRIDGE_CLEAR_M = 5.4
+RAMP_MAX = 1 / 8  # an older footbridge's ramps, the steepest (estimate)
+# A public stair's steps, as a race track's footbridges have (`core.race.footbridges`), and a landing after each flight.
+STAIR_RISE_M, STAIR_GOING_M, STAIR_FLIGHT, STAIR_LANDING_M = 0.175, 0.28, 18, 1.2
+STAIR_SLAB_M = 0.25
+STAIRS_FROM_M = 0.6  # a deck's end this far above the ground has stairs
+STAIRS_MAX = 80  # more steps than this aren't a footbridge's
 MIN_DEPTH_M = 0.5  # a deck drawn at a signed height under CLEARANCE_M is at least this deep (estimate)
 MAX_RAISE_M = 2.0  # nor is a rail bridge's deck raised more than this over the DEM's line to reach its signed height
 LOW_ABUT_CLEAR_M = 0.5  # a low bridge's abutments stand at least this far beyond the road's edge (not its verge)
@@ -342,6 +358,9 @@ class Built:
             if n:
                 out[what + "s"] = n
         out["piers"] = sum(r.get("piers", 0) for r in drawn)
+        usual = sum(r.get("height_from") == "usual" for r in drawn)
+        if usual:
+            out["footbridges_at_usual_height"] = usual
         signed = [f"{r.get('name') or WORDS[r['structure']]}, {r['maxheight_m']:g} m" for r in drawn
                   if r.get("height_from") == "signed"]
         if signed:
@@ -538,12 +557,20 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         at = np.asarray(at, float)
         if not level:
             return straight(at)
-        lo, hi = level["over"]
-        ramp = level["top"] - level["grade"] * (np.maximum(lo - at, 0.0) + np.maximum(at - hi, 0.0))
+        (lo, hi), (down_lo, down_hi) = level["over"], level["grades"]
+        ramp = level["top"] - down_lo * np.maximum(lo - at, 0.0) - down_hi * np.maximum(at - hi, 0.0)
         return np.fmax(ramp, straight(at))
 
     def underside(at):
         return top(at) - depth
+
+    def falls(top_h):
+        """How steeply the deck falls beyond the road, before it and after it: a footbridge's to its ends' ground."""
+        out = []
+        for run, z in ((over_road[0], za), (deck_len - over_road[1], zb)):
+            grade = (top_h - z) / max(run, 1e-6)
+            out.append(grade if kind != "railway" and spec.ramp_grade < grade <= RAMP_MAX else spec.ramp_grade)
+        return out
 
     # The road under the deck as built (the route's and its stubs'), sampled densely along the deck and across it.
     xs = np.arange(0.0, deck_len + 1e-9, CHECK_STEP_M)
@@ -576,13 +603,16 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
     clearance = round(float((underside(under_at) - under_h).min()), 2) if np.isfinite([za, zb]).all() else None
     rec |= {"clearance_m": clearance, "height_from": "dem_ends"}
     over_road = (float(under_at.min()) - LEVEL_MARGIN_M, float(under_at.max()) + LEVEL_MARGIN_M)
-    if (clearance is None or clearance < CLEARANCE_M) and signed is not None and signed >= CLEARANCE_M:
+    usual = FOOTBRIDGE_CLEAR_M if kind != "railway" and signed is None else None
+    stands = signed if signed is not None else usual
+    if (clearance is None or clearance < CLEARANCE_M) and stands is not None and stands >= CLEARANCE_M:
         # The bare-earth DEM doesn't show the deck (ramps or stairs at its ends, or data older than the bridge), but
-        # the road under it is signed for its clearance: level over the road at that clearance, and falling at a ramp's
-        # grade beyond it, to the straight line between its ends' ground.
-        level |= {"top": float(under_h.max()) + signed + spec.depth_m, "over": over_road, "grade": spec.ramp_grade}
-        rec |= {"clearance_m": round(float((underside(under_at) - under_h).min()), 2), "height_from": "maxheight",
-                "dem_clearance_m": clearance}
+        # the road under it is signed for its clearance, or it's a footbridge: level over the road at that clearance,
+        # and falling at a ramp's grade beyond it, to the straight line between its ends' ground.
+        top_h = float(under_h.max()) + stands + spec.depth_m
+        level |= {"top": top_h, "over": over_road, "grades": falls(top_h)}
+        rec |= {"clearance_m": round(float((underside(under_at) - under_h).min()), 2),
+                "height_from": "maxheight" if signed is not None else "usual", "dem_clearance_m": clearance}
         clearance = rec["clearance_m"]
     elif low and (clearance is None or clearance < signed):
         # A real low bridge, drawn at its signed height. Where the DEM's top stands far enough above that, the deck
@@ -593,7 +623,8 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
             depth = min(thin, spec.depth_m)
         else:
             depth = MIN_DEPTH_M
-            level |= {"top": float(under_h.max()) + signed + depth, "over": over_road, "grade": spec.ramp_grade}
+            top_h = float(under_h.max()) + signed + depth
+            level |= {"top": top_h, "over": over_road, "grades": falls(top_h)}
             if kind == "railway":
                 lo, hi = max(over_road[0], 0.0), min(over_road[1], deck_len)
                 rise = max(level["top"] - float(straight(lo)), level["top"] - float(straight(hi)))
@@ -681,6 +712,19 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         if u - g > 0.3 and (solid_ok is None or solid_ok(_outline(p, h, along, across)).all()):
             abut_walls.append(decks.collider_box(p, h, along, across, g - 0.3,
                                                  min(u, g + COLLIDER_H)))
+    flights, stair_walls = 0, []
+    if kind != "railway" and level:
+        for end, on in zip((0.0, deck_len), [*(st.get("approaches") or []), [], []]):
+            got = _stairs(_point_at(deck_line, end), _heading_at(deck_line, end) * (1.0 if end else -1.0),
+                          np.asarray(on, float), float(top(end)), width, ground, road, footprint)
+            if got is None:
+                continue
+            steps, rails, outline, wall = got
+            concrete += steps
+            steel += rails
+            if solid_ok is None or solid_ok(outline).all():
+                stair_walls.append(wall)
+            flights += 1
     n_piers = 0
     hs_along, hs_depth = HEADSTOCK
     r = decks.COLUMN_R
@@ -744,12 +788,53 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         out.materials.add(material)
     if abut_walls:
         out.meshes += decks.meshes(f"1WALL_ABUT_{short}{cr['id']}", STEEL, abut_walls, frame, renderable=False)
+    if stair_walls:
+        out.meshes += decks.meshes(f"1WALL_STAIRS_FB{cr['id']}", STEEL, stair_walls, frame, renderable=False)
     if pier_walls:
         out.meshes += decks.meshes(f"1WALL_PIER_{short}{cr['id']}", STEEL, pier_walls, frame, renderable=False)
     return {**rec, "drawn": True, "reason": None, "width_m": round(width, 2),
             "top_m": [round(float(top(0.0)), 2), round(float(top(deck_len)), 2)],
             "supports_m": [round(x, 1) for x in sorted(set(supports))], "piers": n_piers,
-            "approach_m": round(approach_m, 1)}
+            "approach_m": round(approach_m, 1)} | ({"stairs": flights} if flights else {})
+
+
+def _stairs(p: np.ndarray, out: np.ndarray, on: np.ndarray, top_h: float, width: float, ground, road, footprint):
+    """A flight of stairs from a footbridge's end at `p`, `top_h` high, down to the ground: along `on` (the path that goes
+    on from there, if any), else on in the deck's own direction `out`, else to a side, off the roads (`road`, `footprint`).
+    Its steps, its railings, its outline in plan and a wall round it; None where none is needed or none fits."""
+    here = float(np.asarray(ground(p[:1], p[1:]), float)[0])
+    if np.isfinite(here) and top_h - here < STAIRS_FROM_M:
+        return None
+    left = np.array([-out[1], out[0]])
+    ways = [out, left, -left]
+    k = np.arange(1, STAIRS_MAX + 1)
+    foot = np.cumsum(np.where(k % STAIR_FLIGHT, STAIR_GOING_M, STAIR_LANDING_M))  # how far out each step ends
+    step_h = top_h - k * STAIR_RISE_M
+    if len(on) >= 2:
+        first = _point_at(on, 5.0) - p
+        ways.insert(0, first / max(float(np.hypot(*first)), 1e-9))
+    for d in ways:
+        # A flight to one side leaves the deck's edge by its end; one going on leaves the end itself.
+        a = p if d @ out > 0.5 else p - out * width / 2 + d * width / 2
+        q = a + d * foot[:, None]
+        g = np.asarray(ground(q[:, 0], q[:, 1]), float)
+        landed = np.flatnonzero(step_h <= g)
+        if not len(landed) or not np.isfinite(g[:landed[0] + 1]).all():
+            continue
+        n = int(landed[0]) + 1
+        length = float(foot[n - 1])
+        middle = a + d * length / 2
+        outline = _outline(middle, d, length, width)
+        if _on_road(road, middle, d, length, width) or footprint is not None and shapely.intersects(footprint, shapely.Polygon(outline).buffer(LOW_ABUT_CLEAR_M)):
+            continue
+        ends = np.r_[0.0, foot[:n]]
+        steps = [decks.box(a + d * (x0 + x1) / 2, d, x1 - x0, width, h - STAIR_SLAB_M, h)
+                 for x0, x1, h in zip(ends[:-1], ends[1:], step_h)]
+        turns = np.unique(np.r_[0.0, *[(foot[j - 1], foot[j]) for j in range(n) if (j + 1) % STAIR_FLIGHT == 0], length])
+        rails = decks.railing(a + d * turns[:, None], np.interp(turns, ends, np.r_[top_h, step_h[:n]]), width)
+        low = float(g[:n].min())
+        return steps, rails, outline, decks.collider_box(middle, d, length, width, low - 0.3, low + COLLIDER_H)
+    return None
 
 
 def _outline(p: np.ndarray, h: np.ndarray, along: float, across: float) -> np.ndarray:
