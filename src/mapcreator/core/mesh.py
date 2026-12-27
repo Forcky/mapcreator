@@ -1000,6 +1000,18 @@ def _skirt_triangles(rb: Ribbon, first: int) -> tuple[np.ndarray, np.ndarray, np
             np.vstack(tris))
 
 
+def _quad_centres(pts: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """The middle of the quad each of a skirt's triangles is half of (`_grid_triangles`: one half's second and third
+    corners are the other's second and first), and the triangle's own middle where the other half isn't there."""
+    n = len(pts)
+    first, second = tri[:, 1] * n + tri[:, 2], tri[:, 1] * n + tri[:, 0]
+    out = pts[tri].mean(axis=1)
+    halves, others = np.isin(first, second), np.isin(second, first)
+    out[halves] = (pts[tri[halves, 1]] + pts[tri[halves, 2]]) / 2
+    out[others] = (pts[tri[others, 1]] + pts[tri[others, 0]]) / 2
+    return out
+
+
 def _fold_skirts(rb: Ribbon, fp: Footprint, index: dict, first: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """`_skirt_triangles` with stubs: the road's skirt less its cut quads, and each stub's, over the terrain's points.
     A vertex already among them (by its easting and northing, `index`) is shared; the others are added, numbered from
@@ -1241,7 +1253,7 @@ def _constrained(pts, hts, tri, keep, corridor, footprint):
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
                    uv_m: float = 8.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
-                   points: np.ndarray | None = None) -> list[Mesh]:
+                   points: np.ndarray | None = None, certain=None) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1258,6 +1270,9 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       - Vertex normals are the whole terrain's, so two classes' meshes meet without a change of shading.
     - `points`: more points (n, 2) for the terrain, clear of the footprint: a river's banks (`water.banks`). The lattice
       keeps POINT_CLEAR_M off them.
+    - `certain`: with `ground`, a function of points (n, 2) telling where its class ends on a sharp line (a petrol
+      station's paving): there it isn't smoothed into its neighbours, nor they into it. With it, both triangles of each
+      of the skirt's quads take the class at the quad's middle, or the line would be a row of teeth.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
     if extra is None:
@@ -1290,6 +1305,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     shapely.prepare(footprint)
     keep = shapely.contains_xy(corridor, cen[:, 0], cen[:, 1]) & ~shapely.contains_xy(footprint, cen[:, 0], cen[:, 1])
     pts, hts, tri = _constrain(pts, hts, tri, keep, corridor, footprint)  # every outline edge a triangle's edge
+    folded = len(tri)
     if fold_skirt:
         skirt_xy, skirt_h, skirt_tri = (_skirt_triangles(rb, len(pts)) if extra is None
                                         else _fold_skirts(rb, extra, index, len(pts)))
@@ -1301,7 +1317,13 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     cen = pts[tri].mean(axis=1)
     dist, station = cKDTree(cxy).query(cen, workers=cpus.count())
     chunk = (s[station] // (CHUNK_M * 2)).astype(int)
-    material = np.asarray(ground(cen, dist), dtype=object) if ground is not None else None
+    if ground is not None:
+        at = cen
+        if certain is not None and fold_skirt:
+            at = np.vstack([cen[:folded], _quad_centres(pts, tri[folded:])])
+        material = np.asarray(ground(at, dist), dtype=object)
+    else:
+        material = None
 
     out: list[Mesh] = []
     if material is None:
@@ -1309,7 +1331,8 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
             out.extend(_split_by_vertex_limit(f"1GRASS_T{k:03d}", tri[chunk == k], pts, hts, frame, uv_m))
         return out
     road = classmap.Road.from_ribbon(rb)
-    material = classmap.tidy(material, tri, pts, hts, road, cut=cut)
+    loose = ~np.asarray(certain(at), bool) if certain is not None else np.ones(len(tri), bool)
+    material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
     if rb.closed and cut is not None:
         # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.
         at = s[cKDTree(cxy[:-1]).query(pts, workers=cpus.count())[1]][tri]
