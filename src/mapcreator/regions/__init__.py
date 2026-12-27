@@ -205,7 +205,7 @@ def _tas_footprints(bbox, settings: Settings) -> list:
     from mapcreator.providers.tas_list.buildings import records
 
     key = ("tas_buildings", tuple(bbox), str(settings.cache_dir))
-    return corridor_memo.shared(key, lambda: records(bbox, settings))
+    return corridor_memo.shared(key, lambda: records(bbox, settings), downloads_to=settings.cache_dir)
 
 
 def _tas_buildings(bbox, settings: Settings):
@@ -922,7 +922,7 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers import corridor_memo
 
         key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
-        return corridor_memo.shared(key, lambda: load(bbox, settings))
+        return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records
 

@@ -5,7 +5,7 @@ The hosted service has four parts. Each can run on a different machine.
 | Part | What | Needs |
 |---|---|---|
 | **Web app** (`mapcreator-web`) | Map page, job API, queue (SQLite), worker API | Small. Reachable from the internet, normally behind a reverse proxy or tunnel |
-| **Build worker** (`mapcreator-worker`) | Pulls jobs, runs the pipeline, uploads zips | CPU and disk: about 2–6 CPU-minutes and 1–2 GB of RAM per 10 km of track. Makes outbound connections only |
+| **Build worker** (`mapcreator-worker`) | Pulls jobs, runs the pipeline, uploads zips | CPU and disk: about 2–6 CPU-minutes and 1–2 GB of RAM per 10 km of track. A build uses two processors for part of its time. Makes outbound connections only |
 | **Object storage** | Finished zips, served to players | Any S3-compatible bucket (e.g. Cloudflare R2) with a public download domain |
 | **Router** (GraphHopper, car profile) | Route previews on the map page | About 0.5 GB of RAM to serve Australia. The import needs about 3 GB for about 1.5 h |
 
