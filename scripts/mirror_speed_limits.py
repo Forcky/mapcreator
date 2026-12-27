@@ -45,6 +45,7 @@ def main(argv=None) -> int:
     ap.add_argument("--state", choices=("tas", "vic", "nsw", "wa"), default="tas", help="whose speed zones (default tas)")
     args = ap.parse_args(argv)
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    length = ""
     if args.state == "vic":
         from mapcreator.providers.vic import speed_zones as vsz
 
@@ -73,10 +74,12 @@ def main(argv=None) -> int:
         zones, modified = sl.fetch()
         write = sl.write_mirror
         what = "State roads' speed limits"
+        length = f", {sum(z.line.length for z in zones) / 1000:.0f} km"  # its lines are in metres; the others' aren't
     if not zones:
         print("no zones returned; the old file is left as it was", file=sys.stderr)
         return 1
-    print(f"{what}: {len(zones)} zones" + (f" (last updated {modified})" if modified else ""), flush=True)
+    # a scheduled refresh reads its counts from this line, so its wording is fixed (`tests/test_speed_zones.py`)
+    print(f"{what}: {len(zones)} zones{length}" + (f" (last updated {modified})" if modified else ""), flush=True)
     write(args.out, zones, {"fetched": now, "modified": modified})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0

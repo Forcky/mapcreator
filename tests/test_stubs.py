@@ -577,6 +577,18 @@ def test_stub_meshes_are_named_by_surface_and_packed_by_material():
         assert np.allclose(np.linalg.norm(m.normals, axis=1), 1.0, atol=1e-3)
 
 
+def test_a_side_street_has_no_painted_lines_and_a_bigger_side_road_has():
+    edge, middle = textures.edge_line_u("road_marked"), textures.LINE_W_M / 2 / textures.ROAD_MARKED_WIDTH_M
+    for highway, tags, bare in (("residential", {}, True), ("residential", {"lane_markings": "yes"}, False),
+                                ("tertiary", {}, False)):
+        _, _, plan, _, b = built([junction(300.0, 90.0, highway=highway, tags=tags)])
+        assert plan[0].get("bare", False) is bare
+        m = next(m for m in b.meshes if m.name.startswith("1ROAD_J"))
+        u = np.asarray(m.uvs)[:, 0][np.asarray(m.triangles)]
+        assert bool(u.min() > edge) is bare
+        assert bool(((u.min(axis=1) < 0.5 - middle) & (u.max(axis=1) >= 0.5)).any()) is not bare
+
+
 def test_ribbon_skirt_caps_hold_the_skirt_short_and_leave_the_verge_alone():
     c, sec = road(n=201)
     args = (c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"], sec["slope_left"],
@@ -1118,3 +1130,12 @@ def test_ribbons_geos_cannot_intersect_are_still_compared(monkeypatch):
 
     monkeypatch.setattr(shapely, "intersection", refuse)
     assert stubs._overlapping(bow, other).tolist() == [True, False]
+
+
+def test_a_piece_with_no_triangles_makes_no_mesh():
+    """27 Dec 2026, a Canberra route: a roundabout exit's verge cut to nothing, and a KN5 takes no empty mesh."""
+    corners = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]])
+    nothing = (corners, corners[:, :2], np.empty((0, 3), int))
+    assert mesh.soup_meshes("1GRASS_J", "grass", [nothing, nothing], FRAME) == []
+    both = mesh.soup_meshes("1GRASS_J", "grass", [nothing, (corners, corners[:, :2], np.array([[0, 1, 2]]))], FRAME)
+    assert [len(m.triangles) for m in both] == [1]

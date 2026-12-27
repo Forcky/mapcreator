@@ -628,7 +628,10 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 ## Lane arrows (`core/lane_marks.py`)
 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
-- **Only where `turn:lanes` is mapped.** A road with three or more lanes and no turn tags keeps its single dashed centre line, so lane lines can start and stop along a street.
+- **Arrows only where `turn:lanes` is mapped.** Other roads with three lanes or more have their lane lines, from how many lanes are mapped.
+- **A two-way road with three lanes, and no tag for which way the third runs,** keeps its single dashed centre line.
+- **A local street that does have a centre line** is drawn without one unless that's mapped (`lane_markings=yes`): most have none (`section.unmarked_street`).
+- **Where the number of lanes changes, the lines stop and start square.** No taper is mapped, so none is painted.
 - **Only on the route.** A side road's own approach lanes aren't painted.
 - **No stop line** is painted at the end of an approach.
 - **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.
@@ -702,6 +705,14 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
 - **Hobart's footpaths come from the council's own areas** (27 Dec 2026, `kerbs.council_paths`), where the mirror holds them. On four streets the width was over 0.5 m out along about a third of their length, and concrete and asphalt were the wrong way round along half of the city centre's and three quarters of York Street's; both now follow the council, but where a building stands in the way. Where OSM's line for a footpath runs behind the kerb and the council's area starts at it, the council's is built, with no grass before it. A path behind a strip of grass is drawn there where OSM has it too, else at the kerb, as wide as it is. Gravel ones are drawn as the rule has it.
+
+### Street lights from OpenStreetMap
+
+In use where the OSM index was built since they were added. Built on Halifax Street in Adelaide (all 31 lights at their own places), Redfern Street in Canberra (12 of 19) and Northgate Road in Brisbane (none: OSM has seven beside its 1.1 km, so the rule lights it) on 27 Dec 2026; not yet driven in the game.
+
+- **A mapper's light may be a few metres off,** and a street traced only on one side is lit only on that side.
+- **Heights and arms are estimates** for nearly all: OSM has a height for about 1 in 90.
+- **A light on a power pole gets a column of its own.** Where we draw the pole too, the light moves 1.5 m clear of it.
 
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 
