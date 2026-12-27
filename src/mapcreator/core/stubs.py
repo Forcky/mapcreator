@@ -347,7 +347,7 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
             return None, "skew"
         # A kerbed town junction's flare follows its kerb return (`core.kerbs`, set by the section stage).
         radius = max(min(float(j.get("flare_radius_m", FLARE_RADIUS_M)), FLARE_MAX_M * half_tan) * scale[name],
-                     FLARE_MIN_RADIUS_M)
+                     float(j.get("flare_min_radius_m", FLARE_MIN_RADIUS_M)))
         tangent = radius / half_tan
         if tangent > FLARE_MAX_TANGENT_M:
             return None, "skew"

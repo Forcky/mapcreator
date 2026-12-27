@@ -60,9 +60,38 @@ def test_gaps_under_100_m_close_and_stretches_under_150_m_drop():
     assert out[100:450].all()  # the 60 m gap closed, so the 90 m piece joins the first
     assert not out[700:800].any()  # 100 m on its own: dropped
     hard = np.zeros(1000, bool)
-    hard[320] = True  # a bridge in the gap stays bare, and splits it: the 129 m beyond it is then too short
+    hard[320] = True  # a bridge in the gap stays bare, and the street carries on past it
     out = kerbs.stretches(m, s, hard=hard)
-    assert out[100:320].all() and not out[320:450].any()
+    assert out[100:320].all() and not out[320] and out[321:450].all()
+    hard[320:440] = True  # but not for the last 10 m
+    out = kerbs.stretches(m, s, hard=hard)
+    assert out[100:320].all() and not out[320:].any()
+
+
+def test_a_longer_gap_closes_where_the_road_still_looks_like_a_street():
+    s = np.arange(1500, dtype=float)
+    m = (s < 300) | (s >= 640) & (s < 900) | (s >= 1310)
+    street = (s >= 300) & (s < 640) & (s % 10 != 0)  # nine tenths of the first gap
+    street |= (s >= 900) & (s < 1310)  # and all of the second, too long
+    assert not kerbs.stretches(m, s)[300:640].any()
+    out = kerbs.stretches(m, s, street=street)
+    assert out[:900].all() and not out[900:1310].any()
+    assert not kerbs.stretches(m, s, street=street & (s % 3 == 0))[300:640].any()
+
+
+def test_a_city_street_with_few_buildings_keeps_its_kerbs_and_a_country_road_doesn_t():
+    """Hobart's waterfront (27 Dec 2026): 346 m of a one-way street with four lanes had none, between two kerbed ones."""
+    s = np.arange(800, dtype=float)
+    xy = np.column_stack([s, np.zeros(800)])
+    houses = [(x, y) for x in (*range(0, 250, 20), *range(550, 800, 20)) for y in (-20.0, 20.0)]
+
+    def kerbed(tags):
+        p = kerbs.plan(s, xy, np.zeros(800), np.zeros(800, int), [tags], np.full(800, 6.0), np.full(800, 6.0),
+                       centroids=houses)
+        return p.kerb["L"][300:500]
+
+    assert kerbed({"highway": "trunk", "maxspeed": "50", "oneway": "yes", "lanes": "4"}).min() == 1.0
+    assert kerbed({"highway": "tertiary", "maxspeed": "50"}).max() == 0.0
 
 
 def test_a_town_stretch_is_kerbed_and_the_country_either_side_is_not():
@@ -868,3 +897,27 @@ def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_unc
             left_out = ~kerbs._area_ok(a, b, quads)
             gap = np.hypot(*(b - a)[:, :2].T)
             assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
+
+
+def test_a_suburb_s_footpath_doesn_t_bulge_where_the_reserve_s_depth_changes():
+    """Paved to the reserve up to 3 m deep and 1.5 m wide past that, it widened for the few metres the reserve's edge
+    took from one depth to the other: 535 places in 95 km of town kerbs (Dec 2026)."""
+    def deep(*spans, n=200):
+        w = np.full(n, 1.5)
+        for a, b, m in spans:
+            w[a:b] = m
+        return np.convolve(np.pad(w, 3, mode="edge"), np.full(7, 1 / 7), mode="valid")
+
+    town, cbd = np.zeros(200, bool), np.ones(200, bool)
+    width = deep((60, 140, 5.5))  # a wide verge from 60 to 140 m
+    assert ((width > 1.6) & (width <= 3.0)).any()
+    assert np.allclose(kerbs._paved(width, town, 1.0), 1.5)
+    assert np.array_equal(kerbs._paved(width, cbd, 1.0), width)  # a CBD's is paved to the reserve
+    width = deep((60, 140, 2.6), (95, 103, 5.0))  # paved to a reserve 2.6 m deep, past a gap in it
+    paved = kerbs._paved(width, town, 1.0)
+    assert np.allclose(paved[70:130], 2.6, atol=0.05) and np.allclose(paved[:50], 1.5) and np.allclose(paved[150:], 1.5)
+    assert np.abs(np.diff(paved)).max() < 0.35 and (paved <= width).all()
+    width = deep((60, 70, 1.2))  # where the reserve is shallower the path is as narrow as that, however short
+    assert kerbs._paved(width, town, 1.0)[64] == pytest.approx(1.2)
+    width = np.where(np.arange(200) < 80, 0.0, 2.4)  # no kerb, then a stretch of one width: that, to its end
+    assert np.array_equal(kerbs._paved(width, town, 1.0), width)
