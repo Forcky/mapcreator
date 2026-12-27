@@ -236,7 +236,7 @@ def test_the_region_s_streets_come_from_the_index_and_from_no_public_server(tmp_
     found = australia(55).streets(bbox, settings)
     assert sorted((s.kind, s.ground, round(s.line.length)) for s in found) == [("driveway", "bare", 60), ("road", "", 300)]
     walks = australia(55).paths(bbox, settings)
-    assert [(s.kind, s.ground, round(s.line.length)) for s in walks] == [("path", "concrete", 60)]
+    assert [(s.kind, s.ground, round(s.line.length)) for s in walks] == [("path", "", 60)]
     assert australia(55).streets(bbox, replace(settings, osm_index="")) == []
     assert australia(55).streets(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
 
@@ -394,9 +394,9 @@ def test_no_city_centre_behind_a_nature_strip():
 
 
 @pytest.mark.parametrize("tags,want", [
-    ({"highway": "footway"}, (1.2, streets.CONCRETE)),
+    ({"highway": "footway"}, (1.2, "")),  # not said: concrete, but on a beach
     ({"highway": "footway", "footway": "sidewalk", "surface": "asphalt"}, (1.2, streets.SEALED)),
-    ({"highway": "cycleway"}, (2.0, streets.CONCRETE)),
+    ({"highway": "cycleway"}, (2.0, "")),
     ({"highway": "cycleway", "surface": "asphalt", "width": "3"}, (3.0, streets.SEALED)),
     ({"highway": "pedestrian", "surface": "paving_stones"}, (5.0, streets.CONCRETE)),
     ({"highway": "path", "surface": "fine_gravel", "width": "0.3"}, (0.8, streets.BARE)),
