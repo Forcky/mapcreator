@@ -36,6 +36,7 @@ MAX_GAP_M = cameras.MAX_GAP_M
 CAMERAS_MAX = 200  # about: on a long road both of those grow, so that there are no more
 SEEN_LEAST = 0.6  # a camera seeing less of its stretch than this gets another before it, halfway to the last one,
 HELPER_APART_M = 70.0  # where that leaves them this far apart
+SEEN_NONE = 0.1  # one seeing no more than this, as on the hill over a tunnel, isn't used: the next ones show its ends
 RUN_OFF_M = 100.0  # a run-off after the finish longer than this has a camera at its end
 AFTER_M = cameras.AFTER_M  # a camera keeps a car this long after it passes, or a third of the way to the next
 ALONG_M = (0.0, 20.0, -20.0, 40.0, -40.0)  # places tried: along the road from the bend,
@@ -244,6 +245,10 @@ def plan(road: RoadModel, line: AiLine, gates: Sequence[float], near: Surroundin
             if v is not None and v["seen"] < SEEN_LEAST and p is not None and x - p >= 2 * HELPER_APART_M]
     if more:  # where trees or a bank hide the cars, one more on the way to it
         at = sorted([*at, *more])
+        found = [camera(x, *ab) for x, ab in zip(at, _stretches(at, drive))]
+    seeing = [x for x, v in zip(at, found) if v is None or v["seen"] > SEEN_NONE]
+    if 0 < len(seeing) < len(at):
+        at = seeing
         found = [camera(x, *ab) for x, ab in zip(at, _stretches(at, drive))]
     out: list[dict] = []
     begin = None
