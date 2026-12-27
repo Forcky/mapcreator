@@ -76,7 +76,7 @@ def test_signs_at_the_ends_other_kinds_and_repeats_are_left_out_and_differing_on
     out, count = boards(sign(30, 6), sign(980, 6, oid="2"), sign(300, 6, oid="3"), sign(303, 5, oid="4"),
                         sign(500, 6, value=80, oid="5", board=(0.9, 1.2)), sign(600, 6, kind="stop", oid="6"))
     assert [(b.station, b.value, b.size) for b in out] == [(300, 60, (0.6, 0.8)), (500, 80, (0.9, 1.2))]
-    assert count == {"signs": 2, "at_ends": 2, "no_value": 0, "repeated": 1, "differ": 1}
+    assert count == {"signs": 2, "at_ends": 2, "no_value": 0, "repeated": 1, "differ": 1, "undecided": 0}
 
 
 def draw(limits, posted=None):
@@ -91,6 +91,9 @@ def test_real_signs_replace_the_made_up_ones_near_them_facing_the_same_way():
     real = [Board(520, "L", 1, "speed", 80, (0.6, 0.8))]
     assert draw(limits, (real, none))[1]["speed_signs"] == 4  # the forward one at 500 m gives way to it
     assert draw(limits, ([], none))[1]["speed_signs"] == 4
+    # Each sign's place is given, for what's put up after it to keep clear of.
+    posts = np.array(draw(limits, (real, none))[1]["sign_posts"])
+    assert posts.shape == (4, 2) and np.abs(posts[:, 0] - S[520]).min() < 1.0
 
 
 def test_where_the_record_is_complete_no_sign_is_made_up():
