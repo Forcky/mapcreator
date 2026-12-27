@@ -113,6 +113,17 @@ def test_a_failed_read_is_an_error_not_an_empty_forest(tmp_path):
         meta.load_corridor(_line(), 30)  # the scenery stage catches this and keeps WorldCover alone
 
 
+@pytest.mark.parametrize("message, missing", [
+    ("HTTP response code: 404", True),
+    ("/tmp/tiles/31.tif: No such file or directory", True),
+    ("HTTP response code: 503", False),
+    ("'/tmp/run-404/31.tif' not recognized as being in a supported file format.", False),
+    ("Read failed: got 404 bytes, wanted 65536", False),
+])
+def test_only_an_answer_that_there_is_no_file_counts_as_none(message, missing):
+    assert mc._missing(rasterio.errors.RasterioIOError(message)) is missing
+
+
 def test_the_mask_can_be_switched_off(monkeypatch):
     from mapcreator import config
     monkeypatch.setenv("MAPCREATOR_META_CANOPY", "0")

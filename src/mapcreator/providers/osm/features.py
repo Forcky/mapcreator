@@ -78,11 +78,19 @@ KINDS: dict[str, Kind] = {
     "car_park": Kind((("amenity", "parking"),), frozenset({AREA}),
                      ("amenity", "parking", "surface", "access", "capacity", "building", "covered", "layer", "location",
                       "disused", "abandoned", "construction", "proposed")),
+    # Sports grounds (`osm.sports`), as areas.
+    "pitch": Kind((("leisure", "pitch"),), frozenset({AREA}),
+                  ("leisure", "sport", "surface", "building", "covered", "indoor", "layer", "location", "disused", "abandoned",
+                   "construction", "proposed")),
     # Fences, walls and hedges (`osm.barriers`), as lines; a closed one's own tags say what it's round.
     "barrier": Kind((("barrier", "fence"), ("barrier", "wall"), ("barrier", "hedge")), frozenset({LINE}),
                     ("barrier", "fence_type", "fence:type", "wall", "wall:type", "material", "height", "layer", "location",
                      "tunnel", "bridge", "indoor", "leisure", "amenity", "landuse", "power", "man_made", "noise_barrier",
                      "disused", "abandoned", "proposed", "construction")),
+    # Street lights mapped one by one (`osm.street_lamps`).
+    "street_lamp": Kind((("highway", "street_lamp"),), frozenset({POINT}),
+                        ("highway", "height", "support", "lamp_mount", "lamp_type", "light:count", "location", "layer",
+                         "tunnel", "indoor", "disused", "abandoned", "power")),
 }
 
 SCHEMA = """
