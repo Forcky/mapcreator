@@ -16,7 +16,8 @@ from scipy import ndimage
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import buildings, canopies, damp, far_ground, grass, grassfx, signals, snow, street_lights, textures, treefx
+from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
+                             snow, sports_grounds, street_lights, textures, treefx)
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Season
@@ -447,6 +448,27 @@ def test_the_ground_never_comes_through_the_road(level):
             assert (middle[:, 2] - grid.height(z, middle)).min() > 0
     assert seen > 1000
     assert any("_by_terrain" in v for v in verges)  # its grass is coloured for the ground beside it
+
+
+def test_the_ordinary_track_s_posts_stop_a_car_and_its_walls_don_t():
+    solid = [f"1WALL_{p}" for p in (signs.MESH_PREFIX, "SIGN_BOARD", "SIGNAL", "BUSSTOP", parking.MESH_PREFIX, gates.PREFIX, "MARSHAL")]
+    solid += [sports_grounds.COLLIDER_MESH, playgrounds.COLLIDER_MESH, car_parks.COLLIDER_MESH]
+    assert all(f"{name}_000".startswith(beamng_level.POSTS) for name in solid)
+    # A closed side road is open here, a tree has its own trunk, and the rest are felt as they're drawn.
+    for name in ("CLOSURE", "POLICE", "END_START", "BANK", "TRUNK", "RAIL_L", "BRIDGE", "BUILDINGS", "FENCE", "TUNNEL"):
+        assert not f"1WALL_{name}_000".startswith(beamng_level.POSTS)
+
+
+def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
+    def box(x, y):
+        return formats.Part("m", np.array([[x, y, 0.0], [x + 1, y, 0], [x, y + 1, 0]]), np.tile([0.0, 0, 1], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+
+    made = beamng_level.Level("l", tmp_path / "levels" / "l")
+    near, far = beamng_level._statics(made, "small", [box(10, 10), box(2010, 10)], felt=False, px=150, posts=[box(20, 20), box(700, 20)])
+    assert (near["collisionType"], far["collisionType"]) == ("Collision Mesh", "None")
+    parts = formats.read_dae((made.root / "art/shapes/world/small_0_0.dae").read_text(encoding="utf-8"))
+    assert sorted((parts["Colmesh-1"].pos + near["position"])[:, 0].round(3)) == [20, 20, 21, 700, 700, 701]
+    assert beamng_level._statics(made, "none", [], felt=False, px=150, posts=[box(0, 0)]) == []
 
 
 def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coarse):
