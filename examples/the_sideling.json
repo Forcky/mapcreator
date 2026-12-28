@@ -11,5 +11,6 @@
     }
   ],
   "width": "as_mapped",
-  "layouts": "both"
+  "layouts": "both",
+  "follow_road": true
 }
