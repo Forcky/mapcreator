@@ -242,6 +242,12 @@ def test_far_ground_is_kept_only_outside_the_terrain_and_goes_down_under_its_edg
 
 # -- plants ----------------------------------------------------------------------------------------------------------------
 
+def test_every_plant_a_road_can_have_has_its_pictures():
+    for name in (*treefx.MODEL_NAMES, *treefx.SHRUBS, treefx.TREE_FERN):
+        used = {m for lod in treefx.model(name).lods for m in lod}
+        assert used <= set(plants.PICTURES), name
+
+
 def test_a_tree_has_three_details_its_own_materials_and_a_trunk_that_stops_a_car():
     model = treefx.model("euc_young")
     parts = formats.read_dae(plants.shape(model, {"bark": "b", "leaves": "l"}))
