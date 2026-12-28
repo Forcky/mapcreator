@@ -22,6 +22,7 @@ UNDER_M = 0.03, 0.15, 0.3
 MESH_TO_M, DATA_FROM_M = 40.0, 90.0
 HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past its edge
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
+LAKE_FLAT, LAKE_OFF_M, LAKE_GAP = 0.01, 0.3, 4  # a lake in the height data: its slope, how far off the track's level, and posts between
 # The game's largest terrain with every feature of it working, in posts a side, and how far apart its posts may be (m).
 MOST, CELLS_M = 4096, (1.0, 2.0, 4.0, 8.0, 16.0)
 # How far from the road and all that's laid the track's own ground lies over the terrain too, by the metres between posts:
@@ -157,6 +158,28 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
         deep = np.clip(ndimage.distance_transform_edt(wet, sampling=grid.cell) * rate, least, most)
         z = np.where(wet, np.minimum(z, np.nan_to_num(water) - deep), z)
     return z.astype(np.float32)
+
+
+def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray) -> np.ndarray:
+    """`water` with the level ones (`level`) carried on over the rest of their lake. The track's water ends some way from the
+    road; past that the height data has the lake's own surface, which is flat and at nearly the same height."""
+    on = np.isfinite(water) & level
+    if not on.any():
+        return water
+    near = ndimage.binary_dilation(on, iterations=LAKE_GAP) & ~np.isfinite(water)
+    at = ndimage.distance_transform_edt(~on, return_distances=False, return_indices=True)
+    top = np.nan_to_num(water)[tuple(at)]
+    dy, dx = np.gradient(data, grid.cell)
+    flat = ndimage.uniform_filter(np.hypot(dx, dy), 5) < LAKE_FLAT
+    lake = flat & ~np.isfinite(water) & (np.abs(data - top) <= LAKE_OFF_M)
+    names, _ = ndimage.label(lake | near)
+    joins = np.zeros(names.max() + 1, bool)
+    joins[names[near]] = True
+    joins[0] = False
+    more = joins[names] & lake
+    # Up to its shore: the squares beside it aren't flat, but as low.
+    more = ndimage.binary_dilation(more, iterations=LAKE_GAP) & ~np.isfinite(water) & (data <= top)
+    return np.where(more, top, water)
 
 
 def under_decks(laid: np.ndarray, built: np.ndarray) -> np.ndarray:
