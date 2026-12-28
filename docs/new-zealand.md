@@ -2,7 +2,7 @@
 
 A job file can build a road in New Zealand: `mapcreator build job.json`, as for any other. The hosted service refuses one, and says so when the route is previewed: `regions.job_region`, which the pipeline reads, knows the country, and `regions.region_for`, which the service asks first, doesn't until it's switched on. A build needs an OpenStreetMap index of New Zealand (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
 
-The first road built was 11.7 km of Crown Range Road, up from Queenstown's side. It's the only one looked at so far.
+The first road built was 11.7 km of Crown Range Road, up from Queenstown's side. It's the only one looked at so far. In the game (28 Dec 2026) four AI cars finish it, through hairpins of 6 to 8 m radius, and nothing jolts.
 
 ## What it's built from
 
@@ -43,16 +43,16 @@ Coordinates are in NZTM2000 (EPSG:2193), and heights above NZVD2016.
 
 Left out in New Zealand, because each was measured in Australian streets or follows an Australian standard: driveways and letterboxes made up for houses, fences between houses, solar panels, tree ferns, damp road in the shade of forest, signs with towns' names and distances, school zones' signs, and police cars at closed side roads.
 
-Still Australian where a road has them: bus stops' signs, street names' blades, floodway and speed hump signs, and the colours of parked cars (from South Australia's registrations).
+Still Australian where a road has them: the reflectors on bridges' parapets, bus stops' signs, street names' blades, floodway and speed hump signs, and the colours of parked cars (from South Australia's registrations).
 
 Trees are drawn with the models there are. None of the gums is used: a tall native tree is drawn as a conifer or a round-headed tree, and a tree fern isn't drawn. Bright green verges beside dry tussock are the temperate look's; a dry verge like the one Australia's dry farmland has would suit Central Otago better.
 
 ## Before a hosted service offers it
 
 1. **The router** needs New Zealand's roads. One GraphHopper graph can hold both countries' extracts, joined with osmium-tool.
-2. **The worker's OpenStreetMap index** needs them too: one index built from the joined extract. New Zealand's extract is about half the size of Australia's; alone, it takes 7 minutes and 1.8 GB of memory to index and comes to 1.7 GB (28 Dec 2026). From a joined extract the land cover of both countries is read and Australia's then left out, which costs time and memory that haven't been measured.
+2. **The worker's OpenStreetMap index** needs them too: one index built from the joined extract. New Zealand's extract is about half the size of Australia's; alone, it takes 7 minutes and 1.8 GB of memory to index and comes to 1.7 GB (28 Dec 2026). From a joined extract, where Australia's land cover is read too and then left out, it takes 31 minutes and 5.0 GB, and comes to 5.5 GB.
 3. **The worker's allowlist** needs `nz-elevation.s3-ap-southeast-2.amazonaws.com`, `services.arcgis.com` and `services6.arcgis.com`. The last two serve every customer of ArcGIS Online, so buildings, parcels, speed limits and land cover are better mirrored, as the councils' kerbs are (`docs/data-flows.md`).
 4. **The Land Cover Database for the whole country** would be better than OpenStreetMap's land cover: it tells tussock from pasture, and gorse from kānuka. Nothing waits for it. It would be downloaded once and kept beside the worker, with a setting for its place.
 5. **The switch** is one line, `NEW_ZEALAND_OPEN` in `regions/__init__.py`. With it the service's route check takes the country, the page is told of it by `/api/config` and opens links to its roads, and a refusal names both countries.
 6. **The map page's names and words** (`service/static/`). The search box's files have to be made again from both countries' extracts, `python scripts/make_place_names.py australia-latest.osm.pbf new-zealand-latest.osm.pbf`: New Zealand adds 74,000 roads and 5,600 places, 4 MB. The pages say Australia in words and in their credits, and those change with the switch.
-7. **More roads driven.** Only the Crown Range Road has been driven in the game. Six more build, pass their checks and look right in drawn views (28 Dec 2026): State Highway 2 over the Remutaka Hill, Dyers Pass in Christchurch, Signal Hill Road and George Street in Dunedin, Tāmaki Drive in Auckland and the gravel Tapu-Coroglen Road. The signs in the table above are still to do.
+7. **More roads driven.** Only the Crown Range Road has been driven in the game. Six more build, pass their checks and look right in drawn views (28 Dec 2026): State Highway 2 over the Remutaka Hill, Dyers Pass in Christchurch, Signal Hill Road and George Street in Dunedin, Tāmaki Drive in Auckland and the gravel Tapu-Coroglen Road. So do 17 of 18 roads picked at random over the whole country; the last was refused for points that turned back on themselves. The signs in the table above are still to do.
