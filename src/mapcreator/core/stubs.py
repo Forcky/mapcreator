@@ -90,6 +90,7 @@ SPIKE_M = 0.01  # an open stub's flare has no point this near the road's edge pa
 OPEN_RIBBON_M = 15.0  # as MIN_RIBBON_M, for an open stub: a longer one is tried instead (`pipeline.joins.JOIN_M`)
 OPEN_BEND = 0.012  # a metre: an open stub's grade changes no faster where there's room, 0.2 g at 45 km/h, and there's
 OPEN_SHIFT_M = 0.3  # room for it with its end this much above or below the ground (`_eased`)
+OPEN_HOLD_M = 10  # and it hardly changes in this much before the joint, where the road that carries on eases it
 OPEN_LEVEL = 0.8  # an open stub has only its own crown within this share of its length past its first full row
 THROAT_STEP_M = 1.0  # an open stub's throat has points inside it this far apart (`_through`),
 THROAT_BESIDE_M = 6  # takes its slope from this much of the road and the stub beside it,
@@ -1107,8 +1108,9 @@ SKIRTS_APART_M = 0.1  # each of two roads' skirts stops this far short of half w
 
 def _eased(z: np.ndarray) -> np.ndarray:
     """An open stub's heights every metre, with its grade changing as evenly as it can: a street that climbs at 1 in 5
-    from the edge of a level road is a sharp dip at 45 km/h. It leaves the road as the road slopes and ends as steep as
-    it did, up to OPEN_SHIFT_M higher or lower there, and is nowhere steeper than it was."""
+    from the edge of a level road is a sharp dip at 45 km/h. It leaves the road as the road slopes, ends up to
+    OPEN_SHIFT_M higher or lower than it did, and is nowhere steeper than it was. Its slope hardly changes in its last
+    OPEN_HOLD_M, so there's no crest at the joint: the road that carries on eases to its own over a longer way."""
     n, bend = len(z), np.abs(np.diff(z, 2))
     if n < 6 or bend.max() <= OPEN_BEND:
         return z
@@ -1117,16 +1119,16 @@ def _eased(z: np.ndarray) -> np.ndarray:
     second, first = np.diff(eye, 2, axis=0), np.diff(eye, axis=0)
     grade = np.diff(z)
     steep = max(np.abs(grade).max(), 1e-6)
-    a_ub = np.vstack([np.hstack([second, zero((n - 2, n)), -np.ones((n - 2, 1))]),
-                      np.hstack([-second, zero((n - 2, n)), -np.ones((n - 2, 1))]),
+    rate = np.where(np.arange(n - 2) < n - 2 - OPEN_HOLD_M, 1.0, 0.2)[:, None]
+    a_ub = np.vstack([np.hstack([second, zero((n - 2, n)), -rate]), np.hstack([-second, zero((n - 2, n)), -rate]),
                       np.hstack([first, zero((n - 1, n + 1))]), np.hstack([-first, zero((n - 1, n + 1))]),
                       np.hstack([eye, -eye, zero((n, 1))]), np.hstack([-eye, -eye, zero((n, 1))])])
     b_ub = np.concatenate([zero(2 * (n - 2)), np.full(2 * (n - 1), steep), z, -z])
-    a_eq = np.hstack([np.vstack([eye[:2], first[-1:]]), zero((3, n + 1))])
+    a_eq = np.hstack([eye[:2], zero((2, n + 1))])
     bounds = [(None, None)] * (n - 1) + [(z[-1] - OPEN_SHIFT_M, z[-1] + OPEN_SHIFT_M)] + [(0, None)] * n \
         + [(OPEN_BEND, None)]
-    got = linprog(np.concatenate([zero(n), np.full(n, 1e-4 / n), [1.0]]), a_ub, b_ub, a_eq,
-                  np.concatenate([z[:2], grade[-1:]]), bounds, method="highs")
+    got = linprog(np.concatenate([zero(n), np.full(n, 1e-4 / n), [1.0]]), a_ub, b_ub, a_eq, z[:2],
+                  bounds, method="highs")
     return got.x[:n] if got.success else z
 
 

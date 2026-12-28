@@ -198,7 +198,7 @@ def test_an_open_stub_eases_onto_a_steep_street():
     z = 90 + np.concatenate([[0], np.cumsum(grade)])
     e = stubs._eased(z)
     assert np.abs(np.diff(z, 2)).max() > 0.024 and np.abs(np.diff(e, 2)).max() < 0.016
-    assert e[:2] == pytest.approx(z[:2]) and e[-1] - e[-2] == pytest.approx(z[-1] - z[-2])
+    assert e[:2] == pytest.approx(z[:2]) and np.abs(np.diff(e, 2)[-stubs.OPEN_HOLD_M:]).max() < 0.004  # no crest
     assert abs(e[-1] - z[-1]) <= stubs.OPEN_SHIFT_M + 1e-6 and np.diff(e).max() <= np.diff(z).max() + 1e-9
     gentle = 90 + 0.004 * np.arange(30.0) ** 2
     assert stubs._eased(gentle) is gentle

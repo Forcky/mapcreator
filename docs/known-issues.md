@@ -371,11 +371,10 @@ The route stage finds the real side roads that meet the route; each gets its fir
 
 `docs/joined-roads.md` says how they're built. `examples/networks/fern_tree.json` was driven in the game on 29 December 2026:
 
-- **The four joints** have no gap, no step and nowhere to fall through, both ways, at 30 and at 38 to 59 km/h, and no wheel reads grass on them.
+- **The four joints** have no gap, no step and nowhere to fall through, both ways, at 30 and at 38 to 59 km/h, and no wheel reads grass on them. The strongest jolt was 0.43 g, but for one of 0.49 g going up Hillborough Road from Cascade Road at 47 km/h, a street of 1 in 5: from a crest right at the joint, eased since. Worked out from the model, that crest is 0.11 g where it was 0.28 g.
 - **Off the layout's own road:** a 12.3 km loop over four of its junctions wasn't a cut, kept the lap valid and wasn't sent to the pits, with no "wrong way" even when driving backwards. The clock ran on. What it does when the finish is crossed after a loop hasn't been tried.
 - **AI cars:** six of six finished on Huon Road and on Strickland Avenue, past every open side road.
 - **The frame rate** was 97 a second against 107 for Huon Road on its own, at the same place.
-- **To drive again:** Hillborough Road's two ends, changed since. Its mouth at Huon Road had a fold (0.69 g at 56 km/h), and its street of 1 in 5 met Cascade Road in too short a curve (0.80 g at 44 km/h). Worked out from the model, they're now under 0.3 g.
 - A junction isn't the same with a council's kerb lines as without them: they make Huon Road 3 m wider at Hillborough Road's mouth. Check a network with the data the server has.
 - The road's surface changes its look a little at a joint: the stub has a side road's worn look, and the wheel tracks start past it.
 - A footpath starts square where the joining road takes over, because side roads' stubs have none.
