@@ -1646,18 +1646,17 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
 
 
 def _fences(region, settings: Settings, c, sec, frame: LocalFrame, gmap, meshes: list, water, *, zones: list,
-            blocked: np.ndarray, mapped=(), drives=(), signs=None) -> tuple[fences_core.Built, list]:
+            blocked: np.ndarray, mapped=(), drives=()) -> tuple[fences_core.Built, list]:
     """The post-and-wire fences: those between the road and the paddocks beside it (`_paddock_fences`), and the `mapped`
     ones, on the ground as built, and the land parcels' credits where they gave any. `drives`: the driveways, tracks and
-    service roads leaving the road, which go through them by a gate (`core.farm_gates`); `signs`: where the tracks'
-    closure signs stand (`farm_gates.closure_signs`)."""
+    service roads leaving the road, which go through them by a gate (`core.farm_gates`)."""
     known = gmap if gmap is not None and len(gmap) else None  # a map of driveways alone says nothing of the paddocks
     planned, credits = _paddock_fences(region, settings, c, sec, known, water, zones=zones, blocked=blocked)
     if not planned.runs:
         credits = []
-    planned, gates = farm_gates.in_fences(planned, drives, c, signs)
+    planned, gates = farm_gates.in_fences(planned, drives, c)
     known = {g.node for g in gates if g.node is not None}
-    gates += [g for g in farm_gates.mapped(drives, c, sec, blocked, signs) if g.node not in known]
+    gates += [g for g in farm_gates.mapped(drives, c, sec, blocked) if g.node not in known]
     planned.runs += mapped
     if not planned.runs and not gates:
         return fences_core.Built([], [], planned.stats), []
@@ -2357,24 +2356,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             image.save(textures[name])
         work.write_json(STAGE, CLOSURES, {"version": 1, "closures": closed.records})
         junction_stats["closures"] = closed.stats
-    # Tape and a sign across each side track's mouth (`stub_closures.place_tracks`): a stage closes them off too.
-    (out / TRACK_CLOSURES).unlink(missing_ok=True)
-    side_tracks = [d for d in route_stage.driveways(work, job) if d.get("kind") in stub_closures.TRACK_KINDS]
-    taped = None
-    if side_tracks:
-        top = stub_closures.TopSurface(meshes, frame, stub_closures.areas([{"outline": d["line"]} for d in side_tracks],
-                                                                           margin=15.0))
-        on_bridge = np.zeros(len(c["s"]), bool)
-        for key in ("bridge", "tunnel"):  # nothing meets the road at its level there
-            on_bridge |= np.asarray(c[key], bool) if key in c else False
-        taped = stub_closures.place_tracks(side_tracks, c, sec, frame, top,
-                                           skip=lambda d: bool(on_bridge[int(np.argmin(np.abs(c["s"] - d["at_m"])))]))
-        meshes += taped.meshes
-        for name, image in taped.textures.items():
-            textures[name] = str(out / f"{name}.png")
-            image.save(textures[name])
-        work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
-        junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 
     # Gates and cattle grids on the route, open, and water in the fords' dips (`core.gates`).
     (out / GATES).unlink(missing_ok=True)
@@ -2469,8 +2450,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     fenced, fence_credits = _fences(
         region, settings, c, sec, frame, gmap, meshes, water, blocked=no_fence, mapped=wires,
         drives=[m.junction for m in drive] if place is None else [],
-        signs=farm_gates.closure_signs(taped.records) if taped is not None else None, zones=not_here + (
-            [streets_beside.buffer(fences_core.DRIVE_CLEAR_M)] if streets_beside is not None else []) + (
+        zones=not_here + ([streets_beside.buffer(fences_core.DRIVE_CLEAR_M)] if streets_beside is not None else []) + (
             [shapely.MultiLineString(fence_lines).buffer(mapped_core.INSTEAD_M)] if fence_lines else []))
     (out / f"{street_items.TEXTURE}.png").unlink(missing_ok=True)
     items = street_items.Built()
@@ -2505,6 +2485,26 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         image.save(textures[name])
     work.write_json(STAGE, FENCES, {"version": fences_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
                                     **fenced.stats, "fences": fenced.records, "gates": fenced.gates})
+
+    # Tape and a sign across each side track's mouth (`stub_closures.place_tracks`): a stage closes them off too, but
+    # where a shut gate does.
+    (out / TRACK_CLOSURES).unlink(missing_ok=True)
+    side_tracks = [d for d in route_stage.driveways(work, job) if d.get("kind") in stub_closures.TRACK_KINDS]
+    taped = None
+    if side_tracks:
+        top = stub_closures.TopSurface(meshes, frame, stub_closures.areas([{"outline": d["line"]} for d in side_tracks],
+                                                                           margin=15.0))
+        on_bridge = np.zeros(len(c["s"]), bool)
+        for key in ("bridge", "tunnel"):  # nothing meets the road at its level there
+            on_bridge |= np.asarray(c[key], bool) if key in c else False
+        taped = stub_closures.place_tracks(side_tracks, c, sec, frame, top, gated=farm_gates.shut_ways(fenced.gates),
+                                           skip=lambda d: bool(on_bridge[int(np.argmin(np.abs(c["s"] - d["at_m"])))]))
+        meshes += taped.meshes
+        for name, image in taped.textures.items():
+            textures[name] = str(out / f"{name}.png")
+            image.save(textures[name])
+        work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
+        junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 
     # The far ends of the roads under the route's bridges fade into the ground (`crossing_roads.fade_meshes`).
     fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), frame)
