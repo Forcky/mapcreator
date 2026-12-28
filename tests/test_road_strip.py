@@ -242,3 +242,67 @@ def test_a_sag_too_tight_for_the_ai_s_speed_is_a_warning_not_a_failure():
     gentle = validate.Report()
     validate.vertical_checks(gentle, "t", line_with(sag / 10, 30.0))  # 600 m
     assert not gentle.warnings
+
+
+def evened(sample, speed_kmh=100.0, where=None, width=6.4):
+    """The heights along the line and what `even_beside` makes of them, with the pull (g) of each one's profile."""
+    n = len(S)
+    where = np.ones(n, bool) if where is None else where
+    speed, none = np.full(n, speed_kmh / 3.6), np.zeros(n, bool)
+    ground = sample(XY[:, 0], XY[:, 1])
+    prof = profile.mixed_profile(S, ground, none, where)
+    got = profile.even_beside(S, XY, HEADING, sample, ground, prof, speed, where, np.full(n, width))
+    pull = [np.abs(profile.vertical_g(S, profile.mixed_profile(S, z, none, where).z, speed)).max() for z in (ground, got)]
+    return ground, got, pull
+
+
+def slumped_edge(x, y):
+    """A road falling 2%, level across from 10 m right of the line to 2 m right of it. The line keeps to its edge, which
+    has slumped by up to 0.9 m between x = 180 and 230."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    return 50.0 - 0.02 * x - 0.9 * np.interp(x, [180, 200, 210, 230], [0, 1, 1, 0]) * np.clip((y + 3.0) / 3.0, 0, 1)
+
+
+def test_a_line_on_its_road_s_slumped_edge_takes_the_road_s_shape():
+    ground, got, (before, after) = evened(slumped_edge)
+    assert before > 0.2 and after < 0.05
+    assert np.abs(got - (50.0 - 0.02 * S)).max() < 0.15 < 0.8 < np.abs(ground - (50.0 - 0.02 * S)).max()
+    assert np.array_equal(got[:120], ground[:120]) and np.array_equal(got[290:], ground[290:])
+
+
+def test_a_real_dip_a_slow_street_and_a_road_with_nothing_level_beside_it_keep_their_heights():
+    def dip(x, y):  # right across the road
+        return slumped_edge(x, np.zeros_like(np.asarray(y, float)))
+
+    def bank(x, y):  # the ground falls away at 1 in 3 from the line
+        return slumped_edge(x, 0.0) - np.abs(np.asarray(y, float)) / 3
+
+    for sample in (dip, bank):
+        ground, got, _ = evened(sample)
+        assert np.array_equal(got, ground)
+    for kw in ({"speed_kmh": 40.0}, {"where": np.zeros(len(S), bool)}, {"where": S > 190}):
+        ground, got, _ = evened(slumped_edge, **kw)
+        assert np.array_equal(got, ground)
+
+
+@pytest.mark.parametrize("at_start", [False, True])
+def test_a_route_that_ends_over_a_culvert_s_gully_doesn_t_run_down_into_it(at_start):
+    # State Highway 2 on the Remutaka Hill: level to 8 m from its end, then 2.4 m down in 4 m.
+    z = 100.0 + 0.03 * S - 2.4 * np.clip((S - 391.0) / 4.0, 0, 1)
+    want = 100.0 + 0.03 * S
+    if at_start:
+        z, want = z[::-1], want[::-1]
+    everywhere = np.ones(len(S), bool)
+    got = profile.level_ends(S, z, everywhere)
+    assert np.abs(got - want).max() < 0.15
+    on = S > 30 if at_start else S < 370
+    assert np.array_equal(got[on], z[on])
+    assert np.array_equal(profile.level_ends(S, z, ~everywhere), z)  # a coarse DEM, or a bridge there
+
+
+def test_a_steep_street_keeps_its_ends():
+    # Baldwin Street in Dunedin climbs at 35%, and a street may end on a crest or in a sag.
+    ones = np.ones(len(S), bool)
+    for z in (0.35 * S, 0.35 * np.maximum(S - 300.0, 0.0), -((S - 200.0) ** 2) / 1500.0):
+        assert np.array_equal(profile.level_ends(S, z, ones), z)
+    assert np.array_equal(profile.level_ends(S[:20], z[:20], ones[:20]), z[:20])  # too short to tell
