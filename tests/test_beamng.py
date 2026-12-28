@@ -249,6 +249,23 @@ def test_every_plant_a_road_can_have_has_its_pictures():
         assert used <= set(plants.PICTURES), name
 
 
+def test_the_wind_swings_a_trees_branches_and_leaves_its_trunk_alone():
+    model = treefx.model("euc_tall")
+    parts = formats.read_dae(plants.shape(model, {"bark": "b", "leaves": "l"}))
+    for name, p in parts.items():
+        if name.startswith("Colmesh"):
+            assert p.rgb is None
+            continue
+        out = np.hypot(p.pos[:, 0], p.pos[:, 1])
+        assert p.rgb.shape == p.pos.shape and p.rgb.min() >= 0 and p.rgb.max() <= 1
+        assert (p.rgb[out < 0.3, 0] == 0).all()  # the trunk
+        assert set(np.unique(p.rgb[:, 2])) == {plants.LEAF_FLUTTER if p.material == "l" else 0.0}
+    leaves = next(p for p in parts.values() if p.material == "l")
+    assert leaves.rgb[:, 0].max() == 1.0 and np.ptp(leaves.rgb[:, 1]) > 0.5
+    tall, low = (plants.definition(n, "", treefx.model(n)) for n in ("euc_tall", "manuka_shrub"))
+    assert tall["windScale"] == 1 and tall["trunkBendScale"] < low["trunkBendScale"] and tall["mass"] > low["mass"]
+
+
 def test_a_tree_has_three_details_its_own_materials_and_a_trunk_that_stops_a_car():
     model = treefx.model("euc_young")
     parts = formats.read_dae(plants.shape(model, {"bark": "b", "leaves": "l"}))

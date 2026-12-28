@@ -721,7 +721,11 @@ def _sky(lat: float, lon: float) -> list[dict]:
                  {"texDirection": [0.8, 1], "texScale": 4, "texSpeed": 0.002}]},
             {"class": "Precipitation", "name": "rain", "dataBlock": "rain_medium", "numDrops": 0, "boxWidth": 14, "boxHeight": 8,
              "dropSize": 0.5, "minSpeed": 0.4, "maxSpeed": 0.5, "minMass": 4, "maxMass": 5, "splashSize": 0.25, "splashMS": 80,
-             "useTurbulence": False, "useWind": True, "fadeDist": 5, "fadeDistEnd": 10}]
+             "useTurbulence": False, "useWind": True, "fadeDist": 5, "fadeDistEnd": 10},
+            # A light breeze with a gust now and then, for the trees.
+            {"class": "ForestWindEmitter", "name": "breeze", "windEnabled": True, "radialEmitter": False, "strength": 1.5,
+             "gustStrength": 1, "gustFrequency": 6, "gustYawAngle": 20, "gustYawFrequency": 5, "gustWobbleStrength": 0.1,
+             "turbulenceStrength": 0.5, "turbulenceFrequency": 1.5, "hasMount": False}]
 
 
 # -- the level -----------------------------------------------------------------------------

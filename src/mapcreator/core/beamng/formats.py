@@ -82,6 +82,7 @@ class Part:
     nrm: np.ndarray
     uv: np.ndarray
     tri: np.ndarray
+    rgb: np.ndarray | None = None  # a colour a point, 0 to 1: how the game's wind moves a tree (`plants.sway`)
 
 
 def _rows(a: np.ndarray, fmt: str) -> str:
@@ -110,7 +111,8 @@ def split(part: Part, most: int = MAX_MESH_VERTICES) -> list[Part]:
             if len(used) <= most:
                 break
             take = max(1, int(take * most / len(used) * 0.98))
-        out.append(Part(part.material, part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
+        out.append(Part(part.material, part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3),
+                        part.rgb[used] if part.rgb is not None else None))
         rest = rest[take:]
     return out
 
@@ -131,10 +133,13 @@ def dae(details: Sequence[tuple[int, Sequence[Part]]], collision: Part | None = 
         geometry.append(
             f'<geometry id="g{i}" name="{name}"><mesh>' + _source(f"g{i}-p", p.pos, "XYZ", "%.3f")
             + _source(f"g{i}-n", p.nrm, "XYZ", "%.3f") + _source(f"g{i}-t", uv, "ST", "%.4f")
+            + (_source(f"g{i}-c", p.rgb, "RGB", "%.2f") if p.rgb is not None else "")
             + f'<vertices id="g{i}-v"><input semantic="POSITION" source="#g{i}-p"/></vertices>'
             f'<triangles material="{m}" count="{len(p.tri)}"><input semantic="VERTEX" source="#g{i}-v" offset="0"/>'
             f'<input semantic="NORMAL" source="#g{i}-n" offset="0"/>'
-            f'<input semantic="TEXCOORD" source="#g{i}-t" offset="0" set="0"/><p>{index}</p></triangles></mesh></geometry>')
+            f'<input semantic="TEXCOORD" source="#g{i}-t" offset="0" set="0"/>'
+            + (f'<input semantic="COLOR" source="#g{i}-c" offset="0" set="0"/>' if p.rgb is not None else "")
+            + f"<p>{index}</p></triangles></mesh></geometry>")
         nodes.append(f'<node id="{name}" name="{name}" type="NODE"><instance_geometry url="#g{i}"><bind_material>'
                      f'<technique_common><instance_material symbol="{m}" target="#{p.material}"/></technique_common>'
                      "</bind_material></instance_geometry></node>")
@@ -164,11 +169,12 @@ def read_dae(text: str) -> dict[str, Part]:
         if use is None:
             continue
         mesh = meshes[use.get("url")[1:]]
-        pos, nrm, uv = (np.array(a.text.split(), float) for a in mesh.iter(f"{at}float_array"))
+        pos, nrm, uv, *rgb = (np.array(a.text.split(), float) for a in mesh.iter(f"{at}float_array"))
         uv = uv.reshape(-1, 2)
         tri = np.array(mesh.find(f"{at}triangles/{at}p").text.split(), int).reshape(-1, 3)
         out[node.get("name")] = Part(next(use.iter(f"{at}instance_material")).get("target")[1:], pos.reshape(-1, 3),
-                                     nrm.reshape(-1, 3), np.column_stack([uv[:, 0], 1.0 - uv[:, 1]]), tri)
+                                     nrm.reshape(-1, 3), np.column_stack([uv[:, 0], 1.0 - uv[:, 1]]), tri,
+                                     rgb[0].reshape(-1, 3) if rgb else None)
     return out
 
 
