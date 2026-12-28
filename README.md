@@ -65,6 +65,7 @@ These are used across Australia:
 - **The road** and its surface, junctions and bridges come from OpenStreetMap.
 - **Heights** come from Geoscience Australia: its 5 m LiDAR model where that covers the whole road, or its 30 m model where nothing finer does.
 - **Trees and grass** come from ESA WorldCover's tree cover, checked against Meta and WRI's canopy map, and from vegetation and land use maps: NVIS and ABARES, or the state's own.
+- **Guard rails** stand where OpenStreetMap has them, or where the state's own record does in Victoria and the ACT, and where the ground drops away beside the road.
 - **Buildings, rivers and power lines** come from OpenStreetMap, with Geoscience Australia's year-round rivers and, outside Tasmania, Microsoft's building outlines where neither OpenStreetMap nor the state has a building.
 
 Each state and territory adds to that, or has something better:

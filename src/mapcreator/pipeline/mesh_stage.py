@@ -73,8 +73,8 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import (OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_PLATFORMS, OSM_SAND, OSM_SPEED_CAMERAS,
-                                       OSM_STREET_ITEMS, OSM_STREET_LIGHTS)
+from mapcreator.providers.base import (OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_PLATFORMS, OSM_ROAD_BARRIERS, OSM_SAND,
+                                       OSM_SPEED_CAMERAS, OSM_STREET_ITEMS, OSM_STREET_LIGHTS)
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -1416,9 +1416,10 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
     """`roadside.guard_rails(behind=)` with the surveyed barriers' own distances from the road, standing on the ground
     built. `behind`, a kerbed road's, goes first. One coded only by how far out it is comes in towards the road where the
     ground out there is much above or below the road's edge, and the barrier either side of it bends in with it
-    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part. It also
-    comes in to meet a bridge's parapet or a tunnel's wall (`fixed`, per side: the stations with one), and
-    none stands on a sealed shoulder (`shoulder`: `shoulders.widths`) unless it's coded that near."""
+    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part. So does one of
+    OSM's, whose distance is a guess too. It also comes in to meet a bridge's parapet or a tunnel's wall (`fixed`, per
+    side: the stations with one), and none stands on a sealed shoulder (`shoulder`: `shoulders.widths`) unless it's coded
+    or surveyed that near."""
     s, xy, nrm = c["s"], c["xy"], cl.normals(c["heading"])
     half = {"L": sec["half_left"], "R": sec["half_right"]}
     slope = {"L": sec["slope_left"], "R": sec["slope_right"]}
@@ -1428,9 +1429,12 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
         kerbed = behind[k] if behind is not None else (np.full(len(s), np.nan), np.full(len(s), np.nan))
         off, up = (np.array(a, float) for a in kerbed)
         least = shoulders.behind(shoulder[k])
+        mapped = np.isfinite(survey.mapped[k])
+        beyond[k] = np.where(survey.traced[k], np.maximum(beyond[k], least), beyond[k])
+        beyond[k] = road_survey.flared(s, masks[k], beyond[k], mapped, least)
         # A rail that only the ground's slope puts there stands behind the shoulder too.
         beyond[k] = np.where(np.isnan(beyond[k]) & (shoulder[k] > 0), least, beyond[k])
-        mapped = np.isfinite(survey.mapped[k])
+        mapped &= ~survey.traced[k]
         beyond[k] = np.where(mapped, beyond[k], road_survey.towards(s, beyond[k], fixed[k]))
         rows = np.flatnonzero(masks[k] & np.isfinite(beyond[k]) & ~np.isfinite(off) & ~fixed[k])
         if len(rows):
@@ -1449,6 +1453,29 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
             up[lost] = -off[lost] * roadside.VERGE_FALL
         out[k] = (off, up)
     return out
+
+
+def _combined_barriers(work: WorkDir, region, c, sec, masks: dict, traced: dict, kinds: dict, behind: dict | None,
+                       apart: np.ndarray) -> list[combined.Item]:
+    """The safety barriers as built on a road with some of OSM's (`traced`), for the track's combined data
+    (`core.combined`): those, and the rails the ground's slope alone put there, credited to the heights they came from.
+    Not a bridge's own (`apart`), which are there because the bridge is."""
+    from mapcreator.providers.base import Attribution
+
+    path = work.root / profile_stage.STAGE / "attributions.json"
+    heights = [Attribution(**a) for a in work.read_json(profile_stage.STAGE, "attributions.json")] if path.exists() else []
+    look = {v: k for k, v in road_survey.CODES.items()}
+    places = roadside.rail_places(c["xy"], c["heading"], sec["half_left"], sec["half_right"], behind)
+    items = []
+    for k, side in (("L", "left"), ("R", "right")):
+        on = np.asarray(masks[k], bool) & (traced[k] | ~apart)
+        for a, b in combined.runs(on, traced[k], kinds[k]):
+            if on[a] and b > a:
+                items.append(combined.Item(
+                    shapely.LineString(places[k][a:b + 1]).simplify(0.05),
+                    [OSM_ROAD_BARRIERS] if traced[k][a] else heights,
+                    {"kind": look[int(kinds[k][a])], "side": side, "place": None if traced[k][a] else "estimated"}))
+    return items
 
 
 def _short_of_legs(behind: dict | None, sec) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -2198,6 +2225,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                  behind=behind, kinds=rail_kinds)
         if survey_stats is not None:
             rail_stats["survey"] = survey_stats
+        if survey is not None and any(survey.traced[k].any() for k in "LR"):
+            combined.write(out, "safety_barriers", _combined_barriers(work, region, c, sec, masks, survey.traced, rail_kinds,
+                                                                      behind, on_bridge), region.to_lonlat())
         if on_bridge.any():
             rail_stats["on_bridges_m"] = round(float(on_bridge.sum() * (c["s"][1] - c["s"][0])), 1)
     meshes += rails

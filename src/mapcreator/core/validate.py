@@ -392,20 +392,22 @@ def vertical_checks(rep: Report, label: str, line: ai_line.AiLine) -> None:
 def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSurface, hints_ini: Path, *,
                      circuit: bool = False) -> None:
     """A warning, never a failure, at each bend AC's AI would take faster than the road allows: over a crest, down
-    a steep grade, with no banking, or braking for it over a crest or while turning (`ai_line.bend_hints`, #63). It
-    says where the bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the
-    AI file, as the track stage found them, with the banking read from the road's triangles (`_banking`). Only where
+    a steep grade, with no banking, braking for it over a crest or while turning, or thrown wide by a crest
+    (`ai_line.bend_hints`, #63). It says where the bend is, the speeds, and what hint `data/ai_hints.ini` holds there.
+    The bends are found from the AI file, as the track stage found them, with the banking read from the road's
+    triangles (`_banking`). Only where
     the car is over the grip on a level road: elsewhere even 7% of banking away from the bend leaves the pace over
     0.96, nowhere near BEND_TRIGGER. And on the way into a bend the car has to brake for while it turns."""
     level = ai_line.bend_paces(line)
     short = np.interp(np.asarray(line.length, dtype=float), level["s"], level["pace"]) < 1.0
     short[1:] |= short[:-1].copy()
     short[:-1] |= short[1:].copy()
-    # And on the way into each bend a car has to brake for while it turns: steep banking there helps it.
+    # And on the way into each bend a car has to brake for while it turns, or that a crest throws it wide in: steep
+    # banking there helps it.
     find, lap = ai_line.lap_bend_hints if circuit else ai_line.bend_hints, line.lap if circuit else 0.0
     along = np.asarray(line.length, dtype=float)
     for b in find(line):
-        if b.turning:
+        if b.turning or b.wide_m:
             for t in {-lap, 0.0, lap}:
                 short |= (along + t >= b.start - BANKING_BEFORE_M) & (along + t <= b.end + ai_line.PROFILE_M)
     bends = find(line, _banking(line, road, short))
@@ -429,6 +431,12 @@ def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSu
             rep.warnings.append(
                 f"{label}: the {b.radius_m:.0f} m bend {where}: having to brake for it while it turns, the car may "
                 f"do {b.ai_kmh:.0f} km/h at {b.at:.0f} m, where the grip left allows {b.road_kmh:.0f} km/h; {hint}")
+            continue
+        if b.wide_m:
+            rep.warnings.append(
+                f"{label}: the {b.radius_m:.0f} m bend {where}: the crest at {b.at:.0f} m takes so much weight "
+                f"off the tyres that the car may slide {b.wide_m:.1f} m wide at {b.ai_kmh:.0f} km/h, and should do "
+                f"{b.road_kmh:.0f} km/h; {hint}")
             continue
         if b.car_kmh is not None and b.car_kmh > b.ai_kmh + 1.0:
             # Braking over a crest: the car is furthest over on the bend's way in, so the bend is named by its
