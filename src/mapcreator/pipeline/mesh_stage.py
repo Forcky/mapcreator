@@ -817,7 +817,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
                                       edges=yards.edges if yards is not None else (),
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None,
                                       laid=grass.LAID, under=partial(gmap.materials, laid=False),
-                                      bush=gmap.on_cuttings() if hasattr(gmap, "on_cuttings") else None)
+                                      draped=grass.DRAPED)
     mesh.dress_steps(meshes)
     meshes += mesh.ground_hems(meshes, grass.CUT_MATERIAL)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank

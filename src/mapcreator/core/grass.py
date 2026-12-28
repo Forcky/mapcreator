@@ -20,7 +20,7 @@ drawn: Grass FX takes each blade's colour from the ground under it.
 | Sand, mud, rock, water | `terrain_bare` | none |
 | Beaches and other mapped sand, everywhere in Australia (not from the map: `core.sand`) | `terrain_sand` | none |
 | A cut batter above the road (not from the map) | `terrain_cut` | none |
-| Low bush in New Zealand; on a cutting (its height is measured: `GroundMap.growth`) | `terrain_bush`; `terrain_cut_bush` | none |
+| Low bush in New Zealand (its height is measured: `GroundMap.growth`) | `terrain_bush` | none |
 | A city centre, everywhere in Australia (not from the map: `core.paved`) | `terrain_paved` | none |
 | Streets, driveways, tracks and car parks beside the road, likewise (`core.streets`) | `terrain_street`, `terrain_gravel` | none |
 
@@ -105,8 +105,8 @@ PAVED = "paved"  # a city centre's forecourts, lanes and car parks, by how much 
 
 STREET, GRAVEL = "street", "gravel"  # the streets, driveways and car parks beside the road, whatever the map says
 OVAL, COURT = "oval", "court"  # and the sports grounds: mown green grass, and painted courts (`core.sports_grounds`)
-# Low bush growing back, from outside, where its height is measured (`GroundMap.growth`): over the hills and down cuttings.
-BUSH, CUT_BUSH = "bush", "cut_bush"
+# Low bush growing back, from outside, where its height is measured (`GroundMap.growth`).
+BUSH = "bush"
 SAND = "sand"  # beaches, golf bunkers and other bare sand, where mapped (`core.sand`)
 
 
@@ -175,14 +175,14 @@ CLASSES = (
     GroundClass(OVAL, "terrain_oval", "ground_oval", "OV", "A"),
     GroundClass(COURT, "terrain_court", "ground_court", "CT", None),
     GroundClass(SAND, "terrain_sand", "ground_sand", "SD", None),
-    GroundClass(BUSH, "terrain_bush", "ground_bush", "BU", None),
-    GroundClass(CUT_BUSH, "terrain_cut_bush", "ground_bush", "CB", None),  # its texture up the face, as a cutting's
+    GroundClass(BUSH, "terrain_bush", "ground_bush", "BU", None, tile_m=32.0),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
 BY_MATERIAL = {c.material: c for c in CLASSES}
 CUT_MATERIAL = BY_KEY[CUT].material
 LAID = tuple(BY_KEY[k].material for k in (PAVED, STREET, GRAVEL))  # not on a bank (`classmap.too_steep`)
+DRAPED = (BY_KEY[BUSH].material,)  # its texture is the outside of what grows there, on a slope as on the level
 # What `mesh.terrain_meshes` needs for each material: its mesh-name letter, its texture's repeat in metres, and
 # whether that's warped.
 MESHES = {c.material: (c.letter, c.tile_m, c.warp) for c in CLASSES}
@@ -197,7 +197,6 @@ CANOPY_BLEND_M = 60.0
 # the bushes that stand on it (`core.shrubs`).
 BUSH_M = 0.8
 BUSH_FROM_M, BUSH_BLEND_M = 14.0, 8.0
-CUT_BUSH_M = 1.5  # a cutting is under bush from here up: on a steep face a metre is only the height model's error
 # A triangle takes the class of a point up to this far from its centre near the road, moved in smooth waves of where
 # it is (`warped`), so a class's edge is ragged over about twice this. Further out it grows with the terrain's
 # lattice (4 m near the road, 32 m far out), up to five times as much.
@@ -331,10 +330,6 @@ class GroundMap:
         keys = np.array([k for _, k in self.areas], dtype=object)
         out[pts[first]] = keys[polys[first]]
         return out
-
-    def on_cuttings(self) -> tuple[str, Callable] | None:
-        """The material of a cutting under bush, and whether points are (`classmap.tidy`); None where that isn't known."""
-        return None if self.growth is None else (BY_KEY[CUT_BUSH].material, lambda xy: self.growth(xy) >= CUT_BUSH_M)
 
     def _waters(self) -> tuple[shapely.Geometry, ...]:
         """The map's water, its shore and what's near it, and the track's water with its strip of shore and without its

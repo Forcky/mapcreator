@@ -19,7 +19,7 @@ from functools import partial
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import uniform_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
 
 from mapcreator.core import wear_pictures
 
@@ -235,29 +235,37 @@ def ground_cover(name: str, size: int | tuple[int, int] = GROUND_COVER_PX, seed:
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
-# Bush growing back, from above: its crowns' greens over their leaves' own (`sprites.bush_sprays`), as what they're multiplied by.
-BUSH_TINTS = ((0.92, 0.94, 0.9), (0.82, 0.88, 0.8), (1.04, 1.0, 0.96), (0.74, 0.8, 0.74), (1.0, 1.0, 0.86))
-BUSH_CROWNS = 520
+# Bush growing back, from outside: its clumps' greens over their leaves' own (`sprites.bush_sprays`), as what they're
+# multiplied by. Dark: ground is lit more than Tree FX's leaves are, and lighter read as yellow moss beside the bushes.
+BUSH_TINTS = ((0.6, 0.62, 0.62), (0.54, 0.58, 0.55), (0.67, 0.65, 0.64), (0.5, 0.54, 0.54), (0.64, 0.64, 0.58))
+BUSH_CLUMPS, BUSH_CLUMP_M = 9000, (0.5, 1.1)  # how many in the picture, and how wide
+BUSH_LIGHT = (0.55, 1.4)  # from its hollows to its high crowns, in patches 1 to 6 m across: what shows from far off
 
 
-def ground_bush(size: int = GROUND_COVER_PX, seed: int = 283, across_m: float = 16.0) -> Image.Image:
-    """New Zealand's low bush from outside: leafy crowns 0.9 to 3 m across, crowded together, each light on top and dark
-    where it goes in under the next. Flat green reads as a paddock from the road, however dark (Remutaka Hill, in game)."""
+def ground_bush(size: int = GROUND_COVER_PX, seed: int = 283, across_m: float = 32.0) -> Image.Image:
+    """New Zealand's low bush between the bushes that stand on it (`core.shrubs`): the same leaves in clumps about a metre
+    across, in darker and lighter patches. Flat green reads as a paddock from the road, however dark, and crowns 2 m across,
+    each lit on top, as mossy boulders (Remutaka Hill, in game)."""
     from mapcreator.core import sprites
 
     rng, px = np.random.default_rng(seed), size / across_m
     sheet, cell = sprites.bush_sprays(), sprites.SHRUB_CELL
-    leaves = [sheet.crop((k * cell, 0, (k + 1) * cell, cell)) for k in range(2)]
-    yy, xx = np.mgrid[0:cell, 0:cell] / (cell / 2) - 1
-    dome = np.clip(1.12 - 0.85 * (xx ** 2 + yy ** 2), 0.25, 1.1)[..., None]
-    out = Image.new("RGB", (size, size), (20, 26, 15))
-    for r in rng.uniform(0.55, 1.0, BUSH_CROWNS) ** 2 * 1.5:
-        one = np.asarray(leaves[int(rng.random() < 0.35)].rotate(90 * int(rng.integers(4)))).astype(np.float32)
-        one[..., :3] *= dome * np.array(BUSH_TINTS[int(rng.integers(len(BUSH_TINTS)))]) * rng.uniform(0.85, 1.1)
-        wide, high = (max(int(2 * r * px / 0.86 * k), 4) for k in (1.0, rng.uniform(0.65, 1.0)))  # leaves fill 86% of a cell
-        stamp = Image.fromarray(np.clip(one, 0, 255).astype(np.uint8), "RGBA").resize((wide, high), Image.Resampling.BOX)
-        stamp = stamp.rotate(float(rng.uniform(0, 180)), Image.Resampling.BILINEAR, expand=True)
+    small = 2 * int(BUSH_CLUMP_M[1] * px)
+    leaves = [np.asarray(sheet.crop((k * cell, 0, (k + 1) * cell, cell)).resize((small, small), Image.Resampling.BOX),
+                         dtype=np.float32) for k in range(2)]
+    patches = gaussian_filter(tileable_noise(size, 1.3, seed + 1), 0.4 * px, mode="wrap")
+    # No patch wider than about 6 m, or it shows in rows across a hill, once in every repeat.
+    patches = np.interp(_uniform(patches - uniform_filter(patches, int(6 * px), mode="wrap")), (0.0, 1.0), BUSH_LIGHT)
+    out = Image.new("RGB", (size, size), (24, 31, 18))
+    for wide in rng.uniform(*BUSH_CLUMP_M, BUSH_CLUMPS):
         x, y = (int(v) for v in rng.integers(0, size, 2))
+        one = leaves[int(rng.random() < 0.2)].copy()
+        tint = np.array(BUSH_TINTS[int(rng.integers(len(BUSH_TINTS)))]) * rng.uniform(0.85, 1.12)
+        px_wide = max(int(wide * px), 4)
+        half = int(0.7 * px_wide)
+        one[..., :3] *= tint * patches[(y + half) % size, (x + half) % size]
+        stamp = Image.fromarray(np.clip(one, 0, 255).astype(np.uint8), "RGBA").resize((px_wide, px_wide), Image.Resampling.BOX)
+        stamp = stamp.rotate(float(rng.uniform(0, 360)), Image.Resampling.BILINEAR, expand=True)
         for i in (x, x - size):
             for j in (y, y - size):
                 out.paste(stamp, (i, j), stamp)

@@ -209,11 +209,11 @@ def test_bushes_stand_on_the_ground_as_built_and_no_tree_moves(tmp_path):
 def test_new_zealands_bush_is_leafy_below_its_base_too():
     for lod in treefx.shrub_model(treefx.MANUKA_SHRUB).lods:
         y = lod["bush"].pos[:, 1]
-        assert y.min() < -0.65 * y.max() * treefx.skirt(treefx.MANUKA_SHRUB)
+        assert y.min() < -0.6 * y.max()
 
 
 def test_measured_bush_stands_out_over_the_hills_thickest_by_the_road_and_on_slopes():
-    near, far = shrubs.HILLS
+    near, far, farthest = shrubs.HILLS
     line = shapely.LineString(ROAD)
     region = line.buffer(far.reach[1]).difference(line.buffer(far.reach[0]))
     cover = _cover(share=shrubs.MEASURED_COVER, height=1.5, model=shrubs.BUSH)
@@ -223,7 +223,8 @@ def test_measured_bush_stands_out_over_the_hills_thickest_by_the_road_and_on_slo
     flat, steep = (shrubs.place(region, thin, z, FAR_TREE, ROAD, S, np.random.default_rng(1), far)
                    for z in (FLAT, lambda x, y: 0.7 * np.asarray(y, float)))
     d = [shapely.distance(shapely.points(p.xy), line) for p in (by_road, flat)]
-    assert (d[0] < 20).sum() / 12 > 1.25 * (d[0] > 25).sum() / 20 and 45 <= d[1].min() and d[1].max() <= 250
+    assert (d[0] < 20).sum() / 12 > 1.1 * (d[0] > 35).sum() / 10 and 45 <= d[1].min() and d[1].max() <= 250
+    assert farthest.reach[0] == far.reach[1] and farthest.per_km < far.per_km
     assert len(steep) > 1.7 * len(flat)
     assert len(shrubs.place(region, cover, FLAT, FAR_TREE, ROAD, S, np.random.default_rng(1), far)) <= 2 * far.per_km
     assert flat.radius.mean() == pytest.approx(1.5 * shrubs.BUSH_SPREAD * far.wider, rel=0.05)

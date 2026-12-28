@@ -1430,7 +1430,7 @@ def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
     except Exception as e:  # noqa: BLE001 - scenery, not the road
         log.warning("bushes: the ground classes are unavailable (%s: %s); none placed", type(e).__name__, e)
         return None
-    return (shrubs_core.from_ground(gmap), bands) if gmap is not None and len(gmap) else None
+    return (shrubs_core.from_ground(gmap, dem.sample), bands) if gmap is not None and len(gmap) else None
 
 
 def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,

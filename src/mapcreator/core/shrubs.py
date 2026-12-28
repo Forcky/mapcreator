@@ -32,7 +32,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from mapcreator.core import grass
+from mapcreator.core import grass, treefx
 from mapcreator.core.ferns import kilometre_budgets
 
 NOTE = ("Heath, scrub and gorse bushes are modelled: the vegetation data above says where they grow, not where each one",
@@ -79,6 +79,7 @@ NOT_BUSH = (grass.CROP, grass.BARE, grass.WET)
 TREE_M = 4.0  # from here up it's a tree's crown
 BUSH_SPREAD, BUSH_RADIUS_M = 0.9, (0.9, 2.6)
 STEEP, LEVEL_SHARE = 0.5, 0.5  # on slopes gentler than the first, the share that stands
+STEEP_FACE, FACE_SHARE = 0.9, 2.5  # as steep as a cutting, and how many times as thick they stand there
 
 
 @dataclass(frozen=True)
@@ -98,10 +99,11 @@ class Band:
 
 
 BESIDE = Band((0.0, REACH_M), (1.0, FAR_SHARE), FULL_M, SPACING_M, MAX_PER_KM)
-# Bush that's measured stands on the hills too, as far as the small trees among it do (`scenery.NEAR_M`): fewer, wider
-# clumps farther out, over ground that's its colour (`grass.BUSH_FROM_M`). Ten thousand of them in view cost little: past
-# 65 m each is a few cards (`treefx.MANUKA_LODS`).
-HILLS = (Band((0.0, 45.0), (1.0, 0.4), 18.0, 2.4, 1800.0), Band((45.0, 250.0), (0.4, 0.1), 45.0, 4.5, 1400.0, 1.4))
+# Bush that's measured stands on the hills too, as far as trees do: fewer, wider clumps farther out, over ground that's its
+# colour (`grass.BUSH_FROM_M`). Ten thousand of them in view cost little: past 65 m each is a few cards
+# (`treefx.MANUKA_LODS`), and past 250 m a billboard.
+HILLS = (Band((0.0, 45.0), (1.0, 0.6), 25.0, 2.0, 6000.0), Band((45.0, 250.0), (0.6, 0.3), 45.0, 4.5, 2600.0, 1.4),
+         Band((250.0, 600.0), (0.3, 0.15), 250.0, 9.0, 1500.0, 2.2))
 
 
 @dataclass
@@ -133,9 +135,16 @@ def from_communities(vmap) -> Callable[[np.ndarray], Cover]:
     return at
 
 
-def from_ground(gmap) -> Callable[[np.ndarray], Cover]:
+def _rise(ground: Callable, xy: np.ndarray) -> np.ndarray:
+    """How far the ground climbs for each metre at points, over 4 m; 0 where there's none."""
+    x, y = np.asarray(xy, dtype=float).T
+    return np.nan_to_num(np.hypot(ground(x + 2, y) - ground(x - 2, y), ground(x, y + 2) - ground(x, y - 2)) / 4)
+
+
+def from_ground(gmap, ground: Callable | None = None) -> Callable[[np.ndarray], Cover]:
     """The mainland's cover at points, from its ground classes (`grass.GroundMap`): heath only. Where the map knows how
-    high what grows on it stands (`grown`, New Zealand's), bushes stand where there are some, that tall."""
+    high what grows on it stands (`grown`, New Zealand's), bushes stand where there are some, that tall; under trees too on
+    a face as steep as a cutting (by `ground`, its height at points), where they're seen and not hidden by the wood's edge."""
     grown = getattr(gmap, "grown", None)
 
     def at(xy: np.ndarray) -> Cover:
@@ -146,7 +155,10 @@ def from_ground(gmap) -> Callable[[np.ndarray], Cover]:
         if grown is not None and len(xy):
             tall = grown(*np.asarray(xy, dtype=float).T)
             known = np.isfinite(tall)
-            bush = known & (tall >= MIN_HEIGHT_M) & (tall < TREE_M) & ~np.isin(key, NOT_BUSH)
+            low = tall < TREE_M
+            if ground is not None:
+                low |= _rise(ground, xy) > STEEP_FACE
+            bush = known & (tall >= MIN_HEIGHT_M) & low & ~np.isin(key, NOT_BUSH)
             bush[bush] = gmap.growth(np.asarray(xy, dtype=float)[bush]) >= grass.BUSH_M  # not a fence or a kerb
             out.share[known], out.model[known] = np.where(bush, MEASURED_COVER, 0.0)[known], BUSH
             out.height[bush] = np.minimum(tall[bush], MAX_HEIGHT_M)
@@ -192,12 +204,16 @@ def place(region: shapely.Geometry, cover: Callable[[np.ndarray], Cover], ground
     radius = np.asarray(CLUMP_M)[c.model]
     radius = band.wider * np.where(c.model == BUSH, np.clip(BUSH_SPREAD * c.height, *BUSH_RADIUS_M), radius)
     d, _ = cKDTree(centre_xy).query(xy)
-    chance = np.minimum(c.share * band.spacing ** 2 / (np.pi * radius ** 2), 1.0) * band.weight(d)
-    steep = c.model == BUSH
-    if steep.any():  # a hillside or a cutting is seen face on, and level ground from its edge
-        x, y = xy[steep].T
-        rise = np.hypot(ground(x + 2, y) - ground(x - 2, y), ground(x, y + 2) - ground(x, y - 2)) / 4
-        chance[steep] *= np.where(rise > STEEP, 1.0, LEVEL_SHARE)
+    lie, bush = np.ones(n), np.flatnonzero(c.model == BUSH)
+    if len(bush):  # a hillside or a cutting is seen face on, and level ground from its edge
+        rise = _rise(ground, xy[bush])
+        lie[bush] = np.where(rise > STEEP, 1.0, LEVEL_SHARE)
+        face = rise > STEEP_FACE  # bare rock behind them, and more of it than its plan
+        lie[bush[face]] = FACE_SHARE * np.hypot(1.0, np.minimum(rise[face], 2.0))
+        # As narrow as `settle` lets it stand.
+        fits = 0.75 * treefx.MANUKA_SKIRT * c.height[bush] / (FOOT * np.maximum(rise, 0.1))
+        radius[bush] = np.maximum(np.minimum(radius[bush], fits), 0.7 * BUSH_RADIUS_M[0])
+    chance = np.minimum(c.share * lie * band.spacing ** 2 / (np.pi * radius ** 2), 1.0) * band.weight(d)
     ok = draw < chance
     if ok.any() and len(trees_xy):
         ok[ok] = cKDTree(trees_xy).query(xy[ok], distance_upper_bound=TRUNK_CLEAR_M)[0] >= TRUNK_CLEAR_M

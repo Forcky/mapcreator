@@ -586,26 +586,27 @@ SHRUB_LOD_ENDS_M = (20.0, 40.0, 150.0)
 # this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
 # this share of the clump's height, out of sight in the ground where that's level.
 SHRUB_SKIRT = 0.5
-MANUKA_SKIRT = 1.0  # it stands on steep hillsides: as leafy below its base as above, with no skirt
+MANUKA_SKIRT = 1.6  # round and leafy below its base too, so on a steep face it may hang clear of the ground
 SKIRT_AT = 0.72  # of the clump's radius: inside its rim, or the cards' ends stand apart from it as sprigs
 SKIRT_CARDS = ((8, 0.6), (6, 0.75), (5, 0.9))  # per LOD, and the share of a card's width drawn: wider ones stick out
 
 
 def skirt(name: str) -> float:
-    """How far a bush's leaves go down past its base, as a share of its height."""
+    """How far below its base the ground may fall away under a bush's downhill side, as a share of its height."""
     return MANUKA_SKIRT if name == MANUKA_SHRUB else SHRUB_SKIRT
 
 
 # Per LOD: leaf cards, and how much bigger they're drawn.
-MANUKA_LODS = ((44, 1.0), (20, 1.35), (9, 1.9))
+MANUKA_LODS = ((80, 1.05), (36, 1.5), (15, 2.2))
 # Its lobes: where each stands and how wide and tall it is, as shares of the clump's radius and height.
-MANUKA_LOBES = ((0.0, 0.0, 0.62, 1.0), (0.5, 0.1, 0.5, 0.78), (-0.32, 0.42, 0.55, 0.86), (-0.25, -0.5, 0.5, 0.68))
-MANUKA_CARD_M = 1.15
+MANUKA_LOBES = ((0.0, 0.0, 0.62, 1.0), (0.42, 0.08, 0.56, 0.8), (-0.3, 0.38, 0.58, 0.86), (-0.22, -0.42, 0.56, 0.7))
+MANUKA_CARD_M = 0.8
 
 
 def _manuka_model(seed: int) -> TreeModel:
-    """A clump of mānuka and what grows with it: rounded lobes of leafy cards, each facing out from its lobe's middle, all
-    the way round it and below. Uphill the slope hides a part of it, downhill it reaches the ground, and it looks the same."""
+    """A clump of mānuka and what grows with it: rounded lobes of many small leafy sprays, each standing up and out of its
+    lobe and lit as the lobe is, all the way round it and below its base. Uphill the slope hides a part of it, downhill it
+    reaches the ground, and it looks the same. Cards that faced straight out read as flat pads in the game."""
     _, height, radius = SHRUBS[MANUKA_SHRUB]
     lods = []
     for cards, wider in MANUKA_LODS:
@@ -613,22 +614,26 @@ def _manuka_model(seed: int) -> TreeModel:
         for i in range(cards):
             x, z, across, tall = MANUKA_LOBES[i % len(MANUKA_LOBES)]
             k, n = i // len(MANUKA_LOBES), -(-cards // len(MANUKA_LOBES))
-            rise = 1 - 2 * (k + 0.5) / n  # from its top down, evenly over the ball
-            a, level = i * 2.39996 + rng.normal(0, 0.2), np.sqrt(1 - rise ** 2)
+            rise = 1 - 1.75 * (k + 0.5) / n  # from its top down, evenly over the ball, to well under its base
+            a, level = i * 2.39996 + rng.normal(0, 0.25), np.sqrt(1 - rise ** 2)
             out = np.array([np.cos(a) * level, rise, np.sin(a) * level])
-            size = MANUKA_CARD_M * wider * rng.uniform(0.85, 1.15)
-            normal = _unit(out + rng.normal(0, 0.3, 3))
-            up = UP - normal * normal[1]
-            up = _unit(up) if np.linalg.norm(up) > 0.2 else _unit(np.cross(normal, [1.0, 0.0, 0.0]))
+            size = MANUKA_CARD_M * wider * rng.uniform(0.8, 1.2)
+            facing = a + rng.normal(0, 0.6)
+            normal = _unit([np.cos(facing), rng.uniform(-0.1, 0.5), np.sin(facing)])
+            up = _unit(UP - normal * normal[1])
+            lean = rng.normal(0, 0.45)  # about its own normal, so no two sprays stand alike
+            up = up * np.cos(lean) + np.cross(up, normal) * np.sin(lean)
             right, hs = np.cross(up, normal), size / 2
-            wide = max(across * radius - 0.35 * size, 0.2)
-            centre = (np.array([x * radius, 0.0, z * radius])
-                      + out * [wide, max(tall * height - 0.4 * size, 0.2), wide] * rng.uniform(0.85, 1.0))
-            u0, u1 = (i % 3 == 2) * 0.5 + 0.005, (i % 3 == 2) * 0.5 + 0.495  # a broadleaf's leaves in one card of three
+            wide = max(across * radius - 0.3 * size, 0.2)
+            near = radius * (1.0 if rise > 0 else 1.0 + 0.6 * rise)  # they come together below, or daylight shows between them
+            centre = (np.array([x * near, 0.0, z * near])
+                      + out * [wide, max(tall * height - 0.5 * size, 0.2), wide] * rng.uniform(0.78, 1.0))
+            u0 = (i % 5 == 2) * 0.5 + 0.005  # a broadleaf's leaves on one card in five
+            u1 = u0 + 0.49
             pos = np.array([centre - right * hs + up * hs, centre + right * hs + up * hs,
                             centre + right * hs - up * hs, centre - right * hs - up * hs])
-            # Lit from above, its underside too: nothing under a bush on a slope faces the ground.
-            leaves.add(pos, np.tile(_unit([out[0], abs(out[1]) + 0.5, out[2]]), (4, 1)),
+            # Its underside is lit from above too: nothing under a bush on a slope faces the ground.
+            leaves.add(pos, np.tile(_unit([out[0], abs(out[1]) + 0.6, out[2]]), (4, 1)),
                        np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]), np.array([[0, 1, 2], [0, 2, 3]]))
         lods.append({"bush": leaves.geometry()})
     return TreeModel(MANUKA_SHRUB, lods)
@@ -903,7 +908,8 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  # Low too, but at 0.4 heath was near black by day in shade, and in headlights both were lost in the
                  # dark (the gaming PC's test, Dec 2026).
                  HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"},
-                 MANUKA_SHRUB: {"BRIGHTNESS": "0.5"}}
+                 # As heath, with little of the sky's light and shine: its cards went grey-blue and caught a pale gleam.
+                 MANUKA_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
 MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2", MANUKA_SHRUB: "0.2"}

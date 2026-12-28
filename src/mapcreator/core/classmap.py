@@ -22,7 +22,6 @@ the road turns so sharply that it does, they're the face's own (`unsmeared`).
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -42,7 +41,6 @@ CUT_REACH_M = 25.0  # how far from the road's edge a cut batter may reach: beyon
 # Seacliff Bridge's cliff had grass stretched down it from 25 m out, over a scalloped edge, and Jacob's Ladder's banks, each
 # below one leg of the road, had moor on their top half (Dec 2026).
 CLIFF_SLOPE_DEG, CLIFF_REACH_M = 55.0, 80.0
-BUSH_STOPS_DEG = (46.0, 60.0)  # how steep a face bush still grows on: anywhere between these, from place to place
 # No street or drive climbs this: Baldwin Street, Dunedin, the steepest there is, rises 35 in 100 (19 degrees). Ground that
 # steep is the bank beside one, which its mapped line or its width laps over (Launceston, Dec 2026). At 25 degrees streets
 # and tracks along a hillside, whose own bench is too narrow for the heights to show, had gaps in them.
@@ -52,6 +50,7 @@ LAID_LEAST_M2 = 6.0
 SMEARED = 0.45  # a metre across a face with less than this many metres of texture along it is smeared, and one with
 # more than its inverse squeezed (`unsmeared`)
 FACE_LEVEL_DEG = 5.0
+DRAPED_DEG = 38.0  # ground steeper than this has its texture on the face, not its plan, where that shows (`draped`)
 FACE_UP = 1 / 1.2  # height and distance in, added up, go 1 to 1.41 m for a metre up a face
 HEADING_TREND_M = 20.0  # a cut's texture runs along the road from the heading smoothed over this (`Road.beside`)
 BLOCK = 50_000  # triangles queried at a time: bounds the neighbour lists' memory on a long road
@@ -227,24 +226,6 @@ def slopes(p3: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return slope, twice / 2
 
 
-def _mean_slope(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, look: np.ndarray, tree: cKDTree) -> np.ndarray:
-    """The slope averaged by area over CUT_MEAN_M round each of the triangles `look`."""
-    out = np.zeros(len(look))
-    for b in range(0, len(look), BLOCK):
-        mine = look[b:b + BLOCK]
-        owner, other = _neighbours(tree, cen[mine], CUT_MEAN_M)
-        out[b:b + BLOCK] = (np.bincount(owner, weights=slope[other] * area[other], minlength=len(mine))
-                            / np.maximum(np.bincount(owner, weights=area[other], minlength=len(mine)), 1e-12))
-    return out
-
-
-def _ragged(xy: np.ndarray) -> np.ndarray:
-    """A field of position, -1 to 1, in waves of 7 to 19 m."""
-    x, y = np.asarray(xy, dtype=float).T
-    return (np.sin(2 * np.pi * x / 11 + 0.9) + np.sin(2 * np.pi * y / 13 + 2.1) + np.sin(2 * np.pi * (x + y) / 19 + 4.0)
-            + 0.8 * np.sin(2 * np.pi * (x - y) / 10 + 5.2)) / 3.8
-
-
 def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.ndarray, above: np.ndarray,
                 i: np.ndarray, j: np.ndarray, tree: cKDTree | None = None) -> np.ndarray:
     """Which triangles are a cut batter: the slope averaged by area over CUT_MEAN_M is over CUT_SLOPE_DEG, above the
@@ -257,7 +238,12 @@ def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.nd
     look = np.flatnonzero(may | (out <= CLIFF_REACH_M) & (slope > CUT_SLOPE_DEG))
     if len(look):
         tree = cKDTree(cen) if tree is None else tree
-        flag[look] = _mean_slope(slope, area, cen, look, tree) > over[look]
+        for b in range(0, len(look), BLOCK):
+            mine = look[b:b + BLOCK]
+            owner, other = _neighbours(tree, cen[mine], CUT_MEAN_M)
+            mean = (np.bincount(owner, weights=slope[other] * area[other], minlength=len(mine))
+                    / np.maximum(np.bincount(owner, weights=area[other], minlength=len(mine)), 1e-12))
+            flag[mine] = mean > over[mine]
     if not flag.any():
         return flag
     # The skirt's triangles are a metre along the road and 2-5 m across it, so the mark's edge through them is a comb
@@ -300,14 +286,14 @@ def too_steep(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray) -> np.ndarray:
 
 
 def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road | None = None,
-         cut: str | None = None, bush: tuple[str, Callable] | None = None) -> np.ndarray:
+         cut: str | None = None) -> np.ndarray:
     """Each terrain triangle's material, tidied: the majority within MAJORITY_M, then `cut` (a material name) on the
-    cut batters beside `road`, or `bush`'s (a material name, and whether bush covers points) where they're overgrown,
-    then regions under MIN_REGION_M2 merged. `tri` indexes `pts` (easting, northing) and `hts`."""
+    cut batters beside `road`, then regions under MIN_REGION_M2 merged. `tri` indexes `pts` (easting, northing) and
+    `hts`."""
     material = np.asarray(material, dtype=object)
     if not len(tri):
         return material
-    names = sorted(set(material.tolist()) | ({cut} if cut else set()) | ({bush[0]} if cut and bush else set()))
+    names = sorted(set(material.tolist()) | ({cut} if cut else set()))
     lookup = {n: c for c, n in enumerate(names)}
     code = np.fromiter((lookup[m] for m in material), np.int64, len(material))
     p3 = np.column_stack([pts, hts])[tri]
@@ -318,13 +304,7 @@ def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray
     code = majority(code, cen, area, i, j, tree=tree)
     if cut and road is not None:
         _, out, above = road.beside(cen, p3[:, :, 2].mean(axis=1))
-        faces = np.flatnonzero(cut_batters(slope, area, cen, out, above, i, j, tree))
-        code[faces] = lookup[cut]
-        if bush is not None and len(faces):
-            # A face as steep as a cliff is bare rock whatever hangs over it, and the bush ends raggedly, not along one slope.
-            most = np.interp(_ragged(cen[faces]), (-1.0, 1.0), BUSH_STOPS_DEG)
-            faces = faces[_mean_slope(slope, area, cen, faces, tree) <= most]
-            code[faces[bush[1](cen[faces])]] = lookup[bush[0]]
+        code[cut_batters(slope, area, cen, out, above, i, j, tree)] = lookup[cut]
     code = merge_small(code, area, i, j, length)
     return np.array(names, dtype=object)[code]
 
@@ -359,13 +339,26 @@ def unsmeared(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, uv: np.ndarray, ti
     aa, ab, bb = ((x * y).sum(axis=1)[:, None] for x, y in ((a, a), (a, b), (b, b)))
     most = np.sqrt((bb * ta ** 2 - 2 * ab * ta * tb + aa * tb ** 2) / np.maximum(aa * bb - ab ** 2, 1e-9)).max(axis=1)
     slope, area = slopes(p3)
-    normal = np.cross(a, b)
+    return _on_faces(tri, xy, h, uv, tile_m, (least < SMEARED) & (slope > FACE_LEVEL_DEG) | (most > 1.0 / SMEARED), p3, area)
+
+
+def draped(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, tile_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """As `unsmeared`, for ground whose texture is laid from above: where it's steeper than DRAPED_DEG the texture lies on the
+    face instead, or it runs down the slope in streaks."""
+    p3 = np.column_stack([xy, h])[tri]
+    slope, area = slopes(p3)
+    return _on_faces(tri, xy, h, np.asarray(xy, dtype=float) / tile_m, tile_m, slope > DRAPED_DEG, p3, area)
+
+
+def _on_faces(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, uv: np.ndarray, tile_m: float, these: np.ndarray,
+              p3: np.ndarray, area: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What `unsmeared` returns, with the texture of the triangles `these` lying on the face."""
+    if not these.any():
+        return tri, uv, np.zeros(0, np.int64)
+    normal = np.cross(p3[:, 1] - p3[:, 0], p3[:, 2] - p3[:, 0])
     normal *= np.where(normal[:, 2:] < 0, -1.0, 1.0)  # down the slope
     sideways = np.abs(normal[:, 0]) > np.abs(normal[:, 1])
-    facing = np.where(sideways, np.where(normal[:, 0] > 0, 1, 2), np.where(normal[:, 1] > 0, 3, 4))
-    way = np.where((least < SMEARED) & (slope > FACE_LEVEL_DEG) | (most > 1.0 / SMEARED), facing, 0)
-    if not way.any():
-        return tri, uv, np.zeros(0, np.int64)
+    way = np.where(these, np.where(sideways, np.where(normal[:, 0] > 0, 1, 2), np.where(normal[:, 1] > 0, 3, 4)), 0)
     i, j, _ = adjacency(tri, np.column_stack([xy, h]))
     even = majority(way, p3[:, :, :2].mean(axis=1), area, i, j, CUT_MEAN_M)
     way = np.where(even > 0, even, way)

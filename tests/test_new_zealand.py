@@ -441,13 +441,13 @@ def test_low_bush_is_drawn_as_its_leaves_with_bushes_as_tall_as_it_is():
     assert list(ground.materials(at, np.full(4, 8.0))) == [rough] * 4
     assert list(ground.materials(at, np.full(4, 60.0))) == [rough, bush, bush, bush]
     assert list(lcdb.ground_map([(shapely.box(0, 0, 400, 100), 52)]).materials(at, np.full(4, 60.0))) == [heath] * 4
-    material, under_bush = ground.on_cuttings()
-    assert material == "terrain_cut_bush" and under_bush(at).tolist() == [False, False, True, False]
-    assert ground_classes.GroundMap([]).on_cuttings() is None
     c = shrubs.from_ground(ground)(at)
     # None in grass, none under a tree, and the mainland's share where nobody measured.
     assert c.share.tolist() == [0.0, shrubs.MEASURED_COVER, 0.0, shrubs.MAINLAND_HEATH[0]]
     assert c.height[1] == 1.2 and c.model[[1, 3]].tolist() == [shrubs.BUSH, shrubs.HEATH]
+    # A cutting's trees have bush under them, where the road looks in.
+    steep = shrubs.from_ground(ground, lambda x, y: 1.2 * np.asarray(y))(at)
+    assert steep.share[2] == shrubs.MEASURED_COVER and steep.height[2] == shrubs.MAX_HEIGHT_M
 
 
 def test_bush_no_map_has_is_bush_all_the_same_but_not_a_hedge_or_a_town():

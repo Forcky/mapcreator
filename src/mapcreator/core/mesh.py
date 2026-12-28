@@ -1575,7 +1575,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
                    uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
                    points: np.ndarray | None = None, certain=None, edges: list[list] = (), laid=(),
-                   under=None, bush=None) -> list[Mesh]:
+                   under=None, draped=()) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1588,8 +1588,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       named `1GRASS_T###`, as before.
       - The materials are then tidied over the triangles (`classmap.tidy`): an 8 m majority, and regions under
         100 m^2 merged. With `cut` (a material in `classes`), the cut batters above the road take it, with texture
-        coordinates along the road and up the face (`classmap.road_uv`), but for those under bush, which take `bush`'s
-        material (`classmap.tidy`).
+        coordinates along the road and up the face (`classmap.road_uv`).
       - Vertex normals are the whole terrain's, so two classes' meshes meet without a change of shading.
       - Where two classes meet, triangles with edges over CLASS_EDGE_M are divided first, and once tidied the edge is
         cut across the triangles in a smooth line (`core.class_edges`).
@@ -1599,6 +1598,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       station's paving): there it isn't smoothed into its neighbours, nor they into it, but on a cut batter.
     - `laid`, `under`: the materials of `ground` that people laid (asphalt, gravel), and a function like `ground` for the
       land without them: what a bank too steep for them has instead (`classmap.too_steep`).
+    - `draped`: the materials of `ground` whose texture lies on the face of a steep slope (`classmap.draped`).
     - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
@@ -1678,7 +1678,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     if len(bank):
         material[bank] = land = np.asarray(under(cen[bank], dist[bank]), dtype=object)
         loose[bank] = True
-    material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut, bush=bush)
+    material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
     if len(bank):  # one too small to be a region of its own is still no place for asphalt
         back = np.isin(material[bank].astype(str), list(laid))
         material[bank[back]] = land[back]
@@ -1690,13 +1690,12 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         pts, tri, np.fromiter((rank[m] for m in material), np.int64, len(material)), sharp[tri].any(axis=1), hts, normals)
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     material, chunk = np.array(list(classes), dtype=object)[code], chunk[parent]
-    up_the_face = [] if cut is None else [cut] if bush is None else [cut, bush[0]]
     if rb.closed and cut is not None:
         # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.
         at = s[cKDTree(cxy[:-1]).query(pts, workers=cpus.count())[1]][tri]
-        across = np.isin(material.astype(str), up_the_face) & (np.ptp(at, axis=1) > s[-1] / 2)
+        across = (material == cut) & (np.ptp(at, axis=1) > s[-1] / 2)
         if across.any():
-            material = np.where(across, next(m for m in classes if m not in up_the_face), material)
+            material = np.where(across, next(m for m in classes if m != cut), material)
     # Meshes of each material in `classes` order, each of a few chunks; then sorted along the road.
     code = np.fromiter((rank[m] for m in material), np.int64, len(material))
     order = np.argsort(code, kind="stable")
@@ -1705,10 +1704,14 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         name = material[idx[0]]
         letter, tile, warp = classes[name]
         faces, at, height, normal, uvs = tri[idx], pts, hts, normals, None
-        if name in up_the_face:  # along the road and up the face; whole repeats off each group's, to keep them small
+        if name == cut or name in draped:  # whole repeats off each group's, to keep them small
             used, local = np.unique(faces, return_inverse=True)
-            faces, uvs, added = classmap.unsmeared(local.reshape(-1, 3), pts[used], hts[used],
-                                                   classmap.road_uv(pts[used], hts[used], road, tile), tile)
+            local = local.reshape(-1, 3)
+            if name == cut:  # along the road and up the face
+                along = classmap.road_uv(pts[used], hts[used], road, tile)
+                faces, uvs, added = classmap.unsmeared(local, pts[used], hts[used], along, tile)
+            else:
+                faces, uvs, added = classmap.draped(local, pts[used], hts[used], tile)
             used = np.append(used, used[added])
             at, height, normal = pts[used], hts[used], normals[used]
         for first, mine in _class_groups(chunk[idx]):

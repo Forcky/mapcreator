@@ -197,7 +197,10 @@ def frond(seed: int = 29) -> Image.Image:
 SHRUB_CELL = 256
 HEATH_CELL, GORSE_CELL = 0, 1  # side by side
 HEATH_GREENS = ((85.0, 108.0, 67.0), (101.0, 120.0, 83.0), (69.0, 92.0, 53.0))  # olive, grey-green, dark
-BUSH_LEAVES = (((92.0, 108.0, 62.0), (0.042, 0.012)), ((70.0, 100.0, 50.0), (0.045, 0.026)))  # mānuka's, a broadleaf's
+# A mānuka's and a broadleaf's: the green, and a leaf's length and width as shares of the cell. As light as heath's, which
+# reads right in game: darker leaves went near black and blue with the sky's light.
+BUSH_LEAVES = (((90.0, 106.0, 62.0), (0.04, 0.012)), ((74.0, 100.0, 54.0), (0.046, 0.022)))
+BUSH_LEAVES_A_STEP = (8, 5)
 GORSE_GREEN, GORSE_FLOWER = (58.0, 82.0, 40.0), (214, 174, 30)
 
 
@@ -247,24 +250,32 @@ def shrub_sprays(seed: int = 31) -> Image.Image:
 
 
 def bush_sprays(seed: int = 37) -> Image.Image:
-    """The outside of a leafy bush, twice, side by side: a mass of small leaves, dark deep in it and light at its tips, with a
-    ragged edge. On a texture only New Zealand's bushes carry (`treefx.MANUKA_SHRUB`)."""
+    """Twigs of New Zealand's low bush, side by side: mānuka's, set with tiny leaves, and a broadleaf's. They fan out from the
+    foot of the cell with daylight between their tips, the ones behind darker, as `_bush`'s do. On a texture only its own
+    bushes carry (`treefx.MANUKA_SHRUB`)."""
     rng, size = np.random.default_rng(seed), SHRUB_CELL * SUPERSAMPLE
     atlas = Image.new("RGBA", (2 * SHRUB_CELL, SHRUB_CELL), (0, 0, 0, 0))
-    for cell, (base, leaf) in enumerate(BUSH_LEAVES):
+    for cell, (green, (long, wide)) in enumerate(BUSH_LEAVES):
         img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        lobes = [(0.5 + 0.2 * np.cos(a), 0.5 + 0.2 * np.sin(a), rng.uniform(0.2, 0.27)) for a in np.arange(7) * 0.898]
-        for depth in np.linspace(0, 1, 2200):  # from deep inside to the tips
-            x0, y0, r = lobes[int(rng.integers(len(lobes)))]
-            a, out = rng.uniform(0, 2 * np.pi), r * np.sqrt(rng.random()) * (0.85 + 0.15 * depth)
-            x, y = x0 + np.cos(a) * out, y0 + np.sin(a) * out
-            c = np.array(base) * (0.42 + 0.62 * depth) * (1.12 - 0.35 * y) * rng.uniform(0.85, 1.15)
-            c[1] = max(c[1], c[0] + MIN_LEAF_GREEN)
-            colour = tuple(int(v) for v in np.clip(c, 0, 255)) + (255,)
-            for _ in range(3):
-                _leaf(d, x * size, y * size, a + rng.normal(0, 0.7), size * leaf[0] * rng.uniform(0.8, 1.2),
-                      size * leaf[1], colour, curve=0.0)
+        for depth in np.linspace(0, 1, 40):  # from the back to the front
+            x, y = size * rng.uniform(0.3, 0.7), size * rng.uniform(0.75, 0.98)
+            a, bend = -np.pi / 2 + (x / size - 0.5) * 3.8 + rng.normal(0, 0.3), rng.normal(0, 0.035)
+            steps = 24
+            length = size * rng.uniform(0.45, 0.88) / steps
+            shade = (0.62 + 0.45 * depth) * rng.uniform(0.9, 1.1)
+            for k in range(steps):
+                nx, ny = x + np.cos(a) * length, y + np.sin(a) * length
+                if not (0.06 < nx / size < 0.94 and 0.06 < ny / size < 0.99):
+                    break
+                c = np.array(green) * shade * (0.86 + 0.3 * k / steps) * rng.uniform(0.88, 1.12)
+                c[1] = max(c[1], c[0] + MIN_LEAF_GREEN + 4)
+                colour = tuple(int(v) for v in np.clip(c, 0, 255)) + (255,)
+                d.line([(x, y), (nx, ny)], fill=colour, width=2 * SUPERSAMPLE)
+                for _ in range(BUSH_LEAVES_A_STEP[cell]):
+                    leaf = a + rng.choice([-1, 1]) * rng.uniform(0.3, 1.4)
+                    _leaf(d, nx, ny, leaf, size * long * rng.uniform(0.75, 1.2), size * wide, colour, curve=0.0)
+                x, y, a = nx, ny, a + bend
         atlas.paste(_downsample(img, (SHRUB_CELL, SHRUB_CELL)), (cell * SHRUB_CELL, 0))
     return solid_fill(atlas)
 
