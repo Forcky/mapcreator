@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image
 
+from mapcreator import cpus
+
 # Each kind of picture by the word before its ending: its DXGI format and the bytes in one 4 x 4 block of it.
 KINDS = {"color": (99, 16), "normal": (83, 16), "data": (80, 8)}  # BC7 (sRGB), BC5 and BC4
 WEIGHTS = np.array([0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64], np.float32) / 64  # BC7's sixteen steps
-CHUNK = 65_536  # blocks coded at a time: a picture of 1024 x 1024
+CHUNK = 16_384  # blocks coded at a time, by each processor: a picture of 512 x 512
 
 
 def dds(sizes: Iterable[Image.Image], kind: str) -> bytes:
@@ -66,7 +69,8 @@ def _bc4_blocks(t: np.ndarray) -> np.ndarray:
 
 def _bc7(a: np.ndarray) -> bytes:
     t = _tiles(a)
-    return b"".join(_bc7_blocks(t[k:k + CHUNK]).tobytes() for k in range(0, len(t), CHUNK))
+    with ThreadPoolExecutor(cpus.count()) as pool:
+        return b"".join(b.tobytes() for b in pool.map(_bc7_blocks, (t[k:k + CHUNK] for k in range(0, len(t), CHUNK))))
 
 
 def _bc7_blocks(t: np.ndarray) -> np.ndarray:
