@@ -466,11 +466,13 @@ A CSP Lua app that shows the road's name and number, its speed limit and the dis
 
 ### Split times (`app/MapCreatorRoads`, `road_guide.splits`)
 
-The app's second window, "MapCreator Split Times", shows a driver's time at places along a road with two ends, against their best run on it.
+The app's second window, "MapCreator Split Times", shows a driver's time at places along a road with two ends, against their best run on it. Driven in game on 29 Dec 2026 on Blackfish Road (3.5 km), both ways: three splits, and the finish as the game had it (4:07.75).
 
+- **Why an app:** the game gives a road with two ends no splits of its own. `AC_TIME` gates beside the `AC_AB` ones don't help: in game (29 Dec 2026), with `AC_TIME_1` and `AC_TIME_2` along the road, with or without `AC_TIME_0`, `currentSector` stayed 0, nothing showed on screen, and at most one sector time came, at the finish. So these tracks have none.
 - **Where:** at the quarters of the run from the start gate to the finish. A road over about 13 km has one about every 3 km, in 12 parts at most, and no part is under 300 m. They're even, so a run each way has them in much the same places. Nothing stands there.
-- **The clock** is the game's own lap clock (`lapTimeMs`), read as the car passes each place and worked out between two frames. At the finish the time is the game's (`previousLapTimeMs`), or the clock's as the car passes the gate if the game counts no lap within half a second.
+- **The clock** is the game's own lap clock (`lapTimeMs`), read as the car passes each place and worked out between two frames. At the finish the time is the game's (`previousLapTimeMs`), or the clock's as the car passes the gate if the game counts no lap within half a second. The clock runs on after a car goes back to the pits, and starts again only at the start gate, so a run is dropped when its car is behind that gate again, where every pit box is.
 - **The best run** is the fastest the game counts (`isLastLapValid`), each way and in each car, and never one its AI drove. It's kept in the app's own settings on the player's computer, with where its gates and splits were: if the road is built again with one of them over 5 m from there, it starts afresh. The window's settings have a button to forget it.
+- **In Rally Stage mode** the best run is kept apart from the others (`__CM_CUSTOM_MODE=rally` under `[RACE]` in `race.ini` tells the app). That mode spoils every lap for the game, cut or not, since it keeps its own time, so there the window takes every run and can't tell a cut. The mode's own time differs: it starts at "Go", about 7 s before the car passed the gate in our test, and adds penalties for a reset and for leaving the road.
 - **The table** has room for five places. It shows those passed with their times and how far ahead (green) or behind (red) of the best run each was, and those to come with the best run's times, in grey.
 - **A circuit** has none: the game times its three sectors itself.
 

@@ -180,6 +180,13 @@ end
 
 -- ---- the times along a run ----
 
+-- Whether CSP's Rally Stage mode is running. It keeps its own time from its own "Go" and marks every lap as one that doesn't
+-- count, so runs in it have a best of their own, whatever the game says of them.
+local function rally_stage()
+  local ok, mode = pcall(function() return ac.INIConfig.raceConfig():get('RACE', '__CM_CUSTOM_MODE', '') end)
+  return ok and mode == 'rally'
+end
+
 -- The game's lap clock starts at a road's start gate and stops at its finish, but the game takes no time in between. So the
 -- app reads the clock as the car goes past each of the file's splits, and keeps the best run each way in each car.
 local run -- nil where the track has no splits
@@ -196,13 +203,15 @@ do
       best = nil, -- and those of the best run before this one
       last = 0, -- the last one passed
       on = false, -- between the start gate and the finish
+      gone = false, -- the car has left the start gate behind
       wait = nil, -- past the finish by its place, for the game's own time
       counts = true, -- not where the game says the run just finished doesn't, or drove it itself
       saved = false, -- it's now the best
       clock = 0, -- the game's, and its count of laps, a frame ago
       laps = nil,
-      key = 'best.' .. ac.getTrackID() .. '.' .. key .. '.',
+      rally = rally_stage(),
     }
+    run.key = 'best.' .. ac.getTrackID() .. '.' .. key .. (run.rally and '.rally.' or '.')
     for i, m in ipairs(guide.splits_m[key]) do run.marks[i] = m end
     run.marks[#run.marks + 1] = guide.finish_m[key]
   end
@@ -233,13 +242,19 @@ local function keep()
     table.concat(run.times, ','))
 end
 
+-- An empty table, for a run that starts now or one to come.
+local function clear(on)
+  run.on, run.gone, run.wait, run.times, run.last = on, false, nil, {}, 0
+  run.counts, run.saved, run.best = true, false, kept()
+end
+
 local function over(car)
   run.on, run.wait = false, nil
   for i = 1, #run.marks do
     if not run.times[i] then return end
   end
   local n = #run.marks
-  run.counts = car.isLastLapValid and not car.isAIControlled
+  run.counts = (car.isLastLapValid or run.rally) and not car.isAIControlled
   run.saved = run.counts and not (run.best and run.best[n] <= run.times[n])
   if run.saved then keep() end
 end
@@ -250,6 +265,10 @@ local function time_run(dt)
   local clock, laps, was = car.lapTimeMs, car.lapCount, run.clock
   local before, n = follow(driver, car, 0, dt), #run.marks
   if not run.laps then run.laps, run.best = laps, kept() end
+  local past = driver.at and (driver.at - run.start) * run.way or 0
+  -- Every pit box is behind the start gate, and the game's clock runs on in them: only the car's place tells it's back there.
+  if run.gone and past < 0 then clear(false) end
+  run.gone = run.gone or run.on and past > SAME_M
   if run.on and before then
     local moved = (driver.at - before) * run.way
     for i, m in ipairs(run.marks) do
@@ -268,12 +287,9 @@ local function time_run(dt)
     run.wait = run.wait - dt
     if run.wait <= 0 then over(car) end
   elseif clock > 0 and (was == 0 or clock < was) then
-    local past = driver.at and (driver.at - run.start) * run.way
-    if past and past > -GRID_M and past < JUMP_M then
-      run.on, run.times, run.last, run.counts, run.saved, run.best = true, {}, 0, true, false, kept()
-    end
-  elseif clock < was then -- back to the pits, or the session starts again
-    run.on, run.times, run.last, run.counts, run.best = false, {}, 0, true, kept()
+    if driver.at and past > -GRID_M and past < JUMP_M then clear(true) end
+  elseif clock < was then -- the session starts again
+    clear(false)
   end
   run.clock, run.laps = clock, laps
 end

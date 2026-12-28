@@ -228,9 +228,9 @@ def test_the_page_links_the_app():
 
 class App:
     """The app's Lua, with the game's calls stood in for: `words` is what its window said on the last frame. `held`: what it
-    has stored by name, which outlives a session; `layout`: the one loaded."""
+    has stored by name, which outlives a session; `layout`: the one loaded; `mode`: CSP's own mode that's running."""
 
-    def __init__(self, doc=None, size=(420, 110), *, layout="forward", held=None, **settings):
+    def __init__(self, doc=None, size=(420, 110), *, layout="forward", held=None, mode="", **settings):
         lua = self.lua = lupa.LuaRuntime()
         g, table = lua.globals(), lua.table_from
         self.car, self.words, self.flashes, self.settings = None, [], 0, settings
@@ -265,6 +265,8 @@ class App:
         g.ac = table({"FolderID": table({"ContentTracks": 1}), "getFolder": lambda i: "tracks", "getTrackID": lambda: "this",
                       "storage": stored(storage, self.held.get, self.held.__setitem__), "getTrackLayout": lambda: layout,
                       "getCarID": lambda i: "a_car", "getSim": lambda: self.sim, "getCar": lambda i: self.car})
+        race = table({"get": lambda ini, section, key, default: mode if (section, key) == ("RACE", "__CM_CUSTOM_MODE") else default})
+        g.ac.INIConfig = table({"raceConfig": lambda: race})
         g.ui = table({"windowSize": lambda: g.vec2(*size), "Alignment": table({"Start": 0, "Center": 1, "End": 2}),
                       "drawRectFilled": rect, "drawCircleFilled": lambda *a: None, "setCursor": lambda p: None,
                       "dwriteTextAligned": said, "pushDWriteFont": lambda n: None, "popDWriteFont": lambda: None,
@@ -423,7 +425,8 @@ class Runs(App):
 
     def go(self, *legs, gates=(50.0, 1750.0), until=None, dt=0.016):
         """One run from 8 m behind the start gate, at the speeds of `legs`, (to which station, m/s), past the finish. The
-        game's clock starts at the one gate and goes back to 0 at the other."""
+        game's clock starts at the one gate and goes back to 0 at the other. A car that was put back at the start before it
+        got there has the clock of that run running on, as the game does, until it's past the start gate again."""
         start, finish = gates
         way = 1 if finish > start else -1
         x, t = start - 8.0 * way, None
@@ -436,7 +439,11 @@ class Runs(App):
                     t += dt
                     if (before - finish) * way < 0 <= (x - finish) * way:
                         self.last, self.laps, t = round((t - (x - finish) * way / v) * 1000) + MS, self.laps + 1, None
-                self.clock = 0.0 if t is None else t * 1000 + MS
+                        self.clock = 0.0
+                if t is not None:
+                    self.clock = t * 1000 + MS
+                elif self.clock:
+                    self.clock += dt * 1000
                 self.frame(x, way, dt)
                 if until is not None and (x - until) * way >= 0:
                     return self.shows()
@@ -486,14 +493,55 @@ def test_a_run_the_game_doesn_t_count_or_drives_itself_is_never_the_best():
     assert held == {}
 
 
-def test_going_back_to_the_start_begins_again():
+@pytest.mark.parametrize("clock", ["runs on", "goes back"])
+@pytest.mark.parametrize("far", [70.0, 1000.0])
+def test_going_back_to_the_pits_clears_the_run_whether_or_not_the_game_s_clock_goes_back(clock, far):
     app = Runs()
     app.go((1900, 25.0))
-    app.go((1900, 30.0), until=1000.0)
-    app.clock = 0.0
+    app.go((1900, 30.0), until=far)
+    assert app.shows()[0] != "0:00.00"
+    app.clock = 0.0 if clock == "goes back" else app.clock + 16
     app.frame(42.0, 1, 0.016)  # put back on the grid
-    assert app.shows() == ["0:00.00", "", "0.4 km", "0:17.00", "0.8 km", "0:34.00", "1.3 km", "0:51.00", "Finish", "1:08.00"]
+    empty = ["0:00.00", "", "0.4 km", "0:17.00", "0.8 km", "0:34.00", "1.3 km", "0:51.00", "Finish", "1:08.00"]
+    assert app.shows() == empty
+    app.clock += 5000 if app.clock else 0
+    app.frame(42.0, 1, 0.016)  # and waits there
+    assert app.shows() == empty
     assert app.go((1900, 25.0))[:2] == ["1:08.00", "0.00"]
+
+
+def test_a_finished_run_stays_on_screen_until_the_car_is_back_at_the_start():
+    app = Runs()
+    app.go((1900, 25.0))
+    for x in (1950.0, 1700.0, 900.0):  # it turns round and drives back
+        app.frame(x, -1, 0.016)
+        assert app.shows()[:2] == ["1:08.00", "First run"]
+    app.frame(42.0, 1, 0.016)
+    assert app.shows()[:2] == ["0:00.00", ""]
+
+
+def test_a_race_s_clock_runs_from_the_lights_with_the_car_still_on_the_grid():
+    app = Runs()
+    app.frame(0.0, 1, 0.016)
+    for i in range(100):
+        app.clock = 16.0 * (i + 1)
+        app.frame(i * 0.45, 1, 0.016)  # 45 m to the start gate at 50 m
+    assert app.shows()[0] == "0:01.60"
+
+
+def test_rally_stage_mode_has_a_best_run_of_its_own_though_it_marks_every_lap_as_spoiled():
+    held = {}
+    Runs(held=held).go((1900, 30.0))
+    app = Runs(held=held, mode="rally")
+    app.valid = False
+    assert app.go((1900, 25.0))[:2] == ["1:08.00", "First run"]
+    assert app.go((1900, 34.0))[:2] == ["0:50.00", "−18.00"]
+    app.ai = True
+    assert app.go((1900, 50.0))[:2] == ["0:34.00", "Not counted"]
+    assert len(held) == 2
+    app = Runs(held=held, mode="drift")  # any other mode goes by what the game says
+    app.valid = False
+    assert app.go((1900, 25.0))[:2] == ["1:08.00", "Not counted"]
 
 
 def test_a_long_road_shows_the_places_round_the_car():
