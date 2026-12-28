@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
-from mapcreator.core import grass, grassfx, sprites, treefx
+from mapcreator.core import grass, grassfx, sprites, street_models, treefx
 from mapcreator.core.beamng import formats, from_ac
 
 # The least height on screen, in pixels, each of a model's three details is drawn at: about where Tree FX changes them on
@@ -15,7 +15,7 @@ DETAIL_PX, BILLBOARD_PX = (260, 120, 40), 6
 TRUNK_SIDES, TRUNK_HIGH_M = 8, 4.0
 # Our pictures of the trees' materials, and how much of a leaf's edge is cut out (`sprites.SOLID_ALPHA`).
 PICTURES = {"bark": lambda: sprites.bark_atlas()[0], "leaves": sprites.leaf_sprays, "fronds": sprites.frond,
-            "shrubs": sprites.shrub_sprays}
+            "shrubs": sprites.shrub_sprays, "bush": sprites.bush_sprays, "street": street_models.atlas}
 CUT_OUT = tuple(m for m in PICTURES if m != "bark")
 
 

@@ -205,15 +205,18 @@ def turned(degrees: float) -> list[float]:
 
 def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9, metallic: float = 0.0,
              alpha_ref: int = 0, blend: bool = False, both_sides: bool = False, ground: str = "",
-             leaf: bool = False) -> dict:
+             leaf: bool = False, retro: bool = False) -> dict:
     """A mesh or decal material. `colour`, `opacity` and `normal` are texture paths; `alpha_ref` (1 to 255) cuts the
     opacity out there, `blend` fades by it. `ground`: how it feels under a tyre, one of the game's own ground models.
-    `leaf`: light comes through it. Without that, grass seen against the sun is nearly black."""
+    `leaf`: light comes through it. Without that, grass seen against the sun is nearly black. `retro`: it sends headlights
+    back to where they came from, as a road sign does."""
     stage = {"baseColorMap": colour, "roughnessFactor": roughness, "metallicFactor": metallic}
     if opacity:
         stage["opacityMap"] = opacity
     if normal:
         stage["normalMap"] = normal
+    if retro:
+        stage["retroreflectivity"] = 1.0
     out = {"name": name, "mapTo": name, "class": "Material", "persistentId": persistent_id("material", name),
            "version": 1.5, "Stages": [stage, {}, {}, {}]}
     if alpha_ref:
@@ -227,6 +230,15 @@ def material(name: str, colour: str, *, opacity: str = "", normal: str = "", rou
     if ground:
         out["groundType"] = ground
     return out
+
+
+def lamp_material(name: str, colour, nits: float) -> dict:
+    """What a lamp's lens is made of: `colour` by day. At night the game gives each lamp's own object the colour of its light
+    (`instanceColor`), and it glows that brightly."""
+    stage = {"baseColorFactor": [*colour, 1], "roughnessFactor": 0.5, "metallicFactor": 0.0, "emissive": True, "emissiveFactor": [1, 1, 1],
+             "emissiveIntensityNits": nits, "instanceEmissive": True}
+    return {"name": name, "mapTo": name, "class": "Material", "persistentId": persistent_id("material", name), "version": 1.5,
+            "castShadows": False, "Stages": [stage, {}, {}, {}]}
 
 
 # How far off (m) a terrain material's middle and fine layers fade in and out, and how strong they are near and far.
@@ -268,6 +280,12 @@ def power_of_two(im: Image.Image, least: int = 16) -> Image.Image:
 def png(im: Image.Image) -> bytes:
     out = io.BytesIO()
     im.save(out, "PNG")
+    return out.getvalue()
+
+
+def jpeg(im: Image.Image) -> bytes:
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=88)
     return out.getvalue()
 
 

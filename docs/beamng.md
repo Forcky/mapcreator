@@ -27,7 +27,11 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts where the ordinary track's car waits, from either end, in the pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
-| Street lights | The poles are solid. Each lamp lights the road at night: the game turns them on at dusk and off at dawn. |
+| Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
+| Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
+| Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
+| Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
+| Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. They don't sway yet. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
@@ -72,11 +76,28 @@ thing a wheel meets is within 7 mm of the road's height.
 
 The verges are a mesh, where the game grows no grass, so their picture is tinted towards the ground beside them.
 
+## Timed runs
+
+`core/beamng/timed_runs.py` makes one of the game's own "time trial" missions for each way the road is driven, so it's on the
+game's map like any other, and keeps the player's times. A road has a split time about every 2.5 km (9 at most), a circuit its
+line and two sectors. A car that needs rescuing goes back to the last gate it passed.
+
+The three times to beat are set against the ordinary track's fastest driver, whose speed at every point is already worked out
+(`core/ai_line.py`): 1.15 times that for gold, 1.35 for silver and 1.7 for bronze. That's our choice. Nobody has driven against
+them yet.
+
+## Pictures
+
+A material names a picture `x.color.png`, and the file is `x.color.dds`. The game would make that from a PNG itself the first time
+it loads the level, with a stand-in on everything until it has, so the documentation asks for the DDS to be shipped.
+`core/beamng/dds.py` writes it as the game does: BC7 for colour, BC4 for one number a pixel, BC5 for normals, each with every
+smaller size. The ground's pictures stay PNGs: the game puts all of a level's together itself.
+
 ## Licences
 
 - **The game's terms** let players make levels and share them free of charge. They don't allow the game's own files to be
   passed on. A level from here has none: every shape and texture is ours. It only names things the game has, such as its
-  ground models (`ASPHALT`, `GRASS`).
+  ground models (`ASPHALT`, `GRASS`) and the picture its clouds are drawn with.
 - **The name** is used to say which game a level is for. We don't use its logo, and `ATTRIBUTION.txt` says we have nothing to
   do with its maker.
 - **OpenStreetMap:** `centreline.geojson` and `side_roads.geojson` go with every level under the ODbL.
@@ -104,7 +125,10 @@ how the game's own levels do it.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
 - **`region`** in `info.json` is one of the game's own (`asiaPacific`): it picks the cars for its traffic by it †.
 - **Street lights** are `SpotLight`s with `nightLight` on and `isEnabled` off, as the documentation's page on night lighting has
-  them, and shine along their own +y (from the engine the game grew out of; not seen in the game yet).
+  them, and shine along their own +y †. A lamp's lens is an object of its own that names its light as its `child`. The game puts the
+  light's colour in that object's `instanceColor` at night, and a material with `instanceEmissive` glows in it †.
+- **Timed runs** are folders beside the level, `gameplay/missions/<level>/timeTrial/<name>/`, with `info.json`, `race.race.json` and two
+  pictures. The documentation gives only the place †.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 
@@ -116,4 +140,7 @@ how the game's own levels do it.
 - 42 to 50 frames a second at 2560 × 1440 with a graphics card at the least the game asks for (6 GB). Ten times the grass cost at
   most 7% of that.
 
-Still to do: trees don't sway, water has no depth, the sky has no clouds, and a tuft here and there grows at a paved edge.
+Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, damp road,
+clouds and rain.
+
+Still to do: trees don't sway, water has no depth, and a tuft here and there grows at a paved edge.
