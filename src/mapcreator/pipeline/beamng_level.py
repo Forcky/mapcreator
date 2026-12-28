@@ -24,12 +24,14 @@ import numpy as np
 import shapely
 from PIL import Image, ImageOps
 from scipy import ndimage
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import damp, far_ground, grass, grassfx, section, signals, sprites, street_lights, textures, treefx
-from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, races, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import Material, Scene
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -82,7 +84,13 @@ NODE_EVERY_M = 12.0
 LEAST_LANE_M = 2.7
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
 STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
+# A speed camera: how far its pole stands off the road, how high it looks from, and its boxes, each a middle and a size, with its
+# own y along the road.
+POLE_OFF_M, POLE_M, POLE_COLOUR = 1.2, 3.4, (150, 154, 156)
+POLE = (((0, 0, 1.5), (0.14, 0.14, 3.2)), ((0, 0, 3.4), (0.42, 0.6, 0.6)))
+ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
+DATE = {"year": 2026, "month": 1, "day": 15}  # midsummer, as the grass and the trees are drawn
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -688,7 +696,7 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
     return out
 
 
-def _named(level: Level, work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str, shapely.LineString, float]]) -> None:
+def _named(work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str, shapely.LineString, float]]) -> list[street_names.Street]:
     """The names of the streets, for the game's small map: the route's where it isn't what the level is called, and those of
     `sides` (name, kind, line, width), the nearest to it first."""
     s, xy = c["s"], c["xy"] - (frame.e0, frame.n0)
@@ -702,15 +710,14 @@ def _named(level: Level, work: WorkDir, c, sec, frame, title: str, sides: list[t
             streets.append(street_names.Street(name, shapely.LineString(xy[part]), half + BESIDE_M, 10))
     route = shapely.LineString(xy)
     ranks = list(reversed(SIDE_ROADS))
-    streets += [street_names.Street(name, line, width / 2 + BESIDE_M, 1 + ranks.index(kind))
-                for name, kind, line, width in sorted(sides, key=lambda x: route.distance(x[2])) if name != title]
-    if streets:
-        level.put(street_names.FILE, json.dumps(street_names.sites(level.name, streets)))
+    return streets + [street_names.Street(name, line, width / 2 + BESIDE_M, 1 + ranks.index(kind))
+                      for name, kind, line, width in sorted(sides, key=lambda x: route.distance(x[2])) if name != title]
 
 
-def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene, c, sec, land: Land, title: str) -> tuple[list[dict], dict]:
-    """The route, unseen under its own mesh, and the mapped roads round it, drawn on the ground. Returns the objects and the
-    side roads as GeoJSON: they're OpenStreetMap's."""
+def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene, c, sec, land: Land,
+           title: str) -> tuple[list[dict], dict, list[street_names.Street]]:
+    """The route, unseen under its own mesh, and the mapped roads round it, drawn on the ground. Returns the objects, the side
+    roads as GeoJSON (they're OpenStreetMap's), and every street's name."""
     folder, frame, grid = "art/road", scene.frame, land.grid
     clear = Image.new("L", (16, 16), 0)
     unseen = level.material(folder, formats.material(
@@ -762,8 +769,8 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
                                "width_m": kind[0], "license": "ODbL-1.0"}})
-    _named(level, work, c, sec, frame, title, named)
-    return _route_roads(level, work, c, sec, frame, joins, unseen) + out, {"type": "FeatureCollection", "features": features}
+    return (_route_roads(level, work, c, sec, frame, joins, unseen) + out, {"type": "FeatureCollection", "features": features},
+            _named(work, c, sec, frame, title, named))
 
 
 # -- where a player starts, and the sky ----------------------------------------------------
@@ -829,6 +836,60 @@ def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
         order = [("Start", ends["start"]), *((f"Split {k}", int(np.abs(route.s - (a + (b - a) * k / (splits + 1))).argmin()))
                                             for k in range(1, splits + 1)), ("Finish", ends["finish"])]
     return [route.gate(name, i, back, 0.0 if k else timed_runs.BEHIND_M) for k, (name, i) in enumerate(order)]
+
+
+def _speed_cameras(level: Level, work: WorkDir, route: Route) -> list[dict]:
+    """The road's real speed cameras, each on a pole at its left side, looking at the cars that come from both ways."""
+    guide = work.root / mesh_stage.STAGE / "road_guide.json"
+    known = json.loads(guide.read_text(encoding="utf-8")) if guide.exists() else {}
+    looks, poles, last = [], [], float(route.s[-1])
+    for station, limit in known.get("cameras", ()):
+        i = route.at_station(station)
+        posted = [r for r in known["limits"] if r[0] <= station]
+        side = np.array([-route.ahead[i][1], route.ahead[i][0], 0.0])
+        foot = np.array([*route.xy[i], route.z[i]]) + side * (route.sec["half_left"][i] + POLE_OFF_M)
+        for back in (False, True):
+            here = limit or (posted[-1][2 if back else 1] if posted else 0)
+            at = station + (freeroam.BEFORE_M if back else -freeroam.BEFORE_M)
+            if not here or not 0 < at < last:
+                continue
+            k = route.at_station(at)
+            looks.append(freeroam.Camera(foot, foot + (0, 0, POLE_M), np.array([*route.xy[k], route.z[k]]), -route.ahead[k] if back else route.ahead[k],
+                                         float(route.sec["half_left"][k] + route.sec["half_right"][k]) + 2, here))
+            poles.append((station, foot, i))
+    if not looks:
+        return []
+    folder, grey = "art/shapes/speed_camera", Image.new("RGB", (16, 16), POLE_COLOUR)
+    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, metallic=0.3))
+    level.put(f"{folder}/speed_camera.dae", formats.dae([(1, [formats.boxes(material, POLE)])]))
+    seen = {station: (foot, i) for station, foot, i in poles}
+    return freeroam.cameras(looks) + [
+        {"class": "TSStatic", "name": f"speed_camera_pole_{k + 1}", "shapeName": level.path(f"{folder}/speed_camera.dae"),
+         "position": formats.rounded(foot), "rotationMatrix": formats.turned(float(np.degrees(np.arctan2(route.ahead[i][1], route.ahead[i][0]))) - 90),
+         "scale": [1, 1, 1], "collisionType": "None", "decalType": "None"} for k, (foot, i) in enumerate(seen.values())]
+
+
+def _petrol_stations(level: Level, scenes: list[Scene]) -> list[dict]:
+    """Every petrol pump the track has, as one that fills a car."""
+    pumps = beamng_track.pumps(scenes)
+    if not pumps:
+        return []
+    near = cKDTree([at[:2] for at, _ in pumps]).query_pairs(ONE_STATION_M, output_type="ndarray")
+    count, which = connected_components(coo_matrix((np.ones(len(near)), near.T), shape=(len(pumps),) * 2), directed=False)
+    objects, listed = freeroam.stations([[p for p, w in zip(pumps, which) if w == k] for k in range(count)])
+    level.put(freeroam.STATIONS_FILE, json.dumps(listed, indent=1))
+    return objects
+
+
+def _bays(work: WorkDir, frame, land: Land) -> list[dict]:
+    """The empty bays of the car parks along the road, for the game's own parked cars."""
+    path = work.root / scenery_stage.STAGE / scenery_stage.CAR_PARKS
+    if not path.exists():
+        return []
+    plan, grid = np.load(path), land.grid
+    xy, into = plan["xy"] - (frame.e0, frame.n0), plan["into"]
+    free = (plan["car"] < 0) & (np.abs(xy - (grid.x0 + grid.side / 2, grid.y0 + grid.side / 2)).max(axis=1) < grid.side / 2 - 8)
+    return freeroam.bays(np.column_stack([xy, grid.height(land.top, xy)])[free], into[free])
 
 
 def _pictures(picture: bytes) -> dict[str, bytes]:
@@ -995,8 +1056,8 @@ def _traffic_lights(level: Level, junctions: list[traffic_lights.Junction]) -> l
 def _sky(lat: float, lon: float) -> list[dict]:
     """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
     return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "startTime": 0.9, "time": 0.9,
-             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), "year": 2026,
-             "month": 1, "day": 15, "celestialProfile": "earth"},
+             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), **DATE,
+             "celestialProfile": "earth"},
             {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
              "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap"},  # the game's own spelling, and sky
             {"class": "ScatterSky", "name": "sunsky"},
@@ -1088,7 +1149,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     of_verge = s is scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or any(s is e for e in extras) else solid
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else [part])
-    roads, side_roads = _roads(level, work, settings, region, scene, c, sec, land, title)
+    roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
+    if (bays := _bays(work, frame, land)) or streets:
+        level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     trees = _forest(level, work, scene, land, no_trees)
     cover = _grass(level, scene, look, land.names)
     route = Route(c, sec, frame)
@@ -1103,12 +1166,15 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("roads", roads)
     level.objects("street_lights", _street_lights(level, lamps))
     level.objects("traffic_lights", _traffic_lights(level, _on_side_roads(beamng_track.junctions(work, scene, route), roads)))
+    level.objects("speed_cameras", _speed_cameras(level, work, route))
+    level.objects("petrol_stations", _petrol_stations(level, [scene, far]))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
     level.objects("PlayerDropPoints", [
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
          "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
         for n, _, at, d in spawns])
-    groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "vegetation", "PlayerDropPoints")
+    groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
+              "petrol_stations", "vegetation", "PlayerDropPoints")
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
@@ -1123,6 +1189,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
+        "defaultDate": DATE,  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "country": "New Zealand" if region.key == "nz" else "Australia", "region": "asiaPacific",  # the game picks its traffic's cars by the region
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1))

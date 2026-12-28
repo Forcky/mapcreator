@@ -7,6 +7,7 @@ What the documentation leaves open is marked "not confirmed in the game" (`docs/
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import struct
 from collections.abc import Iterable, Sequence
@@ -99,6 +100,19 @@ def _source(name: str, a: np.ndarray, params: str, fmt: str) -> str:
     return (f'<source id="{name}"><float_array id="{name}-a" count="{n * w}">{_rows(a, fmt)}</float_array><technique_common>'
             f'<accessor source="#{name}-a" count="{n}" stride="{w}">'
             + "".join(f'<param name="{p}" type="float"/>' for p in params) + "</accessor></technique_common></source>")
+
+
+def boxes(material: str, sizes: Sequence[tuple[Sequence[float], Sequence[float]]]) -> Part:
+    """Plain boxes as one part, each by its middle and its size."""
+    pos, nrm, tri = [], [], []
+    for middle, size in sizes:
+        for axis, sign in itertools.product(range(3), (1, -1)):
+            n, u = np.eye(3)[axis] * sign, np.eye(3)[(axis + 1) % 3]
+            v = np.cross(n, u)
+            tri += [np.array([[0, 1, 2], [0, 2, 3]]) + 4 * len(pos)]
+            pos.append(np.asarray(middle, float) + np.array([n - u - v, n + u - v, n + u + v, n - u + v]) * np.asarray(size, float) / 2)
+            nrm.append(np.tile(n, (4, 1)))
+    return Part(material, np.concatenate(pos), np.concatenate(nrm), np.tile([[0.0, 0], [1, 0], [1, 1], [0, 1]], (len(pos), 1)), np.concatenate(tri))
 
 
 def split(part: Part, most: int = MAX_MESH_VERTICES) -> list[Part]:
