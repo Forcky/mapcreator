@@ -1,5 +1,5 @@
 """New Zealand's land cover classes (the Land Cover Database's): each tree's family by the class it stands in, and the
-ground's.
+ground's. OpenStreetMap's land cover comes in the same classes (`providers.osm.land_cover`).
 
 The families are the models there are, drawn for Australia, matched to what grows here:
 - Southern beech (Nothofagus) stands as `species.RAINFOREST`, whose model is Tasmania's own southern beech. So does the
@@ -13,12 +13,14 @@ No class gives a eucalypt. Tree ferns and damp roads aren't placed: their figure
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import shapely
 
 from mapcreator.core import species
 from mapcreator.core.grass import (ALPINE, BARE, BRACKEN, CROP, FOREST, HEATH, PASTURE, ROUGH, SHORT, TEMPERATE, TUSSOCK,
-                                   WET, GroundMap)
+                                   UNKNOWN, WET, GroundMap)
 
 # Class codes, as in the database's own list ("LCDB Class Names and codes").
 FARMED = (30, 33, 40, 41, 44)
@@ -45,20 +47,31 @@ GROUND = {
 }
 GROUND_OF = {code: key for key, codes in GROUND.items() for code in codes}
 WATER = (20, 21, 22)
+PASTURE_CODE = 40  # a map of forest and towns only: what's in neither is farmed
+# On such a map, open land from here up is tussock. In twelve 6 km squares over Otago, coast to passes (28 Dec 2026), the
+# database has no farmed land above 750 m, and tussock or poor grazing (which is drawn as tussock too) over as much of
+# the ground as farmland from 600 m to there.
+TUSSOCK_FROM_M = 700.0
+# Mapped forest lower than this has none of our trees on it (`scenery.CROWN_HEIGHT_M`): bush growing back, as on the
+# Remutaka Hill, or pines just planted. A forest's bare floor would show as brown hills, so it's scrub.
+LOW_BUSH_M = 4.0
+AROUND = np.array([(x, y) for x in (-5.0, 0.0, 5.0) for y in (-5.0, 0.0, 5.0)])  # where its height is read
 
 
 class LcdbMap:
-    """The land cover round one corridor as the trees' map (what `species.VegetationMap` gives the scenery stage)."""
+    """The land cover round one corridor as the trees' map (what `species.VegetationMap` gives the scenery stage).
+    `elsewhere`: the class of a point in no area, -1 where that isn't known. With no areas at all the trees still get
+    families, by height: no gums grow wild here, and that's what the scenery stage makes of trees without a map."""
 
-    def __init__(self, areas: list[tuple[shapely.Geometry, int]], attributions: tuple = ()):
+    def __init__(self, areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elsewhere: int = -1):
         self.areas, self.attributions = areas, attributions
-        self._codes = np.append(np.array([k for _, k in areas], dtype=np.int64), -1)  # the last is for "in none"
+        self._codes = np.append(np.array([k for _, k in areas], dtype=np.int64), elsewhere)  # the last: "in none"
 
     def __len__(self) -> int:
         return len(self.areas)
 
     def at(self, xy: np.ndarray) -> np.ndarray:
-        """The class each point stands in, -1 where none is mapped."""
+        """The class each point stands in, `elsewhere` where none is mapped."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         where = np.full(len(xy), -1, dtype=np.int64)
         if len(xy) and len(self.areas):
@@ -99,9 +112,37 @@ class LcdbMap:
         return np.zeros(len(xy), dtype=bool)
 
 
-def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = ()) -> GroundMap:
-    """The land cover as the ground's classes, in the temperate look."""
-    out = GroundMap([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas], attributions)
+Heights = Callable[[np.ndarray, np.ndarray], np.ndarray]
+
+
+class CoverGround(GroundMap):
+    """Ground classes by the land cover, with what it doesn't say told by two heights, where they're given: the ground's
+    (`elevation`), for a map that leaves open land out, and that of what grows on it (`grown`), for forest with no trees.
+    A height that isn't known (NaN) changes nothing."""
+
+    elevation: Heights | None = None
+    grown: Heights | None = None
+
+    def classes(self, xy: np.ndarray) -> np.ndarray:
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        out = super().classes(xy)
+        open_land = np.flatnonzero(out == UNKNOWN) if self.elevation is not None else ()
+        if len(open_land):
+            high = self.elevation(*xy[open_land].T) >= TUSSOCK_FROM_M
+            out[open_land] = np.where(high, TUSSOCK, PASTURE)
+        forest = np.flatnonzero(out == FOREST) if self.grown is not None else ()
+        if len(forest):
+            near = (xy[forest, None] + AROUND).reshape(-1, 2)
+            low = self.grown(*near.T).reshape(len(forest), -1).mean(axis=1) < LOW_BUSH_M
+            out[forest[low]] = HEATH
+        return out
+
+
+def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
+               grown: Heights | None = None) -> GroundMap:
+    """The land cover as the ground's classes, in the temperate look (`CoverGround`)."""
+    out = CoverGround([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas], attributions)
+    out.elevation, out.grown = elevation, grown
     out.look = TEMPERATE
     out.water_areas = [g for g, k in areas if k in WATER]
     return out

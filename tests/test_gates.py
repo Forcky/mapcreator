@@ -348,12 +348,12 @@ def test_a_ford_dips_gently_and_the_water_lies_in_its_bottom():
     c2 = dict(c, z=z + d.dz)
     water = gates.water_meshes(d.records, c2, sec, FRAME, ground=_ground(c2))
     assert len(water) == 2 and {m.material for m in water} == {gates.WATER_MATERIAL}
-    level = GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M
+    level = GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M  # over the dip's lowest point
     e, n, h = FRAME.from_ac(water[0].positions.astype(float))
     on_road = np.abs(n) <= HALF
-    assert on_road.any() and np.allclose(h[on_road], level, atol=1e-4) and h.max() <= level + 1e-4
+    assert on_road.any() and h.max() == pytest.approx(level, abs=1e-3)
     road_e = e[on_road & (h > _ground(c2)(e, n))]
-    assert 490 < road_e.min() < 500 < road_e.max() < 510
+    assert 496.5 < road_e.min() < 498.5 and 501.5 < road_e.max() < 503.5
     # Every triangle faces up, as the lakes' and the road's do, or AC culls it from above (in game, 14 Dec).
     for m in water:
         p = m.positions.astype(float)[m.triangles]
@@ -410,9 +410,22 @@ def test_a_hollow_beside_the_ford_that_isnt_joined_to_it_stays_dry():
 
 def test_grass_fx_keeps_off_the_fords_water():
     text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
-                                  water_materials=["water", gates.WATER_MATERIAL],
+                                  water_materials=["water"], shallow_water=[gates.WATER_MATERIAL],
                                   grass_free=[gates.WATER_MATERIAL])
     assert f"OCCLUDING_MATERIALS=road, {gates.WATER_MATERIAL}\r\n" in text
+
+
+def test_the_fords_water_takes_csps_shader_with_the_ground_showing_through():
+    def text(**kw):
+        return package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t", **kw)
+
+    own = "[Material_Water]\r\nMaterials=ford_water\r\nType=POND\r\nUseAlphaFromDiffuse=1\r\n"
+    include = "[INCLUDE: common/materials_track.ini]"
+    both = text(water_materials=["water"], shallow_water=[gates.WATER_MATERIAL])
+    assert own in both and "Materials=water\r\nType=LAKE\r\n" in both and both.count(include) == 1
+    ford = text(shallow_water=[gates.WATER_MATERIAL])
+    assert own in ford and ford.index(include) < ford.index(own)
+    assert "UseAlphaFromDiffuse" not in text(water_materials=["water"]) and include not in text()
 
 
 def test_a_ford_the_ground_already_dips_is_left_and_one_on_a_bridge_or_at_an_end_is_skipped():
@@ -525,3 +538,87 @@ def test_a_states_gate_is_drawn_and_named_by_its_record():
         {"record": "nsw:5", "source": "nsw", "kind": "gate", "at_m": 300.0, "xy": [300.0, 0.0]}]}
     p = gates.place(found, c, sec, FRAME, flat_top)
     assert p.stats["gates"] == 1 and p.records[0]["record"] == "nsw:5" and "node" not in p.records[0]
+
+
+def _climbing_ford(grade=0.12):
+    c, sec = road()
+    z = GROUND + grade * (c["s"] - 500.0)
+    d = gates.dip(c["s"], z, [(500.0, 500.0)])
+    return dict(c, z=z + d.dz), sec, d.records
+
+
+@pytest.mark.parametrize("beside", [
+    lambda e, n, road: road,
+    lambda e, n, road: road - 1.0,  # the ground drops a metre at the road's edge
+    lambda e, n, road: road + 0.5 * np.abs(np.abs(n) - HALF),  # a cutting
+])
+def test_a_ford_on_a_climb_has_running_water_across_the_road_there(beside):
+    """In game (27 Dec) a ford on a 15% climb had none: so shallow a dip has no low point there."""
+    c, sec, recs = _climbing_ford()
+    ground = _ground(c, beside)
+    (w,) = gates.water_meshes(recs, c, sec, FRAME, ground=ground)
+    e, n, h = FRAME.from_ac(w.positions.astype(float))
+    deep = h - ground(e, n)
+    on_road = (np.abs(n) <= HALF) & (deep > 0)
+    assert 496.5 < e[on_road].min() < 498.5 and 501.5 < e[on_road].max() < 503.5
+    assert n[on_road].min() < -HALF + 0.5 and n[on_road].max() > HALF - 0.5
+    # A fold of the ground, as at the drop, lifts it by up to as much again.
+    assert deep.max() <= 2 * gates.RUN_DEPTH_M + 1e-3 and _edges_over_ground(w, ground).max() <= 1e-3
+    assert w.uvs[:, 1].min() > 0.0 and w.uvs[:, 1].max() < 1.0
+
+
+def test_running_water_isnt_drawn_up_a_high_bank():
+    c, sec, recs = _climbing_ford()
+    ground = _ground(c, lambda e, n, road: np.where(n > 0, road + (np.abs(n) - HALF), road))
+    (w,) = gates.water_meshes(recs, c, sec, FRAME, ground=ground)
+    e, n, h = FRAME.from_ac(w.positions.astype(float))
+    wet = h > ground(e, n) + 1e-3
+    assert n[wet].max() < HALF + 1.0 and n[wet].min() < -HALF - 2.0
+
+
+def test_the_water_doesnt_hang_over_a_bank_that_falls_away():
+    """In game (27 Dec) it stood 1.0-1.5 m above the ground, 6 to 9 m from the road's middle."""
+    c, sec = road()
+    d = gates.dip(c["s"], c["z"], [(500.0, 500.0)])
+    c2 = dict(c, z=c["z"] + d.dz)
+    ground = _ground(c2, lambda e, n, road: road - 1.0 - 0.3 * (np.abs(n) - HALF))
+    (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
+    e, n, h = FRAME.from_ac(w.positions.astype(float))
+    assert (h - ground(e, n)).max() <= 2 * gates.RUN_DEPTH_M + 1e-3
+
+
+def test_the_fords_water_shows_the_ground_by_how_deep_it_is():
+    from mapcreator.core import textures
+
+    alpha = np.asarray(textures.LIBRARY[gates.WATER_TEXTURE]())[..., 3].astype(float).mean(axis=1) / 255
+    assert (np.diff(alpha) >= 0).all() and alpha[0] < 0.05 and alpha[-1] > 0.8
+    assert 0.5 < alpha[int(len(alpha) * gates.RUN_DEPTH_M / gates.WATER_TEXTURE_DEPTH_M)] < 0.8
+    assert gates.water_materials()[gates.WATER_MATERIAL].kind == "alpha_blend"
+
+
+def test_the_water_is_level_to_the_foot_of_a_bank_and_doesnt_climb_it():
+    """In game (27 Dec) it lay up the bank like a lump, or stopped on it in a sawtooth."""
+    c, sec, recs = _climbing_ford(0.0)
+    ground = _ground(c, lambda e, n, road: road + 0.6 * np.maximum(np.abs(n) - HALF - 1.0, 0.0))
+    (w,) = gates.water_meshes(recs, c, sec, FRAME, ground=ground)
+    e, n, h = FRAME.from_ac(w.positions.astype(float))
+    wet = h > ground(e, n) + 1e-3
+    assert h[wet].max() <= GROUND - gates.FORD_DIP_M + gates.RUN_DEPTH_M + 0.02
+    assert np.abs(n[wet]).max() <= HALF + 1.0 + gates.RUN_DEPTH_M / 0.6 + gates.WATER_GRID_M
+
+
+def test_no_ground_stands_through_the_water_where_it_folds():
+    from mapcreator.core import validate
+
+    c, sec, recs = _climbing_ford()
+
+    def beside(e, n, road):  # breaks of slope that don't lie on the water's grid
+        out = np.abs(n) - HALF
+        return road - 0.3 * out - 0.8 * np.clip(out - 1.13, 0.0, 1.0) + 0.5 * np.clip(out - 3.07, 0.0, 9.0)
+
+    ground = _ground(c, beside)
+    (w,) = gates.water_meshes(recs, c, sec, FRAME, ground=ground)
+    e, n = np.meshgrid(np.arange(499.0, 501.0, 0.05), np.arange(-HALF - 3.8, -HALF, 0.05))
+    top = validate._Cover(w.positions.astype(float)[w.triangles]).top(
+        FRAME.to_ac(e.ravel(), n.ravel(), 0 * e.ravel())[:, [0, 2]]) + FRAME.h0
+    assert (top > ground(e.ravel(), n.ravel())).all()

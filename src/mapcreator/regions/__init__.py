@@ -24,8 +24,8 @@ Regions are checked in order, best data first:
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
-- New Zealand (`regions.new_zealand`), as a trial: `job_region` knows it, and `region_for`, which the hosted
-  service asks first, doesn't.
+- New Zealand (`regions.new_zealand`), which the hosted service doesn't offer yet (`NEW_ZEALAND_OPEN`): `job_region`
+  knows it, and `region_for`, which the service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 """
@@ -185,6 +185,8 @@ class Region:
     # The vineyards, orchards and crops beside the road (`core.farm_rows.FarmMap`), by centreline, reach and settings;
     # the callable may return None (no mirror configured).
     farms: Callable[..., object] | None = None
+    # Where snow lies in winter (`core.snow.Line`), by centreline, or None: where it never lies, whatever the height.
+    snow_line: Callable[..., object] | None = None
     # Rivers, lakes and dams as surveyed (`core.water.Mapped`), by centreline, reach and settings, or None: narrow rivers are
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
@@ -1167,6 +1169,17 @@ def _tas_level_crossings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _snow_line(epsg: int) -> Callable:
+    """The snow line at the middle of a track (`providers.copernicus.snow_line`)."""
+
+    def line(centre_xy):
+        from mapcreator.providers.copernicus import snow_line
+
+        return snow_line.near(*_middle(centre_xy, epsg))
+
+    return line
+
+
 TASMANIA = Region(
     key="tas",
     name="Tasmania",
@@ -1217,6 +1230,7 @@ TASMANIA = Region(
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
     farms=_tas_farms,
+    snow_line=_snow_line(TASMANIA_EPSG),
     state="Tasmania",
 )
 
@@ -1808,7 +1822,7 @@ def _wa_bridges_attribution() -> Attribution:
 
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
-    Wales, and Victoria (gates and cattle grids)."""
+    Wales, and Victoria (no floodways)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
     from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
@@ -1922,6 +1936,7 @@ def australia(zone: int) -> Region:
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
+                  snow_line=_snow_line(epsg),
                   height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
                   # Sydney's accessible parking (`providers.councils.sydney_bays`) and Waverley's parking
@@ -1966,9 +1981,15 @@ def australia(zone: int) -> Region:
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
-# What users are told is supported (names and extents for the map page): Tasmania with
-# detailed data, and the rest of Australia on the national fallback.
-REGIONS = (TASMANIA, australia(55))
+# Whether the hosted service offers New Zealand (`regions.new_zealand`). A job file can ask for a road there either way.
+# docs/new-zealand.md has what must be in place before this is True.
+NEW_ZEALAND_OPEN = False
+
+
+def _new_zealand() -> Region:
+    from mapcreator.regions import new_zealand  # which is made from this module
+
+    return new_zealand.NEW_ZEALAND
 
 
 class OutOfArea(ValueError):
@@ -1981,19 +2002,22 @@ def region_for(lon: float, lat: float) -> Region:
     w, s, e, n = AUSTRALIA_BBOX
     if w <= lon <= e and s <= lat <= n:
         return australia(mga_zone(lon))
-    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: Australia")
+    if NEW_ZEALAND_OPEN and _new_zealand().contains(lon, lat):
+        return _new_zealand()
+    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: "
+                    f"{'Australia and New Zealand' if NEW_ZEALAND_OPEN else 'Australia'}")
 
 
 def same_region(points: list[tuple[float, float]]) -> Region:
-    """The region for a set of points. All must be in Tasmania, or all on the national fallback; there,
+    """The region for a set of points. All must be in Tasmania, all in New Zealand, or all on the national fallback; there,
     the MGA zone is the one for the points' mean longitude, so a route can cross a zone boundary."""
     if not points:
         raise OutOfArea("no points given")
     regions = [region_for(lon, lat) for lon, lat in points]
-    tas = [r is TASMANIA for r in regions]
-    if all(tas):
-        return TASMANIA
-    if any(tas):
+    alone = [r for r in regions if not r.key.startswith("au")]  # Tasmania's and New Zealand's
+    if alone and all(r is alone[0] for r in regions):
+        return alone[0]
+    if alone:
         raise OutOfArea("all waypoints must be in the same region")
     mean_lon = sum(lon for lon, _ in points) / len(points)
     return australia(mga_zone(mean_lon))
@@ -2001,11 +2025,14 @@ def same_region(points: list[tuple[float, float]]) -> Region:
 
 def job_region(waypoints) -> Region:
     """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). New Zealand
-    (`regions.new_zealand`) is only here: a job file can ask for a road there, and the service, which asks `region_for` first,
-    refuses one until it's opened."""
+    (`regions.new_zealand`) is always here: a job file can ask for a road there, and the service, which asks `region_for`
+    first, refuses one until it's open (`NEW_ZEALAND_OPEN`)."""
     points = [(w.lon, w.lat) for w in waypoints]
-    from mapcreator.regions import new_zealand
-
-    if points and all(new_zealand.NEW_ZEALAND.contains(*p) for p in points):
-        return new_zealand.NEW_ZEALAND
+    if points and all(_new_zealand().contains(*p) for p in points):
+        return _new_zealand()
     return same_region(points)
+
+
+# What users are told is supported (names and extents for the map page): Tasmania with detailed data, the rest of Australia
+# on the national fallback, and New Zealand once it's open. Last, since New Zealand's module is made from this one.
+REGIONS = (TASMANIA, australia(55), *((_new_zealand(),) if NEW_ZEALAND_OPEN else ()))

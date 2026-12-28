@@ -43,6 +43,7 @@ from __future__ import annotations
 import io
 import struct
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -940,24 +941,30 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
 # country. 0.75 is the strength in CSP's own example, which keeps the colour through the northern winter too. -1 is in
 # that example as well, at no colour; we take it for a session without a date (to confirm in game).
 # There is no bare winter look: CSP's docs say "currently trees won't lose leaves in winter" and offer no way to hide a
-# tree by a condition. We don't give SEASON_WINTER, which whitens trees as snow does.
+# tree by a condition. SEASON_WINTER whitens trees as snow does: only the trees above the snow line take it (`core.snow`).
 AUTUMN = "MC_AUTUMN"
 AUTUMN_LUT = ((-1, 0), (0, 0), (0.2, 0), (0.3, 0.75), (0.66, 0.75), (0.75, 0), (1, 0))
+WINTER = "MC_WINTER"
 
 
-def seasons(names: list[str]) -> tuple[list[tuple[str, dict[str, str]]], dict[str, str]]:
-    """The autumn colour for a track with the models `names`: the config sections to put before [TREES] and the keys to
-    add to it, or nothing on a track without a deciduous model. In the form CSP documents (Tracks: Trees, "Seasonal
-    conditions"): the condition for every tree, then the models it leaves alone with 0. So every other model, whatever
-    it is, is listed, each under a key of its own: CSP's page lists several in one, but CSP 0.2.11 takes only the first
-    of them, and the other gums turned yellow (seen in game, Dec 2026)."""
-    if not set(names) & set(DECIDUOUS):
-        return [], {}
-    lut = "".join(f"|{x:g}={y:g}" for x, y in AUTUMN_LUT)
-    keys = {"SEASON_AUTUMN_0": AUTUMN}
-    evergreen = [n for n in names if n not in DECIDUOUS]
-    keys |= {f"SEASON_AUTUMN_{i}": f"{n}.bin, 0" for i, n in enumerate(evergreen, 1)}
-    return [("CONDITION_...", {"NAME": AUTUMN, "INPUT": "YEAR_PROGRESS", "LUT": f"({lut}|)"})], keys
+def seasons(names: list[str], snowy: Sequence[str] = (), winter_lut: Sequence[tuple[float, float]] = ()
+            ) -> tuple[list[tuple[str, dict[str, str]]], dict[str, str]]:
+    """The seasons of a track with the models `names`: the config sections to put before [TREES] and the keys to add to
+    it. The deciduous ones take the autumn colour, and the `snowy` ones, those that stand above the snow line, CSP's
+    winter look by `winter_lut` (`core.snow.tree_lut`); nothing on a track with neither. In the form CSP documents
+    (Tracks: Trees, "Seasonal conditions"): the condition for every tree, then the models it leaves alone with 0. So every
+    other model, whatever it is, is listed, each under a key of its own: CSP's page lists several in one, but CSP 0.2.11
+    takes only the first of them, and the other gums turned yellow (seen in game, Dec 2026)."""
+    sections, keys = [], {}
+    turning = [n for n in names if n in DECIDUOUS]
+    for season, condition, taking, curve in (("AUTUMN", AUTUMN, turning, AUTUMN_LUT), ("WINTER", WINTER, snowy, winter_lut)):
+        if not taking:
+            continue
+        lut = "".join(f"|{x:g}={y:g}" for x, y in curve)
+        sections.append(("CONDITION_...", {"NAME": condition, "INPUT": "YEAR_PROGRESS", "LUT": f"({lut}|)"}))
+        keys[f"SEASON_{season}_0"] = condition
+        keys |= {f"SEASON_{season}_{i}": f"{n}.bin, 0" for i, n in enumerate((n for n in names if n not in taking), 1)}
+    return sections, keys
 
 
 # -- placing --------------------------------------------------------------------------

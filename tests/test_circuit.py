@@ -5,6 +5,7 @@ import dataclasses
 import json
 import re
 import shutil
+from collections import Counter
 
 import httpx
 import numpy as np
@@ -14,7 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from mapcreator import config, regions
-from mapcreator.core import ai_line, circuit, damp, grass, kn5, online, package, pit_boxes, start_line, validate
+from mapcreator.core import ai_line, circuit, damp, grass, kn5, online, package, pit_boxes, snow, start_line, validate
 from mapcreator.core import layout as layouts
 from mapcreator.core import centreline as cl
 from mapcreator.core.scene import Dummy
@@ -390,7 +391,7 @@ def made_up_region(waypoints):
     """Tasmania without its map servers: nothing here depends on whether one of them answers."""
     off = {f: None for f in ("buildings", "building_records", "power", "parcels", "kerb_lines", "street_trees",
                              "kerb_use", "speed_limits", "structures", "vegetation", "farms", "waterways", "landmarks",
-                             "level_crossings")}
+                             "level_crossings", "snow_line")}
     return dataclasses.replace(REAL_REGION(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(),
                                grass=ground_classes, **off)
 
@@ -630,3 +631,39 @@ def test_the_scenery_is_in_the_shared_kn5_alone(built):
 def test_no_layout_s_kn5_is_left_without_a_mesh():
     assert track_stage._never_empty(["a", "b"], {1: ["c"], 2: ["d"]}) == (["a", "b"], {1: ["c"], 2: ["d"]})
     assert track_stage._never_empty(["a", "b"], {1: [], 2: ["d"]}) == (["a"], {1: ["b"], 2: ["d", "b"]})
+
+
+def test_snow_on_the_hills_changes_no_ground_a_car_can_touch(built, tmp_path, monkeypatch):
+    """The same block with a snow line at its own height: what's drawn can turn white, and what's driven is the same."""
+    work, _ = built
+    own = WorkDir(tmp_path / "snowy")
+    shutil.copytree(work.root, own.root, ignore=shutil.ignore_patterns(track_stage.STAGE))
+    ground = json.loads((work.root / mesh_stage.STAGE / "scene.json").read_text())["frame"]["h0"]
+    line = snow.Line((None,) * 5 + (ground + 60, ground, ground) + (None,) * 4, 143.0)
+    monkeypatch.setattr(track_stage, "job_region",
+                        lambda waypoints: dataclasses.replace(made_up_region(waypoints), snow_line=lambda xy: line))
+    job, settings = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True), config.load()
+    summary = track_stage.run(job, dataclasses.replace(settings, meta_canopy=False), own)
+    assert summary["snow_from_m"] == ground
+    assert validate_stage.run(job, settings, own)["ok"]
+    before, after = (w.root / track_stage.STAGE / "block" for w in (work, own))
+    assert not (before / "extension" / snow.SCRIPT_FILE).exists() and not (before / "extension" / snow.FOLDER).exists()
+
+    def solid(track):
+        found = Counter()
+        for n in layout_model(track, "forward")["nodes"]:
+            if n["class"] == 2 and n["name"][:1].isdigit():
+                key = re.match("1[A-Z]+", n["name"])[0]
+                found.update((key, t.tobytes()) for t in n["vertices"]["pos"][n["indices"]].reshape(-1, 9))
+        return found
+
+    assert solid(before) == solid(after)
+    materials = {m["name"] for m in layout_model(after, "forward")["materials"]}
+    script = (after / "extension" / snow.SCRIPT_FILE).read_text()
+    assert {m for m in materials if snow.base(m) != m} == set(re.findall(r"\['(\w+)'\]", script))
+    sections = dict(validate.ini_sections((after / "extension" / "ext_config.ini").read_text()))
+    assert "grass_snow" in sections["GRASS_FX"]["GRASS_MATERIALS"] and sections["SCRIPT_..."]["SCRIPT"] == snow.SCRIPT_FILE
+    notes = (after / "ATTRIBUTION.txt").read_text(encoding="utf-8")
+    assert snow.NOTE in notes and snow.NOTE not in (before / "ATTRIBUTION.txt").read_text(encoding="utf-8")
+    for name in ("ai/fast_lane.ai", "data/surfaces.ini", "data/ai_hints.ini"):
+        assert (after / "forward" / name).read_bytes() == (before / "forward" / name).read_bytes()
