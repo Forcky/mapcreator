@@ -76,7 +76,7 @@ def stations(found: Sequence[Sequence[tuple[np.ndarray, np.ndarray]]]) -> tuple[
                          "rotationMatrix": _looking(along), "scale": list(PUMP_REACH)},
                         {"class": "BeamNGPointOfInterest", "name": icon, "position": formats.rounded(at + (0, 0, 1.8))}]
         # Any car may fill up: a station that says what it sells turns the others away.
-        listed.append({"id": f"petrol_station_{i + 1}", "name": "Petrol station", "description": "", "pumps": names})
+        listed.append({"id": f"petrol_station_{i + 1}", "name": "Petrol station", "description": "", "preview": "preview.png", "pumps": names})
     return objects, {"gasStations": listed}
 
 
