@@ -85,8 +85,12 @@ class Part:
 
 
 def _rows(a: np.ndarray, fmt: str) -> str:
-    a = np.asarray(a, float) + 0.0  # no "-0.000"
-    return " ".join(np.char.mod(fmt, a).ravel().tolist())
+    a = (np.asarray(a, float) + 0.0).ravel()  # no "-0.000"
+    out = []
+    for at in range(0, len(a), 30_000):  # one format for many numbers is five times as fast as one each
+        some = a[at:at + 30_000].tolist()
+        out.append(" ".join([fmt] * len(some)) % tuple(some))
+    return " ".join(out)
 
 
 def _source(name: str, a: np.ndarray, params: str, fmt: str) -> str:
@@ -123,7 +127,7 @@ def dae(details: Sequence[tuple[int, Sequence[Part]]], collision: Part | None = 
     for i, (name, p) in enumerate(pieces):
         m = materials.setdefault(p.material, f"m{len(materials)}")
         uv = np.column_stack([p.uv[:, 0], 1.0 - p.uv[:, 1]])  # Collada's v goes up
-        index = " ".join(np.char.mod("%d", np.asarray(p.tri).ravel()).tolist())
+        index = " ".join(map(str, np.asarray(p.tri).ravel().tolist()))
         geometry.append(
             f'<geometry id="g{i}" name="{name}"><mesh>' + _source(f"g{i}-p", p.pos, "XYZ", "%.3f")
             + _source(f"g{i}-n", p.nrm, "XYZ", "%.3f") + _source(f"g{i}-t", uv, "ST", "%.4f")
