@@ -374,13 +374,13 @@ def test_leaves_turn_go_or_take_snow(name):
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, season=seasons.Season.SUMMER, snow_line=None):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, **more):
     with pytest.MonkeyPatch.context() as m:
         region = made_up_region(ROUTE.waypoints)
         m.setattr(ground, "CELLS_M", cells)
         m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
-        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", season=season)
+        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", **more)
 
 
 @pytest.fixture(scope="module")
@@ -455,6 +455,30 @@ def test_the_ordinary_track_s_posts_stop_a_car_and_its_walls_don_t():
         assert not f"1WALL_{name}_000".startswith(beamng_level.POSTS)
 
 
+def test_a_car_feels_a_side_road_and_no_grass_grows_in_it(level):
+    root = level[0] / "levels" / "the_block"
+    grid, _, layers = land_of(root)
+    names = formats.read_ter((root / "theTerrain.ter").read_bytes())[2]
+    feels = {m["internalName"]: m["groundmodelName"] for m in check.materials(root) if m["class"] == "TerrainMaterial"}
+    grass_on = {t["layer"] for o in check.objects(root) if o["class"] == "GroundCover" for t in o["Types"]}
+    roads = [o for o in check.objects(root) if o["class"] == "DecalRoad" and o["name"].startswith("road_")]
+    assert roads
+    for o in roads:
+        nodes = np.array(o["nodes"])
+        middle = shapely.get_coordinates(shapely.segmentize(shapely.LineString(nodes[:, :2]), 1.0))
+        x, y = np.floor((middle - (grid.x0, grid.y0)) / grid.cell).astype(int).T
+        under = [names[k] for k in layers[y, x]]
+        assert {feels[n] for n in under} <= {"GRAVEL" if o["material"].endswith("gravel") else "ASPHALT", "ASPHALT", "GRAVEL"}
+        assert not grass_on & set(under)
+
+
+def test_the_squares_along_a_line_have_their_middle_near_it():
+    grid = ground.Grid(-10.0, -10.0, 2.0, 16)
+    i, j = ground.along_line(grid, np.array([[-30.0, 0.5], [5, 0.5]]), 2.0)
+    assert {*zip(i.tolist(), j.tolist())} == {(row, col) for row in (4, 5) for col in range(8)}
+    assert not len(ground.along_line(grid, np.array([[100.0, 0], [120, 0]]), 2.0)[0])
+
+
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
     def box(x, y):
         return formats.Part("m", np.array([[x, y, 0.0], [x + 1, y, 0], [x, y + 1, 0]]), np.tile([0.0, 0, 1], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
@@ -486,6 +510,41 @@ def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coar
     assert min(over.values()) > 1000
     roads = [o for o in check.objects(root) if o["class"] == "DecalRoad" and o["name"].startswith("road_")]
     assert roads and all(o["overObjects"] for o in roads)  # drawn on the ground laid over the terrain too
+
+
+def test_height_data_coarser_than_the_ground_is_read_no_finer_than_it_is():
+    class Dem:
+        resolution_m, read = 5.0, 0
+
+        def load_corridor(self, xy, reach_m):
+            pass
+
+        def sample(self, x, y):
+            self.read += x.size
+            return np.interp(x, [0, 40, 50, 90], [0, 4, 0, 1]) + 0.1 * y
+
+    for metres, most in ((5.0, 0.3), (2.0, 1.0)):
+        dem, grid = Dem(), ground.Grid(-32.0, -32.0, 1.0, 64)
+        dem.resolution_m = metres
+        x, y = grid.points()
+        got = beamng_level._height_data(dem, LocalFrame(50.0, 10.0, 2.0), grid)
+        assert got.shape == x.shape and dem.read <= most * x.size
+        assert np.abs(got - (dem.sample(x + 50, y + 10) - 2)).max() < 0.15
+
+
+def test_a_level_does_without_height_data_past_the_track_s_own_ground(level):
+    class Closed:
+        def load_corridor(self, *a):
+            raise OSError("not today")
+
+    work = level[2]
+    scene, far = Scene.load(work.root / "04_mesh"), Scene.load(work.root / "04b_scenery")
+    grid, before, _ = land_of(level[0] / "levels" / "the_block")
+    land = beamng_level._terrain(beamng_level.Level("other", level[0] / "other"), grid, Closed(), scene, far)
+    assert np.isfinite(land.z).all() and np.ptp(land.z) < 2 * np.ptp(before)
+    built_, _ = ground.rasterise(grid, beamng_level._corners(m for m in scene.meshes if beamng_level._own(m)))
+    near = np.isfinite(built_)
+    assert np.abs(land.z - before)[near].mean() < 0.5  # the same beside the road
 
 
 def test_marks_on_the_road_are_drawn_and_never_felt(level):
@@ -560,6 +619,51 @@ def test_a_circuit_starts_before_its_line_and_the_other_way_round_too(level, add
         assert 0 < to_line @ nose < 60
         left, right = way.gates["line"][:, :2]
         assert nose @ np.array([(left - right)[1], (right - left)[0]]) > 0  # the gate's left is the driver's
+
+
+def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level, tmp_path):
+    """The made-up block both ways stands in for a race track's main layout, and the other way round once more for a layout with
+    a road of its own."""
+    work = WorkDir(tmp_path / "work")
+    track = shutil.copytree(level[2].root / "05_track/block", work.root / "05_track/block")
+    for old, key, name in (("forward", "main", "Long circuit"), ("reverse", "main_rev", "Long circuit (reverse)"), ("reverse", "a_link", "Link circuit")):
+        shutil.copy(track / f"block_{old}.kn5", track / f"block_{key}.kn5")
+        shutil.copytree(track / old, track / key)
+        page = json.loads((track / "ui" / old / "ui_track.json").read_text(encoding="utf-8")) | {"name": f"The Block: {name}"}
+        (track / "ui" / key).mkdir()
+        (track / "ui" / key / "ui_track.json").write_text(json.dumps(page), encoding="utf-8")
+    for old in ("forward", "reverse"):
+        (track / f"block_{old}.kn5").unlink()
+    work.write_json("04_mesh", "race.json", {"records": {"layouts": [{"layout": "main"}, {"layout": "a_link"}]}})
+    frame = Scene.load(level[2].root / "04_mesh").frame
+    _, ways = beamng_track.read(work, frame, set(), tmp_path)
+    assert [(w.key, w.road is None) for w in ways] == [("forward", True), ("reverse", True), ("a_link", False)]
+
+    sec, c = level[2].arrays("03_section", "section.npz"), level[2].arrays("02_profile", "centreline.npz")
+    route = beamng_level.Route({k: c[k] for k in ("s", "xy", "z", "bridge", "tunnel")}, sec, frame)
+    own = route.of(ways[2])
+    assert route.of(ways[0]) is route and abs(own.s[-1] - route.s[-1]) < 5
+    near = [route.nearest(p) for p in own.xy]
+    assert np.hypot(*(own.xy - route.xy[near]).T).max() < 1 and np.abs(own.z - route.z[near]).max() < 0.6
+    assert np.abs(own.sec["half_left"] - (route.sec["half_left"] + route.sec["half_right"])[near] / 2).max() < 0.5
+    starts = beamng_level._spawns(route, "The Block", ways, True)
+    assert [s[:2] for s in starts[:3]] == [("spawns_default", "The Block"), ("spawns_end", "The Block: the other way round"),
+                                           ("spawns_a_link", "The Block: Link circuit")]
+    made = beamng_level.Level("the_block", tmp_path / "levels" / "the_block")
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._timed_runs(made, route, "The Block", ways, picture.getvalue()) == 3
+    assert beamng_level._races(made, route, "The Block", ways, picture.getvalue()) == 2  # the game's cars know the main layout's road alone
+    missions = tmp_path / "gameplay/missions/the_block"
+    assert {p.relative_to(missions).as_posix() for p in missions.glob("*/*")} == {
+        "timeTrial/forward", "timeTrial/reverse", "timeTrial/a_link", "aiRace/forward", "aiRace/reverse"}
+    race = json.loads((missions / "timeTrial/a_link/race.race.json").read_text())
+    line = next(np.array(p["pos"]) for p in race["pathnodes"] if p["name"] == "Start and finish")
+    assert np.hypot(*(line[:2] - ways[2].gates["line"].mean(axis=0)[:2])) < 2
+    ways[2].road[400:420, :2] += 30 * np.sin(np.arange(20) / 19 * np.pi)[:, None]  # a link
+    gates = beamng_level._gates(route, ways[2])
+    assert sorted(g.name for g in gates) == ["Its own road", "Split 1", "Split 2", "Start and finish"] and gates[0].name == "Start and finish"
+    assert np.hypot(*(next(g for g in gates if g.name == "Its own road").at[:2] - ways[2].road[410, :2])) < 3
 
 
 def lenses(*at, turned=0.0, key="main"):
@@ -1167,10 +1271,10 @@ def test_it_s_a_summer_morning_however_the_level_is_started(level):
 
 @pytest.fixture(scope="module")
 def winter(built, tmp_path_factory):  # noqa: F811
-    """The same in a winter whose snow line runs through the block."""
+    """The same in a winter whose snow line runs through the block, with the lighter trees."""
     out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
     line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
-    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True)
 
 
 def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, winter):
@@ -1193,6 +1297,18 @@ def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, w
     assert not any("snow" in str(p.name) for p in summer.rglob("*"))
     for name in ("shapes", "roads", "timed_runs"):
         assert (stats[name] >= level[1][name]) if name == "shapes" else stats[name] == level[1][name]
+
+
+def test_lighter_trees_leave_out_some_away_from_the_road(level, winter, built):  # noqa: F811
+    centre = shapely.LineString(built[0].arrays("02_profile", "centreline.npz")["xy"])
+    frame = Scene.load(built[0].root / "04_mesh").frame
+
+    def trees(out):
+        at = np.array([json.loads(t)["pos"] for p in (out / "levels" / "the_block" / "forest").glob("*.json") for t in p.read_text().splitlines()])
+        return shapely.distance(centre, shapely.points(at[:, :2] + (frame.e0, frame.n0))) < treefx.LIGHTER_KEEP_M
+
+    all_of_them, fewer = trees(level[0]), trees(winter[0])
+    assert len(fewer) == sum(winter[1]["trees"].values()) < len(all_of_them) and fewer.sum() == all_of_them.sum()
 
 
 def test_the_check_finds_what_s_wrong(level, tmp_path):

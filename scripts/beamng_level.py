@@ -30,12 +30,14 @@ def main() -> int:
     ap.add_argument("--name", default="", help="the level's folder name: small letters, digits and underscores")
     ap.add_argument("--preview", type=Path, help="the picture the game's menu shows; without one, the track's own")
     ap.add_argument("--season", type=seasons.Season, choices=list(seasons.Season), default=seasons.Season.SUMMER)
+    ap.add_argument("--lighter-trees", action="store_true", help="fewer trees away from the road, as the job option of that name has them")
     args = ap.parse_args()
     name = args.name or args.work.resolve().name
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
         ap.error("a level's name has only small letters, digits and underscores")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    print(json.dumps(beamng_level.build(WorkDir(args.work.resolve()), config.load(), args.out, name, args.preview, args.season), indent=1))
+    print(json.dumps(beamng_level.build(WorkDir(args.work.resolve()), config.load(), args.out, name, args.preview, args.season,
+                                        lighter=args.lighter_trees), indent=1))
     wrong = check.problems(args.out / "levels" / name)
     print("\n".join(wrong) or "no problems found")
     return bool(wrong)

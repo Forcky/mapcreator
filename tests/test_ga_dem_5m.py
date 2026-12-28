@@ -339,3 +339,8 @@ def test_a_lake_the_lidar_missed_lies_at_the_height_round_it(tmp_path):
     assert np.abs(got - want).max() < 0.02 * np.abs(want - 50.0).min()  # of how far DEM-S alone is off
     grid = np.stack([xy[:4], xy[4:8]])  # any shape
     assert dem.sample(grid[..., 0], grid[..., 1]).shape == (2, 4)
+    # A whole map's points at once: the same outside the lake, and next to the same in it.
+    x, y = (v.reshape(40, -1) for v in np.meshgrid(np.linspace(*xy[[0, -1], 0], 200), xy[0, 1] + np.linspace(-300, 300, 40)))
+    each, at_once, own = dem.sample(x, y), dem.sample_map(x, y), np.isfinite(dem.chosen.sample(x, y))
+    assert at_once.shape == x.shape and (at_once[own] == each[own]).all() and 0.05 < (~own).mean() < 0.9
+    assert np.abs(at_once - each).max() < 0.01 * np.abs(want - 50.0).min()
