@@ -32,7 +32,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
-| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. They don't sway yet. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their branches and leaves move in a light breeze: the points nearest the trunk stand still and the ends move most. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
@@ -143,4 +143,4 @@ how the game's own levels do it.
 Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, damp road,
 clouds and rain.
 
-Still to do: trees don't sway, water has no depth, and a tuft here and there grows at a paved edge.
+Still to do: water has no depth, and a tuft here and there grows at a paved edge.
