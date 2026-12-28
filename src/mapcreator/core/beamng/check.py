@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import re
 from collections import Counter
@@ -11,9 +10,10 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import formats
+from mapcreator.core.beamng import dds, formats
 
 SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
+PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
 USED_MATERIAL = re.compile(r'<instance_material symbol="[^"]*" target="#([^"]+)"')
 
 
@@ -76,10 +76,18 @@ def problems(root: Path) -> list[str]:
     sizes = {}
     for m in made.values():
         for path in _strings({k: v for k, v in m.items() if k not in ("name", "mapTo", "internalName")}):
-            if path.startswith("/") and (at := file(path, f"material {m['name']}")):
-                if path not in sizes:
-                    with Image.open(io.BytesIO(at.read_bytes())) as im:
+            if not path.startswith("/"):
+                continue
+            by = f"material {m['name']}"
+            if not PICTURE.search(path):
+                found.append(f"{by} uses {path}, which isn't named as the game knows its pictures")
+            elif (at := file(path if m["class"] == "TerrainMaterial" else path.removesuffix(".png") + ".dds", by)) and path not in sizes:
+                try:
+                    with Image.open(at) as im:
                         sizes[path] = im.size
+                except (OSError, SyntaxError):
+                    found.append(f"{by} uses {path.removeprefix(prefix).removesuffix('.png')}{at.suffix}, which can't be read")
+                    continue
                 if any(s < 16 or s & (s - 1) for s in sizes[path]):
                     found.append(f"{path} is {sizes[path]}, not a power of two")
 

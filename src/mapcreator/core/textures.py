@@ -345,35 +345,36 @@ def _uprights(level: Image.Image, solid: Image.Image, top: float, foot: float) -
     return Image.fromarray(a, "RGBA")
 
 
-def to_dds(im: Image.Image, fmt: str = "DXT1", fill=None, uprights=None) -> bytes:
-    """DXT1 (opaque) or DXT5 (with alpha) DDS with a mip chain down to 4 px.
+def sizes(im: Image.Image, fill=None, uprights=None):
+    """A picture and its smaller sizes, each half the last, until one side is 4 px.
 
-    For DXT5 each level is downsized with alpha premultiplied and then
-    un-premultiplied, so transparent pixels never bleed dark into a sprite's edges.
-    `fill`, if given, takes each level's image and returns it with its transparent pixels' colour set, before
-    it's encoded: the samples beside a sprite's edge then blend into its own colour, not black.
+    A picture with alpha is downsized with alpha premultiplied and then un-premultiplied, so transparent pixels never
+    bleed dark into a sprite's edges. `fill`, if given, takes each size and returns it with its transparent pixels' colour
+    set, before it's encoded: the samples beside a sprite's edge then blend into its own colour, not black.
     `uprights`, if given, is the part of a cut-out's height (from, to; 0 to 1) that shows upright bars (`_uprights`).
     """
+    cur, first = im, True
+    while True:
+        if fill is not None:
+            cur = fill(cur)
+        yield cur if uprights is None or first else _uprights(cur, im.getchannel("A"), *uprights)
+        if min(cur.size) <= 4:
+            return
+        size, first = (max(4, cur.size[0] // 2), max(4, cur.size[1] // 2)), False
+        if im.mode == "RGBA":
+            cur = cur.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
+        else:
+            cur = cur.resize(size, Image.Resampling.LANCZOS)
+
+
+def to_dds(im: Image.Image, fmt: str = "DXT1", fill=None, uprights=None) -> bytes:
+    """DXT1 (opaque) or DXT5 (with alpha) DDS with a mip chain down to 4 px. `fill` and `uprights`: as `sizes` has them."""
     if fmt not in ("DXT1", "DXT5"):
         raise ValueError(f"unsupported DDS format {fmt}")
     w, h = im.size
     if w % 4 or h % 4:
         raise ValueError("DXT textures need sides divisible by 4")
-    mode = "RGB" if fmt == "DXT1" else "RGBA"
-    levels = []
-    cur = im.convert(mode)
-    while True:
-        if fill is not None:
-            cur = fill(cur)
-        shown = cur if uprights is None or not levels else _uprights(cur, im.getchannel("A"), *uprights)
-        levels.append(_blocks(shown, fmt))
-        if min(cur.size) <= 4:
-            break
-        size = (max(4, cur.size[0] // 2), max(4, cur.size[1] // 2))
-        if mode == "RGBA":
-            cur = cur.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
-        else:
-            cur = cur.resize(size, Image.Resampling.LANCZOS)
+    levels = [_blocks(s, fmt) for s in sizes(im.convert("RGB" if fmt == "DXT1" else "RGBA"), fill, uprights)]
     block = 8 if fmt == "DXT1" else 16
     linear = ((w + 3) // 4) * ((h + 3) // 4) * block
     header = b"DDS " + struct.pack("<7I", 124, DDS_HEADER_FLAGS, h, w, linear, 0, len(levels))
