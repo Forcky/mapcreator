@@ -13,7 +13,7 @@ import shapely
 from rasterio.transform import from_origin
 
 from mapcreator import config, regions
-from mapcreator.core import buildings, furniture, lcdb, police_car, species, speed_zones, treefx
+from mapcreator.core import buildings, furniture, lcdb, police_car, shrubs, species, speed_zones, treefx
 from mapcreator.core import grass as ground_classes
 from mapcreator.core.road_rules import AUSTRALIA, NEW_ZEALAND
 from mapcreator.job import Job
@@ -210,6 +210,8 @@ def test_trees_are_the_surface_less_the_ground(tmp_path, monkeypatch):
     d = np.hypot(yy - 100, xx - 200)
     top[d < 5] = 32.0 - d[d < 5]  # a crown 12 m high
     top[300, :] = 34.0  # a wire, one cell wide
+    top[200:203, 200:203] = 22.5  # a mānuka 2.5 m high
+    top[200:203, 300:303] = 21.5  # a bush
     top[400:420, 400:420] = 200.0  # a cloud
     top[450:, 450:] = np.nan
     monkeypatch.setattr(sheets.Mosaic, "_fetch", lambda self, key: top.copy())
@@ -219,7 +221,9 @@ def test_trees_are_the_surface_less_the_ground(tmp_path, monkeypatch):
     c.load_corridor([(x, y), (x + 1, y)], 10.0)
     assert len(c.blocks) == 1
     xy, h = c.crowns()
-    assert len(xy) == 1 and h[0] == pytest.approx(11.0, abs=1.01)
+    order = np.argsort(-h)
+    xy, h = xy[order], h[order]
+    assert len(xy) == 2 and h[0] == pytest.approx(11.0, abs=1.01) and h[1] == pytest.approx(2.5)
     assert np.hypot(*(xy[0] - [1252200.5, 5045899.5])) < 1.5
     assert c.known(np.array([x]), np.array([y])).all()
     assert not c.known(np.array([1252490.0]), np.array([5045510.0])).any()
@@ -421,9 +425,38 @@ def test_low_bush_is_scrub_not_a_forests_bare_floor():
 
     at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0), (450.0, 50.0)])
     ground = lcdb.ground_map([forest, pasture], grown=grown)
-    # Low all round; tall; a lone crown in low bush; a height nobody has.
-    assert list(ground.classes(at)) == ["heath", "forest", "heath", "forest", "pasture"]
+    # Low all round; tall; a lone crown in grass; a height nobody has.
+    assert list(ground.classes(at)) == ["heath", "forest", "rough", "forest", "pasture"]
     assert list(lcdb.ground_map([forest, pasture]).classes(at)) == ["forest"] * 4 + ["pasture"]
+
+
+def test_low_bush_is_drawn_as_its_leaves_with_bushes_as_tall_as_it_is():
+    def grown(x, y):
+        return np.select([x < 100, x < 200, x < 300], [0.2, 1.2, 5.0], np.nan)
+
+    ground = lcdb.ground_map([(shapely.box(0, 0, 400, 100), 52)], grown=grown)  # mānuka and kānuka
+    at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0)])
+    rough, heath, bush = (ground_classes.BY_KEY[k].material for k in ("rough", "heath", "bush"))
+    # Beside the road the ground under the bushes; farther out what's seen is the bush, but for where there's none.
+    assert list(ground.materials(at, np.full(4, 8.0))) == [rough] * 4
+    assert list(ground.materials(at, np.full(4, 60.0))) == [rough, bush, bush, bush]
+    assert list(lcdb.ground_map([(shapely.box(0, 0, 400, 100), 52)]).materials(at, np.full(4, 60.0))) == [heath] * 4
+    c = shrubs.from_ground(ground)(at)
+    # None in grass, none under a tree, and the mainland's share where nobody measured.
+    assert c.share.tolist() == [0.0, shrubs.MEASURED_COVER, 0.0, shrubs.MAINLAND_HEATH[0]]
+    assert c.height[1] == 1.2 and c.model[[1, 3]].tolist() == [shrubs.BUSH, shrubs.HEATH]
+    # A cutting's trees have bush under them, where the road looks in.
+    steep = shrubs.from_ground(ground, lambda x, y: 1.2 * np.asarray(y))(at)
+    assert steep.share[2] == shrubs.MEASURED_COVER and steep.height[2] == shrubs.MAX_HEIGHT_M
+
+
+def test_bush_no_map_has_is_bush_all_the_same_but_not_a_hedge_or_a_town():
+    def grown(x, y):
+        return np.select([x < 100, (x > 148) & (x < 154), (x > 200) & (x < 300), x > 400], [2.0, 6.0, 9.0, 3.0], 0.0)
+
+    ground = lcdb.ground_map([(shapely.box(0, 0, 400, 100), 40), (shapely.box(400, 0, 500, 100), 1)], grown=grown)
+    at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0), (450.0, 50.0)])
+    assert list(ground.classes(at)) == ["heath", "pasture", "heath", "pasture", "pasture"]
 
 
 def test_one_map_or_the_other_says_what_covers_the_land(monkeypatch, tmp_path):

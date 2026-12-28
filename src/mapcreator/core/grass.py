@@ -20,6 +20,7 @@ drawn: Grass FX takes each blade's colour from the ground under it.
 | Sand, mud, rock, water | `terrain_bare` | none |
 | Beaches and other mapped sand, everywhere in Australia (not from the map: `core.sand`) | `terrain_sand` | none |
 | A cut batter above the road (not from the map) | `terrain_cut` | none |
+| Low bush in New Zealand (its height is measured: `GroundMap.growth`) | `terrain_bush` | none |
 | A city centre, everywhere in Australia (not from the map: `core.paved`) | `terrain_paved` | none |
 | Streets, driveways, tracks and car parks beside the road, likewise (`core.streets`) | `terrain_street`, `terrain_gravel` | none |
 
@@ -104,6 +105,8 @@ PAVED = "paved"  # a city centre's forecourts, lanes and car parks, by how much 
 
 STREET, GRAVEL = "street", "gravel"  # the streets, driveways and car parks beside the road, whatever the map says
 OVAL, COURT = "oval", "court"  # and the sports grounds: mown green grass, and painted courts (`core.sports_grounds`)
+# Low bush growing back, from outside, where its height is measured (`GroundMap.growth`).
+BUSH = "bush"
 SAND = "sand"  # beaches, golf bunkers and other bare sand, where mapped (`core.sand`)
 
 
@@ -172,12 +175,14 @@ CLASSES = (
     GroundClass(OVAL, "terrain_oval", "ground_oval", "OV", "A"),
     GroundClass(COURT, "terrain_court", "ground_court", "CT", None),
     GroundClass(SAND, "terrain_sand", "ground_sand", "SD", None),
+    GroundClass(BUSH, "terrain_bush", "ground_bush", "BU", None, tile_m=32.0),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
 BY_MATERIAL = {c.material: c for c in CLASSES}
 CUT_MATERIAL = BY_KEY[CUT].material
 LAID = tuple(BY_KEY[k].material for k in (PAVED, STREET, GRAVEL))  # not on a bank (`classmap.too_steep`)
+DRAPED = (BY_KEY[BUSH].material,)  # its texture is the outside of what grows there, on a slope as on the level
 # What `mesh.terrain_meshes` needs for each material: its mesh-name letter, its texture's repeat in metres, and
 # whether that's warped.
 MESHES = {c.material: (c.letter, c.tile_m, c.warp) for c in CLASSES}
@@ -187,6 +192,11 @@ PACK_MATERIALS = tuple(c.material for c in CLASSES if c.material != "terrain")
 VERGE_MATERIALS = ("grass", "gravel_narrow", "dirt_narrow")
 CANOPY_FROM_M = scenery.NEAR_M  # 250 m: where made-up trees thin to their far bands
 CANOPY_BLEND_M = 60.0
+# Scrub whose height is measured (`GroundMap.growth`) is under bush where what grows there stands
+# this high within 7 m: grass and tussock stand lower. From BUSH_FROM_M out it's drawn as its own leaves (`BUSH`), under
+# the bushes that stand on it (`core.shrubs`).
+BUSH_M = 0.8
+BUSH_FROM_M, BUSH_BLEND_M = 14.0, 8.0
 # A triangle takes the class of a point up to this far from its centre near the road, moved in smooth waves of where
 # it is (`warped`), so a class's edge is ragged over about twice this. Further out it grows with the terrain's
 # lattice (4 m near the road, 32 m far out), up to five times as much.
@@ -299,6 +309,8 @@ class GroundMap:
         self.months: tuple[int, ...] | None = None
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
         self.yards = None  # petrol stations', car parks' and streets' ground, whose edge is a sharp line (`paved.Roofs`)
+        # How high what grows round points stands (metres, NaN where nobody measured it), for a map that knows.
+        self.growth: Callable[[np.ndarray], np.ndarray] | None = None
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -356,13 +368,18 @@ class GroundMap:
     def materials(self, xy: np.ndarray, dist: np.ndarray, laid: bool = True) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
-        half CANOPY_BLEND_M in long waves), and a city centre, a petrol station, a car park and a street paved, or
-        gravel, a sports ground mown or painted, and a beach sand, whatever the map says. Over the terrain's triangles
-        `classmap.tidy` then clears what speckle is left and merges small regions. `laid` False: without what people laid."""
+        half CANOPY_BLEND_M in long waves), and scrub whose height is measured (`growth`) as bush from BUSH_FROM_M. A city
+        centre, a petrol station, a car park and a street are paved, or gravel, a sports ground mown or painted, and a
+        beach sand, whatever the map says. Over the terrain's triangles `classmap.tidy` then clears what speckle is left
+        and merges small regions. `laid` False: without what people laid."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
+        if self.growth is not None:
+            out = np.asarray(dist, dtype=float) + BUSH_BLEND_M / 2 * _canopy_wave(xy) > BUSH_FROM_M
+            scrub = keys == HEATH
+            keys[scrub] = np.where(out[scrub], BUSH, ROUGH)  # the bushes drawn one by one stand on rank grass
         if self.yards is not None:  # sand is land, too: a bank on a beach is sand
             bare = np.flatnonzero(keys == BARE)
             keys[bare[self.yards.by_sand(xy[bare])]] = SAND

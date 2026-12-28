@@ -69,6 +69,7 @@ assert VERTEX.itemsize == 44
 MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds"),
              "fronds": ("fronds.dds", "leaves_nm.dds"),  # tree ferns only
              "shrubs": ("shrubs.dds", "leaves_nm.dds"),  # heath and gorse only
+             "bush": ("bush.dds", "leaves_nm.dds"),  # New Zealand's bushes only
              "street": ("street.dds", "leaves_nm.dds")}  # the street trees' own models only (`street_models`)
 
 # Per LOD: polygon sides for trunk, limbs and twigs (0 = left out), share of the leaf cards kept,
@@ -570,7 +571,9 @@ def fern_model(seed: int = 5) -> TreeModel:
 # Heath, scrub and gorse (`core.shrubs`): each model is a clump of several bushes, a low dome of upright leaf cards round
 # a few thin stems. Like the tree fern they're no `Kind`: they're placed by their own rules, never by a height band.
 HEATH_SHRUB, GORSE_SHRUB = "heath_shrub", "gorse_shrub"
-SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GORSE_CELL, 2.0, 1.35)}  # height, radius
+MANUKA_SHRUB = "manuka_shrub"  # New Zealand's bush growing back: rounded and leafy
+SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GORSE_CELL, 2.0, 1.35),  # height, radius
+          MANUKA_SHRUB: (0, 2.2, 2.0)}
 # Per LOD: leaf cards, how much bigger they're drawn, stems, segments of a stem's round. There are up to a thousand clumps
 # a kilometre near the road, so they're light.
 SHRUB_LODS = ((40, 1.0, 5, 3), (20, 1.35, 0, 0), (9, 1.9, 0, 0))
@@ -583,12 +586,63 @@ SHRUB_LOD_ENDS_M = (20.0, 40.0, 150.0)
 # this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
 # this share of the clump's height, out of sight in the ground where that's level.
 SHRUB_SKIRT = 0.5
+MANUKA_SKIRT = 1.6  # round and leafy below its base too, so on a steep face it may hang clear of the ground
 SKIRT_AT = 0.72  # of the clump's radius: inside its rim, or the cards' ends stand apart from it as sprigs
 SKIRT_CARDS = ((8, 0.6), (6, 0.75), (5, 0.9))  # per LOD, and the share of a card's width drawn: wider ones stick out
 
 
+def skirt(name: str) -> float:
+    """How far below its base the ground may fall away under a bush's downhill side, as a share of its height."""
+    return MANUKA_SKIRT if name == MANUKA_SHRUB else SHRUB_SKIRT
+
+
+# Per LOD: leaf cards, and how much bigger they're drawn.
+MANUKA_LODS = ((56, 1.05), (26, 1.5), (12, 2.15))
+# Its lobes: where each stands and how wide and tall it is, as shares of the clump's radius and height.
+MANUKA_LOBES = ((0.0, 0.0, 0.62, 1.0), (0.42, 0.08, 0.56, 0.8), (-0.3, 0.38, 0.58, 0.86), (-0.22, -0.42, 0.56, 0.7))
+MANUKA_CARD_M = 0.8
+
+
+def _manuka_model(seed: int) -> TreeModel:
+    """A clump of mānuka and what grows with it: rounded lobes of many small leafy sprays, each standing up and out of its
+    lobe and lit as the lobe is, all the way round it and below its base. Uphill the slope hides a part of it, downhill it
+    reaches the ground, and it looks the same. Cards that faced straight out read as flat pads in the game."""
+    _, height, radius = SHRUBS[MANUKA_SHRUB]
+    lods = []
+    for cards, wider in MANUKA_LODS:
+        rng, leaves = np.random.default_rng(seed), _Parts()
+        for i in range(cards):
+            x, z, across, tall = MANUKA_LOBES[i % len(MANUKA_LOBES)]
+            k, n = i // len(MANUKA_LOBES), -(-cards // len(MANUKA_LOBES))
+            rise = 1 - 1.75 * (k + 0.5) / n  # from its top down, evenly over the ball, to well under its base
+            a, level = i * 2.39996 + rng.normal(0, 0.25), np.sqrt(1 - rise ** 2)
+            out = np.array([np.cos(a) * level, rise, np.sin(a) * level])
+            size = MANUKA_CARD_M * wider * rng.uniform(0.8, 1.2)
+            facing = a + rng.normal(0, 0.6)
+            normal = _unit([np.cos(facing), rng.uniform(-0.1, 0.5), np.sin(facing)])
+            up = _unit(UP - normal * normal[1])
+            lean = rng.normal(0, 0.45)  # about its own normal, so no two sprays stand alike
+            up = up * np.cos(lean) + np.cross(up, normal) * np.sin(lean)
+            right, hs = np.cross(up, normal), size / 2
+            wide = max(across * radius - 0.3 * size, 0.2)
+            near = radius * (1.0 if rise > 0 else 1.0 + 0.6 * rise)  # they come together below, or daylight shows between them
+            centre = (np.array([x * near, 0.0, z * near])
+                      + out * [wide, max(tall * height - 0.5 * size, 0.2), wide] * rng.uniform(0.78, 1.0))
+            u0 = (i % 5 == 2) * 0.5 + 0.005  # a broadleaf's leaves on one card in five
+            u1 = u0 + 0.49
+            pos = np.array([centre - right * hs + up * hs, centre + right * hs + up * hs,
+                            centre + right * hs - up * hs, centre - right * hs - up * hs])
+            # Its underside is lit from above too: nothing under a bush on a slope faces the ground.
+            leaves.add(pos, np.tile(_unit([out[0], abs(out[1]) + 0.6, out[2]]), (4, 1)),
+                       np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]), np.array([[0, 1, 2], [0, 2, 3]]))
+        lods.append({"bush": leaves.geometry()})
+    return TreeModel(MANUKA_SHRUB, lods)
+
+
 def shrub_model(name: str, seed: int = 5) -> TreeModel:
-    """A heath or gorse clump, every LOD with the same outline."""
+    """A heath, gorse or mānuka clump, every LOD with the same outline."""
+    if name == MANUKA_SHRUB:
+        return _manuka_model(seed)
     cell, height, radius = SHRUBS[name]
     u0, u1 = (cell + 0.01) / 2, (cell + 0.99) / 2
     lods = []
@@ -763,6 +817,11 @@ def shrub_textures() -> dict[str, bytes]:
     return {"shrubs.dds": textures.to_dds(sprites.shrub_sprays(), "DXT5", fill=sprites.solid_fill)}
 
 
+def bush_textures() -> dict[str, bytes]:
+    """New Zealand's bushes' own texture, over the shared ones."""
+    return {"bush.dds": textures.to_dds(sprites.bush_sprays(), "DXT5", fill=sprites.solid_fill)}
+
+
 def street_textures() -> dict[str, bytes]:
     """The street models' own texture, over the shared ones."""
     from mapcreator.core import street_models
@@ -848,12 +907,15 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  TREE_FERN: {"BRIGHTNESS": "0.4"},
                  # Low too, but at 0.4 heath was near black by day in shade, and in headlights both were lost in the
                  # dark (the gaming PC's test, Dec 2026).
-                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"}}
+                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"},
+                 # As heath, with little of the sky's light and shine: its cards went grey-blue and caught a pale gleam.
+                 MANUKA_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
-MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2"}
+MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2", MANUKA_SHRUB: "0.2"}
 # Models whose LODs end at distances of their own, not at shares of ten heights.
 MODEL_LOD_ENDS_M = {TREE_FERN: FERN_LOD_ENDS_M, HEATH_SHRUB: SHRUB_LOD_ENDS_M, GORSE_SHRUB: SHRUB_LOD_ENDS_M,
+                    MANUKA_SHRUB: SHRUB_LOD_ENDS_M,
                     **{name: PLANTED_LOD_ENDS_M for name in PLANTED}}
 
 

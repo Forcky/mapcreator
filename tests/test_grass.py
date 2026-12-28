@@ -69,10 +69,11 @@ def test_no_grass_in_forest_and_sparse_tussock_in_grassy_woodland():
 def test_every_class_has_its_own_material_texture_and_mesh_letter():
     # Pasture is the single ground of a track without a vegetation map: the `terrain` material and its texture.
     assert (grass.BY_KEY[grass.PASTURE].material, grass.BY_KEY[grass.PASTURE].texture) == ("terrain", "ground")
-    assert grass.BY_KEY[grass.UNKNOWN] is grass.BY_KEY[grass.PASTURE] and {c.tile_m for c in grass.CLASSES} == {16.0}
+    assert grass.BY_KEY[grass.UNKNOWN] is grass.BY_KEY[grass.PASTURE]
+    assert {c.key for c in grass.CLASSES if c.tile_m != 16.0} == {grass.BUSH}
     assert "terrain" not in grass.PACK_MATERIALS
     for field in ("key", "material", "texture", "letter"):
-        # Spinifex and saltbush under trees share their open forms' ground; nothing else shares a texture.
+        # Spinifex and saltbush under trees share their open forms' ground.
         values = [getattr(c, field) for c in grass.CLASSES
                   if field != "texture" or c.key not in (grass.HUMMOCK_W, grass.CHENOPOD_W)]
         assert len(set(values)) == len(values)

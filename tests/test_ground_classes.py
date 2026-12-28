@@ -324,6 +324,24 @@ def test_on_a_bend_the_cut_batters_streaks_fan_out_along_the_radii(side):
     assert np.abs(np.abs(jac[:, 1, 1]) - 1).max() < 0.03
 
 
+def test_what_grows_on_a_steep_slope_is_drawn_upright():
+    x, y = np.meshgrid(np.arange(0.0, 41.0, 2), np.arange(0.0, 81.0, 2))
+    k = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = (q.ravel() for q in (k[:-1, :-1], k[:-1, 1:], k[1:, :-1], k[1:, 1:]))
+    tri = np.vstack([np.column_stack([a, b, c]), np.column_stack([b, d, c])])
+    xy = np.column_stack([x.ravel(), y.ravel()])
+    up = np.where(xy[:, 1] < 40, 0.2 * xy[:, 1], 8 + 2.0 * (xy[:, 1] - 40))  # gentle, then 63 degrees
+    faces, uv, added = classmap.draped(tri, xy, up, 32.0)
+    p3 = np.column_stack([xy, up])
+    p3 = np.vstack([p3, p3[added]])[faces]
+    one, two = ((uv[faces[:, k]] - uv[faces[:, 0]]) * 32.0 for k in (1, 2))
+    area = 0.5 * np.abs(one[:, 0] * two[:, 1] - one[:, 1] * two[:, 0])
+    share = area / (0.5 * np.linalg.norm(np.cross(p3[:, 1] - p3[:, 0], p3[:, 2] - p3[:, 0]), axis=1))
+    along = p3[:, :, 1].mean(axis=1)
+    # From above the steep part would have 0.45 of its own area.
+    assert share[along < 35] == pytest.approx(1 / np.hypot(1, 0.2)) and share[along > 40].min() > 0.9
+
+
 def test_without_a_cut_material_steep_ground_keeps_its_class(cut_road):
     frame, _ = cut_road
     t = np.linspace(0, 1200, 120)

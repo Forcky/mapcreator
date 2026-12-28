@@ -872,7 +872,7 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
                                                       grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT,
-                                                      grass.SAND)}
+                                                      grass.SAND, grass.BUSH)}
 
 
 # Wooded country far off, in the looks where trees stand apart on ground that shows between them: that ground's texture,
@@ -1433,7 +1433,8 @@ def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     pos = np.array(p["pos"], float)
     e, n, _ = scene.frame.from_ac(pos[mine])
     ground = mesh_stage._TopNear(scene.meshes, scene.frame, stub_closures.GROUND_PREFIXES)
-    z, stays = shrubs.settle(np.column_stack([e, n]), spread, treefx.SHRUB_SKIRT * height, ground)
+    down = np.array([treefx.skirt(names[int(k)]) for k in p["model"][mine]])
+    z, stays = shrubs.settle(np.column_stack([e, n]), spread, down * height, ground)
     steep = int((~stays).sum())
     path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
     fences = [f["line"] for f in json.loads(path.read_text(encoding="utf-8"))["fences"]] if path.exists() else []
