@@ -70,7 +70,7 @@ GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal
                  ("terrain_gravel", "GRAVEL"), ("terrain_sand", "SAND"), ("terrain_cut", "DIRT"), ("terrain_bare", "DIRT"),
                  ("terrain_forest", "DIRT"), ("terrain", "GRASS"), ("grass", "GRASS"), ("rail", "METAL"))
 SNOW_DAY_C = [0, 1, 0.25, -2, 0.5, -4, 0.75, -3, 1, 1]  # pairs of a time of day, 0 at noon, and how warm it is then: an estimate
-SNOW_MODEL = "SNOW"  # and of any of them under a full cover of it
+SNOW_MODEL = "SNOW"  # and of any of them where snow covers most of it (`snow.SHARE`)
 # The same for the road's damp stretches (`core.damp.STEPS`), whose grip falls in steps from dry to damp.
 DAMP_MODELS = {"DAMPA": "ASPHALT_OLD", "DAMPB": "ASPHALT_WET", "DAMPC": "ASPHALT_WET", "MOISTA": "GRAVEL_WET", "MOISTB": "GRAVEL_WET",
                "MUDDYA": "GRAVEL_WET", "MUDDYB": "GRAVEL_WET"}
@@ -225,7 +225,7 @@ def _snowy(state: int) -> str:
 
 
 def _ground_model(name: str, snowy: int, otherwise: str = "") -> str:
-    return SNOW_MODEL if snowy == snow.FULL else _first(GROUND_MODELS, name, otherwise)
+    return SNOW_MODEL if snowy >= snow.BROKEN else _first(GROUND_MODELS, name, otherwise)
 
 
 def _lying(level: Level, scene: Scene, part: formats.Part, mat: Material, mesh: str = "") -> list[formats.Part]:

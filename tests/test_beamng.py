@@ -1296,7 +1296,7 @@ def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, w
     share = np.isin(layers, [names.index(n) for n in snowy]).mean()
     assert snowy and 0.1 < share
     grounds = {m["internalName"]: m for m in check.materials(root) if m["class"] == "TerrainMaterial"}
-    assert all((grounds[n]["groundmodelName"] == "SNOW") == n.endswith("_snow3") for n in snowy)
+    assert all((grounds[n]["groundmodelName"] == "SNOW") == n.endswith(("_snow2", "_snow3")) for n in snowy)
     used = {p.material for _, p in shapes(root, "built")}
     assert any("grass_by" in m and "_snow" in m for m in used) and not any(m.startswith("the_block_road") and "_snow" in m for m in used)
     objects = check.objects(root)
