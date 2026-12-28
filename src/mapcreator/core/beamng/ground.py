@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 from scipy import ndimage
 
 from mapcreator.core.beamng import formats
@@ -59,6 +60,16 @@ class Grid:
         """The heightfield `z` at points, between its posts; held at its edge outside it."""
         d = (np.asarray(xy, float)[..., :2] - (self.x0, self.y0)) / self.cell
         return ndimage.map_coordinates(z, [d[..., 1], d[..., 0]], order=1, mode="nearest")
+
+
+def between(z: np.ndarray, skip: int, size: int) -> np.ndarray:
+    """A heightfield `skip` times finer, `size` posts a side, straight between the posts of `z`."""
+    for axis in (0, 1):
+        at, part = np.divmod(np.arange(size), skip)
+        part = (part / skip).astype(z.dtype)
+        part = part[:, None] if axis == 0 else part
+        z = np.take(z, at, axis) * (1 - part) + np.take(z, at + 1, axis) * part
+    return z
 
 
 def fitting(xy: np.ndarray, reach_m: float = 64.0, sizes=(MOST // 4, MOST // 2, MOST)) -> Grid:
@@ -228,6 +239,18 @@ def squares(grid: Grid, tri: np.ndarray) -> np.ndarray:
     out[:, :-1] |= on[:, 1:]
     out[:-1, :-1] |= on[1:, 1:]
     return out
+
+
+def along_line(grid: Grid, xy: np.ndarray, half_m: float) -> tuple[np.ndarray, np.ndarray]:
+    """The rows and columns of the grid's squares, each by its south-west post, whose middle is within `half_m` of a line."""
+    line = shapely.LineString(xy)
+    k = np.arange(-int(np.ceil(half_m / grid.cell)) - 1, int(np.ceil(half_m / grid.cell)) + 2)
+    at = np.floor((shapely.get_coordinates(shapely.segmentize(line, grid.cell)) - (grid.x0, grid.y0)) / grid.cell).astype(int)
+    near = np.unique((at[:, None] + np.stack(np.meshgrid(k, k), axis=-1).reshape(1, -1, 2)).reshape(-1, 2), axis=0)
+    near = near[((near >= 0) & (near < grid.size - 1)).all(axis=1)]
+    middle = (near + 0.5) * grid.cell + (grid.x0, grid.y0)
+    near = near[shapely.distance(line, shapely.points(middle)) <= half_m]
+    return near[:, 1], near[:, 0]
 
 
 def sunk(grid: Grid, z: np.ndarray, tri: np.ndarray, clear_m: np.ndarray, holes: np.ndarray, passes: int = 24) -> np.ndarray:
