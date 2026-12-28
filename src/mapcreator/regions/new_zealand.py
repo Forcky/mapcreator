@@ -76,6 +76,7 @@ def _boxes(centre_xy, reach_m: float) -> list[tuple]:
     return speed_zones.boxes(np.asarray(centre_xy, float), pad=reach_m, length=5000.0)
 
 
+CANOPY_KNOWN = 0.97  # of the road, as for the trees (`scenery_stage.CANOPY_KNOWN`)
 LCDB_HOLDS = 0.97  # of the road, for the Land Cover Database's copy to be used: one that runs out of Otago isn't
 
 
@@ -118,7 +119,20 @@ def _grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     found, credit = _land_cover(centre_xy, settings)
     if credit is None:
         return None
-    return ground_map(found, (credit,), elevation if credit is OSM_LAND_COVER else None)
+    return ground_map(found, (credit,), elevation if credit is OSM_LAND_COVER else None, _grown(centre_xy, settings))
+
+
+def _grown(centre_xy, settings: Settings):
+    """How high what grows near the road stands, by the model that places the trees; None where that isn't used."""
+    from mapcreator.core import scenery
+
+    canopy, xy = _canopy(settings), np.asarray(centre_xy, float)
+    try:
+        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
+    except Exception as e:  # noqa: BLE001 - the ground's look, not the road
+        log.warning("canopy model unavailable (%s: %s); forest's ground is by the land cover alone", type(e).__name__, e)
+        return None
+    return canopy.sample if canopy.known(*xy.T).mean() >= CANOPY_KNOWN else None
 
 
 NEW_ZEALAND = regions.Region(

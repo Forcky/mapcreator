@@ -52,6 +52,10 @@ PASTURE_CODE = 40  # a map of forest and towns only: what's in neither is farmed
 # database has no farmed land above 750 m, and tussock or poor grazing (which is drawn as tussock too) over as much of
 # the ground as farmland from 600 m to there.
 TUSSOCK_FROM_M = 700.0
+# Mapped forest lower than this has none of our trees on it (`scenery.CROWN_HEIGHT_M`): bush growing back, as on the
+# Remutaka Hill, or pines just planted. A forest's bare floor would show as brown hills, so it's scrub.
+LOW_BUSH_M = 4.0
+AROUND = np.array([(x, y) for x in (-5.0, 0.0, 5.0) for y in (-5.0, 0.0, 5.0)])  # where its height is read
 
 
 class LcdbMap:
@@ -108,28 +112,37 @@ class LcdbMap:
         return np.zeros(len(xy), dtype=bool)
 
 
-class _OpenByHeight(GroundMap):
-    """Ground classes where the map leaves open land out: pasture, and tussock from TUSSOCK_FROM_M up."""
+Heights = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
-    elevation: Callable[[np.ndarray, np.ndarray], np.ndarray]
+
+class CoverGround(GroundMap):
+    """Ground classes by the land cover, with what it doesn't say told by two heights, where they're given: the ground's
+    (`elevation`), for a map that leaves open land out, and that of what grows on it (`grown`), for forest with no trees.
+    A height that isn't known (NaN) changes nothing."""
+
+    elevation: Heights | None = None
+    grown: Heights | None = None
 
     def classes(self, xy: np.ndarray) -> np.ndarray:
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         out = super().classes(xy)
-        unmapped = np.flatnonzero(out == UNKNOWN)
-        if len(unmapped):
-            high = self.elevation(xy[unmapped, 0], xy[unmapped, 1]) >= TUSSOCK_FROM_M  # never where there's no height
-            out[unmapped] = np.where(high, TUSSOCK, PASTURE)
+        open_land = np.flatnonzero(out == UNKNOWN) if self.elevation is not None else ()
+        if len(open_land):
+            high = self.elevation(*xy[open_land].T) >= TUSSOCK_FROM_M
+            out[open_land] = np.where(high, TUSSOCK, PASTURE)
+        forest = np.flatnonzero(out == FOREST) if self.grown is not None else ()
+        if len(forest):
+            near = (xy[forest, None] + AROUND).reshape(-1, 2)
+            low = self.grown(*near.T).reshape(len(forest), -1).mean(axis=1) < LOW_BUSH_M
+            out[forest[low]] = HEATH
         return out
 
 
-def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation=None) -> GroundMap:
-    """The land cover as the ground's classes, in the temperate look. `elevation(x, y)`: for a map that leaves open land
-    out, which is then told by its height."""
-    out = (GroundMap if elevation is None else _OpenByHeight)([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas],
-                                                             attributions)
-    if elevation is not None:
-        out.elevation = elevation
+def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
+               grown: Heights | None = None) -> GroundMap:
+    """The land cover as the ground's classes, in the temperate look (`CoverGround`)."""
+    out = CoverGround([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas], attributions)
+    out.elevation, out.grown = elevation, grown
     out.look = TEMPERATE
     out.water_areas = [g for g, k in areas if k in WATER]
     return out

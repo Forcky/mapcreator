@@ -20,6 +20,7 @@ from mapcreator.providers.linz import canopy, heights, sheets
 from mapcreator.providers.nzta import speed_limits
 from mapcreator.providers.osm import features, index, land_cover
 from mapcreator.providers.speed_zones import Area, SpeedZones
+from mapcreator.regions import new_zealand
 from mapcreator.regions.new_zealand import NEW_ZEALAND as REGION
 from mapcreator.service import routing
 from tests.test_furniture import build, road
@@ -317,10 +318,24 @@ def test_an_extract_without_new_zealand_is_not_searched_for_its_land_cover(tmp_p
         assert ("land_cover" in kinds) is wanted and set(features.KINDS) - set(kinds) <= {"land_cover"}
 
 
+def test_low_bush_is_scrub_not_a_forests_bare_floor():
+    forest, pasture = (shapely.box(0, 0, 400, 100), 69), (shapely.box(400, 0, 500, 100), 40)
+
+    def grown(x, y):
+        return np.select([x < 100, x < 200, x < 300], [2.0, 12.0, 6.0 * (np.abs(y - 50) < 2)], np.nan)
+
+    at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0), (450.0, 50.0)])
+    ground = lcdb.ground_map([forest, pasture], grown=grown)
+    # Low all round; tall; a lone crown in low bush; a height nobody has.
+    assert list(ground.classes(at)) == ["heath", "forest", "heath", "forest", "pasture"]
+    assert list(lcdb.ground_map([forest, pasture]).classes(at)) == ["forest"] * 4 + ["pasture"]
+
+
 def test_one_map_or_the_other_says_what_covers_the_land(monkeypatch, tmp_path):
     road = np.column_stack([np.linspace(0.0, 1000.0, 101), np.zeros(101)])
     beech, pines = (shapely.box(-50, -50, 1050, 50), 69), (shapely.box(300, -50, 400, 50), 71)
     settings = replace(config.load(), cache_dir=tmp_path, osm_index="x")
+    monkeypatch.setattr(new_zealand, "_grown", lambda *a: None)
 
     def ask(lcdb_has, osm_has):
         def answer(what):
