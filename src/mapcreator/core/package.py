@@ -288,6 +288,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    grass_fx: tuple[dict[str, str], list[tuple[str, dict[str, str]]]] | None = None,
                    dirt_colours: dict[str, str] | None = None,
                    water_materials: list[str] | None = None, water_type: str = "LAKE",
+                   shallow_water: list[str] | tuple[str, ...] = (),
                    grass_free: list[str] | tuple[str, ...] = (),
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
@@ -319,7 +320,9 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - No tiling fix (`ksPerPixel_tilingfix`) on the gravel: it offsets the texture at random and would break the
       wheel paths that run along it.
     - Water surfaces get CSP's water shader (waves, reflections), as LAKE or SEA. The shader's template
-      comes from CSP's own common/materials_track.ini.
+      comes from CSP's own common/materials_track.ini. `shallow_water` (a ford's) takes the same shader as a POND that
+      lets the ground show through by its texture's alpha (`UseAlphaFromDiffuse`), so its material and meshes must be
+      blended.
     - Tree FX draws the 3D trees in `tree_list` (relative to the extension folder), standing them on
       `tree_surfaces`. They are the track's only trees. `tree_seasons` (`treefx.seasons`) colours the deciduous
       ones in autumn: the conditions it needs, and the keys [TREES] gains.
@@ -342,7 +345,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       clear of the conditions an included file defines (`pudsey.ini` writes it so).
     - `scripts` (file names next to this one) are track Lua scripts, each as a `[SCRIPT_...]` section with `SCRIPT=`:
       the traffic signals' cycling (`core.signals.cycle_script`), when the job asks for it in place of the flashing, and
-      the flags at a race track's marshal posts (`core.marshal_flags`), and wind turbines' turning (`core.landmarks`). The
+      the flags at a race track's marshal posts (`core.marshal_flags`), wind turbines' turning (`core.landmarks`),
+      and the grass by the game's date (`core.grass_year`). The
       section is the one CSP's track-script library names (acc-lua-sdk `ac_track_script.lua`: `script.update` "for
       `[SCRIPT_...]` called when sim updates"), with the key CSP documents for the same section on a server
       (acc-extension-config wiki, "Misc - Server extra options", Online scripts: `SCRIPT = path`). They only change
@@ -363,8 +367,11 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - `canopy_lights`: the panels under petrol stations' canopies (`core.canopies`) glow at night the same way. They only
       look lit: no light is made of them.
     """
-    water = [("INCLUDE: common/materials_track.ini", {}),
-             ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
+    water = [("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
+    if shallow_water:
+        water.append(("Material_Water", {"Materials": ", ".join(shallow_water), "Type": "POND", "UseAlphaFromDiffuse": 1}))
+    if water:
+        water.insert(0, ("INCLUDE: common/materials_track.ini", {}))
     trees = [*tree_seasons[0],
              ("TREES", {"LIST_0": tree_list, **({"SURFACE_MATERIALS": ", ".join(tree_surfaces)} if tree_surfaces else {}),
                         **tree_seasons[1]})] if tree_list else []
@@ -426,15 +433,15 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     return text
 
 
-RALLY_SHARE = 0.5  # a track more than this share unsealed is tagged `rally` as well as `gravel`
+RALLY_SHARE = 0.5  # a circuit more than this share unsealed is tagged `rally` as well as `gravel`
 
 
-def surface_tags(unsealed_m: float, length_m: float) -> list[str]:
-    """`ui_track.json` tags for the road's surface: `gravel` with any unsealed road, and `rally` too when more
-    than half of it is unsealed."""
-    if unsealed_m <= 0:
-        return []
-    return ["gravel"] + (["rally"] if unsealed_m > RALLY_SHARE * length_m else [])
+def stage_tags(unsealed_m: float, length_m: float, circuit: bool = False) -> list[str]:
+    """`ui_track.json` tags for what a track can be driven as: `gravel` with any unsealed road, and `rally` for every
+    road with two ends, sealed or not, as Content Manager lists only tracks tagged so for CSP's Rally Stage mode. A
+    circuit has no stage to drive, and is `rally` only when more than half of it is unsealed."""
+    rally = not circuit or unsealed_m > RALLY_SHARE * length_m
+    return ["gravel"] * (unsealed_m > 0) + ["rally"] * rally
 
 
 def ui_track_json(*, name: str, description: str, tags: list[str], lat: float, lon: float, country: str,

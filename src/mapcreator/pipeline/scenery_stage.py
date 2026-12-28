@@ -197,18 +197,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             log.warning("vegetation map unavailable (%s: %s); trees typed by height alone", type(e).__name__, e)
             vegetation_note = "unavailable"
 
-    canopy = region.canopy(settings) if region.canopy else None
-    tree_credits = []  # what the made-up trees stand by
+    canopy = _canopy(region, settings, xy)
+    tree_credits = []  # what the trees that aren't mapped one by one stand by
     tree_region = centre.buffer(scenery.TREE_REACH_M).difference(road_clear)
     dropped = 0
     if canopy is not None:
-        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
         cxy, ch = canopy.crowns()
         shapely.prepare(tree_region)
         inside = shapely.contains_xy(tree_region, cxy[:, 0], cxy[:, 1]) if len(cxy) else np.zeros(0, bool)
         trees = scenery.Trees(cxy[inside], np.clip(ch[inside], *scenery.CROWN_HEIGHT_M))
         source = "canopy model"
-        attributions.append(_attr("mapcreator.providers.tas_list.canopy"))
+        tree_credits.extend(getattr(canopy, "attributions", None) or [_attr("mapcreator.providers.tas_list.canopy")])
+        attributions.extend(tree_credits)
     else:
         cover = worldcover.WorldCover(settings.cache_dir, region.epsg)
         cover.load_corridor(xy, scenery.TREE_REACH_M + 20)
@@ -490,7 +490,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         trees = trees.with_heights(height)
     if island_edges is not None and len(trees):
         # Only now: a made-up tree has just been given its family's height, and a tall wet forest gum's trunk is thick.
-        too_near = keep_trees & ~rb_core.off_the_edges(island_edges, trees.xy, trees.height)
+        too_near = keep_trees & ~rb_core.off_the_edges(island_edges, trees.xy,
+                                                       _trunk_heights(trees.height, street_fam))
         cleared["trees"] += int(too_near.sum())
         keep_trees = keep_trees & ~too_near
     kerb_ramps_cleared = 0
@@ -500,8 +501,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # was placed clear of it already.
         from mapcreator.core import street_trees as st
 
-        near = ~council & ~st.clear_of_ramps(trees.xy, trees.height, xy, c["heading"], sec["half_left"],
-                                             sec["half_right"], kerbed)
+        near = ~council & ~st.clear_of_ramps(trees.xy, _trunk_heights(trees.height, street_fam), xy, c["heading"],
+                                             sec["half_left"], sec["half_right"], kerbed)
         if keep_trees is not None:
             near &= keep_trees
         kerb_ramps_cleared = int(near.sum())
@@ -509,12 +510,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             keep_trees = ~near if keep_trees is None else keep_trees & ~near
     # No trunk's collider within SPAWN_CLEAR_M of a spawn of any layout (the validator's TRUNK_SPAWN_CLEARANCE_M, with
     # slack): a street tree at the kerb, or a footpath's tree moved nearer the road, could stand that close to a grid
-    # spot on a narrow road. Bounded by the drawn trunk's radius (`street_trees.TRUNK_PER_M` x its height).
+    # spot on a narrow road. Bounded by the drawn trunk's radius (`_trunk_heights`).
     spawns_cleared = 0
     if len(trees):
         from mapcreator.core import street_trees as st
 
-        near = ~_clear_of_spawns(trees.xy, st.TRUNK_PER_M * trees.height, job, c, sec)
+        near = ~_clear_of_spawns(trees.xy, st.TRUNK_PER_M * _trunk_heights(trees.height, street_fam), job, c, sec)
         if keep_trees is not None:
             near &= keep_trees
         spawns_cleared = int(near.sum())
@@ -529,9 +530,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         shown = np.where(gardens, species.DECIDUOUS, families)
     if vmap is not None:
         credits = vmap.attributions or (region.vegetation_attribution,)  # SVTM's map names NVIS too, if it used it
-        vegetation = {"source": " + ".join(a.dataset for a in credits)}
+        credits = tuple(a for a in credits if a is not None)  # none: New Zealand's trees, by height for want of a map
+        vegetation = {"source": " + ".join(a.dataset for a in credits) or "none"}
     elif vegetation_note:
-        vegetation = {"source": f"{region.vegetation_attribution.dataset} ({vegetation_note})"}
+        whose = getattr(region.vegetation_attribution, "dataset", "land cover")
+        vegetation = {"source": f"{whose} ({vegetation_note})"}
     else:
         vegetation = {"source": "none"}
     if vmap is not None:
@@ -568,11 +571,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         attributions.append(OSM_TREES)
         mapped_summary = {"trees": int((as_mapped & stand).sum()), "made_up_replaced": int(mapped_gone.sum()),
                           "by_family": species.counts(street_fam[as_mapped & stand])}
+    # A map of OpenStreetMap's that says what kind each tree is (New Zealand's) is in the trees' list with what places them.
+    kind_credits = [a for a in vmap.attributions if combined.share_alike(a)] if vmap is not None else []
+    if (as_mapped & stand).any() or kind_credits:
+        rest = ~as_mapped & ~council & ~trees.is_measured
+        how = "made up within the mapped tree cover" if canopy is None else "where the heights show a crown"
+        by_kind = [(rest & (families == f), [*tree_credits, *kind_credits], how, f) for f in np.unique(
+            families[rest].astype(str))] if kind_credits else [(rest, tree_credits, how, None)]
         combined.write(out, "trees", [
-            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), credits, {"placed": how}) for mine, credits, how in (
-                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row"), (council, council_credits, "as listed"),
-                (trees.is_measured, town_credits, "where the State has it"),
-                (~as_mapped & ~council & ~trees.is_measured, tree_credits, "made up within the mapped tree cover"))
+            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), theirs, {"placed": how, "kind": kind})
+            for mine, theirs, how, kind in (
+                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row", None),
+                (council, council_credits, "as listed", None),
+                (trees.is_measured, town_credits, "where the State has it", None), *by_kind)
             if (mine & stand).any()],
             region.to_lonlat())
     if keep_trees is not None:
@@ -725,6 +736,7 @@ GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)`
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 BESIDE_M = 50.0  # round a car park or a sports ground: past the furthest of its bays, posts and nets
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
+STREET_WIDTHS = (0.85, 1.15)  # a street tree's own width against others of its look
 
 
 def _at_buildings(xy: np.ndarray, footprints: list) -> np.ndarray:
@@ -790,6 +802,18 @@ def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, roa
                          np.r_[trees.is_measured, np.zeros(len(new), bool)]), family, gone
 
 
+def _trunk_heights(height: np.ndarray, families: np.ndarray | None) -> np.ndarray:
+    """Each tree's height, by which its trunk's radius is bounded (`street_trees.TRUNK_PER_M` for each metre). A date palm or
+    a fig is thicker in the trunk than other trees of its height, so it stands clear as a taller one does. `families`: None
+    for the trees that aren't drawn as a named kind."""
+    from mapcreator.core import street_trees as st
+
+    if families is None:
+        return height
+    trunks = treefx.street_trunks(families, height, STREET_WIDTHS[1])
+    return np.maximum(height, np.minimum(trunks / st.TRUNK_PER_M, st.MAX_HEIGHT_M))
+
+
 def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerbed, road_clear, footprints: list,
                   real_crowns, attributions: list, rng: np.random.Generator, standard_paths: bool = False):
     """The council's street trees beside its own kerbs (`core.street_trees`): `trees` with the council's added at the
@@ -847,7 +871,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         log.info("street trees: none placed (%d in the boxes, no kerb of the council's own beside the road); trees as "
                  "before", len(data))
         return trees, None, None, summary
-    fam = np.array([species.street_family(s) for s in data.species], dtype=object)
+    fam = np.array([species.street_look(s) for s in data.species], dtype=object)
     # Height: the layer's, else the crown the tree replaces (canopy model), else its family's range.
     height = data.height.copy()
     from_layer = np.isfinite(height)
@@ -864,8 +888,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         kerbed = st.on_verges(kerbed)
         road_clear, _ = kerbs_core.clear_zones(xy, heading, sec["half_left"], sec["half_right"], kerbed,
                                                base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M, 0.0)
-    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
-                      assumed, verge_m)
+    placed = st.place(data.xy, _trunk_heights(height, fam), xy, heading, sec["half_left"], sec["half_right"], kerbed,
+                      sides, assumed, verge_m)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -1067,17 +1091,45 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     return built.meshes, summary, p.near
 
 
+def _canopy(region, settings: Settings, xy: np.ndarray):
+    """The region's canopy model, read along the road; None where it has none, or none here: trees come from tree cover."""
+    canopy = region.canopy(settings) if region.canopy else None
+    if canopy is None:
+        return None
+    if not hasattr(canopy, "known"):  # a local file of the whole state
+        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
+        return canopy
+    try:
+        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("canopy model unavailable (%s: %s); trees from tree cover", type(e).__name__, e)
+        return None
+    share = float(canopy.known(xy[:, 0], xy[:, 1]).mean())
+    if share < CANOPY_KNOWN:
+        log.warning("the canopy model has %.0f%% of the road; trees from tree cover", share * 100)
+        return None
+    return canopy
+
+
+CANOPY_KNOWN = 0.97  # of the road, for a canopy model that has gaps to be used
 HORIZON_CELLS = {"heights": 8, "cover": 32}  # past far_ground.OUT_M: the sources' own copies at 240 m and 320 m
+
+
+def _far_heights(region, settings: Settings, overview: int) -> tuple:
+    """The elevation model of the land past the track's own ground, and its credit (`regions.Region.far_heights`)."""
+    if getattr(region, "far_heights", None) is not None:
+        return region.far_heights(settings, region.epsg, overview)
+    from mapcreator.providers.ga import dem_s
+
+    return dem_s.GaDemS(settings.cache_dir, region.epsg, overview=overview), dem_s.ATTRIBUTION
 
 
 def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
     """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
     can't be read the track ends at the edge of its own ground: (None, [], ...)."""
-    from mapcreator.providers.ga import dem_s
-
     xy = c["xy"]
     try:
-        far = dem_s.GaDemS(settings.cache_dir, region.epsg)
+        far, credit = _far_heights(region, settings, 0)
         far.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
     except Exception as e:  # noqa: BLE001 - it costs the track its skyline, not the track
         log.warning("no country past the track's edge (%s: %s)", type(e).__name__, e)
@@ -1093,7 +1145,7 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
     heights, horizon_m = far.sample, 0.0
     try:
-        whole = dem_s.GaDemS(settings.cache_dir, region.epsg, overview=HORIZON_CELLS["heights"])
+        whole, _ = _far_heights(region, settings, HORIZON_CELLS["heights"])
         whole.load_corridor(xy, far_ground.HORIZON_M + 1000.0)
         heights = far_ground.past(xy, far_ground.OUT_M, far.sample, whole.sample)
         if cover:
@@ -1106,14 +1158,14 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
     except Exception as e:  # noqa: BLE001 - it costs the track the land past 8 km, not the track
         log.warning("no country past %.0f km (%s: %s)", far_ground.OUT_M / 1000, type(e).__name__, e)
     country = far_ground.plan(xy, heights, dem.sample, **cover, horizon_m=horizon_m)
-    attributions.append(dem_s.ATTRIBUTION)
+    attributions.append(credit)
 
     def ground(e, n):
         own = np.asarray(dem.sample(e, n), float)
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
     return Country(country, ground), far_ground.meshes(country, frame), {
-        "source": dem_s.ATTRIBUTION.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
+        "source": credit.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
         "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 
@@ -1164,7 +1216,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     width[generic] = rng.uniform(0.85, 1.15, int(generic.sum()))
     if street.any():
         angle[street] = street_rng.uniform(0, 360, int(street.sum()))
-        width[street] = street_rng.uniform(0.85, 1.15, int(street.sum()))
+        width[street] = street_rng.uniform(*STREET_WIDTHS, int(street.sum()))
     hanging = None
     if narrowed is not None:
         hanging, width = _off_the_lanes(trees.height, model, width, every, *narrowed)
@@ -1172,6 +1224,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     if keep is not None:
         trees, ground, model, angle, width = trees.subset(keep), ground[keep], model[keep], angle[keep], width[keep]
         street = street[keep]
+        street_families = street_families[keep] if street_families is not None else None
         n = len(trees)
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
@@ -1181,11 +1234,17 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
         (fx / f"{name}.bin").write_bytes(models[name].data)
     own_height = np.array([models[name].box[0] for name in names])
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
+    trunk = np.array([models[name].trunk_radius for name in names])
+    if street.any():  # as wide as its look, but never a trunk wider than the kerb's band has room for
+        from mapcreator.core import street_trees as st
+
+        wide = width[street] * treefx.street_width(street_families[street], size[street])
+        most = st.TRUNK_PER_M * np.maximum(trees.height[street], st.MAX_HEIGHT_M) / (trunk[model[street]] * size[street])
+        width[street] = np.minimum(wide, most)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
              model=model, size=size, angle=angle, width=width, names=np.array(names),
              street=street)
-    trunk = np.array([models[name].trunk_radius for name in names])
     return names, trunk[model] * size * width, folded, hanging
 
 

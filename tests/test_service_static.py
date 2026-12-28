@@ -73,7 +73,9 @@ def test_page_references_only_files_that_exist():
     local = [ref for ref in re.findall(r'(?:src|href)="([^"]+)"', html)
              if not ref.startswith(("https://", "#", "data:"))]
     assert local
-    assert [ref for ref in local if not (STATIC / ref).is_file()] == []
+    assert [ref for ref in local if not (STATIC / ref.partition("#")[0]).is_file()] == []
+    for page, _, place in (ref.partition("#") for ref in local):
+        assert not place or f'id="{place}"' in (STATIC / page).read_text(encoding="utf-8"), place
 
 
 def test_script_never_parses_api_text_as_html():
@@ -233,6 +235,14 @@ def test_spectators_are_offered_on_a_race_track_but_not_another_circuit():
     assert "!state.config.spectators || (isCircuit() && !state.raceTrack)" in script
     body = script[script.index("function setRaceTrack"):]
     assert "showSpectatorsChoice()" in body[:body.index("\n  }\n")]
+
+
+def test_lighter_trees_are_offered_for_any_track_once_the_builder_can_build_them():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "el.lighterChoice.hidden = !state.config.lighter_trees;" in script
+    assert "if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;" in script
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<fieldset id="lighter-choice" hidden>' in html and 'id="lighter-toggle"' in html
 
 
 def test_a_race_track_chosen_by_name_sends_its_own_points_and_none_of_a_roads_choices():

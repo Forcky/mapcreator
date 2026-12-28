@@ -11,7 +11,7 @@ from PIL import Image
 
 from mapcreator.job import load_job
 from mapcreator.providers.venues import catalogue
-from mapcreator.service import example_tracks
+from mapcreator.service import example_tracks, road_of_the_week
 from mapcreator.service.api import create_app
 from mapcreator.service.db import JobStore, job_dict, route_hash
 from mapcreator.service.example_tracks import EXAMPLES, REBUILD_S, RETRY_S
@@ -64,7 +64,9 @@ class Service:
 
 
 @pytest.fixture
-def service(tmp_path):
+def service(tmp_path, monkeypatch):
+    """With no road of the week due, except in the test that asks for it."""
+    monkeypatch.setattr(road_of_the_week, "jobs", lambda good, now: {})
     return Service(tmp_path)
 
 
@@ -172,6 +174,21 @@ def test_the_page_runs_no_script_and_its_files_exist(service):
     for ref in re.findall(r'(?:src|href)="([^"#]+)"', r.text):
         if not re.match(r"[a-z]+:", ref):
             assert service.http.get("/" + ref.removeprefix("./")).status_code == 200, ref
+
+
+def test_an_idle_worker_builds_the_road_of_the_week_first_and_the_page_shows_it(tmp_path):
+    service = Service(tmp_path)
+    service.now = road_of_the_week.FIRST.timestamp() + 100 * road_of_the_week.WEEK_S
+    road, *_ = road_of_the_week.candidates(100)
+    lease = service.claim()
+    assert lease["job"] == job_dict(road_of_the_week.job(road))
+    assert "road-of-the-week" not in service.page()
+    service.finish(lease, length_m=1979.0, zip_mb=20.3)
+    top, _, rest = service.page().partition("example-list")
+    assert f"<h2>{html.escape(road.title)}</h2>" in top and lease["id"] in top and lease["id"] not in rest
+    assert [x["job"] for x in service.build_all()] == [job_dict(e.job()) for e in EXAMPLES]  # then the ready-made ones
+    service.now += road_of_the_week.WEEK_S
+    assert service.claim()["job"]["track_id"] == road_of_the_week.job(road_of_the_week.candidates(101)[0]).track_id
 
 
 def test_it_is_all_off_unless_switched_on(tmp_path):

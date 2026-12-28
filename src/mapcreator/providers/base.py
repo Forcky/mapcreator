@@ -104,6 +104,14 @@ OSM_PLACES = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Fixed speed cameras from the local OSM index, for the on-screen app (`core.road_guide`).
+OSM_SPEED_CAMERAS = Attribution(
+    dataset="Speed cameras",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Petrol stations from the local OSM index, for their canopies and ground: a Produced Work, so attribution is enough.
 OSM_FUEL = Attribution(
     dataset="Petrol stations",
@@ -137,6 +145,13 @@ OSM_STREET_ITEMS = Attribution(
 )
 
 # Beaches and other sand from the local OSM index (`osm.sand`), drawn on the ground: a Produced Work too.
+OSM_LAND_COVER = Attribution(
+    dataset="Forest, scrub, swamps and towns",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 OSM_SAND = Attribution(
     dataset="Beaches and sand",
     holder="© OpenStreetMap contributors",

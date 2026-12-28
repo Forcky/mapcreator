@@ -108,7 +108,8 @@ def test_the_version_follows_the_code_and_the_libraries(monkeypatch):
 
 @pytest.mark.parametrize("name, own", [("euc_tall_rough", dict), ("orchard_tree", dict),
                                        (treefx.TREE_FERN, treefx.fern_textures),
-                                       (treefx.HEATH_SHRUB, treefx.shrub_textures)])
+                                       (treefx.HEATH_SHRUB, treefx.shrub_textures),
+                                       ("palm_feather", treefx.street_textures)])
 def test_a_kept_tree_is_the_model_itself(settings, name, own):
     model = treefx.model(name)
     want = treefx.model_bin(model, treefx.texture_files() | own())

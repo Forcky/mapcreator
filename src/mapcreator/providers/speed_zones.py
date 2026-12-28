@@ -1,7 +1,7 @@
 """A government's speed zones, whichever state publishes them: the zones themselves (`Zone`, `SpeedZones`) and the
 local mirror a worker reads them from (`write_mirror`, `read`). The providers fetch them (Tasmania's
 `providers.tas_list.speed_limits`, Victoria's `providers.vic.speed_zones`, New South Wales'
-`providers.nsw.speed_zones`, Western Australia's `providers.wa.speed_zones`, the ACT's `providers.act.assets`, which has a mirror of its own); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
+`providers.nsw.speed_zones`, Western Australia's `providers.wa.speed_zones`, the ACT's `providers.act.assets`, which has a mirror of its own; New Zealand's `providers.nzta.speed_limits` gives areas, not lines, and has no mirror); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
 speed signs and the curve markers' limit, never the road.
 
 The mirror (`FORMAT_VERSION`): table `meta` (format version, the CRS its lines are in), table `sources` (name, url,
@@ -48,10 +48,24 @@ class Zone:
         return self.name or self.road_no or f"zone {self.id}"
 
 
+@dataclass(frozen=True)
+class Area:
+    """A speed limit published as the area it holds in, whichever way a road there runs (New Zealand's)."""
+    id: int
+    name: str
+    limit: int
+    area: shapely.Geometry
+    source: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.name or f"zone {self.id}"
+
+
 @dataclass
 class SpeedZones:
-    """The zones in a box (or several), each once."""
-    zones: list[Zone] = field(default_factory=list)
+    """The zones in a box (or several), each once: lines, or a country's areas."""
+    zones: list[Zone] | list[Area] = field(default_factory=list)
 
     def merged(self, other: "SpeedZones") -> "SpeedZones":
         seen = {(z.source, z.id) for z in self.zones}

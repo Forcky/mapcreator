@@ -845,6 +845,7 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             "sport",  # a kart track's width (`core.section`)
              # A raised table mapped as the way over it (`core.speed_humps`).
              "traffic_calming",
              # A school zone's limit and hours (`core.school_zones`).
