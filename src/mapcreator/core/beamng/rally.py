@@ -32,7 +32,9 @@ SMOOTH_M = 6.0
 GENTLE_M = 350.0  # a radius over this isn't a bend...
 SHARE, LEFT_OUT = 0.4, 0.15  # ...one starts and ends where it's this much of its tightest, with no more than this of its turn left out at either end
 TURN_DEG = 11.0  # nor is anything that turns less than this in all
-GAP_M = 12.0  # two the same way this near each other are one
+GAP_M = 12.0  # two the same way this near each other are one...
+EASES, TWICE, EASES_AT_ALL = 0.5, 2.0, 0.85  # ...and one that eases on the way to this much of how tight it is on both sides is two:
+# half, or only just where one side is twice as tight as the other, as one number can't stand for both
 WINDOW_M = 24.0  # how tight it is at a place is looked at over this length
 HAIRPIN_DEG, HAIRPIN_M = 125.0, (22.0, 50.0, 75.0)  # turns this far, in a circle no larger: a tight one, a plain one, an open one
 SQUARE_DEG, SQUARE_M = (75.0, 110.0), 30.0
@@ -97,6 +99,17 @@ def _across(way: Road, a: float, b: float) -> float:
     return circle(*p)
 
 
+def _parts(k: np.ndarray, heading: np.ndarray, i: int, j: int) -> list[tuple[int, int]]:
+    """A stretch that bends one way all along (`k`: how much), cut wherever it eases between two bends."""
+    before, after = np.maximum.accumulate(k[i:j + 1]), np.maximum.accumulate(k[i:j + 1][::-1])[::-1]
+    turned = np.degrees(np.abs(heading[i:j + 1] - heading[i]))
+    less, more = np.minimum(before, after), np.maximum(before, after)
+    eased = k[i:j + 1] / less / np.where(more >= TWICE * less, EASES_AT_ALL, EASES)
+    eased[(turned < TURN_DEG) | (turned[-1] - turned < TURN_DEG)] = np.inf
+    at = i + int(np.argmin(eased))
+    return [*_parts(k, heading, i, at), *_parts(k, heading, at, j)] if eased.min() < 1 else [(i, j)]
+
+
 def bends(way: Road) -> list[Bend]:
     """Every bend of the road, in the order it's driven."""
     k = gaussian_filter1d(np.gradient(way.heading, way.s), SMOOTH_M / STEP_M, mode="nearest")
@@ -110,7 +123,7 @@ def bends(way: Road) -> list[Bend]:
             if i and (r[0] - runs[i - 1][1]) * STEP_M < GAP_M and (k[runs[i - 1][1]:r[0] + 1] * sign > 0).all():
                 runs[i - 1][1] = r[1]
                 runs.remove(r)
-        for i, j in runs:
+        for i, j in (part for r in runs for part in _parts(k * sign, way.heading, *r)):
             tight = np.flatnonzero(k[i:j + 1] * sign >= SHARE * (k[i:j + 1] * sign).max()) + i
             turned = np.abs(way.heading[i:j + 1] - way.heading[i])
             whole = float(np.degrees(turned[-1]))

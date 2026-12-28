@@ -860,6 +860,10 @@ def test_a_co_driver_says_what_the_game_can_t_measure():
 def test_a_bend_the_same_way_as_the_last_is_part_of_it():
     assert len(rally.bends(driven([(200, 0), (50, 60), (6, 0), (50, 60), (200, 0)]))) == 1
     assert len(rally.bends(driven([(200, 0), (50, 60), (60, 0), (50, 60), (200, 0)]))) == 2
+    # Macquarie Pass at 4,004 m: a tight bend that eases, and never straightens, before a gentle one. As one, it was a 4.
+    eased = rally.bends(driven([(200, 0), (32, 25), (25, 140), (45, 95), (200, 0)]))
+    assert [rally.called(b.across) for b in eased] == [2, 5] and rally.called(rally.circle(*driven([(1, 0), (32, 25), (25, 140), (45, 95)]).at[[0, 51, -1]])) == 4
+    assert len(rally.bends(driven([(200, 0), (40, 60), (25, 90), (40, 60), (200, 0)]))) == 1
 
 
 def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):

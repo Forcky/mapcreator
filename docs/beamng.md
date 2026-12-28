@@ -110,8 +110,9 @@ say:
 - the finish, and "to stop".
 
 A bend starts and ends where it's 0.4 times as sharp as at its sharpest, and leaves no more than 15% of its turn out at either end:
-a long bend that slowly tightens is called from its start. One that turns less than 11° isn't called. That makes a note for every
-115 m on Dyers Pass Road, 141 m on Macquarie Pass and 200 m on the south side of Grasstree Hill Road; the game's own stages have
+a long bend that slowly tightens is called from its start. One that eases a good deal on the way, or at all between two parts of
+which one is twice as tight, is called as two: the game has one number for a bend, and it would fit neither. One that turns less
+than 11° isn't called. That makes a note for every 113 m on Dyers Pass Road, 134 m on Macquarie Pass and 200 m on the south side of Grasstree Hill Road; the game's own stages have
 one for every 67 to 122 m.
 
 ## Races against the computer
