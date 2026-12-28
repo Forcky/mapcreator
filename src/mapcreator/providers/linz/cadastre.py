@@ -1,7 +1,7 @@
 """New Zealand's land parcels (LINZ's NZ Primary Parcels, CC BY 4.0): the land beside a road reserve.
 
 LINZ's own item on the ArcGIS Online open data hub says "Attribution 4.0 International" (read 27 Dec 2026).
-They come from the local file where there is one (`providers.nz_records`).
+They come from a local file (`providers.nz_records`).
 """
 
 from __future__ import annotations
