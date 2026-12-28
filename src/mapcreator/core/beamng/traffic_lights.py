@@ -46,6 +46,7 @@ class WayIn:
     group: str  # its phase, "A" or "B"
     stop: np.ndarray  # the middle of its stop line, on the side that traffic uses
     along: np.ndarray  # the way that traffic drives (2D)
+    side: bool = False  # it comes from another road than the track's own
 
 
 @dataclass

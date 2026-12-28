@@ -38,8 +38,9 @@ def turn(along) -> list[float]:
     return [0, 0, *formats.rounded((np.sin(a), np.cos(a)), 6)]
 
 
-def race(gates: Sequence[Gate], name: str, laps: int = 0) -> dict:
-    """`race.race.json`: from the first gate through the others to the last, or with `laps` round to the first again."""
+def race(gates: Sequence[Gate], name: str, laps: int = 0, when: int = 0) -> dict:
+    """`race.race.json`: from the first gate through the others to the last, or with `laps` round to the first again. `when` it was
+    made, in seconds since 1970: the game shows it, and lists the newest first."""
     closed, n = laps > 0, len(gates)
     first, node, piece = 1, 1 + n, 1 + 2 * n  # every item has a number of its own in the file: the places to stand, gates, stretches
     places = [{"oldId": first + i, "name": "Start" if i == 0 else f"After {g.name}", "group": "start" if i == 0 else "recovery",
@@ -49,7 +50,7 @@ def race(gates: Sequence[Gate], name: str, laps: int = 0) -> dict:
               "recovery": first + i, "reverseRecovery": -1, "useAsSplit": True, "visible": True,
               "customFields": {"names": {}, "tags": {}, "types": {}, "values": {}}} for i, g in enumerate(gates)]
     ways = [(i, (i + 1) % n) for i in range(n if closed else n - 1)]
-    return {"name": name, "description": "", "authors": "mapcreator", "date": 0, "difficulty": 20, "defaultLaps": max(laps, 1),
+    return {"name": name, "description": "", "authors": "mapcreator", "date": when, "difficulty": 20, "defaultLaps": max(laps, 1),
             "classification": {"closed": closed, "reversible": False, "allowRollingStart": False, "branching": False},
             "startNode": node, "endNode": -1 if closed else node + n - 1, "defaultStartPosition": first, "reverseStartPosition": -1,
             "rollingStartPosition": -1, "rollingReverseStartPosition": -1, "startPositions": places, "pathnodes": nodes,
@@ -58,7 +59,8 @@ def race(gates: Sequence[Gate], name: str, laps: int = 0) -> dict:
             "prefabs": {}, "forwardPrefabs": {}, "reversePrefabs": {}, "pacenotes": {}, "hideMission": False, "simplifyAiPath": False}
 
 
-def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: float, laps: int = 0) -> dict:
+def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: float, laps: int = 0, kind: str = KIND,
+         when: int = 0) -> dict:
     """`info.json`. `seconds`: how long a fast driver takes over the run, or over one lap."""
     whole, each = seconds * max(laps, 1), {}
     for medal, over in MEDALS:
@@ -70,15 +72,15 @@ def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: f
            "allowRecover": True, "recoverLimit": -1, "recoverPenalty": 5, "allowFlip": True, "flipLimit": -1, "flipPenalty": 5,
            "mapPreviewMode": "navgraph", "startScreenText": words, **each, "justFinishPenalty": 30, "dynamicRewardsExponentForLaps": 1,
            **{f"lapTime{k}": round(seconds * MEDALS[1][1], 1) for k in range(1, 6)}}
-    here = f"/gameplay/missions/{level}/{KIND}/{folder}/"
+    here = f"/gameplay/missions/{level}/{kind}/{folder}/"
     return {
-        "name": name, "description": words, "missionType": KIND, "author": "mapcreator", "date": 0, "devMission": False,
+        "name": name, "description": words, "missionType": kind, "author": "mapcreator", "date": when, "devMission": False,
         "grouping": {"id": "", "label": ""}, "retryBehaviour": "infiniteRetries",
         "startCondition": {"type": "automatic"}, "visibleCondition": {"type": "always"},
         "startTrigger": {"type": "coordinates", "level": level, "pos": formats.rounded(start.wait), "rot": turn(start.along), "radius": 4},
         "additionalAttributes": {}, "customAdditionalAttributes": {},
         "layers": [{"dir": here, "fixed": True, "isMissionFolderDir": True, "isMissionTypeDir": False},
-                   {"dir": f"/gameplay/missionTypes/{KIND}/", "fixed": True, "isMissionFolderDir": False, "isMissionTypeDir": True}],
+                   {"dir": f"/gameplay/missionTypes/{kind}/", "fixed": True, "isMissionFolderDir": False, "isMissionTypeDir": True}],
         "careerSetup": {"defaultStarKeys": [f"{m}Time" for m, _ in reversed(MEDALS)], "starsActive": {f"{m}Time": True for m, _ in MEDALS},
                         "showInFreeroam": True, "showInCareer": False, "skill": "(none)", "starRewards": {}, "starOutroTexts": {}},
         "setupModules": {"environment": {"enabled": False}, "traffic": {"enabled": False},
