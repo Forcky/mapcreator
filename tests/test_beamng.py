@@ -12,12 +12,13 @@ import numpy as np
 import pytest
 import shapely
 from PIL import Image
+from scipy import ndimage
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import damp, grass, grassfx, signals, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, street_names, timed_runs, traffic_lights
-from mapcreator.core.scene import Material, Mesh, Scene
+from mapcreator.core import damp, far_ground, grass, grassfx, signals, street_lights, textures, treefx
+from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
@@ -703,6 +704,101 @@ def test_a_broken_timed_run_is_found(level, tmp_path):
     for words in ("two things have the same number", "nothing has the number", "Start stands past", "has no thumbnail.jpg", "is for the level the_block",
                   "over 200 m from anywhere"):
         assert words in found
+
+
+# -- water ----------------------------------------------------------------------------------------------------------------
+
+GRID = ground.Grid(0.0, 0.0, 1.0, 120)
+
+
+def pond(land, top=0.0):
+    """The water of a hollow: its surface where the land in the grid's middle is under it."""
+    names, _ = ndimage.label(land < top)
+    return np.where(names == names[60, 60], top, np.nan)
+
+
+def spilt(line, land, top):
+    """The share of a ribbon's edges with the ground lower than the water."""
+    return (GRID.height(land, water.outline(line).reshape(-1, 2)) < top - water.BESIDE_OVER_M).mean()
+
+
+def test_a_pond_is_one_box_with_its_edge_under_the_ground():
+    x, y = GRID.points()
+    land = (np.hypot((x - 60) / 2, y - 60) - 15.0) / 5  # a hollow twice as long as it's wide
+    (box,), lines, held = water.ponds(GRID, pond(land), land.astype(np.float32))
+    assert not lines and held == 1
+    assert (box.x, box.y, box.top) == pytest.approx((60, 60, 0), abs=1)
+    assert sorted((box.wide, box.long)) == pytest.approx([30, 60], abs=4)
+    assert box.deep > 3  # past its bed
+
+
+def test_a_pond_behind_a_dam_has_a_box_turned_along_its_wall():
+    x, y = GRID.points()
+    along, off = (x + y - 120) / np.sqrt(2), (y - x) / np.sqrt(2)
+    land = (np.hypot(along, off) - 25.0) / 5
+    land = np.where(along > 12, np.where(along < 16, 1.0, -6.0), land).astype(np.float32)  # its wall, and the valley past it
+    (box,), lines, held = water.ponds(GRID, pond(land), land)
+    assert not lines and held == 1 and box.turn == 45
+    assert (box.x + box.y - 120) / np.sqrt(2) + box.wide / 2 < 16  # not past the wall
+
+
+def test_a_pond_with_a_bank_all_round_has_its_own_outline():
+    x, y = GRID.points()
+    out = np.hypot((x - 60) / 1.5, y - 60)
+    land = np.where(out < 25, (out - 25) / 5, np.where(out < 28, 1.0, -6.0)).astype(np.float32)  # lower land on every side
+    boxes, (line,), held = water.ponds(GRID, pond(land), land)
+    assert not boxes and held > water.SWEPT[0]
+    assert (line[:, 2] == 0).all() and not water._folds(line) and spilt(line, land, 0) < 0.05
+
+
+def test_a_river_goes_down_and_round_its_island():
+    around = shapely.LineString([(0, 0), (150, 0)]).buffer(6).union(shapely.Point(75, 0).buffer(35)).difference(shapely.Point(75, 0).buffer(25))
+    flat = np.array([np.array(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(around).geoms])
+    river = np.concatenate([flat, 10 - flat[..., :1] / 50], axis=2)
+    lines = water.ribbons(river)
+    assert len(lines) == 4  # to the island, past it on both sides, and on
+    assert all((np.diff(p[:, 2]) < 0.05).all() for p in lines)
+    assert min(p[0, 0] for p in lines) < 3 and max(p[-1, 0] for p in lines) > 147
+    assert max(p[:, 1].max() for p in lines) > 25 and min(p[:, 1].min() for p in lines) < -25
+
+
+def test_a_long_river_s_pieces_meet():
+    line = np.column_stack([np.arange(0, 1000, 10.0), np.zeros(100), np.linspace(20, 0, 100), np.full(100, 5.0)])
+    pieces = water.river("creek", line, water.RIVER)
+    assert len(pieces) == 3 and all(2 <= len(p["nodes"]) <= water.MOST_NODES for p in pieces)
+    assert all(a["nodes"][-1] == b["nodes"][0] for a, b in zip(pieces, pieces[1:]))
+    assert not water.problems(pieces)
+    assert water.problems([pieces[0] | {"nodes": pieces[0]["nodes"][:1]}]) and water.problems([pieces[0] | {"foamTex": "/levels/x/foam.dds"}])
+
+
+def test_a_lake_is_whole_past_where_the_track_s_water_ends():
+    x, y = GRID.points()
+    data = np.where(np.hypot(x - 60, y - 60) < 40, 5.0, 9.0).astype(np.float32)  # the height data has the lake's surface
+    data[:, 114:] = 5.0  # and a paddock as high, somewhere else
+    seen = np.where((data == 5) & (x < 70), 5.1, np.nan)
+    lake = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen)))
+    assert lake[60, 95] and not lake[60, 105] and not lake[60, 116]
+    assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
+
+
+def sheet(name, x0, x1, z, material="m"):  # AC's axes: east, up, south
+    pos = np.array([[x0, z, 0], [x1, z, 0], [x1, z, -300], [x0, z, -300]], np.float32)
+    return Mesh(name, material, pos, np.tile([0, 1, 0], (4, 1)).astype(np.float32), pos[:, [0, 2]], np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+@pytest.mark.parametrize("road, past, stands", [(3.0, -1.0, 0.4), (3.0, 0.5, 0.65), (0.5, -1.0, None)])
+def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
+    """`past`: how high the far country has it. The game's own has to lie over that, or it ends where the track's does."""
+    grid = ground.Grid(0.0, 0.0, 1.0, 301)
+    scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
+    far = Scene(LocalFrame(0, 0, 0), [sheet("FARGROUND_0", 0, 100, past, far_ground.WATER)])
+    own, laid, ponds = (ground.rasterise(grid, beamng_level._corners([m]))[0] for m in (scene.meshes[1], scene.meshes[2], scene.meshes[0]))
+    sea, mine = beamng_level._sea(scene, far, beamng_level._corners([scene.meshes[2]]), own, ponds)
+    assert sea == (stands and pytest.approx(stands)) and mine == ({"WATER_0"} if stands else set())
+    z = np.where(np.isfinite(own), 5.0, -1.0).astype(np.float32)
+    made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
+    assert meshes == {"WATER_0"} and not water.problems(made)
+    assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
 
 
 # -- grip, and what shines back ---------------------------------------------------------
