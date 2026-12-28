@@ -114,8 +114,8 @@ class Settings:
     # is built from the national data alone.
     act_assets: str = ""
     # New Zealand's building outlines, land parcels and speed limits, and Otago's land cover (`providers/nz_records.py`):
-    # the local file `scripts/mirror_new_zealand.py` writes. Empty means OpenStreetMap stands in for them. `live` asks
-    # each one's service instead: for development only, never on a worker.
+    # the local file `scripts/mirror_new_zealand.py` writes. Empty means each comes from its own service, and where
+    # that can't be reached, OpenStreetMap stands in for it.
     nz_records: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
