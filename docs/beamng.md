@@ -17,13 +17,17 @@ open was settled by reading how the levels that come with the game are written, 
 ## What it's made from
 
 The writer reads what the mesh, scenery and track stages left in the work folder (`core/scene.py`), so the road, the houses
-and the trees are the ones the Assetto Corsa track has.
+and the trees are the ones the Assetto Corsa track has. What the track stage adds last, such as the start line and the
+spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 
 | Part | In the level |
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
+| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts where the ordinary track's car waits, from either end, in the pits or at the road's highest point. |
+| Spectators and marshals | Where the track has them. A car drives through them. |
+| Street lights | The poles are solid. Each lamp lights the road at night: the game turns them on at dusk and off at dawn. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. They don't sway yet. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
@@ -32,8 +36,7 @@ and the trees are the ones the Assetto Corsa track has.
 | Water | The track's ponds as a shiny surface. It has no depth yet: a car doesn't float or get wet. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
-Left out: the closures and tape across side roads, the police cars, the invisible walls, the street lights and the rally
-boards.
+Left out: the closures and tape across side roads, the police cars and the invisible walls.
 
 ## Size
 
@@ -100,6 +103,8 @@ how the game's own levels do it.
   feels under a tyre †.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
 - **`region`** in `info.json` is one of the game's own (`asiaPacific`): it picks the cars for its traffic by it †.
+- **Street lights** are `SpotLight`s with `nightLight` on and `isEnabled` off, as the documentation's page on night lighting has
+  them, and shine along their own +y (from the engine the game grew out of; not seen in the game yet).
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 

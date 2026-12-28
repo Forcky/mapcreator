@@ -27,7 +27,7 @@ from mapcreator.config import Settings
 from mapcreator.core import far_ground, grass, grassfx, section, textures, treefx
 from mapcreator.core.beamng import formats, from_ac, ground, persistent_id, plants
 from mapcreator.core.scene import Material, Scene
-from mapcreator.pipeline import mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
+from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
@@ -41,9 +41,10 @@ FAR = ("FARGROUND", "HORIZON")  # the scenery stage's country past the track's o
 WIDE = (OWN, *FAR)  # ground the terrain takes the place of, but for what's outside it
 # Drawn, and driven through: thin or small things, whose shapes would cost the game more to feel than they're worth.
 NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGSI", "POWER_WIRES", "LANDMARK_FAR", "TRAMWIRE",
-            "RAILWIRE", "STREET_ITEMS", "PIT_BOARDS", "BRAKEBOARD", "MARSHAL", "SPORTS_SHEET", "FARM")
+            "RAILWIRE", "STREET_ITEMS", "PIT_BOARDS", "BRAKEBOARD", "MARSHAL", "SPORTS_SHEET", "FARM", "STAGEBOARD", "SPECTATORS",
+            "KS_START_LIGHT")
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
-MARKS = ("WEAR", "LANES", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
+MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
 SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
 UNDER = "under_road"  # the terrain material under the road and all that's paved: out of sight, and no grass grows through it
@@ -70,7 +71,11 @@ BOTH_SIDES = ("fence", "power_cable", "farm")
 SIDE_ROADS = {"motorway": (2, 7.4, 1.0), "trunk": (2, 7.0, 1.0), "primary": (2, 7.0, 1.0), "secondary": (2, 6.4, 1.0),
               "tertiary": (2, 6.4, 0.9), "unclassified": (2, 6.0, 0.8), "residential": (2, 7.0, 0.8), "living_street": (1, 5.0, 0.5)}
 NODE_EVERY_M = 12.0
+# A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
+# lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
+LAMP_CD, LAMP_DEG = {"main": 20_000, "local": 7_700}, (60, 140)
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
+MIDDLE_M = 0.8  # a start this near the road's middle isn't in a lane
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
 
 
@@ -544,21 +549,38 @@ def _roads(level: Level, settings: Settings, region, scene: Scene, c, sec, land:
 
 # -- where a player starts, and the sky ----------------------------------------------------
 
-def _spawns(c, half_left: np.ndarray, frame, title: str) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
-    """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: in the lane's
-    middle, 60 m from the road's end. `half_left`: from the road's middle to its left edge."""
-    s, xy, z = c["s"], c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0
+def _spawns(c, sec, frame, title: str, ways: list[beamng_track.Way], pits: bool) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: where the
+    ordinary track's car waits for the start, each way it's driven, then the `pits` of a race track, and the road's highest
+    point."""
+    xy, z = c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0
     ahead = np.column_stack([np.gradient(xy[:, 0]), np.gradient(xy[:, 1])])
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
 
-    def at(i: int, back: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    def in_lane(i: int, back: bool) -> tuple[np.ndarray, np.ndarray]:
         d = -ahead[i] if back else ahead[i]
-        left = np.array([-d[1], d[0]])
-        return np.array([*(xy[i] + 0.45 * min(half_left[i], WIDEST_HALF_M) * left), z[i] + 0.3]), d
+        half = min(sec["half_right" if back else "half_left"][i], WIDEST_HALF_M)
+        return np.array([*(xy[i] + 0.45 * half * np.array([-d[1], d[0]])), z[i] + 0.3]), d
 
-    start, end = int(np.searchsorted(s, min(60, s[-1] / 2))), int(np.searchsorted(s, max(s[-1] - 60, s[-1] / 2)))
-    return [("spawns_default", title, *at(start)), ("spawns_top", f"{title}: the highest point", *at(int(np.argmax(z)))),
-            ("spawns_end", f"{title}: the end", *at(end, True))]
+    def start(way: beamng_track.Way) -> tuple[np.ndarray, np.ndarray]:
+        # A lap of streets starts in the middle of the road, where the traffic would meet it: here it's in its lane.
+        at, faces = way.start
+        i = int(np.hypot(*(xy - at[:2]).T).argmin())
+        return way.start if pits or np.hypot(*(xy[i] - at[:2])) > MIDDLE_M else in_lane(i, ahead[i] @ faces[:2] < 0)
+
+    out = [("spawns_default", title, *start(ways[0]))]
+    out += [("spawns_end", f"{title}: {'the other way round' if way.closed else 'from the other end'}", *start(way)) for way in ways[1:2]]
+    out += [("spawns_pits", f"{title}: the pits", *ways[0].pits)] if pits else []
+    return [*out, ("spawns_top", f"{title}: the highest point", *in_lane(int(np.argmax(z)), False))]
+
+
+def _night_lights(lamps: list) -> list[dict]:
+    """A light under every street light's lens. The game turns them on at dusk and off at dawn (`nightLight`)."""
+    return [{"class": "SpotLight", "name": f"street_light_{i}", "position": formats.rounded(at - (0, 0, 0.1)),
+             "rotationMatrix": formats.DOWN, "nightLight": "1", "isEnabled": False, "intensity": LAMP_CD[kind.key],
+             "nightIntensity": LAMP_CD[kind.key], "color": [*(float(c) for c in kind.colour.split(",")[:3]), 1],
+             "range": kind.range_m, "innerAngle": LAMP_DEG[0], "outerAngle": LAMP_DEG[1], "castShadows": False}
+            for i, (kind, at) in enumerate(lamps)]
 
 
 def _sky(lat: float, lon: float) -> list[dict]:
@@ -608,6 +630,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far)
 
     with tempfile.TemporaryDirectory() as scratch:
+        added, ways = beamng_track.read(work, frame, {m.name for s in (scene, far) for m in s.meshes}, Path(scratch))
         # The trees an ordinary track leaves out: one whose trunk stands on the road, or that hides a sign, or in a farm's rows.
         no_trees = [(d["x"], d["z"]) for d in track_stage._drop_colliders_on_road([scene, far]) if d["what"] == "tree"]
         no_trees += track_stage._trees_crowding_signs(work, [scene, far])
@@ -615,8 +638,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         no_trees += farms.drop_orchard_trees([scene, far])
         extras = [s for s in (farms.scene(sec, Path(scratch), stats), farms.car_parks(Path(scratch), stats),
                               farms.sports_grounds(Path(scratch), stats)) if s is not None]
+        lamps = beamng_track.lamps(added)
         solid, small, marks, wide, water = [], [], [], [], []
-        for s in (scene, far, *extras):
+        for s in (scene, far, added, *extras):
             for m in s.meshes:
                 if not m.renderable or not m.visible or not len(m.triangles):
                     continue
@@ -634,12 +658,12 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                 elif not m.name.startswith(LEFT_OUT):
                     part = _part(m, _mesh_material(level, s, s.materials[m.material]))
                     of_verge = s is scene and m.material == VERGE
-                    kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or s in extras else solid
+                    kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or any(s is e for e in extras) else solid
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else [part])
     roads, side_roads = _roads(level, settings, region, scene, c, sec, land)
     trees = _forest(level, work, scene, land, no_trees)
     cover = _grass(level, scene, look, land.names)
-    spawns = _spawns(c, sec["half_left"], frame, title)
+    spawns = _spawns(c, sec, frame, title, ways, any(m.name.startswith("1PITLANE") for m in scene.meshes))
 
     level.objects("terrain", [land.block])
     level.objects("sky_and_sun", _sky(lat, lon))
@@ -647,12 +671,13 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                   + _statics(level, "small", small, felt=False, px=SMALL_PX))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", water, felt=False, px=1, tile_m=2_000.0))
     level.objects("roads", roads)
+    level.objects("street_lights", _night_lights(lamps))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
     level.objects("PlayerDropPoints", [
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
          "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
         for n, _, at, d in spawns])
-    groups = ("terrain", "sky_and_sun", "built", "far", "roads", "vegetation", "PlayerDropPoints")
+    groups = ("terrain", "sky_and_sun", "built", "far", "roads", "street_lights", "vegetation", "PlayerDropPoints")
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))

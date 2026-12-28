@@ -14,11 +14,11 @@ from PIL import Image
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import grass, grassfx, treefx
+from mapcreator.core import grass, grassfx, street_lights, treefx
 from mapcreator.core.beamng import check, formats, from_ac, ground, plants
-from mapcreator.core.scene import Scene
+from mapcreator.core.scene import Mesh, Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import beamng_level
+from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.providers.osm import roads as osm_roads
 
 ROUTE = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
@@ -415,6 +415,60 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     assert sum(o["class"] == "DecalRoad" for o in objects) > 1
     geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
     assert geo["features"] and all(f["properties"]["license"] == "ODbL-1.0" for f in geo["features"])
+
+
+@pytest.fixture(scope="module")
+def added(level, tmp_path_factory):
+    """What the track stage added to the made-up block, and the ways it's driven."""
+    work = level[2]
+    scenes = [Scene.load(work.root / s) for s in ("04_mesh", "04b_scenery")]
+    return beamng_track.read(work, scenes[0].frame, {m.name for s in scenes for m in s.meshes}, tmp_path_factory.mktemp("added"))
+
+
+def test_what_only_the_finished_track_has_is_in_the_level_too(level, added):
+    root, (scene, ways) = level[0] / "levels" / "the_block", added
+    names = {m.name.rstrip("0123456789") for m in scene.meshes}
+    assert "STARTLINE_" in names and all(n.startswith(beamng_track.ADDED) for n in names)
+    for m in scene.meshes:
+        m.validate()
+    used = {p.material.removeprefix("the_block_") for kind in ("built", "marks", "small") for _, p in shapes(root, kind)}
+    assert {m.material for m in scene.meshes} <= used
+    line = next(p for _, p in shapes(root, "marks") if p.material == "the_block_startline")
+    gate = next(w for w in ways if w.key == "forward").gates["line"].mean(axis=0)
+    assert np.hypot(*(line.pos[:, :2] - gate[:2]).T).min() < 6
+
+
+def test_a_circuit_starts_before_its_line_and_the_other_way_round_too(level, added):
+    ways = added[1]
+    assert [w.key for w in ways][:1] == ["forward"] and all(w.closed for w in ways)
+    starts = {o["name"]: o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "SpawnSphere"}
+    for name, way in zip(("spawns_default", "spawns_end"), ways):
+        o = starts[name]
+        nose = -np.array(o["rotationMatrix"][3:5])  # a car's front is its own -y
+        to_line = way.gates["line"].mean(axis=0)[:2] - o["position"][:2]
+        assert 0 < to_line @ nose < 60
+        left, right = way.gates["line"][:, :2]
+        assert nose @ np.array([(left - right)[1], (right - left)[0]]) > 0  # the gate's left is the driver's
+
+
+def test_a_street_light_shines_down_at_night_and_only_then():
+    lit = beamng_level._night_lights([(street_lights.MAIN, np.array([10.0, 20, 30.5])), (street_lights.LOCAL, np.array([50.0, 20, 26]))])
+    assert [o["intensity"] for o in lit] == [beamng_level.LAMP_CD["main"], beamng_level.LAMP_CD["local"]]
+    assert [o["range"] for o in lit] == [street_lights.MAIN.range_m, street_lights.LOCAL.range_m]
+    for o in lit:
+        x, y, z = np.array(o["rotationMatrix"]).reshape(3, 3)
+        assert np.allclose(np.cross(x, y), z) and y.tolist() == [0, 0, -1]  # it shines along its own y
+        assert o["nightLight"] == "1" and o["isEnabled"] is False
+
+
+def test_lenses_side_by_side_are_a_light_each():
+    lens = np.array([[0.0, 6.5, 0], [0.4, 6.5, 0], [0.4, 6.5, 0.2], [0, 6.5, 0.2]])
+    pos = np.concatenate([lens + (x, 0, 0) for x in (0, 5, 50)]).astype(np.float32)
+    tri = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * i for i in range(3)])
+    mesh = Mesh("STREETLIGHT_0", street_lights.LENS["main"], pos, np.zeros_like(pos), pos[:, :2], tri)
+    got = beamng_track.lamps(Scene(None, [mesh]))
+    assert [k.key for k, _ in got] == ["main"] * 3
+    assert np.allclose(sorted(p[0] for _, p in got), [0.2, 5.2, 50.2], atol=0.01) and np.allclose([p[2] for _, p in got], 6.5)
 
 
 def test_it_s_morning_as_the_game_counts_time_today(level):
