@@ -1,0 +1,95 @@
+"""What the track stage adds to a road, for a BeamNG.drive level (`pipeline.beamng_level`): the start and finish, stage boards,
+painted lines, spectators, start lights and street lights.
+
+The stage builds these for its KN5s and leaves no scene of them in the work folder, so they're read back from the KN5s it
+wrote. What the mesh and scenery stages saved comes from their own scenes.
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
+
+from mapcreator.core import kn5, street_lights
+from mapcreator.core.beamng import from_ac
+from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
+from mapcreator.pipeline import track_stage
+from mapcreator.pipeline.workdir import WorkDir
+
+ADDED = ("STAGEBOARD", "STARTLINE", "SPECTATORS", "MARSHAL", "STARTLIGHT", "KS_START_LIGHT", "RACEPAINT", "RUBBER", "BRAKEBOARD",
+         street_lights.MESH_PREFIX)
+# A timing gate's two ends in a KN5, by which gate it is: a road's with two ends, then a circuit's.
+GATES = {"start": "AC_AB_START", "finish": "AC_AB_FINISH", "line": "AC_TIME_0", "sector_1": "AC_TIME_1", "sector_2": "AC_TIME_2"}
+OTHER_ROADS = ("_shared", "_road_dry", "_road_damp", "_dry")  # how the names of KN5s end that aren't a way to drive the road
+
+
+@dataclass
+class Way:
+    """One way the road is driven, as a layout of the ordinary track."""
+    key: str  # "forward" or "reverse"
+    gates: dict[str, np.ndarray]  # each gate's two ends, left and right (level axes)
+    start: tuple[np.ndarray, np.ndarray]  # where a car waits for the start, in its lane or its grid box, and which way it faces
+    pits: tuple[np.ndarray, np.ndarray]  # the first pit box; on an ordinary road, only where another car waits
+
+    @property
+    def closed(self) -> bool:
+        return "line" in self.gates
+
+
+def _folder(work: WorkDir) -> Path:
+    return next(p.parent for p in sorted((work.root / track_stage.STAGE).glob("*/ATTRIBUTION.txt")))
+
+
+def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[Scene, list[Way]]:
+    """What the track stage added, its pictures in the folder `out`, and each way the road is driven, forward first. Not the
+    meshes in `known`, and where the two ways have boards of their own, only the first's."""
+    folder = _folder(work)
+    ways_in = sorted((p for p in folder.glob("*.kn5") if not p.stem.endswith(OTHER_ROADS)),
+                     key=lambda p: (p.stem.endswith("_reverse"), p.stem))
+    scene, ways = Scene(frame), []
+    for i, path in enumerate([*ways_in, *folder.glob("*_shared.kn5")]):
+        data = kn5.read(path)
+        # Each place the game knows by name, and the way it faces: a dummy's own z.
+        at = {n["name"]: (from_ac(n["matrix"][3, :3]), from_ac(n["matrix"][2, :3])) for n in data["nodes"]
+              if n["class"] == 1 and n["name"].startswith("AC_")}
+        gates = {which: np.array([at[f"{name}_L"][0], at[f"{name}_R"][0]]) for which, name in GATES.items() if f"{name}_L" in at}
+        if gates:
+            ways.append(Way("reverse" if path.stem.endswith("_reverse") else "forward", gates, at["AC_START_0"], at["AC_PIT_0"]))
+        if 0 < i < len(ways_in):
+            continue
+        for n in data["nodes"]:
+            if n["class"] != 2 or not n["visible"] or not n["renderable"] or n["name"] in known or not n["name"].startswith(ADDED):
+                continue
+            m = data["materials"][n["material"]]
+            texture = f"track_{Path(m['textures']['txDiffuse']).stem}"
+            if texture not in scene.textures:
+                with Image.open(io.BytesIO(data["textures"][m["textures"]["txDiffuse"]])) as im:
+                    im.convert("RGBA").save(out / f"{texture}.png")
+                scene.textures[texture] = str(out / f"{texture}.png")
+            kind = "alpha_blend" if m["blend"] else "alpha_test" if m["alpha_tested"] else "opaque"
+            scene.materials[m["name"]] = Material(m["name"], texture, kind=kind)
+            v = n["vertices"]
+            scene.meshes.append(Mesh(n["name"], m["name"], v["pos"], v["normal"], v["uv"], n["indices"].astype(np.int64).reshape(-1, 3)))
+    return scene, ways
+
+
+def lamps(scene: Scene) -> list[tuple[street_lights.Kind, np.ndarray]]:
+    """Each street light's kind and the middle of its lens (level axes): the lenses' meshes have nothing else in them."""
+    out = []
+    for key, kind in street_lights.KINDS.items():
+        middles = [from_ac(np.asarray(m.positions, float))[m.triangles].mean(axis=1) for m in scene.meshes
+                   if m.material == street_lights.LENS[key]]
+        if not middles:
+            continue
+        p = np.concatenate(middles)
+        pairs = cKDTree(p).query_pairs(max(kind.lantern), output_type="ndarray")
+        count, lamp = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(p), len(p))), directed=False)
+        out += [(kind, p[lamp == i].mean(axis=0)) for i in range(count)]
+    return out

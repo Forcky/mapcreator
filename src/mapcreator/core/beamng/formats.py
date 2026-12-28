@@ -188,6 +188,9 @@ def _matrix(x_to, y_to) -> list[float]:
     return rounded([*x_to, 0, *y_to, 0, 0, 0, 1], 6)
 
 
+DOWN = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0]  # the `rotationMatrix` of a spot light shining straight down, its own +y
+
+
 def facing(direction) -> list[float]:
     """The `rotationMatrix` of a start whose car faces `direction`, level: a car's front is its own -y."""
     x, y = np.asarray(direction, float)[:2] / np.hypot(*np.asarray(direction, float)[:2])
