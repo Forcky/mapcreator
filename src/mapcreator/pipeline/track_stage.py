@@ -20,7 +20,8 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, house_drives, letterboxes, sports_grounds, street_items, yard_fences
+from mapcreator.core import (canopies, car_parks, combined, house_drives, letterboxes, playgrounds, sports_grounds, street_items,
+                             yard_fences)
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -486,6 +487,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sports = farm_ground.sports_grounds(out_root, summary)
     if sports is not None:
         scenes.append(sports)
+    plays = farm_ground.playgrounds(out_root, summary)
+    if plays is not None:
+        scenes.append(plays)
     # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has. Such a track has
     # each layout twice, damp and dry, so the player picks the one that suits the day's weather.
     damp_doc = _damp(work)
@@ -1584,14 +1588,15 @@ def _farm_note(work: WorkDir) -> tuple:
 
 def _parked_note(work: WorkDir) -> tuple:
     """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
-    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`), the fences made up between its houses
-    (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`), the benches and post boxes along it
-    (`core.street_items.NOTE`), and its railway platforms (`core.platforms.NOTE`)."""
+    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`), its playgrounds (`core.playgrounds.NOTE`),
+    the fences made up between its houses (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`), the
+    benches and post boxes along it (`core.street_items.NOTE`), and its railway platforms (`core.platforms.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
     parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
               car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
     return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
         sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
+        playgrounds.NOTE if (stage / scenery_stage.PLAYGROUNDS).exists() else ()) + (
         yard_fences.NOTE if section_stage.yard_fences(work) else ()) + (
         letterboxes.NOTE if section_stage.letterboxes(work) else ()) + (
         street_items.NOTE if (work.root / mesh_stage.STAGE / f"{street_items.TEXTURE}.png").exists() else ()) + (
@@ -1675,6 +1680,16 @@ class _FarmGround:
         summary["sports_grounds"] = stats
         log.info("sports grounds built: %s", json.dumps(stats))
         return self._scene(meshes, sports_grounds.materials(), out_root)
+
+    def playgrounds(self, out_root, summary: dict) -> Scene | None:
+        """The swings, slides and rockers in the playgrounds (`core.playgrounds`), or None."""
+        path = self.stage / scenery_stage.PLAYGROUNDS
+        if not path.exists():
+            return None
+        meshes, stats = playgrounds.build(playgrounds.load(path), self.c["xy"], self.frame, self.ground)
+        summary["playgrounds"] = stats
+        log.info("playgrounds built: %s", json.dumps(stats))
+        return self._scene(meshes, playgrounds.materials(), out_root)
 
     def _scene(self, meshes: list, made: dict, out_root) -> Scene | None:
         """The meshes with those of the materials they use, their textures drawn; None without any."""

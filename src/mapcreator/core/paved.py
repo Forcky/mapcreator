@@ -44,8 +44,8 @@ class Roofs:
     """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
     asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and some car
     parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed. `lawns`: the ground that isn't a
-    city centre's however much of it is under roofs, or None. `courts`, `ovals`: sports grounds, painted and mown. `sand`: beaches and
-    other sand (`core.sand`)."""
+    city centre's however much of it is under roofs, or None. `courts`, `ovals`: sports grounds, painted and mown. `sand`:
+    beaches and other sand (`core.sand`). A playground's soft ground is among them by its kind (`core.playgrounds`)."""
 
     def __init__(self, footprints, forecourts=(), bare=(), streets=(), lawns=None, courts=(), ovals=(),
                  sand=()) -> None:

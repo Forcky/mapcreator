@@ -77,6 +77,8 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
     sports_grounds: Callable[[tuple, Settings], list] | None = None
+    # Playgrounds by bbox (`core.playgrounds.Playground`s), or None.
+    playgrounds: Callable[[tuple, Settings], list] | None = None
     # Benches, bins, post boxes and the like by bbox (`core.street_items.Item`s), or None.
     street_items: Callable[[tuple, Settings], list] | None = None
     # Railway and tram platforms by bbox (`core.platforms.Found`s), or None.
@@ -965,6 +967,25 @@ def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
     return grounds
 
 
+def _osm_playgrounds(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's playgrounds in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def playgrounds(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import playgrounds as osm
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm.playgrounds(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's playgrounds unavailable: %s", e)
+            return []
+
+    return playgrounds
+
+
 def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
     what's only scenery. `what`: which of `providers.osm.streets`' lists."""
@@ -1224,6 +1245,7 @@ TASMANIA = Region(
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
+    playgrounds=_osm_playgrounds(TASMANIA_EPSG),
     sand=_osm_sand(TASMANIA_EPSG),
     street_items=_osm_street_items(TASMANIA_EPSG),
     platforms=_osm_platforms(TASMANIA_EPSG),
@@ -1954,6 +1976,7 @@ def australia(zone: int) -> Region:
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
                   sports_grounds=_osm_sports_grounds(epsg),
+                  playgrounds=_osm_playgrounds(epsg),
                   sand=_osm_sand(epsg),
                   street_items=_osm_street_items(epsg),
                   platforms=_osm_platforms(epsg),
