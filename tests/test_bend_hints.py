@@ -3,6 +3,7 @@ crest, runs down a steep grade or has no banking, gets an `ai_hints.ini` section
 
 import math
 import re
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -266,6 +267,106 @@ def test_in_reverse_the_hint_lands_on_the_bend(tmp_path):
     assert all(x[1] == pytest.approx(y[0], abs=0.01) for x, y in zip(steps, steps[1:]))
 
 
+# --- Braking while turning ----------------------------------------------------------------------------------------
+
+# Much as McNamara Park's line is at 2.05-2.25 km, where the cars left the road: nearly straight, closing from 257 to
+# 41 m of radius in 80 m, over a crest at the start of it and down 6%.
+CLOSING = {"radii": (1000, 870, 257, 112, 72, 48, 41, 45, 64, 1000),
+           "where": (560, 660, 680, 700, 720, 740, 760, 780, 800, 860)}
+OVER_A_CREST = {"crest_r": 500.0, "descent": 0.06, "crest_from": 690.0}
+
+
+def closing_line(*, radii, where, **road) -> ai_line.AiLine:
+    """A line whose curvature runs straight between these `radii` at these metres, on `bend_line`'s `road`."""
+    line, _ = bend_line(**road)
+    line.extra[:, 4] = 1 / np.interp(line.length, where, 1 / np.array(radii, dtype=float))
+    return line
+
+
+def test_a_bend_that_tightens_over_a_crest_gets_a_hint():
+    line = closing_line(**CLOSING, **OVER_A_CREST)
+    assert ai_line.grip_hints(line) == []  # the grip left is enough for the plan's speeds, which the car isn't at
+    hints = ai_line.bend_hints(line)
+    assert len(hints) == 1 and hints[0].turning
+    hint = hints[0]
+    assert hint.radius_m == pytest.approx(41.0, abs=0.5) and hint.crest_radius_m == pytest.approx(500, rel=0.05)
+    assert 690 < hint.start < 720 and 740 < hint.at < 770 and 790 < hint.end < 830  # as it closes in, to its tight part
+    assert hint.ai_kmh > 1.3 * hint.road_kmh
+    assert 0.8 < hint.pace < 0.9 and hint.pace == round(hint.pace, 2)
+    # With the hint the car comes in at a speed it holds, and the bend isn't found again.
+    grid = np.arange(0.0, line.length[-1])
+    radius, grade = np.interp(grid, line.length, line.extra[:, 4]), np.interp(grid, line.length, line.extra[:, 17])
+    crest = np.maximum(-ai_line.vertical_curvature(line.length, line.pos[:, 1], grid), 0.0)
+    worst = {len(h): ai_line.entry_speeds(radius, grade, crest, ai_line._hint_paces(grid, h))[int(hint.at)] * 3.6
+             for h in ([], hints)}
+    assert worst[0] == pytest.approx(hint.ai_kmh)
+    assert worst[1] <= hint.road_kmh * ai_line.ENTRY_AIM + 1e-6
+    assert ai_line.entry_hints(line, hints) == []
+
+
+def test_neither_the_crest_nor_the_tightening_is_enough_alone():
+    # The same bend on a level road: turning takes some of the braking, and enough is left.
+    assert ai_line.bend_hints(closing_line(**CLOSING)) == []
+    # The same crest and slope before a bend that closes in at once: the car brakes on the straight.
+    assert ai_line.entry_hints(closing_line(radii=(1000, 41, 41, 1000), where=(790, 830, 860, 900),
+                                            **OVER_A_CREST)) == []
+
+
+def test_a_hairpin_the_car_has_room_to_slow_for_gets_no_hint():
+    # A 40 m bend that closes to a 10 m hairpin within 15 m: averaged over 50 m, the hairpin's curvature reaches back
+    # to where the car is still slowing for it, but at no place is the car far over the radius there.
+    line = closing_line(radii=(1000, 1000, 40, 40, 10, 10, 1000), where=(560, 660, 690, 740, 755, 770, 805))
+    assert ai_line.bend_hints(line) == []
+
+
+def test_steep_banking_holds_the_car():
+    # A speedway's banked bend (24 degrees and over): the cars hold it. A road's 7% is in the figures already.
+    line = closing_line(**CLOSING, **OVER_A_CREST)
+    left = np.ones(len(line.length))  # a left-hander, so banked into it is the right edge higher
+    unbanked = ai_line.entry_hints(line)
+    assert [h.pace for h in ai_line.entry_hints(line, banking=-0.07 * left)] == [h.pace for h in unbanked]
+    assert ai_line.entry_hints(line, banking=-0.45 * left) == []
+    assert [h.pace for h in ai_line.entry_hints(line, banking=0.45 * left)] == [h.pace for h in unbanked]
+
+
+def test_a_car_brakes_less_as_it_turns_over_a_crest_and_downhill():
+    n = 400
+    level, one = np.zeros(n), np.ones(n)
+    radius = np.interp(np.arange(n), [0, 180, 220, 400], [150.0, 150.0, 60.0, 60.0])
+
+    def speed(grade=level, crest=level, hint=one):
+        return ai_line.entry_speeds(radius, grade, crest, hint, start=30.0)
+
+    flat = speed()
+    assert flat[-1] == pytest.approx(math.sqrt(ai_line.ENTRY_PLAN_G * ai_line.G * 60.0), rel=0.001)
+    assert speed(crest=level + 1 / 400)[220] > flat[220] + 1.0
+    assert speed(grade=level - 0.1)[220] > flat[220] + 0.3
+    assert speed(hint=one * 0.81)[-1] == pytest.approx(0.9 * flat[-1], rel=0.001)  # by its square root
+
+
+def test_a_bend_already_hinted_low_enough_gets_no_second_hint():
+    line = closing_line(**CLOSING, **OVER_A_CREST)
+    found = ai_line.entry_hints(line)[0]
+    assert ai_line.entry_hints(line, [replace(found, pace=found.pace - 0.05)]) == []
+    weak = ai_line.entry_hints(line, [replace(found, pace=0.99)])
+    assert len(weak) == 1 and weak[0].pace == pytest.approx(found.pace, abs=0.011)
+
+
+def test_a_circuit_has_such_a_bend_found_across_its_start_line():
+    lap = closing_line(**CLOSING, **OVER_A_CREST, total=2400.0)
+    lap.pos[:, 1] = np.interp(lap.length, [0, 1800, lap.length[-1]], [0, 0, lap.pos[0, 1] - lap.pos[-1, 1]]
+                              ) + lap.pos[:, 1]  # back up to where it started, well past the bend
+    lap.extra[:, 12] = STEP
+    turned = 146  # points: the lap now starts 730 m on, in the bend
+    moved = replace(lap, pos=np.column_stack([lap.pos[:, 0], np.roll(lap.pos[:, 1], -turned), lap.pos[:, 2]]),
+                    extra=np.roll(lap.extra, -turned, axis=0))
+    whole, across = ai_line.lap_bend_hints(lap), ai_line.lap_bend_hints(moved)
+    assert len(whole) == len(across) == 1
+    assert across[0].start < 0 < across[0].end
+    assert across[0].pace == whole[0].pace
+    assert across[0].at % moved.lap == pytest.approx((whole[0].at - turned * STEP) % moved.lap)
+
+
 # --- What the track writes ----------------------------------------------------------------------------------------
 
 def test_a_hint_eases_in_and_out_in_two_steps():
@@ -394,9 +495,39 @@ def test_the_validator_says_when_a_crest_cuts_the_braking(tmp_path):
     assert warning.endswith(f"a hint of {bend.pace:g} is written there")
 
 
+def test_the_validator_sees_steep_banking_on_the_way_into_a_bend(tmp_path):
+    line = closing_line(**CLOSING, **OVER_A_CREST, total=2400.0)
+    line.pos[:, 2] = 0.0
+
+    class Banked:
+        def height(self, x, z, below=None, within=None):  # the line runs along +x: z is to its right
+            return 0.45 * float(z)
+
+    written, ini = _layout(tmp_path, line, [])
+    rep = validate.Report()
+    validate.bend_hint_checks(rep, "main", written, Banked(), ini)
+    assert rep.warnings == [] and rep.passed == ["main: no bend the AI would take faster than the road allows"]
+
+
 def test_the_validator_passes_a_level_bend(tmp_path):
     line, _ = bend_line()
     written, ini = _layout(tmp_path, line, [])
     rep = validate.Report()
     validate.bend_hint_checks(rep, "main", written, LevelRoad(), ini)
     assert rep.ok and rep.warnings == [] and rep.passed == ["main: no bend the AI would take faster than the road allows"]
+
+
+def test_the_validator_says_when_a_car_has_to_brake_while_it_turns(tmp_path):
+    line = closing_line(**CLOSING, **OVER_A_CREST, total=2400.0)
+    length = float(line.station[-1] + layout.AI_END_SHORT_M)
+    written, ini = _layout(tmp_path, line, ai_line.pace_hints(length, layout.finish_distance(length), line=line,
+                                                              bends=ai_line.bend_hints(line)))
+    bend = ai_line.bend_hints(written)[0]
+    rep = validate.Report()
+    validate.bend_hint_checks(rep, "main", written, LevelRoad(), ini)
+    assert rep.ok and len(rep.warnings) == 1
+    warning = rep.warnings[0]
+    assert warning.startswith(f"main: the 41 m bend at {bend.start:.0f}-{bend.end:.0f} m along the AI line (over a ")
+    assert (f"having to brake for it while it turns, the car may do {bend.ai_kmh:.0f} km/h at {bend.at:.0f} m, where "
+            f"the grip left allows {bend.road_kmh:.0f} km/h") in warning
+    assert warning.endswith(f"a hint of {bend.pace:g} is written there")
