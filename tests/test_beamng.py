@@ -792,10 +792,10 @@ def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
     grid = ground.Grid(0.0, 0.0, 1.0, 301)
     scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
     far = Scene(LocalFrame(0, 0, 0), [sheet("FARGROUND_0", 0, 100, past, far_ground.WATER)])
-    built, laid, ponds = (ground.rasterise(grid, beamng_level._corners([m]))[0] for m in (scene.meshes[1], scene.meshes[2], scene.meshes[0]))
-    sea, mine = beamng_level._sea(scene, far, beamng_level._corners([scene.meshes[2]]), built, ponds)
+    own, laid, ponds = (ground.rasterise(grid, beamng_level._corners([m]))[0] for m in (scene.meshes[1], scene.meshes[2], scene.meshes[0]))
+    sea, mine = beamng_level._sea(scene, far, beamng_level._corners([scene.meshes[2]]), own, ponds)
     assert sea == (stands and pytest.approx(stands)) and mine == ({"WATER_0"} if stands else set())
-    z = np.where(np.isfinite(built), 5.0, -1.0).astype(np.float32)
+    z = np.where(np.isfinite(own), 5.0, -1.0).astype(np.float32)
     made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
     assert meshes == {"WATER_0"} and not water.problems(made)
     assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
