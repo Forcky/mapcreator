@@ -776,8 +776,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(_tyre_dirt(settings, look.road("gravel_road" if has_gravel else "dirt_road"), look.verge)
                       if has_gravel or has_dirt else None),
-        # The lakes' and the fords' water (`core.gates`), and the far ground's, take CSP's water shader.
-        water_materials=[n for n in ("water", gates_core.WATER_MATERIAL, far_ground.WATER) if n in mat_index],
+        # The lakes' and the fords' water (`core.gates`), and the far ground's, take CSP's water shader; the ground shows
+        # through a ford's.
+        water_materials=[n for n in ("water", far_ground.WATER) if n in mat_index],
+        shallow_water=[n for n in (gates_core.WATER_MATERIAL,) if n in mat_index],
         water_type=water_type or "LAKE",
         # No grass through water: near its banks a river's bed is shallower than the grass is tall. Nor through a
         # crossing road's fading end, which lies on the terrain, nor through a race track's ripple strips, which lie on

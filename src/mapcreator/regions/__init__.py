@@ -1808,7 +1808,7 @@ def _wa_bridges_attribution() -> Attribution:
 
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
-    Wales, and Victoria (gates and cattle grids)."""
+    Wales, and Victoria (no floodways)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
     from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
