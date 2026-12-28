@@ -61,7 +61,7 @@ from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
-from mapcreator.core import tram_wires
+from mapcreator.core import platforms, tram_wires
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
@@ -133,7 +133,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     dem = region.elevation(settings)
     dem.load_corridor(xy, profile_stage.CORRIDOR_M)
-    dem = mesh_stage.level_railways(coarse_ground.to_road(dem, c), work, c, sec)
+    dem = mesh_stage.level_railways(coarse_ground.to_road(dem, c), work, c, sec, region, settings)
 
     # Buildings first: trees must not grow through roofs.
     footprints: list = []
@@ -409,8 +409,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~in_yard if keep_trees is None else keep_trees & ~in_yard
         yards_cleared = before - int(keep_trees.sum())
-    # Nor on a railway, or within reach of its trains (`core.railways`).
-    rail_zone = railways.zone(route_stage.rail_lines(work), railways.TREE_CLEAR_M)
+    # Nor on a railway, within reach of its trains (`core.railways`), or on a platform (`core.platforms`).
+    rail_zone = _with(railways.zone(route_stage.rail_lines(work), railways.TREE_CLEAR_M),
+                      platforms.zone(getattr(dem, "platforms", []), PLATFORM_CLEAR_M))
     rail_cleared = 0
     if rail_zone is not None and len(trees):
         shapely.prepare(rail_zone)
@@ -461,7 +462,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         boards = canopies.price_boards(stations, kept, xy, shapely.union_all([z for z in beside if z is not None]),
                                        [b.poly for b in kept])
     building_summary: dict = {}
-    meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
+    # A station's buildings and roofs stand on its platform (`core.platforms`).
+    meshes = scenery.building_meshes(records, getattr(dem, "floor", dem.sample), frame, rng, keep=keep_buildings,
+                                     summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
                                          dem.sample), boards=boards,
@@ -696,6 +699,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
 
 STREET_CLEAR_M = 0.5
+PLATFORM_CLEAR_M = 1.0
 FENCE_CLEAR_M = 0.7  # a tree from a mapped fence, wall or hedge
 RACE_OVERLAP_M2 = 1.0  # an ordinary building over a race track's own things by more than this is left out
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack

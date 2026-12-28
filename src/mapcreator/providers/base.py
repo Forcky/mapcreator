@@ -144,6 +144,14 @@ OSM_STREET_ITEMS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Railway and tram platforms from the local OSM index (`osm.platforms`): a Produced Work too.
+OSM_PLATFORMS = Attribution(
+    dataset="Railway and tram platforms",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Beaches and other sand from the local OSM index (`osm.sand`), drawn on the ground: a Produced Work too.
 OSM_LAND_COVER = Attribution(
     dataset="Forest, scrub, swamps and towns",

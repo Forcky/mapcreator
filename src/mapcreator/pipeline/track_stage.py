@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import rail_wires, railways, road_guide, road_survey, road_wear, roof_panels, shoulders
+from mapcreator.core import platforms, rail_wires, railways, road_guide, road_survey, road_wear, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, grass_year, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -1585,8 +1585,8 @@ def _farm_note(work: WorkDir) -> tuple:
 def _parked_note(work: WorkDir) -> tuple:
     """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
     `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`), the fences made up between its houses
-    (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`), and the benches and post boxes along it
-    (`core.street_items.NOTE`)."""
+    (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`), the benches and post boxes along it
+    (`core.street_items.NOTE`), and its railway platforms (`core.platforms.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
     parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
               car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
@@ -1594,7 +1594,8 @@ def _parked_note(work: WorkDir) -> tuple:
         sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
         yard_fences.NOTE if section_stage.yard_fences(work) else ()) + (
         letterboxes.NOTE if section_stage.letterboxes(work) else ()) + (
-        street_items.NOTE if (work.root / mesh_stage.STAGE / f"{street_items.TEXTURE}.png").exists() else ())
+        street_items.NOTE if (work.root / mesh_stage.STAGE / f"{street_items.TEXTURE}.png").exists() else ()) + (
+        platforms.NOTE if (work.root / mesh_stage.STAGE / f"{platforms.CONCRETE}.png").exists() else ())
 
 
 class _FarmGround:
