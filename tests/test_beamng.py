@@ -378,13 +378,13 @@ def test_leaves_turn_go_or_take_snow(name):
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, season=seasons.Season.SUMMER, snow_line=None):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, **more):
     with pytest.MonkeyPatch.context() as m:
         region = made_up_region(ROUTE.waypoints)
         m.setattr(ground, "CELLS_M", cells)
         m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
-        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", season=season)
+        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", **more)
 
 
 @pytest.fixture(scope="module")
@@ -1186,10 +1186,10 @@ def test_it_s_a_summer_morning_however_the_level_is_started(level):
 
 @pytest.fixture(scope="module")
 def winter(built, tmp_path_factory):  # noqa: F811
-    """The same in a winter whose snow line runs through the block."""
+    """The same in a winter whose snow line runs through the block, with the lighter trees."""
     out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
     line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
-    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True)
 
 
 def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, winter):
@@ -1212,6 +1212,18 @@ def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, w
     assert not any("snow" in str(p.name) for p in summer.rglob("*"))
     for name in ("shapes", "roads", "timed_runs"):
         assert (stats[name] >= level[1][name]) if name == "shapes" else stats[name] == level[1][name]
+
+
+def test_lighter_trees_leave_out_some_away_from_the_road(level, winter, built):  # noqa: F811
+    centre = shapely.LineString(built[0].arrays("02_profile", "centreline.npz")["xy"])
+    frame = Scene.load(built[0].root / "04_mesh").frame
+
+    def trees(out):
+        at = np.array([json.loads(t)["pos"] for p in (out / "levels" / "the_block" / "forest").glob("*.json") for t in p.read_text().splitlines()])
+        return shapely.distance(centre, shapely.points(at[:, :2] + (frame.e0, frame.n0))) < treefx.LIGHTER_KEEP_M
+
+    all_of_them, fewer = trees(level[0]), trees(winter[0])
+    assert len(fewer) == sum(winter[1]["trees"].values()) < len(all_of_them) and fewer.sum() == all_of_them.sum()
 
 
 def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level, tmp_path, monkeypatch):

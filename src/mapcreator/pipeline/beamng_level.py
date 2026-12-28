@@ -624,8 +624,9 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
 
 # -- trees and grass -------------------------------------------------------------------
 
-def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list[tuple[float, float]]) -> dict[str, int]:
-    """The trees, stood on the ground this level has, less those at `without` (our x and z). Returns how many of each kind."""
+def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list[tuple[float, float]], lighter: bool = False) -> dict[str, int]:
+    """The trees, stood on the ground this level has, less those at `without` (our x and z), and with `lighter` less those that
+    the ordinary track's lighter trees leave out. Returns how many of each kind."""
     placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
     if not placement.exists():
         return {}
@@ -645,6 +646,10 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
     on_terrain[on_terrain] = ~land.covered[at[:, 1], at[:, 0]]
     pos[on_terrain, 2] = grid.height(land.z, pos[on_terrain])
     names = [str(n) for n in p["names"]]
+    if lighter:
+        those = np.flatnonzero(keep)
+        keep[those[~track_stage._lighter_trees(work, scene.frame, {k: p[k][those] for k in ("pos", "model", "size")},
+                                               np.array([treefx.model(n).box[0] for n in names]))]] = False
     definitions, count, materials = {}, {}, set()
     for k, kind in enumerate(names):
         mine = np.flatnonzero(keep & (p["model"] == k))
@@ -1169,7 +1174,8 @@ def _notes(work: WorkDir, title: str) -> str:
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     """The build's last stage, for a job that asks for a level: the level as a zip, checked, without the same files unpacked."""
-    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season), waypoints=job.waypoints)
+    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season), waypoints=job.waypoints,
+                  lighter=job.lighter_trees)
     root = work.root / STAGE / "levels" / job.track_id
     if wrong := check.problems(root):
         raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
@@ -1179,9 +1185,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
 
 def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None,
-          season: seasons.Season = seasons.Season.SUMMER, waypoints=()) -> dict:
+          season: seasons.Season = seasons.Season.SUMMER, waypoints=(), lighter: bool = False) -> dict:
     """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu. A
-    hillclimb is known by the job's `waypoints`. Returns what it holds."""
+    hillclimb is known by the job's `waypoints`; `lighter` is the job's lighter trees. Returns what it holds."""
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
     for old in (level.root, out / "gameplay"):
@@ -1246,7 +1252,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
     if (bays := _bays(work, frame, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
-    trees = _forest(level, work, scene, land, no_trees)
+    trees = _forest(level, work, scene, land, no_trees, lighter)
     cover = _grass(level, scene, look, land.names)
     route = Route(c, sec, frame)
     spawns = _spawns(route, title, ways, any(m.name.startswith("1PITLANE") for m in scene.meshes))
