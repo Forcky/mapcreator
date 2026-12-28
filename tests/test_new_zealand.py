@@ -351,9 +351,9 @@ def forget(path, kind):
     con.close()
 
 
-def test_osm_s_buildings_stand_in_where_linz_s_cannot_be_reached(tmp_path, monkeypatch):
+def test_osm_s_buildings_stand_in_where_linz_s_cannot_be_read(tmp_path, monkeypatch):
     built = mapped(tmp_path, ("wellington", 1, {"building": "house", "building:levels": "2"}))
-    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(built))
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(built), nz_records="nz.sqlite")
     box = (1_740_000, 5_420_000, 1_800_000, 5_460_000)
 
     def refused(*args):
@@ -369,6 +369,42 @@ def test_osm_s_buildings_stand_in_where_linz_s_cannot_be_reached(tmp_path, monke
     with pytest.raises(OSError):
         monkeypatch.setattr(new_zealand.buildings, "records", refused)
         REGION.building_records(box, replace(settings, osm_index=""))
+
+
+@pytest.mark.parametrize("kept", ["", "whole", "without the limits", "broken", "missing"])
+def test_no_build_asks_the_services_a_worker_may_not_reach(kept, tmp_path, monkeypatch):
+    """Without a local file, with one, with one that lacks a layer or the place, and with one that can't be read."""
+    from mapcreator.providers import nz_records, parcels
+
+    asked = []
+    monkeypatch.setattr(parcels, "_get", lambda url, *a, **kw: asked.append(url))
+    monkeypatch.setattr(parcels, "arcgis_features", lambda url, *a, **kw: asked.append(url))
+    path = tmp_path / "nz.sqlite"
+    if kept in ("whole", "without the limits"):
+        file = nz_records.Writer(path)
+        for layer in (new_zealand.buildings.LAYER, new_zealand.cadastre.LAYER, speed_limits.LAYER, lcdb_source.LAYER):
+            if kept == "whole" or layer is not speed_limits.LAYER:
+                file.finish(layer, "2026-12-29", None)  # nothing anywhere
+        file.close()
+    elif kept == "broken":
+        path.write_text("not a database")
+    built = mapped(tmp_path, ("wellington", 1, {"building": "house"}))
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(built), nz_records=str(path) if kept else "")
+    monkeypatch.setattr(new_zealand, "_grown", lambda *a: None)
+    road = np.column_stack([np.linspace(1_270_000.0, 1_271_000.0, 101), np.full(101, 5_009_000.0)])  # in Otago
+    box = (1_269_000.0, 5_008_000.0, 1_272_000.0, 5_010_000.0)
+    for ask in (lambda: REGION.building_records(box, settings), lambda: REGION.buildings(box, settings),
+                lambda: REGION.parcels(box, settings), lambda: REGION.speed_limits([box], settings),
+                lambda: REGION.vegetation(road, 310.0, settings), lambda: REGION.grass(road, 700.0, settings)):
+        try:
+            ask()
+        except (ValueError, sqlite3.Error):  # said in the build's log; the stages go on without
+            assert kept not in ("", "whole")
+    assert asked == []
+    if not kept:
+        assert REGION.parcels(box, settings) is None and REGION.speed_limits([box], settings) is None
+        assert len(REGION.building_records((1_740_000, 5_420_000, 1_800_000, 5_460_000), settings)) == 1
+        assert REGION.building_records(box, replace(settings, osm_index="")) == []
 
 
 def test_an_extract_without_new_zealand_is_not_searched_for_its_land_cover(tmp_path):
@@ -429,7 +465,7 @@ def test_bush_no_map_has_is_bush_all_the_same_but_not_a_hedge_or_a_town():
 def test_one_map_or_the_other_says_what_covers_the_land(monkeypatch, tmp_path):
     road = np.column_stack([np.linspace(0.0, 1000.0, 101), np.zeros(101)])
     beech, pines = (shapely.box(-50, -50, 1050, 50), 69), (shapely.box(300, -50, 400, 50), 71)
-    settings = replace(config.load(), cache_dir=tmp_path, osm_index="x")
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index="x", nz_records="nz.sqlite")
     monkeypatch.setattr(new_zealand, "_grown", lambda *a: None)
 
     def ask(lcdb_has, osm_has):
