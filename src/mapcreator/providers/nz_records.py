@@ -4,8 +4,9 @@ Limit Register, and Otago's Land Cover Database.
 **Why a copy.** The four are published on ArcGIS Online (each a `Layer` in its provider's module, which has its
 licence, CC BY 4.0, and its credit). Its two hosts serve every one of ArcGIS Online's customers, so a build worker
 isn't let reach them. An operator job (`scripts/mirror_new_zealand.py`, outside the worker) pages the layers into one
-SQLite file, and a build reads that by box (`nz_records` in the settings, `MAPCREATOR_NZ_RECORDS`). Without the file each
-provider asks its service (`ask`).
+SQLite file, and a build reads that by box (`nz_records` in the settings, `MAPCREATOR_NZ_RECORDS`), and asks no service
+then, whatever the file hasn't got. Without the setting a build does without all four. `live` asks the services instead:
+for development only, never on a worker.
 
 **What's in it.** Each feature as the service answers it, to the centimetre: its `OBJECTID`, the fields its provider asks
 for, and its rings. `features` gives them back in the services' own form (Esri JSON), so a road comes out the same from
@@ -37,6 +38,7 @@ import shapely
 from mapcreator.config import Settings
 
 EPSG = 2193
+LIVE = "live"  # the setting that asks the services
 FORMAT_VERSION = 1
 LICENCE = "CC BY 4.0"
 SQUARE_M = 1000.0  # the smallest squares' side
@@ -59,8 +61,11 @@ class Layer:
 
 
 def ask(layer: Layer, bbox, epsg: int, settings: Settings) -> list[dict]:
-    """The layer's features meeting a box (Esri JSON), from the local file where there is one, or from the service."""
-    if settings.nz_records:
+    """The layer's features meeting a box (Esri JSON), from the local file, or from the service where the setting is
+    LIVE. Raises without the setting: nothing is asked of a service that nobody chose."""
+    if not settings.nz_records:
+        raise ValueError(f"no copy of New Zealand's {layer.name} (nz_records)")
+    if settings.nz_records != LIVE:
         if epsg != EPSG:
             raise ValueError(f"New Zealand's records are in EPSG:{EPSG}, not EPSG:{epsg}")
         return features(settings.nz_records, layer.name, bbox)

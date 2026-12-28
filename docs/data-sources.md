@@ -282,7 +282,7 @@ A build leaves out most of those false cross-falls, and with them the real ones.
 
 ## New Zealand
 
-What a New Zealand road is built from (`docs/new-zealand.md`). Each licence was read at its source on 27 Dec 2026. The four that come from ArcGIS Online (buildings, land parcels, speed limits and Otago's land cover) are read from one local file where there is one: `scripts/mirror_new_zealand.py` writes it, `providers/nz_records.py` says what's in it, and `nz_records` in the settings points at it. Each keeps its own licence and credit.
+What a New Zealand road is built from (`docs/new-zealand.md`). Each licence was read at its source on 27 Dec 2026. The four that come from ArcGIS Online (buildings, land parcels, speed limits and Otago's land cover) are read from one local file: `scripts/mirror_new_zealand.py` writes it, `providers/nz_records.py` says what's in it, and `nz_records` in the settings points at it. Without the setting a build does without them and asks nobody. Each keeps its own licence and credit.
 
 | Need | Dataset | Licence | Notes |
 |---|---|---|---|

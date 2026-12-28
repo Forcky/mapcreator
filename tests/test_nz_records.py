@@ -115,7 +115,8 @@ def read(settings):
 
 
 def test_the_file_and_the_services_give_the_same_road(tmp_path, monkeypatch):
-    """Each provider reads the file where there's one, asks no service then, and gets what the service would give it."""
+    """Each provider reads the file, asks no service then, and gets what the service would give it. Without the setting
+    none is asked either."""
     asked = []
 
     def service(url, bbox, epsg, fields, settings, **kw):
@@ -125,11 +126,13 @@ def test_the_file_and_the_services_give_the_same_road(tmp_path, monkeypatch):
         return RECORDS[layer.name]
 
     monkeypatch.setattr(parcels, "arcgis_features", service)
-    settings = replace(config.load(), cache_dir=tmp_path, nz_records="")
+    settings = replace(config.load(), cache_dir=tmp_path, nz_records="live")
     live = read(settings)
     assert set(asked) == set(RECORDS) and all(live.values())
     asked.clear()
     assert read(replace(settings, nz_records=str(write(tmp_path / "nz.sqlite", **RECORDS)))) == live
+    with pytest.raises(ValueError, match="no copy"):
+        read(replace(settings, nz_records=""))
     assert not asked
     assert [limit for _, limit, _ in live["speed_limits"]] == [50]  # the one to come waits for its day
 

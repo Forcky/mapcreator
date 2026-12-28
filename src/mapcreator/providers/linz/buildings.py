@@ -2,8 +2,7 @@
 
 LINZ's own item on the ArcGIS Online open data hub says "Attribution 4.0 International" (read 27 Dec 2026). The outlines
 have no heights, and all but a few in a hundred no use: `regions` gives each the levels and height of the
-OpenStreetMap building over it, as it does Tasmania's. They come from the local file where there is one
-(`providers.nz_records`).
+OpenStreetMap building over it, as it does Tasmania's. They come from a local file (`providers.nz_records`).
 """
 
 from __future__ import annotations

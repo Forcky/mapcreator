@@ -2,8 +2,8 @@
 
 Every polygon over a hectare in one of 33 classes, by satellite, for summers from 1996 on. The owner's own site (LRIS)
 has the whole country, version 6.0 the newest, and no service that answers without an account. A copy for one region is
-used here: Otago Regional Council's public one, of version 5.0, with the owner's CC BY 4.0, from the local file where
-there is one (`providers.nz_records`). Away from Otago `areas` has no answer, and OpenStreetMap's land cover stands in
+used here: Otago Regional Council's public one, of version 5.0, with the owner's CC BY 4.0, from a local file
+(`providers.nz_records`). Away from Otago `areas` has no answer, and OpenStreetMap's land cover stands in
 for it (`providers.osm.land_cover`), until a national copy is kept beside the builder. The licence was read on the layer's own page and in the owner's record of version 6.0
 (doi.org/10.26060/WM99-RY32), 27 Dec 2026.
 """
