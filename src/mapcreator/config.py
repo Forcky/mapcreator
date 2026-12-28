@@ -113,6 +113,10 @@ class Settings:
     # and land parcels (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
     # is built from the national data alone.
     act_assets: str = ""
+    # New Zealand's building outlines, land parcels and speed limits, and Otago's land cover (`providers/nz_records.py`):
+    # the local file `scripts/mirror_new_zealand.py` writes. Empty means each comes from its own service, and where
+    # that can't be reached, OpenStreetMap stands in for it.
+    nz_records: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
     # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
@@ -182,6 +186,7 @@ def load() -> Settings:
         nsw_road_widths=get("MAPCREATOR_NSW_ROAD_WIDTHS", "nsw_road_widths", "").strip(),
         wa_road_survey=get("MAPCREATOR_WA_ROAD_SURVEY", "wa_road_survey", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
+        nz_records=get("MAPCREATOR_NZ_RECORDS", "nz_records", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
         nsw_lidar=get("MAPCREATOR_NSW_LIDAR", "nsw_lidar", "").strip(),

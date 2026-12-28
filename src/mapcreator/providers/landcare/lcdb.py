@@ -2,9 +2,9 @@
 
 Every polygon over a hectare in one of 33 classes, by satellite, for summers from 1996 on. The owner's own site (LRIS)
 has the whole country, version 6.0 the newest, and no service that answers without an account. A copy for one region is
-used here: Otago Regional Council's public one, of version 5.0, with the owner's CC BY 4.0. Away from Otago `areas` has
-no answer, and OpenStreetMap's land cover stands in for it (`providers.osm.land_cover`), until a national copy is kept
-beside the builder. The licence was read on the layer's own page and in the owner's record of version 6.0
+used here: Otago Regional Council's public one, of version 5.0, with the owner's CC BY 4.0, from the local file where
+there is one (`providers.nz_records`). Away from Otago `areas` has no answer, and OpenStreetMap's land cover stands in
+for it (`providers.osm.land_cover`), until a national copy is kept beside the builder. The licence was read on the layer's own page and in the owner's record of version 6.0
 (doi.org/10.26060/WM99-RY32), 27 Dec 2026.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.providers import parcels as par
+from mapcreator.providers import nz_records
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.tas_list.tasveg import esri_polygon
 
@@ -24,6 +24,7 @@ OTAGO = ("https://services6.arcgis.com/ALxeDxaeNjQo1Mf0/ArcGIS/rest/services/Lan
          "FeatureServer/4")
 OTAGO_BBOX = (1214280.0, 4828587.0, 1453585.0, 5127689.0)  # the layer's own extent, NZTM2000
 EPSG = 2193
+LAYER = nz_records.Layer("land_cover", OTAGO, "OBJECTID,Class_2018", cache="nz_lcdb", page=500, decimals=1)
 
 
 def areas(boxes: list[tuple], settings: Settings) -> list[tuple[shapely.Geometry, int]]:
@@ -32,8 +33,7 @@ def areas(boxes: list[tuple], settings: Settings) -> list[tuple[shapely.Geometry
     for box in boxes:
         if not shapely.box(*box).intersects(shapely.box(*OTAGO_BBOX)):
             continue
-        for f in par.arcgis_features(OTAGO, box, EPSG, "OBJECTID,Class_2018", settings, cache="nz_lcdb", page=500,
-                                     order_by="OBJECTID", decimals=1):
+        for f in nz_records.ask(LAYER, box, EPSG, settings):
             a = f.get("attributes") or {}
             if a.get("OBJECTID") in seen or a.get("Class_2018") is None:
                 continue
