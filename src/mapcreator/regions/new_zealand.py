@@ -167,6 +167,7 @@ NEW_ZEALAND = regions.Region(
     petrol_stations=regions._osm_petrol_stations(EPSG),
     car_parks=regions._osm_car_parks(EPSG),
     sports_grounds=regions._osm_sports_grounds(EPSG),
+    playgrounds=regions._osm_playgrounds(EPSG),
     sand=regions._osm_sand(EPSG),
     street_items=regions._osm_street_items(EPSG),
     streets=regions._osm_streets(EPSG),

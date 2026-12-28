@@ -36,7 +36,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, sports_grounds, street_items
+from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, playgrounds, sports_grounds, street_items
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -211,9 +211,9 @@ LAWN_M = 40.0  # how far back from a street with a nature strip its houses and g
 
 
 def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, list] | None = None, lawns=None, sand=()):
-    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's or `sand`
-    (`core.paved.Roofs`), from the region's building footprints and what's mapped; None without any. `paths`: `beside_paths`;
-    `lawns`: `_lawns`.
+    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's, a
+    playground's or `sand` (`core.paved.Roofs`), from the region's building footprints and what's mapped; None without any.
+    `paths`: `beside_paths`; `lawns`: `_lawns`.
     The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
     if region.buildings is None:
         return None
@@ -241,10 +241,15 @@ def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, li
     yards += sports_grounds.grounds(pitches, sports_grounds.CONCRETE)
     sealed += sports_grounds.grounds(pitches, sports_grounds.SEALED)
     bare += sports_grounds.grounds(pitches, sports_grounds.BARE)
-    if not (len(footprints) or yards or bare or sealed or pitches or sand):
+    plays = mapped_playgrounds(region, settings, xy)
+    bare += playgrounds.grounds(plays, playgrounds.BARK)
+    if not (len(footprints) or yards or bare or sealed or pitches or plays or sand):
         return None
-    return paved_core.Roofs(footprints, yards, bare, sealed, lawns, sports_grounds.grounds(pitches, sports_grounds.COURT),
-                            sports_grounds.grounds(pitches, sports_grounds.GRASS), [s.shape for s in sand])
+    return paved_core.Roofs(
+        footprints, yards, bare, sealed, lawns,
+        courts=sports_grounds.grounds(pitches, sports_grounds.COURT) + playgrounds.grounds(plays, playgrounds.RUBBER),
+        ovals=sports_grounds.grounds(pitches, sports_grounds.GRASS) + playgrounds.grounds(plays, playgrounds.GRASS),
+        sand=[s.shape for s in sand] + playgrounds.grounds(plays, playgrounds.SAND))
 
 
 def _lawns(c, sec):
@@ -349,6 +354,18 @@ def mapped_sports_grounds(region, settings: Settings, xy: np.ndarray) -> list:
         log.warning("sports grounds unavailable (%s: %s)", type(e).__name__, e)
         return []
     return sports_grounds.settled(found, xy)
+
+
+def mapped_playgrounds(region, settings: Settings, xy: np.ndarray) -> list:
+    """The playgrounds beside the route (`core.playgrounds.settled`); none where they can't be read."""
+    if getattr(region, "playgrounds", None) is None:
+        return []
+    try:
+        found = region.playgrounds(shapely.LineString(xy).buffer(playgrounds.REACH_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("playgrounds unavailable (%s: %s)", type(e).__name__, e)
+        return []
+    return playgrounds.settled(found, xy)
 
 
 def mapped_sand(region, settings: Settings, xy: np.ndarray, look: grass.Look | None = None) -> list:
