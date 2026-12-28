@@ -51,8 +51,9 @@ class Block:
 
 
 def around(tri: np.ndarray, most: int = CELLS) -> ground.Grid:
-    """A grid of its own for the surface `tri`, with some room round it."""
-    lo, hi = tri[..., :2].min(axis=(0, 1)), tri[..., :2].max(axis=(0, 1))
+    """A grid of its own for the surface `tri`, or for any points, with some room round it."""
+    at = np.reshape(tri, (-1, np.shape(tri)[-1]))[:, :2]
+    lo, hi = at.min(axis=0), at.max(axis=0)
     cell = max(CELL_M, float((hi - lo).max()) / (most - 12))
     size = int(np.ceil((hi - lo).max() / cell)) + 12
     x0, y0 = (lo + hi) / 2 - (size - 1) * cell / 2

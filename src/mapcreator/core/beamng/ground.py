@@ -153,25 +153,30 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
     else:
         z = data
     wet = np.isfinite(water) & ~on
-    if wet.any():
-        rate, least, most = WATER_BED
-        deep = np.clip(ndimage.distance_transform_edt(wet, sampling=grid.cell) * rate, least, most)
-        z = np.where(wet, np.minimum(z, np.nan_to_num(water) - deep), z)
-    return z.astype(np.float32)
+    return dug(grid, z, water, wet).astype(np.float32)
 
 
-def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray) -> np.ndarray:
-    """`water` with the level ones (`level`) carried on over the rest of their lake. The track's water ends some way from the
-    road; past that the height data has the lake's own surface, which is flat and at nearly the same height."""
+def dug(grid: Grid, z: np.ndarray, water: np.ndarray, wet: np.ndarray) -> np.ndarray:
+    """`z` with a bed under the `water` at the posts `wet`."""
+    if not wet.any():
+        return z
+    rate, least, most = WATER_BED
+    deep = np.clip(ndimage.distance_transform_edt(wet, sampling=grid.cell) * rate, least, most)
+    return np.where(wet, np.minimum(z, np.nan_to_num(water) - deep), z)
+
+
+def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray, off_m: np.ndarray | float = LAKE_OFF_M) -> np.ndarray:
+    """`water` with the level ones (`level`) carried on over the rest of their lake, or of the sea. The track's water ends some way
+    from the road; past that the height data has the lake's own surface, which is flat and no more than `off_m` higher or lower."""
     on = np.isfinite(water) & level
     if not on.any():
         return water
     near = ndimage.binary_dilation(on, iterations=LAKE_GAP) & ~np.isfinite(water)
     at = ndimage.distance_transform_edt(~on, return_distances=False, return_indices=True)
-    top = np.nan_to_num(water)[tuple(at)]
+    top, off_m = np.nan_to_num(water)[tuple(at)], np.broadcast_to(off_m, water.shape)[tuple(at)]
     dy, dx = np.gradient(data, grid.cell)
     flat = ndimage.uniform_filter(np.hypot(dx, dy), 5) < LAKE_FLAT
-    lake = flat & ~np.isfinite(water) & (np.abs(data - top) <= LAKE_OFF_M)
+    lake = flat & ~np.isfinite(water) & (np.abs(data - top) <= off_m)
     names, _ = ndimage.label(lake | near)
     joins = np.zeros(names.max() + 1, bool)
     joins[names[near]] = True

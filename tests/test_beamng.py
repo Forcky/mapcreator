@@ -16,7 +16,7 @@ from scipy import ndimage
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import damp, grass, grassfx, signals, street_lights, textures, treefx
+from mapcreator.core import damp, far_ground, grass, grassfx, signals, street_lights, textures, treefx
 from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job
@@ -796,19 +796,24 @@ def test_a_lake_is_whole_past_where_the_track_s_water_ends():
     assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
 
 
-@pytest.mark.parametrize("road, kind", [(3.0, "WaterPlane"), (-1.0, "WaterBlock")])
-def test_the_sea_has_no_end_unless_the_road_is_under_it(road, kind):
-    def sheet(name, x0, x1, z):  # AC's axes: east, up, south
-        pos = np.array([[x0, z, 0], [x1, z, 0], [x1, z, -300], [x0, z, -300]], np.float32)
-        return Mesh(name, "m", pos, np.tile([0, 1, 0], (4, 1)).astype(np.float32), pos[:, [0, 2]], np.array([[0, 1, 2], [0, 2, 3]]))
+def sheet(name, x0, x1, z, material="m"):  # AC's axes: east, up, south
+    pos = np.array([[x0, z, 0], [x1, z, 0], [x1, z, -300], [x0, z, -300]], np.float32)
+    return Mesh(name, material, pos, np.tile([0, 1, 0], (4, 1)).astype(np.float32), pos[:, [0, 2]], np.array([[0, 1, 2], [0, 2, 3]]))
 
-    scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
+
+@pytest.mark.parametrize("road, past, stands", [(3.0, -1.0, 0.4), (3.0, 0.5, 0.65), (0.5, -1.0, None)])
+def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
+    """`past`: how high the far country has it. The game's own has to lie over that, or it ends where the track's does."""
     grid = ground.Grid(0.0, 0.0, 1.0, 301)
-    z = np.where(grid.points()[0] < 150, -1.0, 5.0).astype(np.float32)
-    land = beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, np.where(z < 0, 0.4, np.nan))
-    made, meshes = beamng_level._waters(scene, land)
+    scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
+    far = Scene(LocalFrame(0, 0, 0), [sheet("FARGROUND_0", 0, 100, past, far_ground.WATER)])
+    built, laid, ponds = (ground.rasterise(grid, beamng_level._corners([m]))[0] for m in (scene.meshes[1], scene.meshes[2], scene.meshes[0]))
+    sea, mine = beamng_level._sea(scene, far, beamng_level._corners([scene.meshes[2]]), built, ponds)
+    assert sea == (stands and pytest.approx(stands)) and mine == ({"WATER_0"} if stands else set())
+    z = np.where(np.isfinite(built), 5.0, -1.0).astype(np.float32)
+    made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
     assert meshes == {"WATER_0"} and not water.problems(made)
-    assert {o["class"] for o in made} == {kind}
+    assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
 
 
 # -- grip, and what shines back ---------------------------------------------------------
