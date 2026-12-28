@@ -175,7 +175,7 @@ how the game's own levels do it.
 - **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
   is its start's own -y †.
 - **`GroundCover`:** a list of `Types`, one object a kind of plant †.
-- **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †, `Collision Mesh` for one that's felt by its `Colmesh-1`. `groundType` in a mesh's material says how it
+- **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †, and none at all for one that's felt by its `Colmesh-1` †. `groundType` in a mesh's material says how it
   feels under a tyre †.
 - **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
   without one gets a day in June, with a low sun †.
