@@ -4,6 +4,7 @@ country round it (`core.network`), and the joined folder's files (`pipeline.netw
 import dataclasses
 import json
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,7 +13,9 @@ import shapely
 from mapcreator.core import centreline as cl
 from mapcreator.core import kerbs, kn5
 from mapcreator.core import network as net
+from mapcreator.core import stubs
 from mapcreator.core.scene import LocalFrame
+from mapcreator.core.section import CROWN
 from mapcreator.job import Job
 from mapcreator.pipeline import joins, network, network_track
 from mapcreator.pipeline.joins import Joins, Row
@@ -110,7 +113,58 @@ def test_an_open_side_road_is_cut_short_and_isnt_closed():
     other = {**j, "side": "right"}
     out = Joins(open_arms=((5, 6, "left"),), stub_m=(25.0,)).shortened([j, other])
     assert out[0]["open"] and out[0]["line"] == [[0, 0], [0, 25]] and out[1] is other
+    assert out[0]["beyond"] == [[0, 25], [0, 100]] and np.allclose(stubs._ahead(out[0])[[0, -1]], [[0, 26], [0, 40]])
+    assert not len(stubs._ahead(j))
     assert joins.closed(out) == [other]
+
+
+def test_an_open_stub_has_a_row_every_metre():
+    st = {"ribbon_from_m": 9.0, "rows": {"d": list(range(41))}}
+    assert np.diff(stubs._ribbon_rows(st)).max() == 2 and (np.diff(stubs._ribbon_rows({**st, "open": True})) == 1).all()
+
+
+def test_an_open_stub_is_itself_by_its_end_beside_a_bend_that_follows_it_round():
+    turn = np.linspace(0, math.pi / 2, 20)[1:]
+    bend = np.column_stack([300 + 12 * np.sin(turn), 12 - 12 * np.cos(turn)])
+    line = cl.smooth(np.vstack([[[0.0, 0], [150, 0], [300, 0]], bend, [[312.0, 100], [312, 200]]]))
+    n = len(line.s)
+    c = {"s": line.s, "xy": line.xy, "heading": line.heading, "curvature": line.curvature, "z": np.full(n, 10.0),
+         "grade": np.zeros(n)}
+    across = {f"half_{side}": np.full(n, 3.2) for side in ("left", "right")}
+    across |= {"slope_left": np.full(n, 0.1), "slope_right": np.full(n, -0.1)}
+    j = {"id": 0, "at_m": 299.0, "xy": [299.0, 0.0], "side": "left", "line": [[299.0, 0], [299, 38]], "length_m": 38.0,
+         "width_m": 5.8, "highway": "residential"}
+
+    def lean(**kw):
+        st, = stubs.plan([{**j, **kw}], c, across, lambda x, y: np.full(np.shape(x), 10.0))["stubs"]
+        r, half = st["rows"], st["rows"]["half_m"][-1]
+        return (r["z"][-1] - r["z_left"][-1]) / half, (r["z"][-1] - r["z_right"][-1]) / half
+
+    assert lean(open=True) == pytest.approx((CROWN, CROWN), abs=2e-3)
+    assert max(np.abs(np.array(lean()) - CROWN)) > 0.01
+
+
+def test_an_open_stubs_mouth_has_no_fold():
+    def z(p):  # the road falls, the stub climbs away from it
+        return -0.06 * p[..., 0] + 0.004 * np.maximum(p[..., 1] - 3, 0) ** 2
+
+    def ribbon(origin, along, left, n):
+        p = np.asarray(origin, float) + np.arange(n)[:, None, None] * along + np.linspace(3, -3, 5)[None, :, None] * left
+        return SimpleNamespace(e=p[..., 0], n=p[..., 1], h=z(p), road_cols=slice(0, 5))
+
+    road = ribbon((-20.0, 0.0), np.array([1.0, 0]), np.array([0.0, 1]), 41)
+    stub = ribbon((0.0, 15.0), np.array([0.0, 1]), np.array([-1.0, 0]), 10)
+    edge = np.column_stack([np.arange(-9.0, 10), np.full(19, 3.0)])
+    side = np.array([[9.0 - 6 * math.sin(a), 15 - 12 * math.cos(a)] for a in np.linspace(0, math.pi / 2, 14)])
+    ring = np.vstack([edge, side[1:], np.column_stack([stub.e[0], stub.n[0]])[1:-1][::-1], (side * [-1, 1])[::-1][:-1]])
+    own = np.column_stack([np.zeros(10), np.arange(4.0, 14)])
+    off = z(own) + np.where(own[:, 1] < 12, 0.3, 0.0)  # its own cross-section stands proud of the corners
+    pts, h = stubs._through(ring, z(ring), own, off, road, stub, 11, 29, 0)
+    assert np.allclose(pts[:10], own) and shapely.contains_xy(shapely.Polygon(ring), *pts.T).all() and len(pts) > 60
+    assert np.abs(h - z(pts)).max() < 0.05 and h[9] == pytest.approx(off[9])
+    flat, level = stubs._through(ring, ring @ [0.1, 0.2], own, own @ [0.1, 0.2], *(
+        SimpleNamespace(e=r.e, n=r.n, h=0.1 * r.e + 0.2 * r.n, road_cols=r.road_cols) for r in (road, stub)), 11, 29, 0)
+    assert np.allclose(level, flat @ [0.1, 0.2])
 
 
 # -- finding the joints --------------------------------------------------------------------------------------------------
@@ -211,6 +265,19 @@ def test_a_later_roads_ground_meets_the_earlier_ones_and_stays_put_at_its_own_ro
     assert (up[shapely.distance(line, shapely.points(p.xz)) > net.FADE_M] == 0).all()
     hem = net.hems(p.only(mine), country)
     assert hem.pos[:, 1].min() < 1.0 and (shapely.distance(line, shapely.points(hem.xz)) < 0.03).all()
+
+
+def test_no_sliver_of_ground_is_left_across_the_road_at_a_joint():
+    def strip(name, x0, x1, z0, z1):
+        pos = np.array([[x0, 1.0, z0], [x1, 1.0, z0], [x1, 1.0, z1], [x0, 1.0, z1]])
+        return net.Piece(name, "m", pos, np.zeros((4, 8)), np.array([[0, 2, 1], [0, 3, 2]]))
+
+    road = net.paved([strip("1ROAD_000", -3, 3, 0, 10), strip("1ROAD_J000", -3, 3, -10, 0), strip("1GRASS_V", 3, 5, 0, 10)],
+                     np.array([[0.0, 0.0]]))
+    assert net.under(strip("1GRASS_T000", -3, 3, -0.01, 0.0), road).all()
+    assert not net.under(strip("1GRASS_T001", 4, 40, -0.01, 0.0), road).any()
+    assert not net.under(strip("1ROAD_001", -3, 3, 0, 1), road).any()
+    assert not net.under(strip("1GRASS_T000", -3, 3, -0.01, 0.0), net.paved([], np.zeros((0, 2)))).any()
 
 
 def test_a_house_goes_whole_to_one_road(lands):

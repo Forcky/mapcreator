@@ -174,11 +174,13 @@ def _share_out(roads: list[Built]) -> None:
     lo = np.min([p.xz.min(axis=0) for p in every], axis=0) - EDGE_M
     hi = np.max([p.xz.max(axis=0) for p in every], axis=0) + EDGE_M
     lands = net.territories([b.shape for b in roads], (*lo, *hi))
+    road = net.paved(every, np.vstack([b.joints for b in roads]))
     ground: list[list[net.Piece]] = []  # each road's, before it's cut to its own country
     for k, b in enumerate(roads):
         line = net.border(lands[k], [g for i, g in enumerate(lands) if i != k])
         country = net.Country(lands[k], line, b.joints)
         flat = {into: [net.cut(p, country) for p in ps if p.name.startswith(net.FLAT)] for into, ps in b.meshes.items()}
+        flat = {into: [(p, keep & ~net.under(p, road)) for p, keep in ps] for into, ps in flat.items()}
         standing = {into: [p for p in ps if not p.name.startswith(net.FLAT)] for into, ps in b.meshes.items()}
         moved = None
         meets = net.border(lands[k], lands[:k]) if k else shapely.MultiLineString()

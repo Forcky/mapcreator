@@ -14,8 +14,10 @@ A track with one road is built exactly as before: each stage looks for `joins.js
 
 ## What it's like to drive
 
+The example was driven in the game on 29 December 2026 (`known-issues.md`, "Several joined roads in one track").
+
 - **Every road is there in every layout.** A layout is one of the roads, with its own start, finish, timing gates, pit places, stage boards and AI line. The in-game map draws them all, that road the boldest.
-- **Timing and AI cars keep to the layout's own road.** Assetto Corsa has one AI line per layout, from its start to its finish, so other cars never turn off at a junction, and the clock runs only from that road's start to its finish. Explore on your own, or choose the road you want to race on.
+- **Timing and AI cars keep to the layout's own road.** Assetto Corsa has one AI line per layout, from its start to its finish, so other cars never turn off at a junction, and the clock runs only from that road's start to its finish. Explore on your own, or choose the road you want to race on. Leaving that road isn't a cut, doesn't spoil the lap and doesn't send the car to the pits, and the clock runs on.
 - **Where some road has damp stretches** ("Damp road", `ac-format.md`), each road has a damp and a dry layout.
 - **Still missing:** the reverse direction of each road, the road names app (`road_guide.json`), and an AI line that goes round a loop of several roads.
 
@@ -27,8 +29,8 @@ A track with one road is built exactly as before: each stage looks for `joins.js
 ```
 
 1. **Finding the joints** (`pipeline/network.py`). Every road's route is found first. A route's end within a metre of an earlier road's junction, along the same side road, is a joint.
-2. **The junction is the earlier road's.** Its side-road stub (`core/stubs.py`) already has the mouth, the corner flares, the kerb returns and the give way line. That stub is drawn only 25 m long, or the next length in `joins.JOIN_M` if it can't be, is left open instead of closed off, and keeps its kerb to its end.
-3. **The later road starts on the stub's last row** (`pipeline/joins.py`): the same place, heading, height, slope, width, cross-falls and kerb, to the last digit. It eases into its own line over 40 m, its own height over 60 m and its own width over 30 m. A stub's end is level, so there's no step and no kink.
+2. **The junction is the earlier road's.** Its side-road stub (`core/stubs.py`) already has the mouth, the corner flares, the kerb returns and the give way line. That stub is drawn only 25 m long, or the next length in `joins.JOIN_M` if it can't be, is left open instead of closed off, and keeps its kerb to its end. Since it's driven at speed, it's smoother than a closed one: its mouth is the surface that bends the least between the two roads, it has a row every metre, it's as steep at its end as the street is there, and past its mouth it doesn't lean with the road it leaves.
+3. **The later road starts on the stub's last row** (`pipeline/joins.py`): the same place, heading, height, slope, width, cross-falls and kerb, to the last digit. It eases into its own line over 40 m, its own height over 60 m and its own width over 30 m. So there's no step and no kink.
 4. **Each road is then built and checked on its own**, by the ordinary stages.
 5. **The finished tracks are put together** (`core/network.py`, `pipeline/network_track.py`):
    - Two roads near a junction have both built the country round it. Each place goes to the road it's nearest, and the ground, with whatever's painted on it, is cut along the line between them. That line runs straight across the road at a joint. A house or a sign goes whole to one side, and a tree by where it stands.

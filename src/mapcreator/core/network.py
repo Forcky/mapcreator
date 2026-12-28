@@ -34,6 +34,7 @@ TILE_M = 80.0
 # What lies on the ground or the road, cut along the line between two roads.
 FLAT = ("1GRASS", "GROUND_", "FARGROUND_", "HORIZON_", "1ROAD", "1GRAVEL", "1DIRT", "1DAMP", "1FOOTWAY", "KERB_", "WEAR_",
         "LANES_", "TGSI_", "TRACKMOUTH_", "CARPARK_LINES", "WATER_", "SPORTS_LINES", "PAINT_", "RAILWAY_BED")
+ROAD = ("1ROAD", "1GRAVEL", "1DIRT", "1DAMP")
 GROUND = ("1GRASS", "GROUND_", "FARGROUND_", "HORIZON_")  # of those, the ground itself
 FAR = ("FARGROUND_", "HORIZON_")
 # Long things that run on from one road's country into the other's: each triangle goes by its own place.
@@ -172,6 +173,22 @@ def cut(p: Piece, country: Country) -> tuple[Piece, np.ndarray]:
         extra[len(p.pos):] = _unit(extra[len(p.pos):])
         p = replace(p, pos=pos, extra=extra, tri=np.vstack([p.tri[~crossed], tri]))
     return p, country.holds(p.centres())
+
+
+def paved(pieces: list[Piece], joints: np.ndarray) -> shapely.Geometry:
+    """The road round the joints, as all of the roads have it."""
+    near = Country(shapely.Polygon(), shapely.MultiLineString(), joints)
+    corners = [p.xz[p.tri[near.by_joint(p.centres())]] for p in pieces if p.name.startswith(ROAD)]
+    return shapely.union_all(shapely.polygons(np.concatenate(corners))) if corners else shapely.Polygon()
+
+
+def under(p: Piece, road: shapely.Geometry) -> np.ndarray:
+    """Which of a ground mesh's triangles lie where the road is. Where one road ends its ground comes right up to it, and
+    the border, which runs along that same line, cuts a sliver a centimetre wide off it, level with the road: a wheel
+    on it was on grass."""
+    if not p.name.startswith(GROUND) or road.is_empty:
+        return np.zeros(len(p.tri), bool)
+    return shapely.contains_xy(road, *p.centres().T)
 
 
 def _unit(extra: np.ndarray) -> np.ndarray:

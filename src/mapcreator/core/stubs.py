@@ -55,6 +55,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
+from scipy.interpolate import RBFInterpolator
 from scipy.ndimage import uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
@@ -84,6 +85,10 @@ DEM_SMOOTH_M = 15.0
 MIN_RIBBON_M = 10.0  # a stub with less than this of its own ribbon past the throat is left out
 CLEAR_M = 0.5  # between a stub's verge and another part of the route's verge, or another stub's
 SHRINK = 0.5  # a stub overlapping another tries again with its flares' radii this much smaller (to the minimum)
+OPEN_LEVEL = 0.8  # an open stub has only its own crown within this share of its length past its first full row
+THROAT_STEP_M = 1.0  # an open stub's throat has points inside it this far apart (`_through`),
+THROAT_BESIDE_M = 6  # takes its slope from this much of the road and the stub beside it,
+THROAT_KEEP_M = 2.5  # and is the stub's own cross-section this near the stub's first full row
 STEINER_CLEAR_M = 0.6  # the stub's own cross-section points inside the throat stay this far from its edge
 FINE_ROWS_M = 20.0  # the stub's ribbon has a row every metre up to this far in (the closures stand inside it)
 COARSE_STEP_M = 2.0  # and a row every this many metres beyond
@@ -410,13 +415,14 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
         return None, "flare"
 
     # Heights: the mainline's cross-fall carried on, blending into the side road's own profile and crown.
-    own = dem_sample(rows_xy[:, 0], rows_xy[:, 1])
+    sampled = np.vstack([rows_xy, _ahead(j)])
+    own = dem_sample(sampled[:, 0], sampled[:, 1])
     if not np.isfinite(own).any():
-        own = np.full(n_rows, m.edge_h(int(round(m.row(at))), side))
+        own = np.full(len(sampled), m.edge_h(int(round(m.row(at))), side))
     else:
         ok = np.isfinite(own)
-        own = np.interp(np.arange(n_rows), np.flatnonzero(ok), own[ok])
-    own = uniform_filter1d(own, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest")
+        own = np.interp(np.arange(len(sampled)), np.flatnonzero(ok), own[ok])
+    own = uniform_filter1d(own, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest")[:n_rows]
     rise = float(own[0] - near.surface(rows_xy[:1], side)[0])
     blend = float(np.clip(max(BLEND_M, abs(rise) / MAX_BLEND_GRADE), BLEND_M, max(BLEND_M, 0.8 * (n_rows - 1))))
     row_tree = cKDTree(rows_xy)
@@ -436,6 +442,12 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
     z = height(rows_xy)
     z_left = height(rows_xy + w * rows_n)
     z_right = height(rows_xy - w * rows_n)
+    if j.get("open"):
+        # One that's driven at speed has only its own crown past its mouth, however near the mainline still is: beside a
+        # bend that follows it round, it leant with the mainline's surface carried on that far, up to 3 in 10.
+        level = _smoothstep((np.arange(n_rows) - first) / max(OPEN_LEVEL * (n_rows - 1 - first), 1.0))
+        z_left += level * (z - crown * w - z_left)
+        z_right += level * (z - crown * w - z_right)
     for f in flares.values():
         h = height(f["points"])
         h[0] = m.edge_h(f["row"], side)
@@ -1111,10 +1123,24 @@ def side_caps(xy: np.ndarray, nrm: np.ndarray, others: np.ndarray, radius: float
     return cap_l, cap_r
 
 
+def _ahead(j: dict) -> np.ndarray:
+    """Where the side road goes in the metres after a line that's cut short for another road of a network to carry on
+    from (`pipeline.joins`), every metre: its heights are smoothed with those, so it's as steep at its end as the road
+    is. Without them a street of 1 in 5 eased to 1 in 10 there."""
+    line = np.asarray(j.get("beyond") or np.zeros((0, 2)), float).reshape(-1, 2)
+    if len(line) < 2:
+        return np.zeros((0, 2))
+    s = cl.cumulative(line)
+    at = np.arange(1.0, min(DEM_SMOOTH_M, s[-1]) + 1e-9)
+    return np.column_stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
+
+
 def _ribbon_rows(stub: dict) -> np.ndarray:
     """The plan rows the stub's own ribbon is built on: from its first, every metre to FINE_ROWS_M, then every
-    COARSE_STEP_M, and its last."""
+    COARSE_STEP_M, and its last; every metre of one that's driven at speed (`open`), as the road is."""
     first, last = int(stub["ribbon_from_m"]), len(stub["rows"]["d"]) - 1
+    if stub.get("open"):
+        return np.arange(first, last + 1)
     fine = np.arange(first, min(max(int(FINE_ROWS_M), first), last) + 1)
     coarse = np.arange(fine[-1] + COARSE_STEP_M, last, COARSE_STEP_M).astype(int)
     return np.unique(np.concatenate([fine, coarse, [last]]))
@@ -1317,8 +1343,48 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray,
                 inner.append(p)
                 edge = zl[kk] if t > 0 else zr[kk]
                 inner_h.append(z[kk] + (edge - z[kk]) * abs(t))
+    if st.get("open"):
+        inner, inner_h = _through(ring, ring_h, np.array(inner).reshape(-1, 2), np.array(inner_h), rb, sb, a, b, edge_col)
     return _Leg(st, side, a, b, sb, material, tile, int(st["station_m"] // WINDOW_M), pieces, flares, across, ring,
                 ring_h, np.array(inner).reshape(-1, 2), np.asarray(inner_h, float), float(heading[first]), kerb)
+
+
+def _through(ring: np.ndarray, ring_h: np.ndarray, inner: np.ndarray, inner_h: np.ndarray, rb: mesh.Ribbon,
+             sb: mesh.Ribbon, a: int, b: int, edge_col: int) -> tuple[np.ndarray, np.ndarray]:
+    """Points inside the throat of a side road that's driven at speed, as another road of a network is
+    (`pipeline.joins`), and their heights: the surface that bends the least while it keeps the throat's edge and runs
+    on from the road and from the stub as they slope. `inner`, `inner_h`: the stub's own points there. Their places are
+    kept, and the heights of those next to its first full row. (A closed stub's throat is the stub's own cross-section
+    inside its corners' heights, with a fold where they meet: 2% in a metre in a sharp corner, a jolt of 0.7 g at 59
+    km/h.)"""
+    poly = shapely.Polygon(ring)
+    lo, hi = np.reshape(poly.bounds, (2, 2))
+    e, n = np.meshgrid(*(np.arange(p + THROAT_STEP_M / 2, q, THROAT_STEP_M) for p, q in zip(lo, hi)))
+    pts = np.column_stack([e.ravel(), n.ravel()])
+    pts = pts[shapely.contains_xy(poly, *pts.T)]
+    pts = pts[shapely.distance(poly.exterior, shapely.points(pts)) >= STEINER_CLEAR_M]
+    if len(inner):
+        pts = np.vstack([inner, pts[cKDTree(inner).query(pts)[0] >= STEINER_CLEAR_M]])
+    if not len(pts):
+        return pts, np.zeros(0)
+    inward = 1 if edge_col == rb.road_cols.start else -1
+    known, height = [ring], [ring_h]
+    for r, rows, cols in ((rb, slice(max(a - THROAT_BESIDE_M, 0), b + THROAT_BESIDE_M + 1),
+                           range(edge_col, edge_col + 3 * inward, inward)),
+                          (sb, slice(1, THROAT_BESIDE_M + 1), range(sb.road_cols.start, sb.road_cols.stop))):
+        for col in cols:
+            known.append(np.column_stack([r.e[rows, col], r.n[rows, col]]))
+            height.append(r.h[rows, col])
+    if len(inner):
+        first_row = np.column_stack([sb.e[0, sb.road_cols], sb.n[0, sb.road_cols]])
+        by_row = cKDTree(first_row).query(inner)[0] <= THROAT_KEEP_M
+        known.append(inner[by_row])
+        height.append(inner_h[by_row])
+    known, height = np.vstack(known), np.concatenate(height)
+    _, one = np.unique(np.round(known, 2), axis=0, return_index=True)
+    middle = ring.mean(axis=0)
+    surface = RBFInterpolator(known[one] - middle, height[one], kernel="thin_plate_spline")
+    return pts, surface(pts - middle)
 
 
 def _throat_frame(pts: np.ndarray, leg: _Leg) -> tuple[np.ndarray, np.ndarray, float]:

@@ -186,10 +186,16 @@ class Joins:
         return dataclasses.replace(plan, kerb=kerb, path=path, paved=paved)
 
     def shortened(self, found: list[dict]) -> list[dict]:
-        """The junctions with the open ones' lines cut to where the other road takes over, and marked `open`."""
+        """The junctions with the open ones' lines cut to where the other road takes over, and marked `open`; `beyond` is
+        the rest of each line."""
         reach = dict(zip(self.open_arms, self.stub_m, strict=True))
-        return [{**j, "open": True, "line": _first(np.asarray(j["line"], float), reach[arm(j)]).tolist()}
-                if arm(j) in reach else j for j in found]
+        out = []
+        for j in found:
+            if arm(j) in reach:
+                line, rest = _split(np.asarray(j["line"], float), reach[arm(j)])
+                j = {**j, "open": True, "line": line.tolist(), "beyond": rest.tolist()}
+            out.append(j)
+        return out
 
 
 def load(work: WorkDir) -> Joins | None:
@@ -212,13 +218,13 @@ def closed(records: list[dict]) -> list[dict]:
     return [r for r in records if not r.get("open")]
 
 
-def _first(line: np.ndarray, reach: float) -> np.ndarray:
+def _split(line: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray]:
     s = cl.cumulative(line)
     if s[-1] <= reach:
-        return line
+        return line, line[-1:]
     k = int(np.searchsorted(s, reach))
-    end = [np.interp(reach, s, line[:, 0]), np.interp(reach, s, line[:, 1])]
-    return np.vstack([line[:k], [end]])
+    at = [[np.interp(reach, s, line[:, 0]), np.interp(reach, s, line[:, 1])]]
+    return np.vstack([line[:k], at]), np.vstack([at, line[k:]])
 
 
 def _cut_to(xy: np.ndarray, seg_way: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

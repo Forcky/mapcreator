@@ -369,13 +369,13 @@ The route stage finds the real side roads that meet the route; each gets its fir
 
 ## Several joined roads in one track
 
-`docs/joined-roads.md` says how they're built. Not driven yet.
+`docs/joined-roads.md` says how they're built. `examples/networks/fern_tree.json` was driven in the game on 29 December 2026:
 
-- **To check in game** (`examples/networks/fern_tree.json`):
-  - **the four joints**, slowly and at speed, both ways: Strickland Avenue and Pillinger Drive off Huon Road, and Hillborough Road's two ends. No bump, no gap, no change of grip where one road takes over from the other, about 25 m from the junction;
-  - **off the layout's own road:** whether the game says "wrong way", counts a cut or sends the car back to the pits, and what the clock shows;
-  - **AI cars** start, keep to their road past every open side road, and finish;
-  - **the frame rate**, beside Huon Road's on its own.
+- **The four joints** have no gap, no step and nowhere to fall through, both ways, at 30 and at 38 to 59 km/h. The strongest jolt was 0.44 g, on a street of 1 in 5.
+- **Off the layout's own road:** a 12.3 km loop over four of its junctions wasn't a cut, kept the lap valid and wasn't sent to the pits, with no "wrong way" even when driving backwards. The clock ran on. What it does when the finish is crossed after a loop hasn't been tried.
+- **AI cars:** six of six finished on Huon Road and on Strickland Avenue, past every open side road.
+- **The frame rate** was 97 a second against 107 for Huon Road on its own, at the same place.
+- Changed since, from what that drive found, and to drive again: a fold in Hillborough Road's mouth at Huon Road (0.69 g at speed), a sliver of grass across the road at each joint, and the first metres of Pillinger Drive, which leant sideways.
 - The road's surface changes its look a little at a joint: the stub has a side road's worn look, and the wheel tracks start past it.
 - A footpath starts square where the joining road takes over, because side roads' stubs have none.
 - Where two roads run side by side at different heights, the ground between them can be steep along the line half way.
