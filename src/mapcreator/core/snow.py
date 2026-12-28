@@ -1,7 +1,7 @@
 """Winter snow on high ground, by the game's date.
 
 A track is built without snow, which is what the game shows without a date. CSP passes the session's date on only with
-Weather FX on. With it off, scripts are told it's day 160, 9 June, whatever the session's date (0.2.11, read in game, Dec
+Weather FX on. With it off, scripts are told it's day 160, early June, whatever the session's date (0.2.11, read in game, Dec
 2026), so the script changes nothing then. Where a track's ground is high enough for snow to lie in winter, this adds a track Lua script (`extension/snow.lua`) that reads
 the date once, as the session starts, and in a month with snow gives the ground, the roofs and the far hills snowy
 textures. Only pictures change: every mesh a car can touch keeps its place, its surface and its grip, and the road, its
@@ -347,7 +347,8 @@ function script.update(dt)
   if not sim.isWeatherFXActive or not ac.isModuleActive(ac.CSPModuleID.WeatherFX) then return end
   local day = sim.dayOfYear
   local month = 1
-  while month < 12 and day > ENDS[month] do month = month + 1 end
+  -- 1 January is day 0, whatever CSP's docs say: 15 August read as 226 in game (0.2.11).
+  while month < 12 and day >= ENDS[month] do month = month + 1 end
   local folder = 'content/tracks/' .. ac.getTrackID() .. '/extension/{FOLDER}/'
   for material, files in pairs(MATERIALS) do
     local file = FILES[files[month]]

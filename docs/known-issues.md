@@ -60,7 +60,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - **15 January:** green, as without it.
   - Grass FX's blades stay, as straw tufts through the snow and a few green ones in the patches. They look natural.
   - Low on the slopes the verge can be patchy beside whiter ground, as a piece of verge changes whole.
-  - **With Weather FX off:** green, the same as without it. At first it showed June's snow, as CSP then tells scripts it's 9 June; the script asks for Weather FX first since.
+  - **With Weather FX off:** green, the same as without it. At first it showed June's snow, as CSP then tells scripts it's early June; the script asks for Weather FX first since.
   - **Still to check:** the darker snow in full sun, how long the change holds up the start of a session, flicker, and frame rate against the same road without it.
   - Known gap: a tree model is white everywhere or nowhere on a track, so a road that climbs through the line has white trees a little below it, or green ones above.
 - whether the bark atlas holds up close: a column goes once around a branch, so a thick trunk's bark is stretched across (about 2.6 times on a 1 m-wide trunk)

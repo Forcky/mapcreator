@@ -193,6 +193,7 @@ def test_the_script_names_materials_and_files_that_are_there(tmp_path):
     update = text[text.index("function script.update"):]
     assert "if not sim.isWeatherFXActive or not ac.isModuleActive(ac.CSPModuleID.WeatherFX) then return end" in update
     assert update.index("isWeatherFXActive") < update.index("dayOfYear")
+    assert "day >= ENDS[month]" in update  # CSP's days start from 0
     for copy in copies:  # built as the ground they're copies of
         assert s.materials[copy].texture == s.materials[snow.base(copy)].texture
 
