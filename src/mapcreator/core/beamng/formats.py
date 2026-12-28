@@ -247,6 +247,20 @@ def lamp_material(name: str, colour, nits: float) -> dict:
             "castShadows": False, "Stages": [stage, {}, {}, {}]}
 
 
+INSTANCE_COLOURS = ("instanceColor", "instanceColor1", "instanceColor2")
+
+
+def signal_material(name: str, colours: str, palette: str, nits: float) -> dict:
+    """What a set of traffic lights' lenses is made of, `colours` and `palette` being pictures: each lens's colour when it's lit,
+    and which of the object's own colours (`INSTANCE_COLOURS`) lights it, by how red, green or blue the palette is there. The
+    game sets those to black or white as the lights change, and a lens is black while it's off."""
+    stage = {"baseColorMap": colours, "emissiveMap": colours, "colorPaletteMap": palette,
+             "roughnessFactor": 0.5, "metallicFactor": 0.0, "emissive": True, "emissiveFactor": [1, 1, 1],
+             "emissiveIntensityNits": nits, "instanceDiffuse": True, "instanceEmissive": True}
+    return {"name": name, "mapTo": name, "class": "Material", "persistentId": persistent_id("material", name), "version": 1.5,
+            "castShadows": False, "Stages": [stage, {}, {}, {}]}
+
+
 # How far off (m) a terrain material's middle and fine layers fade in and out, and how strong they are near and far.
 MACRO_DISTANCES, DETAIL_DISTANCES = (0, 10, 150, 1200), (0, 0, 30, 80)
 MACRO_TILE_M, DETAIL_TILE_M = 90.0, 3.0

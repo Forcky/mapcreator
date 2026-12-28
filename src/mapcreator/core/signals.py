@@ -283,11 +283,14 @@ def _int(value) -> int | None:
     return n if n > 0 else None
 
 
+def is_one_way(tags: dict) -> bool:
+    return tags.get("oneway") in ("yes", "true", "1", "-1") or tags.get("junction") in ("roundabout", "circular")
+
+
 def lanes_in(tags: dict, along_way: bool) -> int | None:
     """Lanes for traffic driving along the way (`along_way`) or against it, from `lanes`, `lanes:forward` and
     `lanes:backward`: all of `lanes` on a one-way road, half of them on a two-way one."""
-    oneway = tags.get("oneway")
-    if oneway in ("yes", "true", "1", "-1") or tags.get("junction") in ("roundabout", "circular"):
+    if is_one_way(tags):
         return _int(tags.get("lanes"))
     own = _int(tags.get("lanes:forward" if along_way else "lanes:backward"))
     if own is not None:
