@@ -54,6 +54,27 @@ def files():
         states=[("VIC", box(140, -39, 149.9, -34)), ("QLD", box(149.95, -29, 154, -10))]))
 
 
+def test_where_suburbs_have_no_boundary_a_road_is_in_the_nearest():
+    """New Zealand's: the land is shared out among the suburbs, towns and hamlets, and Australia's keep their own."""
+    land = shapely.box(170.0, -44.0, 171.0, -43.0)
+    places = [("city", "Bigton", 170.5, -43.5), ("suburb", "Ōtepoti West", 170.3, -43.5), ("hamlet", "Eastbury", 170.7, -43.5),
+              ("locality", "The Saddle", 170.5, -43.4), ("suburb", "", 170.1, -43.1)]
+    cells = make_place_names.shares(places, [land])
+    assert sorted((name, kind) for name, _, kind in cells) == [("Eastbury", "hamlet"), ("Ōtepoti West", "suburb")]
+    assert sum(shape.area for _, shape, _ in cells) == pytest.approx(land.area)
+    assert make_place_names.shares(places[:2], [land]) == []
+    nz = make_place_names.Extract([way("Pass Road", 170.45, -43.5, 170.55, -43.5, "primary")], places[:4], cells, [("NZ", land)])
+    vic = shapely.box(145.0, -37.1, 145.1, -37.0)
+    au = make_place_names.Extract([way("Pass Road", 145.02, -37.05, 145.03, -37.05)], [], [("Westham", vic, "suburb")],
+                                  [("VIC", vic)])
+    files = make_place_names.make(make_place_names.together([au, nz]))
+    label = [s[0] for s in json.loads(files["index.json"])["suburbs"]]
+    (name, *roads), = rows(files, "roads")
+    assert name == "Pass Road"
+    assert sorted(sorted(label[i] for i in r[3:]) for r in roads) == [["Eastbury NZ", "Ōtepoti West NZ"], ["Westham VIC"]]
+    assert make_place_names._state({"ISO3166-2": "NZ-OTA"}) == "NZ" and make_place_names._state({"ISO3166-2": "AU-TAS"}) == "TAS"
+
+
 def rows(files, part):
     return [row for name, text in files.items() if name[0].isdigit() for row in json.loads(text)[part]]
 

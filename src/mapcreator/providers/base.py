@@ -145,6 +145,13 @@ OSM_STREET_ITEMS = Attribution(
 )
 
 # Beaches and other sand from the local OSM index (`osm.sand`), drawn on the ground: a Produced Work too.
+OSM_LAND_COVER = Attribution(
+    dataset="Forest, scrub, swamps and towns",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 OSM_SAND = Attribution(
     dataset="Beaches and sand",
     holder="© OpenStreetMap contributors",
