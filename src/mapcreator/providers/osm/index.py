@@ -33,9 +33,11 @@ packages include.
 The index is written to a temporary file and moved into place when complete,
 so a reader never sees half an index, and it is opened read-only and
 immutable, so it can sit on a read-only mount in the worker's container.
-Rebuild it (from a newer extract) rather than updating it in place.
+Rebuild it (from a newer extract) rather than updating it in place. Two countries' indexes can be put together
+(`join_indexes`), which takes far less memory than one index of both extracts.
 
     python -m mapcreator.providers.osm.index build australia-latest.osm.pbf data/osm/australia.sqlite
+    python -m mapcreator.providers.osm.index join data/osm/australia.sqlite data/osm/new-zealand.sqlite data/osm/both.sqlite
     python -m mapcreator.providers.osm.index query data/osm/australia.sqlite 147.30 -42.82 147.34 -42.79
 
 The index is a derivative of OSM data (ODbL). It stays on the build machines;
@@ -49,6 +51,7 @@ import bz2
 import gzip
 import json
 import os
+import shutil
 import sqlite3
 import struct
 import sys
@@ -422,6 +425,82 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
     return counts
 
 
+_OWN_META = frozenset({"source", "osm_timestamp", "built", "reader", "feature_kinds"})  # what two indexes may differ in
+_TABLES = ("ways", "road_nodes", "bus_stops", "turn_bans")  # with the ids OSM gives, so never the same in two places
+
+
+def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str | os.PathLike) -> dict[str, int]:
+    """Put two indexes of places apart (two countries') together in a new file: what `build_index` makes of the two
+    extracts joined, but for the features' own numbers. Neither index is changed. Returns the counts, summed.
+
+    Both must keep the same things (`IndexUnavailable` otherwise), except a kind of feature kept for one part of the
+    world only (`features.Kind.within`), which an index with no road there may lack."""
+    first, second, dst = Path(first), Path(second), Path(out)
+    metas = [metadata(p) for p in (first, second)]
+    if any(m.get("schema") != SCHEMA_VERSION for m in metas):
+        raise IndexUnavailable(f"both indexes must have layout {SCHEMA_VERSION}; rebuild the older one")
+    counted = (metas[0].keys() | metas[1].keys()) & {*_COUNT.values(), "skipped", "road_nodes", "bus_stops", "turn_bans",
+                                                     *features.KINDS}
+    differ = sorted(k for k in (metas[0].keys() | metas[1].keys()) - _OWN_META - counted
+                    if metas[0].get(k) != metas[1].get(k))
+    kinds = [json.loads(m.get("feature_kinds", "{}")) for m in metas]
+    for kind in sorted(kinds[0].keys() | kinds[1].keys()):
+        has = [k.get(kind) for k in kinds]
+        if None not in has:
+            if has[0] != has[1]:
+                differ.append(kind)
+            continue
+        within = (has[0] or has[1]).get("within")
+        if within is None or _roads_in((first, second)[has.index(None)], within):
+            differ.append(kind)
+    if differ:
+        raise IndexUnavailable(f"the two indexes were built with different rules ({', '.join(differ)}); rebuild the "
+                               "older one")
+    counts = {k: sum(int(m.get(k, 0)) for m in metas) for k in counted}
+    times = [m.get("osm_timestamp", "") for m in metas]
+    meta = {k: v for k, v in metas[0].items() if k not in counted} | {
+        "source": " + ".join(m.get("source", "") for m in metas),
+        "osm_timestamp": min(times),  # the older one's, and "" where one has none
+        "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "feature_kinds": json.dumps(kinds[0] | kinds[1], separators=(",", ":")),
+        **{k: str(v) for k, v in counts.items()}}
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".partial")
+    try:
+        shutil.copyfile(first, tmp)
+        with closing(sqlite3.connect(tmp)) as con:
+            con.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -262144;")
+            con.execute("ATTACH DATABASE ? AS more", (str(second),))
+            for table in _TABLES:
+                if con.execute(f"SELECT 1 FROM more.{table} WHERE id IN (SELECT id FROM main.{table}) LIMIT 1"
+                               ).fetchone():
+                    raise ValueError(f"{first.name} and {second.name} hold some of the same things: their extracts "
+                                     "overlap")
+                con.execute(f"INSERT INTO main.{table} SELECT * FROM more.{table} ORDER BY id")
+            for tree in (*_RTREE.values(), "bus_stop_rtree"):
+                con.execute(f"INSERT INTO main.{tree} SELECT * FROM more.{tree}")
+            last = con.execute("SELECT coalesce(max(id), 0) FROM main.features").fetchone()[0]  # these are numbered here
+            con.execute("INSERT INTO main.features SELECT id + ?, kind, osm_type, osm_id, tags_json, geom "
+                        "FROM more.features ORDER BY id", (last,))
+            con.execute("INSERT INTO main.feature_rtree SELECT id + ?, minx, maxx, miny, maxy FROM more.feature_rtree",
+                        (last,))
+            con.execute("DELETE FROM main.meta")
+            con.executemany("INSERT INTO main.meta (key, value) VALUES (?, ?)", meta.items())
+            con.commit()
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return counts
+
+
+def _roads_in(index_path: Path, box) -> bool:
+    west, south, east, north = box
+    with closing(_connect(index_path)) as con:
+        return con.execute("SELECT 1 FROM road_rtree WHERE minx <= ? AND maxx >= ? AND miny <= ? AND maxy >= ? LIMIT 1",
+                           (east, west, north, south)).fetchone() is not None
+
+
 def _xml_features(src: Path) -> Iterator:
     with _open_xml(src) as f:
         yield from features.from_xml(f)
@@ -522,7 +601,7 @@ def _open_reader(src: Path, reader: str, locations: str | None) -> tuple[Iterato
         raise ValueError(f"reader must be auto, osmium or xml, not {reader!r}")
     if reader == "auto":
         try:
-            import osmium  # noqa: F401
+            import osmium
             reader = "osmium"
         except ModuleNotFoundError as e:
             if e.name != "osmium":
@@ -1135,6 +1214,9 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--reader", choices=("auto", "osmium", "xml"), default="auto")
     b.add_argument("--locations", help="pyosmium node location store (default: in memory, the leanest it has); "
                                        "sparse_file_array,<file> keeps them in a file, slow without room to cache it")
+    j = sub.add_parser("join", help="put the indexes of two places apart together in a new file")
+    for name in ("first", "second", "out"):
+        j.add_argument(name, type=Path)
     q = sub.add_parser("query", help="count the roads, railways, paths, service ways and buildings in a box, "
                                      "for debugging")
     q.add_argument("index", type=Path)
@@ -1161,6 +1243,13 @@ def main(argv: list[str] | None = None) -> int:
               + "".join(f", {counts[kind]:,} {kind}" for kind in features.KINDS) + " features "
               f"({counts['skipped']:,} other ways skipped) from {args.extract.name} "
               f"in {time.perf_counter() - t0:.1f} s: {args.out.name}, {size_mb:,.1f} MB")
+        return 0
+
+    if args.command == "join":
+        counts = join_indexes(args.first, args.second, args.out)
+        print(f"joined {args.first.name} and {args.second.name}: {counts['roads']:,} roads, "
+              f"{counts['buildings']:,} buildings" + "".join(f", {counts[kind]:,} {kind}" for kind in features.KINDS if kind in counts) + " features, "
+              f"in {time.perf_counter() - t0:.1f} s: {args.out.name}, {args.out.stat().st_size / 1e6:,.1f} MB")
         return 0
 
     bbox = (args.west, args.south, args.east, args.north)

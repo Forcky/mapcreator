@@ -15,7 +15,7 @@ The first road built was 11.7 km of Crown Range Road, up from Queenstown's side.
 | Land seen from kilometres off | the same 8 m model |
 | Trees | LINZ's 1 m surface model less its ground model: each crown where it stands, at its height. ESA WorldCover where the surveys have a gap |
 | What kind of tree, and the ground's look | the Land Cover Database (LCDB) in Otago, OpenStreetMap's forest, scrub, swamps and towns elsewhere (below) |
-| Buildings | LINZ's outlines, with OpenStreetMap's heights and levels |
+| Buildings | LINZ's outlines, with OpenStreetMap's heights and levels. Where LINZ's can't be reached, OpenStreetMap's alone, about three in four of them |
 | Farm fences, footpaths' widths | LINZ's land parcels |
 | Speed limits | the National Speed Limit Register, else OpenStreetMap |
 
@@ -50,8 +50,8 @@ Trees are drawn with the models there are. None of the gums is used: a tall nati
 ## Before a hosted service offers it
 
 1. **The router** needs New Zealand's roads. One GraphHopper graph can hold both countries' extracts, joined with osmium-tool.
-2. **The worker's OpenStreetMap index** needs them too: one index built from the joined extract. New Zealand's extract is about half the size of Australia's; alone, it takes 7 minutes and 1.8 GB of memory to index and comes to 1.7 GB (28 Dec 2026). From a joined extract, where Australia's land cover is read too and then left out, it takes 31 minutes and 5.0 GB, and comes to 5.5 GB.
-3. **The worker's allowlist** needs `nz-elevation.s3-ap-southeast-2.amazonaws.com`, `services.arcgis.com` and `services6.arcgis.com`. The last two serve every customer of ArcGIS Online, so buildings, parcels, speed limits and land cover are better mirrored, as the councils' kerbs are (`docs/data-flows.md`).
+2. **The worker's OpenStreetMap index** needs them too. New Zealand's extract takes 7 minutes and 1.8 GB of memory to index and comes to 1.7 GB. `python -m mapcreator.providers.osm.index join australia.sqlite new-zealand.sqlite both.sqlite` puts the two countries' indexes together in a minute and 0.4 GB; the file comes to 5.6 GB. One index built from a joined extract holds the same, but takes 31 minutes and 5.0 GB (all measured on 28 Dec 2026).
+3. **The worker's allowlist** needs one more host, `nz-elevation.s3-ap-southeast-2.amazonaws.com`: LINZ's heights and trees, and nothing else is kept there. LINZ's buildings and parcels, the speed limit register and Otago's land cover come from `services.arcgis.com` and `services6.arcgis.com`, which serve every customer of ArcGIS Online, so they stay off the list. Without them the buildings, limits and land cover are OpenStreetMap's, footpaths have their standard widths, and country roads have no fences but the mapped ones. Remutaka Hill, George Street and Tāmaki Drive build that way and pass their checks. Local copies of the four, as the councils' kerbs have (`docs/data-flows.md`), would bring them back.
 4. **The Land Cover Database for the whole country** would be better than OpenStreetMap's land cover: it tells tussock from pasture, and gorse from kānuka. Nothing waits for it. It would be downloaded once and kept beside the worker, with a setting for its place.
 5. **The switch** is one line, `NEW_ZEALAND_OPEN` in `regions/__init__.py`. With it the service's route check takes the country, the page is told of it by `/api/config` and opens links to its roads, and a refusal names both countries.
 6. **The map page's names and words** (`service/static/`). The search box's files have to be made again from both countries' extracts, `python scripts/make_place_names.py australia-latest.osm.pbf new-zealand-latest.osm.pbf`: New Zealand adds 74,000 roads and 5,600 places, 4 MB. The pages say Australia in words and in their credits, and those change with the switch.

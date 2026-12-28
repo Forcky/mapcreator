@@ -6,7 +6,8 @@
   is, and the ground's look, come from the Land Cover Database (`providers.landcare.lcdb`) in Otago, all there's a copy
   of, and elsewhere from OpenStreetMap's forest, scrub, swamps and towns (`providers.osm.land_cover`). One or the other
   for a road, never both.
-- Buildings and land parcels are LINZ's, with OpenStreetMap's heights and levels for the buildings.
+- Buildings and land parcels are LINZ's, with OpenStreetMap's heights and levels for the buildings. Where LINZ's buildings
+  can't be reached, OpenStreetMap's stand in for all of them: it holds about three in four.
 - Speed limits are the National Speed Limit Register's (`providers.nzta.speed_limits`), over OpenStreetMap's.
 - Everything else mapped is OpenStreetMap's, as on Australia's mainland.
 
@@ -17,13 +18,14 @@ and signs with towns' names, distances and school hours. `docs/new-zealand.md` l
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import numpy as np
 
 from mapcreator import regions
 from mapcreator.config import Settings
 from mapcreator.core.road_rules import NEW_ZEALAND as RULES
-from mapcreator.providers.base import OSM, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER
+from mapcreator.providers.base import OSM, OSM_BUILDINGS, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER
 from mapcreator.providers.landcare import lcdb
 from mapcreator.providers.linz import buildings, cadastre, heights
 from mapcreator.providers.linz.sheets import EPSG
@@ -33,6 +35,7 @@ log = logging.getLogger(__name__)
 
 # The two main islands and Stewart Island. Not the Chatham Islands, past 180 degrees and off this projection.
 BBOX = (166.3, -47.4, 178.7, -34.3)
+OSM_ALONE = "OpenStreetMap"  # the source of a building that's OSM's own (`buildings_credits`)
 
 
 def _elevation(settings: Settings):
@@ -56,10 +59,21 @@ def _canopy(settings: Settings):
 
 
 def _building_records(bbox: tuple, settings: Settings) -> list:
-    """LINZ's outlines, each with the levels, height and roof shape of the OSM building over it, never OSM's outline."""
+    """LINZ's outlines, each with the levels, height and roof shape of the OSM building over it, never OSM's outline; or
+    OSM's buildings alone where LINZ's can't be read. One or the other for a box, never both."""
     from mapcreator.core import buildings as bc
 
-    out = buildings.records(bbox, EPSG, settings)
+    try:
+        out = buildings.records(bbox, EPSG, settings)
+    except Exception as e:  # noqa: BLE001 - OpenStreetMap's stand in for them
+        if not settings.osm_index:
+            raise
+        from mapcreator.core import measured_buildings
+        from mapcreator.providers.osm import index
+
+        log.warning("LINZ's buildings unavailable (%s: %s); OSM's instead", type(e).__name__, e)
+        return [replace(b, source=OSM_ALONE) for b in
+                measured_buildings.combine([], index.building_records(settings.osm_index, bbox, EPSG))]
     if settings.osm_index and out:
         from mapcreator.providers.osm import index
 
@@ -68,6 +82,12 @@ def _building_records(bbox: tuple, settings: Settings) -> list:
         except Exception as e:  # noqa: BLE001 - OSM's heights are a refinement, never a reason to lose the buildings
             log.warning("OSM building heights unavailable (%s: %s)", type(e).__name__, e)
     return out
+
+
+def _footprints(bbox: tuple, settings: Settings) -> list:
+    from mapcreator.core.buildings import Footprints
+
+    return Footprints(_building_records(bbox, settings))
 
 
 def _boxes(centre_xy, reach_m: float) -> list[tuple]:
@@ -139,8 +159,8 @@ NEW_ZEALAND = regions.Region(
     key="nz", name="New Zealand", epsg=EPSG, bbox=BBOX, elevation=_elevation,
     attributions=(OSM, heights.ATTRIBUTION),
     canopy=_canopy,
-    buildings=lambda bbox, settings: [b.poly for b in buildings.records(bbox, EPSG, settings)],
-    buildings_attribution=buildings.ATTRIBUTION,
+    buildings=_footprints,
+    buildings_attribution=buildings.ATTRIBUTION, buildings_credits={OSM_ALONE: OSM_BUILDINGS},
     building_records=_building_records,
     petrol_stations=regions._osm_petrol_stations(EPSG),
     car_parks=regions._osm_car_parks(EPSG),
