@@ -709,9 +709,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():
         shutil.copyfile(power_geo, track_dir / "power.geojson")
-    guided = _write_road_guide(work, track_dir, c, scene.frame, closed=job.circuit,
-                               finish={-1 if lay.reverse else 1: road.length - d if lay.reverse else d
-                                       for lay, road, *_, placed in logic for d in [placed[0 if job.circuit else 1]]})
+    start, finish = ({-1 if lay.reverse else 1: road.length - placed[k] if lay.reverse else placed[k]
+                      for lay, road, *_, placed in logic} for k in ((0, 0) if job.circuit else (0, 1)))
+    guided = _write_road_guide(work, track_dir, c, scene.frame, closed=job.circuit, start=start, finish=finish)
     mixes = combined.gather([work.root / m.STAGE for m in (route_stage, section_stage, mesh_stage, scenery_stage)],
                             track_dir / combined.FILE)
     snowy_trees = tree_list[3] if tree_list else []
@@ -1688,15 +1688,17 @@ class _FarmGround:
         return Scene(self.frame, meshes, materials, textures=paths)
 
 
-def _write_road_guide(work: WorkDir, track_dir, c, frame, *, closed: bool, finish: dict[int, float]) -> bool:
+def _write_road_guide(work: WorkDir, track_dir, c, frame, *, closed: bool, start: dict[int, float],
+                      finish: dict[int, float]) -> bool:
     """What the on-screen app reads (`core.road_guide`), beside the track's other lists; none on a race track."""
     if not (work.root / mesh_stage.STAGE / mesh_stage.ROAD_GUIDE).exists():
         return False
-    start = float(c["s"][0])
+    first = float(c["s"][0])
     plan = work.read_json(mesh_stage.STAGE, mesh_stage.ROAD_GUIDE)
     points = frame.to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"])
-    road_guide.write(track_dir / road_guide.FILE, road_guide.document(
-        plan, points, c["s"], closed=closed, finish={way: start + at for way, at in finish.items()}))
+    start, finish = ({way: first + at for way, at in gates.items()} for gates in (start, finish))
+    road_guide.write(track_dir / road_guide.FILE,
+                     road_guide.document(plan, points, c["s"], closed=closed, start=start, finish=finish))
     return True
 
 
