@@ -242,6 +242,20 @@ class NationalElevation:
             fine[hole] += self._step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
         return fine
 
+    def lidar_mask(self, xy) -> np.ndarray:
+        """Which points the chosen source has data of its own at, not filled in from a coarser one."""
+        xy = np.asarray(xy, dtype=float)
+        if self.chosen is None:
+            return np.zeros(len(xy), dtype=bool)
+        if hasattr(self.chosen, "has"):  # a source that's filled in beyond its own data
+            return np.asarray(self.chosen.has(xy), dtype=bool)
+        return np.isfinite(self.chosen.sample(xy[:, 0], xy[:, 1]))
+
+    def sample_own(self, x, y) -> np.ndarray:
+        """Heights as `sample` gives them, but NaN in the chosen source's holes (`lidar_mask`): water, mostly."""
+        return np.where(self.lidar_mask(np.column_stack([np.ravel(x), np.ravel(y)])).reshape(np.shape(x)),
+                        self.sample(x, y), np.nan)
+
     def _step(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """How far the fine DEM stands above DEM-S round a hole in it, at points in the hole: what DEM-S is moved by
         there so that the two meet. LiDAR sees no water, so every lake is a hole, and DEM-S, which holds buildings and
