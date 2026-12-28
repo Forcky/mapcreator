@@ -32,6 +32,7 @@ OWN_GROUND_M = {2.0: 30.0, 4.0: 70.0, 8.0: 160.0, 16.0: np.inf}
 CLEAR_M = 0.05  # and how far over the terrain it lies: tufts that grow on the terrain come up through it
 EDGE_UNDER_M = 0.3  # where it ends, its edge goes this far down under the terrain
 JOIN_M = 250.0  # past the track's own ground the coarse land's heights take over within this distance
+STRIP_M = 8.0  # the longest piece of `strip`: `rasterise` looks at every post of the square round a triangle
 CHUNK = 200_000  # triangles looked at together: a long road has millions
 TOUCHING_M = 0.001
 DECK_M = 0.8  # what's laid this far over the track's own ground is a bridge's deck, with the ground under it
@@ -241,16 +242,22 @@ def squares(grid: Grid, tri: np.ndarray) -> np.ndarray:
     return out
 
 
-def along_line(grid: Grid, xy: np.ndarray, half_m: float) -> tuple[np.ndarray, np.ndarray]:
-    """The rows and columns of the grid's squares, each by its south-west post, whose middle is within `half_m` of a line."""
-    line = shapely.LineString(xy)
-    k = np.arange(-int(np.ceil(half_m / grid.cell)) - 1, int(np.ceil(half_m / grid.cell)) + 2)
-    at = np.floor((shapely.get_coordinates(shapely.segmentize(line, grid.cell)) - (grid.x0, grid.y0)) / grid.cell).astype(int)
-    near = np.unique((at[:, None] + np.stack(np.meshgrid(k, k), axis=-1).reshape(1, -1, 2)).reshape(-1, 2), axis=0)
-    near = near[((near >= 0) & (near < grid.size - 1)).all(axis=1)]
-    middle = (near + 0.5) * grid.cell + (grid.x0, grid.y0)
-    near = near[shapely.distance(line, shapely.points(middle)) <= half_m]
-    return near[:, 1], near[:, 0]
+def strip(xy: np.ndarray, half_m: float, z: float = 0.0) -> np.ndarray:
+    """A line as wide as `half_m` each side, as triangles for `rasterise`, each piece a little longer than it is so that none
+    parts from the next in a bend."""
+    xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(xy), STRIP_M))
+    along = np.diff(xy, axis=0)
+    length = np.hypot(*along.T)
+    along = along[length > 0] / length[length > 0, None]
+    side, more = np.column_stack([-along[:, 1], along[:, 0]]) * half_m, along * half_m / 2
+    a, b = xy[:-1][length > 0] - more, xy[1:][length > 0] + more
+    corners = np.stack([a + side, a - side, b - side, b + side], axis=1)
+    return np.dstack([corners, np.full(corners.shape[:2], z)])[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3, 3)
+
+
+def middles(grid: Grid, tri: np.ndarray, value: np.ndarray | None = None) -> np.ndarray:
+    """What `rasterise` has of the triangles' values at the middle of every square, by its south-west post: 255 where there's none."""
+    return rasterise(Grid(grid.x0 + grid.cell / 2, grid.y0 + grid.cell / 2, grid.cell, grid.size), tri, value)[1]
 
 
 def sunk(grid: Grid, z: np.ndarray, tri: np.ndarray, clear_m: np.ndarray, holes: np.ndarray, passes: int = 24) -> np.ndarray:

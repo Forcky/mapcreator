@@ -472,11 +472,21 @@ def test_a_car_feels_a_side_road_and_no_grass_grows_in_it(level):
         assert not grass_on & set(under)
 
 
-def test_the_squares_along_a_line_have_their_middle_near_it():
+def test_a_strip_covers_the_squares_with_their_middle_in_it():
     grid = ground.Grid(-10.0, -10.0, 2.0, 16)
-    i, j = ground.along_line(grid, np.array([[-30.0, 0.5], [5, 0.5]]), 2.0)
-    assert {*zip(i.tolist(), j.tolist())} == {(row, col) for row in (4, 5) for col in range(8)}
-    assert not len(ground.along_line(grid, np.array([[100.0, 0], [120, 0]]), 2.0)[0])
+    found = ground.middles(grid, ground.strip(np.array([[-30.0, 0.5], [5, 0.5]]), 2.0))
+    assert {*zip(*np.nonzero(found < 255))} == {(row, col) for row in (4, 5) for col in range(8)}
+    assert (ground.middles(grid, ground.strip(np.array([[100.0, 0], [120, 0]]), 2.0)) == 255).all()
+    grid, bend = ground.Grid(-40.0, -40.0, 0.5, 160), 30 * np.column_stack([f(np.arange(0, 6, 0.3)) for f in (np.cos, np.sin)])
+    x, y = (v + grid.cell / 2 for v in grid.points())
+
+    def within(line, metres):
+        return shapely.contains_xy(shapely.buffer(shapely.LineString(line), metres, cap_style="flat"), x, y)
+
+    found = ground.middles(grid, np.concatenate([ground.strip(bend, 3.0), ground.strip(bend[:4], 4.0, 1.0)]), np.repeat([7, 9], [
+        len(ground.strip(bend, 3.0)), len(ground.strip(bend[:4], 4.0))]))
+    assert (found[within(bend, 2.9)] < 255).all() and (found[~shapely.contains_xy(shapely.LineString(bend).buffer(4.6), x, y)] == 255).all()
+    assert (found[within(bend[:4], 3.9)] == 9).all()  # the higher one
 
 
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
