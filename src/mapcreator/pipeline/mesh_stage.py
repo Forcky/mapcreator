@@ -184,8 +184,8 @@ def _coarse_at(dem):
 
 
 def _stays(region, settings: Settings, work: WorkDir, c, dem) -> list | None:
-    """What keeps the ground under it where land is brought down to water on coarse heights (`water.sloped`): the houses
-    and railways the scenery stage and this one stand on the DEM's. None on a DEM that's fine throughout."""
+    """What keeps the ground under it where land is brought down to water on coarse heights (`water.sloped`): the houses,
+    railways and platforms the scenery stage and this one stand on the DEM's. None on a DEM that's fine throughout."""
     if getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M:
         if not hasattr(dem, "lidar_mask"):
             return None
@@ -194,7 +194,7 @@ def _stays(region, settings: Settings, work: WorkDir, c, dem) -> list | None:
         except Exception as e:  # noqa: BLE001 - the shores then stay as the DEM has them
             log.warning("shores left as they are: the LiDAR index is unavailable (%s: %s)", type(e).__name__, e)
             return None
-    out = [railways.zone(route_stage.rail_lines(work), 0.0)]
+    out = [railways.zone(route_stage.rail_lines(work), 0.0), platforms.zone(getattr(dem, "platforms", ()), 0.0)]
     if region.buildings is not None:
         try:  # the scenery stage's own box, so one read serves both
             out += list(region.buildings(reach.scenery_box(c["xy"]), settings))
