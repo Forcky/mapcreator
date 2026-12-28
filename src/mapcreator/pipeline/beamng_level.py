@@ -7,6 +7,7 @@ the mesh, scenery and track stages wrote, so a road, its houses and its trees ar
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import logging
 import shutil
@@ -26,8 +27,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import damp, far_ground, grass, grassfx, section, sprites, street_lights, textures, treefx
-from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, timed_runs
+from mapcreator.core import damp, far_ground, grass, grassfx, section, signals, sprites, street_lights, textures, treefx
+from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, street_names, timed_runs, traffic_lights
 from mapcreator.core.scene import Material, Scene
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -74,13 +75,17 @@ BOTH_SIDES = ("fence", "power_cable", "farm")
 
 # Side roads drawn and driven by the game's traffic: lanes, width where OpenStreetMap has none (m) and how willingly the
 # game's own drivers use them (0 to 1).
-SIDE_ROADS = {"motorway": (2, 7.4, 1.0), "trunk": (2, 7.0, 1.0), "primary": (2, 7.0, 1.0), "secondary": (2, 6.4, 1.0),
-              "tertiary": (2, 6.4, 0.9), "unclassified": (2, 6.0, 0.8), "residential": (2, 7.0, 0.8), "living_street": (1, 5.0, 0.5)}
+SIDE_ROADS = {"motorway": (7.4, 1.0), "trunk": (7.0, 1.0), "primary": (7.0, 1.0), "secondary": (6.4, 1.0),
+              "tertiary": (6.4, 0.9), "unclassified": (6.0, 0.8), "residential": (7.0, 0.8), "living_street": (5.0, 0.5)}
 NODE_EVERY_M = 12.0
+LEAST_LANE_M = 2.7
+BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
+TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
 LAMP_CD, LAMP_DEG = {"main": 20_000, "local": 7_700}, (60, 140)
 LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and how brightly it glows, as the game's own do
+LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 MIDDLE_M = 0.8  # a start this near the road's middle isn't in a lane
@@ -509,18 +514,87 @@ def _nodes(line: shapely.LineString, every: float = NODE_EVERY_M) -> np.ndarray:
 
 
 def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: float, material: str, drivability: float, *,
-                lanes: int = 2, one_way: bool = False, over_objects: bool = False, priority: int = 10,
+                lanes: tuple[int, int] = (1, 1), limit: float = 0, over_objects: bool = False, priority: int = 10,
                 looped: bool = False) -> dict:
-    left = 0 if one_way else lanes // 2
-    nodes = np.column_stack([xy, z, np.full(len(xy), width)])
+    """One road the game's traffic knows. `width` is one for all of it or one a point, `lanes` how many there are its own way
+    and the other (none: it's one way), and `limit` its speed limit in km/h, 0 for the game to make one up."""
+    nodes = np.column_stack([xy, z, np.broadcast_to(width, len(xy))])
+    one_way = not lanes[1]
     return {"class": "DecalRoad", "name": name, "position": formats.rounded(nodes[0, :3]), "material": material,
             "nodes": [formats.rounded(n) for n in nodes], "textureLength": 12, "breakAngle": 3, "renderPriority": priority,
             "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "drivability": drivability,
-            "autoLanes": False, "lanesLeft": left, "lanesRight": max(lanes - left, 1), "oneWay": one_way,
+            "autoLanes": False, "lanesLeft": 0 if one_way else lanes[0], "lanesRight": lanes[0] if one_way else lanes[1],
+            "oneWay": one_way, "speedLimit": round(limit / 3.6, 2),
             "startEndFade": [0, 0], "distanceFade": [0, 0], "looped": looped}
 
 
-def _roads(level: Level, settings: Settings, region, scene: Scene, c, sec, land: Land) -> tuple[list[dict], dict]:
+def _limit(tags: dict) -> float:
+    """A side road's speed limit in km/h: what's mapped, or a town street's usual one."""
+    said = tags.get("maxspeed", "")
+    return float(said) if said.isdigit() else TOWN_KMH if tags.get("highway") == "residential" else 0.0
+
+
+def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float], material: str) -> list[dict]:
+    """The route as the game's traffic knows it: a road for each stretch with the same lanes and speed limit, as wide as it's
+    drawn, with a point wherever another road meets it (`joins`, m along it). The first is "route"."""
+    s, closed = c["s"], race_track.is_closed(c["xy"])
+    d = np.column_stack([np.cos(c["heading"]), np.sin(c["heading"])])
+    # The game shares a road's width out among its lanes, so its points are in the middle of all of them.
+    aside = (sec["half_left"] - sec["half_right"]) / 2
+    xy = c["xy"] - (frame.e0, frame.n0) + aside[:, None] * np.column_stack([-d[:, 1], d[:, 0]])
+    width, lanes = sec["half_left"] + sec["half_right"], []
+    for k, r in enumerate(work.read_json("01_route", "runs.json")):
+        back, fit = bool(r.get("reversed")), 1
+        if (c["run"] == k).any():
+            fit = max(int(np.median(width[c["run"] == k]) / LEAST_LANE_M), 1)
+        ahead, other = (signals.lanes_in(r["tags"], along) or 1 for along in (not back, back))
+        # No more lanes than the road is drawn wide enough for.
+        lanes.append((min(ahead, fit), 0) if signals.is_one_way(r["tags"]) else (ahead, other) if ahead + other <= fit else (1, 1))
+    guide = work.root / mesh_stage.STAGE / "road_guide.json"
+    limits = json.loads(guide.read_text(encoding="utf-8"))["limits"] if guide.exists() else []
+    limit = np.zeros(len(s))
+    for at, ahead, _ in limits:
+        limit[s >= at] = ahead or 0
+    kinds = np.unique(np.column_stack([np.array(lanes)[c["run"]], limit]), axis=0, return_inverse=True)[1].ravel()
+    ends = [0, *(np.flatnonzero(np.diff(kinds)) + 1), len(s) - 1]
+    must = sorted({int(np.abs(s - at).argmin()) for at in joins} | set(ends))
+    regular = [i for i in range(0, len(s), 10) if np.abs(np.array(must) - i).min() >= 4]
+    points = np.array(sorted({*must, *regular}))
+    looped = closed and len(ends) == 2
+    if looped:  # the last place is the first again
+        points = points[:-1]
+    out = []
+    for k, (a, b) in enumerate(zip(ends[:-1], ends[1:])):
+        i = points[(points >= a) & (points <= b)]
+        if len(i) < 2:
+            continue
+        out.append(_decal_road(level, "route" if not out else f"route_{len(out) + 1}", xy[i], c["z"][i] - frame.h0,
+                               np.round(width[i], 1), material, 1.0,
+                               lanes=lanes[c["run"][a]], limit=limit[a], over_objects=True, priority=1, looped=looped))
+    return out
+
+
+def _named(level: Level, work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str, shapely.LineString, float]]) -> None:
+    """The names of the streets, for the game's small map: the route's where it isn't what the level is called, and those of
+    `sides` (name, kind, line, width), the nearest to it first."""
+    s, xy = c["s"], c["xy"] - (frame.e0, frame.n0)
+    guide = work.root / mesh_stage.STAGE / "road_guide.json"
+    named = json.loads(guide.read_text(encoding="utf-8"))["roads"] if guide.exists() else []
+    streets = []
+    for (a, name, _), b in zip(named, [*(n[0] for n in named[1:]), s[-1] + 1]):
+        part = (s >= a) & (s <= b)
+        if name and name != title and part.sum() > 1:
+            half = float(np.max((sec["half_left"] + sec["half_right"])[part])) / 2
+            streets.append(street_names.Street(name, shapely.LineString(xy[part]), half + BESIDE_M, 10))
+    route = shapely.LineString(xy)
+    ranks = list(reversed(SIDE_ROADS))
+    streets += [street_names.Street(name, line, width / 2 + BESIDE_M, 1 + ranks.index(kind))
+                for name, kind, line, width in sorted(sides, key=lambda x: route.distance(x[2])) if name != title]
+    if streets:
+        level.put(street_names.FILE, json.dumps(street_names.sites(level.name, streets)))
+
+
+def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene, c, sec, land: Land, title: str) -> tuple[list[dict], dict]:
     """The route, unseen under its own mesh, and the mapped roads round it, drawn on the ground. Returns the objects and the
     side roads as GeoJSON: they're OpenStreetMap's."""
     folder, frame, grid = "art/road", scene.frame, land.grid
@@ -533,16 +607,7 @@ def _roads(level: Level, settings: Settings, region, scene: Scene, c, sec, land:
     loose = level.material(folder, formats.material(
         f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow").transpose(
             Image.Transpose.ROTATE_90), folder), roughness=0.95))
-    xy = c["xy"] - (frame.e0, frame.n0)
-    closed = race_track.is_closed(c["xy"])
-    step = np.unique(np.append(np.arange(0, len(xy), 10), len(xy) - 1))
-    if closed:  # the last place is the first again
-        step = step[:-1][c["s"][-1] - c["s"][step[:-1]] > 3]
-    width = float(np.median(sec["half_left"] + sec["half_right"]))
-    out = [_decal_road(level, "route", xy[step], c["z"][step] - frame.h0, round(width, 1), unseen, 1.0, over_objects=True, priority=1,
-                       looped=closed)]
-
-    route = shapely.LineString(xy)
+    route, joins, out = shapely.LineString(c["xy"] - (frame.e0, frame.n0)), [], []
     lonlat, to_xy = region.to_lonlat(), region.to_xy()
     cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
     lon, lat = lonlat.transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
@@ -550,36 +615,41 @@ def _roads(level: Level, settings: Settings, region, scene: Scene, c, sec, land:
     at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
     beside = shapely.buffer(route, JOINS_M / 2)
-    features = []
+    features, named = [], []
     for way in data["elements"]:
         tags = way.get("tags", {})
-        kind = SIDE_ROADS.get(tags.get("highway", "").removesuffix("_link"))
+        kind = SIDE_ROADS.get(which := tags.get("highway", "").removesuffix("_link"))
         points = [at[n] for n in way.get("nodes", ()) if n in at]
         if way["type"] != "way" or kind is None or len(points) < 2 or tags.get("tunnel", "no") != "no":
             continue
         e, n = to_xy.transform(*np.array(points).T)
         line = shapely.LineString(np.column_stack([e, n]) - (frame.e0, frame.n0))
         gravel = section.surface_class(tags) not in (None, section.SEALED)
-        one_way = tags.get("oneway") == "yes"
+        one_way = signals.is_one_way(tags)
+        if tags.get("oneway") == "-1":  # against the way it's drawn
+            line = shapely.reverse(line)
         for i, piece in enumerate(shapely.get_parts(shapely.difference(shapely.intersection(line, box), beside))):
             if piece.geom_type != "LineString" or piece.length < 5:
                 continue
+            if tags.get("name"):
+                named.append((tags["name"], which, piece, kind[0]))
             nodes = _nodes(piece)
             for end, put in ((0, 0), (-1, len(nodes))):  # it meets the route in the middle, as the real one's centre line does
                 p = shapely.Point(nodes[end])
                 if route.distance(p) < JOINS_M:
+                    joins.append(route.project(p))
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
-                        route.interpolate(route.project(p)))[0], axis=0)
-            lanes = 1 if one_way else kind[0]
+                        route.interpolate(joins[-1]))[0], axis=0)
             name = f"road_{way['id']}_{i}"
-            out.append(_decal_road(level, name, nodes, grid.height(land.top, nodes), kind[1], loose if gravel else seal, kind[2],
-                                   lanes=lanes, one_way=one_way, over_objects=bool(land.over)))
+            out.append(_decal_road(level, name, nodes, grid.height(land.top, nodes), kind[0], loose if gravel else seal, kind[1],
+                                   lanes=(1, 0) if one_way else (1, 1), limit=_limit(tags), over_objects=bool(land.over)))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
-                               "width_m": kind[1], "license": "ODbL-1.0"}})
-    return out, {"type": "FeatureCollection", "features": features}
+                               "width_m": kind[0], "license": "ODbL-1.0"}})
+    _named(level, work, c, sec, frame, title, named)
+    return _route_roads(level, work, c, sec, frame, joins, unseen) + out, {"type": "FeatureCollection", "features": features}
 
 
 # -- where a player starts, and the sky ----------------------------------------------------
@@ -594,6 +664,9 @@ class Route:
 
     def nearest(self, at) -> int:
         return int(np.hypot(*(self.xy - at[:2]).T).argmin())
+
+    def at_station(self, station_m: float) -> int:
+        return int(np.abs(self.s - station_m).argmin())
 
     def in_lane(self, i: int, back: bool) -> tuple[np.ndarray, np.ndarray]:
         """The middle of the left lane, a hand over the road, and which way it's driven."""
@@ -695,6 +768,39 @@ def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
     return out
 
 
+def _traffic_lights(level: Level, junctions: list[traffic_lights.Junction]) -> list[dict]:
+    """Traffic lights that change, and that the game's traffic obeys: the level's two files of them, and the lenses that they
+    light, one object for each set at a junction."""
+    if not junctions:
+        return []
+    made, walkers = traffic_lights.files(junctions)
+    out, folder = [], "art/shapes/traffic_lights"
+    for kind, colours in traffic_lights.LENSES.items():
+        lit, palette = traffic_lights.pictures(kind)
+        name = f"{level.name}_{'cars' if kind == traffic_lights.CARS else 'walkers'}"
+        material = level.material(folder, formats.signal_material(
+            name, level.picture(f"{name}_lit", lit, folder), level.picture(f"{name}_palette", palette, folder), LENS_NITS))
+        for j, group in itertools.product(junctions, traffic_lights.GROUPS):
+            lenses = {k: j.lenses[group, k] for k in colours if (group, k) in j.lenses}
+            if not lenses:
+                continue
+            tri = np.concatenate([t[..., :3] for t in lenses.values()])
+            uv = np.concatenate([traffic_lights.uv(kind, k, t[..., 3:].reshape(-1, 2)) for k, t in lenses.items()])
+            faces = np.repeat(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), 3, axis=0)
+            faces /= np.maximum(np.linalg.norm(faces, axis=1, keepdims=True), 1e-9)
+            called = traffic_lights.controller(j, group, kind)
+            level.put(f"{folder}/{called}.dae", formats.dae([(1, [formats.Part(
+                material, tri.reshape(-1, 3) - j.at, faces, uv, np.arange(3 * len(tri)).reshape(-1, 3))])]))
+            out.append({"class": "TSStatic", "name": f"lenses_{called}", "shapeName": level.path(f"{folder}/{called}.dae"),
+                        "position": formats.rounded(j.at), "rotationMatrix": formats.turned(0), "scale": [1, 1, 1],
+                        "collisionType": "None", "decalType": "None", "dynamic": True,
+                        "signalInstance": traffic_lights.instance(j, group, kind), "useInstanceRenderData": True,
+                        **{k: [0, 0, 0, 1] for k in formats.INSTANCE_COLOURS}})
+    level.put(traffic_lights.FILE, json.dumps(made, indent=1))
+    level.put(traffic_lights.DEFINITIONS_FILE, json.dumps(walkers, indent=1))
+    return out
+
+
 def _sky(lat: float, lon: float) -> list[dict]:
     """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
     return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "startTime": 0.9, "time": 0.9,
@@ -711,10 +817,9 @@ def _sky(lat: float, lon: float) -> list[dict]:
             {"class": "Precipitation", "name": "rain", "dataBlock": "rain_medium", "numDrops": 0, "boxWidth": 14, "boxHeight": 8,
              "dropSize": 0.5, "minSpeed": 0.4, "maxSpeed": 0.5, "minMass": 4, "maxMass": 5, "splashSize": 0.25, "splashMS": 80,
              "useTurbulence": False, "useWind": True, "fadeDist": 5, "fadeDistEnd": 10},
-            # A light breeze with a gust now and then, for the trees.
-            {"class": "ForestWindEmitter", "name": "breeze", "windEnabled": True, "radialEmitter": False, "strength": 1.5,
-             "gustStrength": 1, "gustFrequency": 6, "gustYawAngle": 20, "gustYawFrequency": 5, "gustWobbleStrength": 0.1,
-             "turbulenceStrength": 0.5, "turbulenceFrequency": 1.5, "hasMount": False}]
+            # A light breeze, for the trees: about the middle of what the game's own levels have.
+            {"class": "ForestWindEmitter", "name": "breeze", "position": [0, 0, 0], "strength": 0.5, "gustYawFrequency": 0.1,
+             "hasMount": False}]
 
 
 # -- the level -----------------------------------------------------------------------------
@@ -740,7 +845,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             shutil.rmtree(old)
     centre = work.arrays(profile_stage.STAGE, "centreline.npz")
     sec = work.arrays(section_stage.STAGE, "section.npz")
-    c = {k: centre[k] for k in ("s", "xy", "z", "heading")}
+    c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run")}
     scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
     look = track_stage._grass_look(work)
     track_stage._match_far_ground([scene, far], look)
@@ -771,7 +876,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             scene.materials |= {k: replace(m, texture=look.road(m.texture)) for k, m in made.items()}
         for s, its in ((scene, meshes), *((s, s.meshes) for s in (far, added, *extras))):
             for m in its:
-                if not m.renderable or not m.visible or not len(m.triangles) or m.material in street_lights.LENS.values():
+                if not m.renderable or not m.visible or not len(m.triangles) or m.material in LENSES:
                     continue
                 if m.name.startswith("WATER"):
                     water.append(_part(m, _mesh_material(level, s, s.materials[m.material])))
@@ -789,7 +894,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     of_verge = s is scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or any(s is e for e in extras) else solid
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else [part])
-    roads, side_roads = _roads(level, settings, region, scene, c, sec, land)
+    roads, side_roads = _roads(level, work, settings, region, scene, c, sec, land, title)
     trees = _forest(level, work, scene, land, no_trees)
     cover = _grass(level, scene, look, land.names)
     route = Route(c, sec, frame)
@@ -802,12 +907,13 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", water, felt=False, px=1, tile_m=2_000.0))
     level.objects("roads", roads)
     level.objects("street_lights", _street_lights(level, lamps))
+    level.objects("traffic_lights", _traffic_lights(level, beamng_track.junctions(work, scene, route)))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
     level.objects("PlayerDropPoints", [
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
          "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
         for n, _, at, d in spawns])
-    groups = ("terrain", "sky_and_sun", "built", "far", "roads", "street_lights", "vegetation", "PlayerDropPoints")
+    groups = ("terrain", "sky_and_sun", "built", "far", "roads", "street_lights", "traffic_lights", "vegetation", "PlayerDropPoints")
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))

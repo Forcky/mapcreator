@@ -15,11 +15,12 @@ from PIL import Image
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import damp, grass, grassfx, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, timed_runs
+from mapcreator.core import damp, grass, grassfx, signals, street_lights, textures, treefx
+from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, street_names, timed_runs, traffic_lights
 from mapcreator.core.scene import Material, Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
+from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
 ROUTE = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
@@ -248,21 +249,21 @@ def test_every_plant_a_road_can_have_has_its_pictures():
         assert used <= set(plants.PICTURES), name
 
 
-def test_the_wind_swings_a_trees_branches_and_leaves_its_trunk_alone():
+def test_the_wind_moves_a_tree_s_leaves_and_leaves_its_wood_alone():
     model = treefx.model("euc_tall")
     parts = formats.read_dae(plants.shape(model, {"bark": "b", "leaves": "l"}))
     for name, p in parts.items():
         if name.startswith("Colmesh"):
             assert p.rgb is None
-            continue
-        out = np.hypot(p.pos[:, 0], p.pos[:, 1])
-        assert p.rgb.shape == p.pos.shape and p.rgb.min() >= 0 and p.rgb.max() <= 1
-        assert (p.rgb[out < 0.3, 0] == 0).all()  # the trunk
-        assert set(np.unique(p.rgb[:, 2])) == {plants.LEAF_FLUTTER if p.material == "l" else 0.0}
-    leaves = next(p for p in parts.values() if p.material == "l")
-    assert leaves.rgb[:, 0].max() == 1.0 and np.ptp(leaves.rgb[:, 1]) > 0.5
+        elif p.material == "b":
+            assert not p.rgb.any()
+        else:
+            out = np.hypot(p.pos[:, 0], p.pos[:, 1])
+            red, green, blue = p.rgb.T
+            assert set(red) == {plants.LEAF_FLUTTER} and 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
+            assert np.corrcoef(out, blue)[0, 1] > 0.9 and blue.max() <= 1  # the further out, the further it swings
     tall, low = (plants.definition(n, "", treefx.model(n)) for n in ("euc_tall", "manuka_shrub"))
-    assert tall["windScale"] == 1 and tall["trunkBendScale"] < low["trunkBendScale"] and tall["mass"] > low["mass"]
+    assert 0 < tall["trunkBendScale"] < low["trunkBendScale"] < 0.07  # the most the game's own trees have
 
 
 def test_a_tree_has_three_details_its_own_materials_and_a_trunk_that_stops_a_car():
@@ -550,6 +551,121 @@ def straight(length=12_000.0):
         e0 = n0 = h0 = 0.0
     return beamng_level.Route({"s": s, "xy": np.column_stack([0 * s, s]), "z": s / 100},
                               {"half_left": np.full(len(s), 3.5), "half_right": np.full(len(s), 3.5)}, Frame)
+
+
+# -- what the game's traffic knows of the roads -----------------------------------------------
+
+def a_route(tmp_path, runs, limits=(), names=(), length=1000):
+    """The roads the traffic knows of a straight road to the north, one run of tags for each of its equal parts."""
+    work = WorkDir(tmp_path / "road")
+    work.write_json("01_route", "runs.json", [{"tags": t, **({"reversed": True} if back else {})} for t, back in runs])
+    work.write_json("04_mesh", "road_guide.json", {"limits": limits, "roads": names})
+    s = np.arange(length + 1.0)
+    c = {"s": s, "xy": np.column_stack([0 * s, s]), "z": 0 * s, "heading": np.full(len(s), np.pi / 2),
+         "run": np.minimum(s * len(runs) // length, len(runs) - 1).astype(int)}
+
+    class Frame:
+        e0 = n0 = h0 = 0.0
+    return work, c, Frame
+
+
+def test_traffic_keeps_to_the_real_limits_and_lanes(tmp_path):
+    two = {"highway": "secondary"}
+    work, c, frame = a_route(tmp_path, [(two, False), (two | {"lanes:forward": "1", "lanes:backward": "2"}, True),
+                                        (two | {"oneway": "yes", "lanes": "3"}, False), (two | {"lanes": "3"}, False)],
+                             limits=[[0.0, 80, 80], [100.0, None, None], [250.0, 60, 60]])
+    sec = {"half_left": np.where(c["run"] == 1, 7.0, 3.5), "half_right": np.full(len(c["s"]), 3.5)}
+    roads = beamng_level._route_roads(beamng_level.Level("x", tmp_path), work, c, sec, frame, [133.0], "m")
+    assert [round(o["speedLimit"] * 3.6) for o in roads] == [80, 0, 60, 60, 60]
+    assert [(o["lanesLeft"], o["lanesRight"], o["oneWay"]) for o in roads] == [
+        (1, 1, False), (1, 1, False), (2, 1, False), (0, 2, True), (1, 1, False)]  # no more than it's wide enough for
+    nodes = [np.array(o["nodes"]) for o in roads]
+    assert all(np.array_equal(a[-1], b[0]) for a, b in zip(nodes, nodes[1:]))  # each begins where the one before it ends
+    assert 133.0 in nodes[1][:, 1]  # where another road meets it
+    assert nodes[2][5, 0] == -1.75 and nodes[2][5, 3] == 10.5  # its points are in the middle of all its lanes
+    assert [o["name"] for o in roads[:2]] == ["route", "route_2"]
+
+
+def test_the_small_map_knows_the_streets_names(tmp_path):
+    work, c, frame = a_route(tmp_path, [({}, False)], names=[[0.0, "Long Road", "A1"], [600.0, "Short Street", ""]])
+    sec = {"half_left": np.full(len(c["s"]), 3.5), "half_right": np.full(len(c["s"]), 3.5)}
+    level = beamng_level.Level("x", tmp_path / "levels" / "x")
+    bent = shapely.LineString([(10 + 10 * k, 300 + 30 * (k % 2)) for k in range(25)])
+    beamng_level._named(level, work, c, sec, frame, "Long Road", [
+        ("Far Lane", "residential", shapely.LineString([(900, 0), (900, 90)]), 7.0), ("Side Street", "tertiary", bent, 6.0)])
+    zones = json.loads((level.root / street_names.FILE).read_text(encoding="utf-8"))["zones"]
+    assert [z["name"] for z in zones] == ["Short Street", *["Side Street"] * 3, "Far Lane"]  # the level's own title needs none
+    assert len({z["oldId"] for z in zones}) == len(zones) and max(len(z["vertices"]) for z in zones) <= 28
+    rank = {z["name"]: z["customFields"]["values"]["priority"] for z in zones}
+    assert rank["Short Street"] > rank["Side Street"] > rank["Far Lane"]
+    side = shapely.union_all([shapely.Polygon([v[:2] for v in z["vertices"]]) for z in zones if z["name"] == "Side Street"])
+    assert side.buffer(0.1).covers(bent)
+
+
+def crossroads(tmp_path):
+    """A track's record of one crossroads with cycling lights, 500 m along a straight road to the north, and its lenses."""
+    work = WorkDir(tmp_path / "lights")
+    legs = [{"route": "before", "side": None, "heading": -np.pi / 2, "inbound": True, "outbound": True, "lanes": 1},
+            {"route": "after", "side": None, "heading": np.pi / 2, "inbound": True, "outbound": True, "lanes": 1},
+            {"route": None, "side": "L", "heading": np.pi, "inbound": True, "outbound": True, "lanes": 1, "stop_m": 9.0},
+            {"route": None, "side": "R", "heading": 0.0, "inbound": False, "outbound": True, "lanes": 1}]
+    work.write_json("01_route", "signals.json", {"sites": [{"id": 4, "node": 1, "kind": "junction", "legs": legs}]})
+    work.write_json("04_mesh", "signal_lines.json", {"drawn": [{"site": 4, "before": {"stop_m": 490.0}, "after": {"stop_m": None}}]})
+    work.write_json("04_mesh", "signals.json", {"drawn": [
+        {"site": 4, "station_m": 500.0, "vehicle_faces": 9, "cycle": {"slot": 3, "groups": ["A", "A", "B", "B"]}}, {"station_m": 900.0}]})
+    lens = np.array([[3.0, 3.4, -500.0], [3.2, 3.4, -500.0], [3.1, 3.6, -500.0]])  # our axes: up is y, and north is -z
+    scene = Scene(None, [Mesh(f"SIGNAL_LENS_3{name}_0", signals.LENS_MATERIAL, lens + (0, i / 10, 0), np.zeros((3, 3)), np.zeros((3, 2)),
+                              np.array([[0, 1, 2]])) for i, name in enumerate(("A_RED", "A_AMBER", "A_GREEN", "B_RED", "B_PED_GREEN"))])
+    return beamng_track.junctions(work, scene, straight(1000.0))
+
+
+def test_each_way_into_a_junction_stops_at_its_line_in_its_own_lane(tmp_path):
+    (j,) = crossroads(tmp_path)
+    back, ahead, side = j.ways_in  # the way out on the right has no lights
+    assert (ahead.group, back.group, side.group) == ("A", "A", "B")
+    assert ahead.stop[1] == pytest.approx(490) and ahead.stop[0] < 0 and ahead.along == pytest.approx([0, 1])
+    assert back.stop[1] == pytest.approx(510) and back.stop[0] > 0 and back.along == pytest.approx([0, -1])
+    assert side.stop[:2] == pytest.approx([-9, 500 + beamng_track.SIDE_LANE_M], abs=1) and side.along == pytest.approx([1, 0], abs=1e-9)
+    assert set(j.lenses) == {("A", "RED"), ("A", "AMBER"), ("A", "GREEN"), ("B", "RED"), ("B", "PED_GREEN")}
+
+
+def test_traffic_lights_take_turns_and_cars_obey_no_walker_s(tmp_path):
+    (j,) = crossroads(tmp_path)
+    made, walkers = traffic_lights.files([j])
+    assert traffic_lights.problems(made, []) == []
+    states = {c["name"]: c for c in made["controllers"]}
+    assert set(states) == {"cars_0_A", "cars_0_B", "walkers_0_B"}
+    turn = [[states[n]["id"] for n in names] for names in (("cars_0_A",), ("cars_0_B", "walkers_0_B"))]
+    assert [p["controllerIds"] for p in made["sequences"][0]["phases"]] == turn
+    assert {sum(x["duration"] for x in c["states"]) for c in states.values()} == {signals.CYCLE_PHASE_S}  # all of a turn alike
+    assert {s["action"] for s in walkers["states"].values()} == {"none"}
+    assert [i["name"].split("_")[0] for i in made["instances"]] == ["cars"] * 3 + ["walkers"]  # a car obeys the first it finds
+    assert made["sequences"][0]["startTime"] == 3 * signals.CYCLE_SLOT_S - signals.CYCLE_S  # it has already begun
+    assert {s["state"] for s in states["walkers_0_B"]["states"]} == set(walkers["states"])
+
+
+def test_a_level_s_traffic_lights_light_their_own_lenses(tmp_path):
+    level = beamng_level.Level("town", tmp_path / "levels" / "town")
+    objects = beamng_level._traffic_lights(level, crossroads(tmp_path))
+    made = json.loads((level.root / traffic_lights.FILE).read_text(encoding="utf-8"))
+    assert {o["signalInstance"] for o in objects} == {"cars_0_A_0", "cars_0_B_0", "walkers_0_B"}
+    assert traffic_lights.problems(made, objects) == []
+    folder = level.root / "art/shapes/traffic_lights"
+    (part,) = formats.read_dae((folder / "cars_0_A.dae").read_text(encoding="utf-8")).values()
+    stage = level.materials["art/shapes/traffic_lights"][part.material]["Stages"][0]
+    assert stage["instanceEmissive"] and stage["instanceDiffuse"] and stage["emissiveIntensityNits"] > 0
+    seen = {}
+    for which in ("baseColorMap", "colorPaletteMap"):
+        im = opened((folder / f"{stage[which].rsplit('/', 1)[-1].removesuffix('.png')}.dds").read_bytes())
+        seen[which] = [np.array(im.getpixel((8, int(v * im.height)))[:3]) for v in np.unique(part.uv[:, 1].round(3))]
+    assert [int(np.argmax(c)) for c in seen["colorPaletteMap"]] == [0, 1, 2]  # red's light is the object's first colour
+    red, amber, green = seen["baseColorMap"]
+    assert red[0] > 4 * red[1] and amber[0] > amber[1] > 4 * amber[2] and green[1] > green[2] > 4 * green[0]
+    assert [round(z, 1) for z in np.sort(part.pos[:, 2])[[0, -1]]] == pytest.approx([3.4 - 5, 3.8 - 5])
+    assert beamng_level._traffic_lights(level, []) == []
+    made["controllers"].pop()
+    found = " ".join(traffic_lights.problems(made, [*objects, {"name": "x", "signalInstance": "nobody"}]))
+    assert "has no lights" in found and "in no phase" in found and "x is lit by no traffic light" in found
 
 
 @pytest.mark.parametrize("back", (False, True))

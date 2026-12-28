@@ -32,11 +32,13 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
-| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their branches and leaves move in a light breeze: the points nearest the trunk stand still and the ends move most. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their leaves move in a light breeze, most at a branch's end. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
-| Traffic | The route and the side roads carry lanes, for the game's own traffic. Cars keep left. |
+| Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
+| Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
+| Street names | The game's small map says which street you're on. |
 | Water | The track's ponds as a shiny surface. It has no depth yet: a car doesn't float or get wet. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
@@ -129,6 +131,16 @@ how the game's own levels do it.
   light's colour in that object's `instanceColor` at night, and a material with `instanceEmissive` glows in it †.
 - **Timed runs** are folders beside the level, `gameplay/missions/<level>/timeTrial/<name>/`, with `info.json`, `race.race.json` and two
   pictures. The documentation gives only the place †.
+- **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
+  (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
+  one piece of road a car obeys the first listed †. A lamp is an object whose `signalInstance` is a light's name. The game sets
+  its `instanceColor`, `instanceColor1` and `instanceColor2` to black or white, for red, amber and green, and the material's
+  `colorPaletteMap` says by its red, green and blue which lens is which †. Words for colours in a state's `lights` count for nothing but `black` †.
+- **`speedLimit`** on a `DecalRoad` is in metres a second, and 0 lets the game make one up from the road †.
+- **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
+  `customFields`' `names`, `types` and `values` †.
+- **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and
+  drops. Wood is black †. One `ForestWindEmitter` makes the wind.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 
@@ -141,6 +153,6 @@ how the game's own levels do it.
   most 7% of that.
 
 Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, damp road,
-clouds and rain.
+clouds and rain, trees moving, traffic lights, speed limits and street names.
 
 Still to do: water has no depth, and a tuft here and there grows at a paved edge.
