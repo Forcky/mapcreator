@@ -1319,8 +1319,8 @@ def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level,
     out, _, work = level
     copy = WorkDir(tmp_path / "the_block")
 
-    def made(work, settings, to, name, season, waypoints):
-        assert season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
+    def made(work, settings, to, name, season, waypoints, lighter):
+        assert not lighter and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
         shutil.copytree(out / "levels" / name, to / "levels" / name)
         shutil.copy(out / f"{name}.zip", to)
         return {"zip_mb": 1.0}
