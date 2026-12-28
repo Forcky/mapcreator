@@ -9,7 +9,11 @@ records are marked `estimated`:
 - one on the outside on the way out, from OUTSIDE_AFTER_M past the tightest place, OUTSIDE_M long. It stops
   BETWEEN_M short of the next strip on that side, and is left out if that makes it under SHORTEST_M;
 - none on the way in, where Baskerville has none;
-- neither at a corner the venue's facts say has none (`no_ripple_strips`).
+- neither at a corner the venue's facts say has none (`no_ripple_strips`), nor anywhere up a hillclimb, whose narrow road
+  is nothing like Baskerville's, or round an oval (`banking`).
+
+Where the rule is followed, a link road's own corners (`layouts`) have theirs too, wherever the link is a road of its
+own and not the loop's or an earlier link's.
 
 **Shape.** A strip starts level at the road's edge and rises evenly to its back, or as far as clears the ground there,
 then slopes down to the verge. Where that ground is a bank it stops short. There's
@@ -28,7 +32,7 @@ from PIL import Image
 
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.mesh import _grid_triangles, _mesh
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.scene import Material
 from mapcreator.core.textures import tileable_noise
 
@@ -40,7 +44,9 @@ OUTSIDE_AFTER_M = 15.0
 OUTSIDE_M = 70.0
 BETWEEN_M = 5.0
 SHORTEST_M = 10.0
+BARE_WITHIN_M = 30.0  # a corner known to have none is this near the place the facts give, or this layout hasn't got it
 SLIVER_M = 0.3  # a patch no wider than twice this along the road's edge is no mouth
+ON_SEAL_M = 0.05
 WALL_GAP_M = 0.5  # no nearer than this to a mapped barrier
 RUN_OFF_KEYS = ("GRASS", "SAND", "RUNOFF")  # ground a strip may lie beside; any other patch is a road
 # -- shape, by place: width (measured, +-0.2 m), rise at the back (estimate), how far each end takes to reach them, and
@@ -69,8 +75,31 @@ PAINT = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEX
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     facts = venue.facts.get("ripple_strips")
-    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(venue, ctx)
-    return [part for r in records for part in _clear(r, venue, ctx)]
+    ruled = ctx.closed and "banking" not in venue.facts
+    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(venue, ctx) if ruled else []
+    found = [part for r in records for part in _clear(r, venue, ctx)]
+    return found if facts or not ruled else found + _on_links(venue, ctx, found)
+
+
+def _on_links(venue: Venue, ctx: Context, found: list[dict]) -> list[dict]:
+    """The rule's strips along the link roads. `ctx` is the loop's from here on, so each carries its own `edge`: a row
+    of (metres along its layout, east, north, height, the way out) for each of the strip's."""
+    taken = [_middle(r, *_edge(r["side"], _rows(r, ctx), ctx)) for r in found]
+    out = []
+    for walk in layouts.walks(venue, ctx):
+        if walk.swap is None:
+            continue
+        own, link = layouts.road(walk, ctx), layouts.line(walk, ctx).link
+        for r in _by_rule(venue, own, link & ~layouts.on_oval(walk, own.xy)):
+            for part in _clear(r, venue, own, taken):
+                d = _rows(part, own)
+                e, n, h, way = _edge(part["side"], d, own)
+                tarmac = np.asarray(ctx.ground(e - way[:, 0] * TUCK_M, n - way[:, 1] * TUCK_M), dtype=float)
+                h = np.where(np.isfinite(tarmac), tarmac, h)
+                part["edge"] = np.round(np.column_stack([d, e, n, h, way]), 4).tolist()
+                taken.append(_middle(part, e, n, h, way))
+                out.append({**part, "layout": walk.key})
+    return out
 
 
 def _record(side: str, place: str, a: float, b: float, estimated: bool, **known) -> dict:
@@ -94,13 +123,17 @@ def _from_fact(fact: dict, ctx: Context) -> dict:
                    **{k: fact.get(k) for k in ("width_m", "rise_m", "block_m", "colours")})
 
 
-def _by_rule(venue: Venue, ctx: Context) -> list[dict]:
+def _by_rule(venue: Venue, ctx: Context, where: np.ndarray | None = None) -> list[dict]:
+    """The rule's strips; with `where`, a mask of the stations, only those of the corners whose tightest place it has."""
     closed = is_closed(ctx.xy)
-    bare = {_nearest_corner(f["xy"], ctx) for f in venue.facts.get("no_ripple_strips", ())}
-    inside, outside = [], []
+    bare = {_nearest_corner(f["xy"], ctx) for f in venue.facts.get("no_ripple_strips", ())
+            if shapely.LineString(ctx.xy).distance(shapely.Point(f["xy"])) <= BARE_WITHIN_M}
+    inside, outside, wanted = [], [], []
     for i, c in enumerate(ctx.corners):
         if i in bare:
             continue
+        if where is None or where[int(round((c.apex_m % ctx.length) / ctx.s[1])) % len(where)]:
+            wanted += [len(inside)]
         if c.turn_deg >= LONG_TURN_DEG:
             half = max(INSIDE_M, LONG_SHARE * (c.to_m - c.from_m)) / 2
             mid = min(max(c.apex_m, c.from_m + half), max(c.to_m - half, c.from_m + half))
@@ -117,7 +150,7 @@ def _by_rule(venue: Venue, ctx: Context) -> list[dict]:
             gap = gap % ctx.length if closed else gap
             if gap > 0:
                 r["to_m"] = min(r["to_m"], r["from_m"] + gap - BETWEEN_M)
-    found = inside + outside
+    found = [side[i] for side in (inside, outside) for i in wanted]
     if not closed:
         for r in found:
             r["from_m"], r["to_m"] = max(r["from_m"], float(ctx.s[0])), min(r["to_m"], float(ctx.s[-1]))
@@ -135,25 +168,29 @@ def _nearest_corner(xy, ctx: Context) -> int | None:
     return min(range(len(ctx.corners)), key=lambda i: away(ctx.corners[i]), default=None)
 
 
-def _clear(r: dict, venue: Venue, ctx: Context) -> list[dict]:
+def _clear(r: dict, venue: Venue, ctx: Context, taken: list | None = None) -> list[dict]:
     """The strip less where a pit lane or a link road leaves the edge it lies on, and, for one put there by the rule,
-    where a barrier OSM maps stands on it or right behind it."""
+    where a barrier OSM maps stands on it or right behind it. On a link, `taken` is the strips there are: it's kept off
+    them and off the loop."""
     d = _rows(r, ctx)
-    e, n, _, out = _edge(r["side"], d, ctx)
     mid = r["width_m"] / 2
-    points = shapely.points(e + out[:, 0] * mid, n + out[:, 1] * mid)
-    near = [p.outline for p in ctx.patches if p.key and p.key not in RUN_OFF_KEYS
-            and shapely.dwithin(p.outline, points, r["width_m"]).any()]
-    roads = []
+    edge = _edge(r["side"], d, ctx)
+    points = shapely.points(shapely.get_coordinates(_middle(r, *edge)))
+    others = [p.outline for p in ctx.patches if p.key and p.key not in RUN_OFF_KEYS]
+    others += [ctx.road] if taken is not None and ctx.road is not None else []
+    near = [g for g in others if shapely.dwithin(g, points, r["width_m"]).any()]
+    roads = list(taken or [])
     if near:
         # A patch's outline may run over the road, and a little out of its far side: only what's beside the road counts.
         own = shapely.LineString(ctx.xy).buffer(float(max(ctx.half_left.max(), ctx.half_right.max())))
-        roads = [part for g in near for part in shapely.get_parts(g.difference(own))
-                 if not part.buffer(-SLIVER_M).is_empty]
+        roads += [part for g in near for part in shapely.get_parts(g.difference(own))
+                  if not part.buffer(-SLIVER_M).is_empty]
     walls = [shapely.LineString(b["xy"]) for b in venue.barriers if len(b["xy"]) > 1] if r["estimated"] else []
-    if not roads and not walls:
+    if not near and not roads and not walls:
         return [r]
     free = (shapely.distance(shapely.union_all(roads), points) > r["width_m"]) if roads else np.ones(len(d), bool)
+    if taken is not None:  # nor on seal they share, whose edge is another road's
+        free &= ~shapely.intersects(shapely.union_all(others).buffer(-ON_SEAL_M), shapely.points(*edge[:2]))
     if walls:
         free &= shapely.distance(shapely.union_all(walls), points) > mid + WALL_GAP_M
     if free.all():
@@ -161,6 +198,11 @@ def _clear(r: dict, venue: Venue, ctx: Context) -> list[dict]:
     edges = np.flatnonzero(np.diff(np.concatenate([[False], free, [False]]).astype(int)))
     runs = [(float(d[a]), float(d[b - 1])) for a, b in zip(edges[::2], edges[1::2], strict=True)]
     return [{**r, "from_m": a, "to_m": b} for a, b in runs if b - a >= SHORTEST_M]
+
+
+def _middle(r: dict, e: np.ndarray, n: np.ndarray, _, out: np.ndarray) -> shapely.LineString:
+    """The line along the middle of a strip whose front edge is `_edge`."""
+    return shapely.LineString(np.column_stack([e, n]) + out * (r["width_m"] / 2))
 
 
 def _rows(r: dict, ctx: Context) -> np.ndarray:
@@ -199,8 +241,12 @@ def _finer(d: np.ndarray, *lines: np.ndarray) -> tuple[np.ndarray, ...]:
 
 def _strip(r: dict, name: str, ctx: Context):
     """One strip's mesh, and the ground it covers."""
-    d = _rows(r, ctx)
-    e, n, h, out = _edge(r["side"], d, ctx)
+    if "edge" in r:  # a link's
+        d, e, n, h, *out = np.asarray(r["edge"], dtype=float).T
+        out = np.column_stack(out)
+    else:
+        d = _rows(r, ctx)
+        e, n, h, out = _edge(r["side"], d, ctx)
     d, e, n, h, out = _finer(d, e, n, h, out)
     along = d - d[0]
     taper = min(r["taper_m"], along[-1] / 2)

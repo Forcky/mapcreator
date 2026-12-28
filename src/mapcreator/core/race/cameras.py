@@ -16,11 +16,12 @@ the cars in view.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import numpy as np
 import shapely
 
+from mapcreator.core.circuit import is_closed
 from mapcreator.core.package import ini
 from mapcreator.core.race import Built, Context, Venue
 
@@ -41,19 +42,22 @@ FOV_FAR, FOV_NEAR = (6.0, 30.0), (25.0, 55.0)  # degrees, least and most
 
 
 class _Way:
-    """The track as one layout drives it: metres on from the start line."""
+    """The track as one layout drives it: metres on from the start line, or up a hillclimb, from the end it starts at."""
 
     def __init__(self, ctx: Context, reverse: bool):
-        self.ctx, self.sign, self.lap = ctx, -1.0 if reverse else 1.0, ctx.length
+        self.ctx, self.sign, self.lap, self.closed = ctx, -1.0 if reverse else 1.0, ctx.length, ctx.closed
+        self.zero = ctx.start_m if self.closed else ctx.length if reverse else 0.0
 
-    def station(self, u: float) -> float:
-        return (self.ctx.start_m + self.sign * u) % self.lap
+    def station(self, u):
+        s = self.zero + self.sign * np.asarray(u, float)
+        return s % self.lap if self.closed else np.clip(s, 0.0, self.lap)
 
     def on(self, station: float) -> float:
-        return (self.sign * (station - self.ctx.start_m)) % self.lap
+        u = self.sign * (station - self.zero)
+        return u % self.lap if self.closed else u
 
     def points(self, u: np.ndarray) -> np.ndarray:
-        s = (self.ctx.start_m + self.sign * np.asarray(u, float)) % self.lap
+        s = self.station(u)
         return np.column_stack([np.interp(s, self.ctx.s, v) for v in (self.ctx.xy[:, 0], self.ctx.xy[:, 1], self.ctx.z)])
 
 
@@ -100,12 +104,16 @@ def _spots(ctx: Context, station: float, blocks):
                     yield np.array([e, n, (h if math.isfinite(h) else p["z"]) + up])
 
 
-def _fov(distance: float, limits: tuple[float, float]) -> float:
-    return round(float(np.clip(2 * math.degrees(math.atan(FRAME_M / 2 / max(distance, 1.0))), *limits)), 1)
+def fov(distance: float, limits: tuple[float, float], frame_m: float = FRAME_M) -> float:
+    """The degrees that show `frame_m` at `distance`, between `limits`."""
+    return round(float(np.clip(2 * math.degrees(math.atan(frame_m / 2 / max(distance, 1.0))), *limits)), 1)
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
-    """The cameras of both directions, `from_m` and `to_m` being metres on from the start line as each drives."""
+    """The cameras of both directions, `from_m` and `to_m` being metres on from the start line as each drives. None on a
+    road with two ends (a hillclimb), which gets any road's (`core.road_cameras`)."""
+    if not is_closed(ctx.xy):
+        return []
     walls = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
     blocks = shapely.union_all(walls) if walls else None
     if blocks is not None:
@@ -133,8 +141,8 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
                 continue
             _, cam, seen, far = best
             out.append({"direction": direction, "at": [round(float(v), 2) for v in cam], "from_m": round(start % way.lap, 1),
-                        "to_m": round(to % way.lap, 1), "seen": round(seen, 2), "fov": [_fov(far.max(), FOV_FAR),
-                                                                                      _fov(far.min(), FOV_NEAR)],
+                        "to_m": round(to % way.lap, 1), "seen": round(seen, 2), "fov": [fov(far.max(), FOV_FAR),
+                                                                                      fov(far.min(), FOV_NEAR)],
                         "estimated": True})
     return out
 
@@ -150,11 +158,14 @@ def _views(records: list[dict], lap: float) -> list[tuple[dict, float, float]]:
 
 
 def line_fraction(ctx: Context, reverse: bool) -> Callable[[float], float]:
-    """Metres on from the start line, as the layout drives, to how far along its AI line that is, 0 to 1: what the
-    game's data files go by."""
+    """Metres on from the start line, as the layout drives (`_Way`), to how far along its AI line that is, 0 to 1: what
+    the game's data files go by."""
     way, line = _Way(ctx, reverse), ctx.line
     e, n, _ = ctx.frame.from_ac(line.pos)
     u = np.array([way.on(ctx.station(float(a), float(b))[0]) for a, b in zip(e, n)])
+    if not way.closed:
+        u = np.maximum.accumulate(u)
+        return lambda x: float(np.interp(x, u, line.length) / line.length[-1])
     u = np.unwrap(u, period=way.lap)
     u -= way.lap * round(u[0] / way.lap)
     u = np.maximum.accumulate(u)
@@ -169,23 +180,31 @@ def layout(ctx: Context, lay) -> Built:
     along = line_fraction(ctx, lay.reverse)
     views = _views(records, way.lap)
     cuts = [0.0, *(along(b * way.lap) for _, _, b in views[:-1]), 1.0]
-    sections = [("HEADER", {"VERSION": "3", "CAMERA_COUNT": str(len(views)), "SET_NAME": SET_NAME})]
+    shown = []
     for k, (r, a, b) in enumerate(views):
-        cam = ctx.frame.to_ac(*r["at"])
         mid = way.points(np.array([(a + b) / 2 * way.lap]))[0]
-        fwd = ctx.frame.to_ac(*mid) - cam
+        shown.append((ctx.frame.to_ac(*r["at"]), ctx.frame.to_ac(*mid), r["fov"], cuts[k], cuts[k + 1]))
+    return Built(data={FILE: document(shown)})
+
+
+def document(views: Sequence[tuple[np.ndarray, np.ndarray, Sequence[float], float, float]]) -> str:
+    """The file, of each camera's place and the point it looks at (AC axes), its narrowest and widest view in degrees,
+    and its stretch as fractions of the AI line."""
+    sections = [("HEADER", {"VERSION": "3", "CAMERA_COUNT": str(len(views)), "SET_NAME": SET_NAME})]
+    for k, (cam, look, angles, a, b) in enumerate(views):
+        fwd = np.asarray(look, float) - cam
         fwd /= np.linalg.norm(fwd)
         right = np.cross(fwd, [0.0, 1.0, 0.0])
         up = np.cross(right / np.linalg.norm(right), fwd)
         sections.append((f"CAMERA_{k}", {
             "NAME": f"Camera {k + 1}", "POSITION": _vector(cam), "FORWARD": _vector(fwd), "UP": _vector(up),
-            "MIN_FOV": f"{r['fov'][0]:g}", "MAX_FOV": f"{r['fov'][1]:g}",
-            "IN_POINT": f"{cuts[k]:.5f}", "OUT_POINT": f"{cuts[k + 1]:.5f}",
+            "MIN_FOV": f"{angles[0]:g}", "MAX_FOV": f"{angles[1]:g}",
+            "IN_POINT": f"{a:.5f}", "OUT_POINT": f"{b:.5f}",
             "SHADOW_SPLIT0": "50", "SHADOW_SPLIT1": "180", "SHADOW_SPLIT2": "600",
             "NEAR_PLANE": "0.5", "FAR_PLANE": "5000", "MIN_EXPOSURE": "0", "MAX_EXPOSURE": "10000",
             "DOF_FACTOR": "10", "DOF_RANGE": "10000", "DOF_FOCUS": "0", "DOF_MANUAL": "0",
             "SPLINE": "", "SPLINE_ROTATION": "0", "FOV_GAMMA": "0", "SPLINE_ANIMATION_LENGTH": "15", "IS_FIXED": "0"}))
-    return Built(data={FILE: ini(sections)})
+    return ini(sections)
 
 
 def _vector(v: np.ndarray) -> str:

@@ -392,16 +392,23 @@ def vertical_checks(rep: Report, label: str, line: ai_line.AiLine) -> None:
 def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSurface, hints_ini: Path, *,
                      circuit: bool = False) -> None:
     """A warning, never a failure, at each bend AC's AI would take faster than the road allows: over a crest, down
-    a steep grade, with no banking, or braking for it over a crest (`ai_line.bend_hints`, #63). It says where the
-    bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the AI file, as the
-    track stage found them, with the banking read from the road's triangles (`_banking`). Only where the car is over
-    the grip on a level road: elsewhere even 7% of banking away from the bend leaves the pace over 0.96, nowhere
-    near BEND_TRIGGER."""
+    a steep grade, with no banking, or braking for it over a crest or while turning (`ai_line.bend_hints`, #63). It
+    says where the bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the
+    AI file, as the track stage found them, with the banking read from the road's triangles (`_banking`). Only where
+    the car is over the grip on a level road: elsewhere even 7% of banking away from the bend leaves the pace over
+    0.96, nowhere near BEND_TRIGGER. And on the way into a bend the car has to brake for while it turns."""
     level = ai_line.bend_paces(line)
     short = np.interp(np.asarray(line.length, dtype=float), level["s"], level["pace"]) < 1.0
     short[1:] |= short[:-1].copy()
     short[:-1] |= short[1:].copy()
-    bends = (ai_line.lap_bend_hints if circuit else ai_line.bend_hints)(line, _banking(line, road, short))
+    # And on the way into each bend a car has to brake for while it turns: steep banking there helps it.
+    find, lap = ai_line.lap_bend_hints if circuit else ai_line.bend_hints, line.lap if circuit else 0.0
+    along = np.asarray(line.length, dtype=float)
+    for b in find(line):
+        if b.turning:
+            for t in {-lap, 0.0, lap}:
+                short |= (along + t >= b.start - BANKING_BEFORE_M) & (along + t <= b.end + ai_line.PROFILE_M)
+    bends = find(line, _banking(line, road, short))
     if not bends:
         rep.passed.append(f"{label}: no bend the AI would take faster than the road allows")
         return
@@ -418,6 +425,11 @@ def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSu
         why = ([f"over a {b.crest_radius_m:.0f} m crest"] if np.isfinite(b.crest_radius_m) else []) + [
             f"{b.descent * 100:.1f}% downhill", f"{round(b.banking * 100, 1) + 0.0:.1f}% banking"]
         where = f"at {b.start:.0f}-{b.end:.0f} m along the AI line ({', '.join(why)})"
+        if b.turning:
+            rep.warnings.append(
+                f"{label}: the {b.radius_m:.0f} m bend {where}: having to brake for it while it turns, the car may "
+                f"do {b.ai_kmh:.0f} km/h at {b.at:.0f} m, where the grip left allows {b.road_kmh:.0f} km/h; {hint}")
+            continue
         if b.car_kmh is not None and b.car_kmh > b.ai_kmh + 1.0:
             # Braking over a crest: the car is furthest over on the bend's way in, so the bend is named by its
             # tightest radius over the hint, where the hint holds the AI's corner speed lowest.
@@ -466,6 +478,7 @@ def exit_clearance_checks(rep: Report, label: str, line: ai_line.AiLine, hints_i
 
 
 BANKING_INSET_M = 0.25  # the banking is read this far inside each road edge, to be sure of hitting the road
+BANKING_BEFORE_M = 150.0  # and from this far before a bend the car has to brake for while it turns
 
 
 def _banking(line: ai_line.AiLine, road: RoadSurface, where: np.ndarray) -> np.ndarray:
@@ -1250,6 +1263,31 @@ def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[obj
     return out
 
 
+def ground_near_decks(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> dict[object, np.ndarray]:
+    """Where the ground (verge, skirt or terrain) stands within BRIDGE_GROUND_CLEAR_M of each open deck's underside, by
+    the bridge's key: the rows of its `underside` nearest those places, in order. Only the decks with any."""
+    decks = [b.deck for _, b in bridges if b.deck is not None]
+    if not decks:
+        return {}
+    boxes = np.array([d.bounds for d in decks])
+    tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
+            if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
+    ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
+    out = {}
+    for key, b in bridges:
+        if b.deck is None or b.underside is None:
+            continue
+        pts = _grid_in(b.deck, BRIDGE_SAMPLE_M)
+        if len(pts):
+            along, under = b.underside
+            _, i = cKDTree(along).query(pts)
+            top = ground.top(pts)
+            near = np.isfinite(top) & (top > under[i] - BRIDGE_GROUND_CLEAR_M)
+            if near.any():
+                out[key] = np.unique(i[near])
+    return out
+
+
 def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> dict[object, list[str]]:
     """What's wrong with each of the route's own bridges, by its key: `BRIDGE_FAULTS`' keys, none if it's sound. Every
     row of each parapet's face has a collider vertex on it (`collider_gap`), and over an open deck's plan no ground
@@ -1259,13 +1297,7 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
     walls = [nd["vertices"]["pos"][:, [0, 2]].astype(float) for nd in data["nodes"]
              if nd["class"] == 2 and nd["name"].startswith(BRIDGE_COLLIDER)]
     wall_tree = cKDTree(np.vstack(walls)) if walls else None
-    decks = [b.deck for _, b in bridges if b.deck is not None]
-    ground = None
-    if decks:
-        boxes = np.array([d.bounds for d in decks])
-        tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
-                if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
-        ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
+    near = ground_near_decks(data, bridges)
     out: dict[object, list[str]] = {}
     for key, b in bridges:
         faults = []
@@ -1275,14 +1307,8 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
             if (gap > BRIDGE_COLLIDER_GAP_M).any():
                 faults.append("collider_gap")
                 break
-        if b.deck is not None and b.underside is not None and ground is not None:
-            pts = _grid_in(b.deck, BRIDGE_SAMPLE_M)
-            if len(pts):
-                along, under = b.underside
-                _, i = cKDTree(along).query(pts)
-                top = ground.top(pts)
-                if (np.isfinite(top) & (top > under[i] - BRIDGE_GROUND_CLEAR_M)).any():
-                    faults.append("ground_above")
+        if key in near:
+            faults.append("ground_above")
         out[key] = faults
     return out
 

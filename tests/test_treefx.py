@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mapcreator.core import package, reach, sprites, treefx
+from mapcreator.core import package, reach, scenery, sprites, treefx
 
 
 def read_mesh(data: bytes):
@@ -47,7 +47,8 @@ def read_mesh(data: bytes):
 
 @pytest.fixture(scope="module")
 def lib():
-    return treefx.library()
+    """The bush's models: the street trees' own are in test_street_models.py."""
+    return treefx.library(names=[*treefx.KINDS, *treefx.VARIANTS])
 
 
 @pytest.fixture(scope="module")
@@ -157,6 +158,35 @@ def test_far_trees_are_left_to_tree_fx_billboards(lib):
         if height * 10 > treefx.LOD_REACH_M:
             capped.add(name)
     assert capped == {"euc_wet", "myrtle", "pine", "deciduous"}
+
+
+def test_the_lighter_trees_are_fewer_away_from_the_road():
+    rng = np.random.default_rng(4)
+    xy = np.column_stack([rng.uniform(0, 300, 1500), rng.uniform(0, 200, 1500)])
+    height, edge, level = rng.uniform(6, 30, 1500), xy[:, 0], np.zeros(1500)  # the road is along x = 0
+    keep = treefx.thinned(xy, height, edge, level)
+    # Every trunk a car can hit has its tree: solid ones stand within `scenery.TRUNK_REACH_M`.
+    assert treefx.LIGHTER_KEEP_M > scenery.TRUNK_REACH_M and keep[edge <= treefx.LIGHTER_KEEP_M].all()
+    share = [keep[(edge > a) & (edge <= b)].mean() for a, b in ((25, 60), (60, 120), (120, 300))]
+    assert 0.8 > share[0] > share[1] > share[2] > 0.1
+    # More stay where the ground rises from the road, as there the trees behind show between those in front.
+    assert treefx.thinned(xy, height, edge, level + 0.4).sum() > 1.3 * keep.sum()
+    # A tree goes only where a taller one stays near it, so the forest has no new clearing, and its tallest trees are there.
+    for i in np.flatnonzero(~keep)[::20]:
+        by = np.hypot(*(xy[keep] - xy[i]).T) < max(treefx.LIGHTER_SPACING) * height[i]
+        assert (height[keep][by] >= height[i]).any()
+    assert keep[np.argmax(height)]
+
+
+def test_the_lighter_trees_keep_low_trees_under_tall_ones_and_trees_on_their_own():
+    def kept(xy, height):
+        return treefx.thinned(np.array(xy, float), np.array(height, float), np.full(len(xy), 200.0), np.zeros(len(xy))).tolist()
+
+    # Beside a 40 m tree with a bare trunk, a 10 m one 12 m off fills the gap under its crown; one 5 m off goes.
+    assert kept([(0, 0), (12, 0)], [40, 10]) == [True, True] and kept([(0, 0), (5, 0)], [40, 10]) == [True, False]
+    # An avenue of trees as far apart as they're tall stays whole.
+    assert all(kept([(0, 12 * i) for i in range(20)], [12] * 20))
+    assert kept(np.zeros((0, 2)), []) == []
 
 
 def test_leaves_are_greener_than_red_and_bark_is_not():
@@ -284,7 +314,7 @@ def test_folding_keeps_pines_scales_and_small_tracks_in_mind():
 
 
 def _own(name: str) -> float:
-    return treefx.KINDS[treefx.VARIANTS[name][0] if name in treefx.VARIANTS else name].height
+    return treefx.model_height(name)
 
 
 def test_every_family_draws_its_made_up_heights_within_the_size_clip():

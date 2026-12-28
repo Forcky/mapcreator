@@ -1,0 +1,71 @@
+/* The list of reported faults (reports.html), on top of style.css. */
+
+.reports {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 2.5rem;
+}
+
+.key-form {
+  max-width: 24rem;
+}
+
+.key-form .button {
+  margin-top: 1rem;
+}
+
+.week {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+}
+
+.week-kinds {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+}
+
+.week-kinds:empty {
+  display: none;
+}
+
+.reports-map {
+  position: relative;
+  height: 45vh;
+  min-height: 280px;
+  margin: 1rem 0;
+  border: 1px solid var(--border);
+}
+
+.report-list {
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.report-item {
+  margin: 0 0 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.report-item.chosen {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.report-what {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.report-about {
+  margin: 0.15rem 0 0.5rem;
+  color: var(--muted);
+}
+
+.report-item .row {
+  margin: 0;
+}

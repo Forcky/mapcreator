@@ -845,6 +845,7 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             "sport",  # a kart track's width (`core.section`)
              # A raised table mapped as the way over it (`core.speed_humps`).
              "traffic_calming",
              # A school zone's limit and hours (`core.school_zones`).
@@ -946,6 +947,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # are what the rest of the build sees.
     if job.circuit:
         data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
+    else:
+        data = race_track.with_lanes(data, tracks, np.column_stack([wx, wy]), to_xy)
     guide = None
     if job.guide:
         guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg

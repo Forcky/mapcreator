@@ -6,8 +6,8 @@ file under the track's `extension/` folder. These are a track's only trees: the 
 
 The models are generated here (dry and wet-forest eucalypts, wattle, tea-tree, myrtle, and pines grown and young), so
 there's no licensing question. They share one bark atlas and one leaf atlas (`sprites`), so every model's
-textures are the same bytes; the tree fern (`fern_model`) and the bushes (`shrub_model`) each add a texture that only
-they carry. CSP ships no
+textures are the same bytes; the tree fern (`fern_model`), the bushes (`shrub_model`) and the street trees' own models
+(`core.street_models`: palms, planes, jacarandas and the like) each add a texture that only they carry. CSP ships no
 tree models of its own. Which model draws a tree comes from its height, and where there's a vegetation map from
 its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees would draw costs as much as
 any other, so it folds into a similar one (`fold_rare`).
@@ -47,6 +47,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from mapcreator.core import leaf_outline, package, reach, sprites, textures
 from mapcreator.core.kn5 import tangents
@@ -66,17 +67,33 @@ assert VERTEX.itemsize == 44
 
 MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds"),
              "fronds": ("fronds.dds", "leaves_nm.dds"),  # tree ferns only
-             "shrubs": ("shrubs.dds", "leaves_nm.dds")}  # heath and gorse only
+             "shrubs": ("shrubs.dds", "leaves_nm.dds"),  # heath and gorse only
+             "street": ("street.dds", "leaves_nm.dds")}  # the street trees' own models only (`street_models`)
 
 # Per LOD: polygon sides for trunk, limbs and twigs (0 = left out), share of the leaf cards kept,
 # and how much bigger the kept cards get so the crown keeps its fullness.
 LOD_SIDES = ((10, 6, 4), (7, 4, 3), (5, 3, 0))
 LOD_CARDS = (1.0, 0.5, 0.22)
 LOD_CARD_SCALE = (1.0, 1.3, 1.85)
+
+
+def _street_atlas():
+    from mapcreator.core import street_models  # it imports this module
+
+    return street_models.atlas()
+
+
 # Materials drawn on square cards, and the picture each wears: their cards are written cut to what's on them
 # (`leaf_outline`), in every LOD but the last, whose cards are too small on the screen to be worth the triangles. Not the
 # bushes': their picture fills its square, so a cut takes off an eighth for twice the triangles.
-CARDS = {"leaves": sprites.leaf_sprays}
+CARDS = {"leaves": sprites.leaf_sprays, "street": _street_atlas}
+# The lighter trees, for VR and older PCs (`Job.lighter_trees`): fewer of them away from the road (`thinned`).
+LIGHTER_KEEP_M = 25.0  # every tree this near the road's edge stays: further than a trunk is solid (`scenery.TRUNK_REACH_M`)
+# How near a taller tree that stays one goes, as a share of its own height: at LIGHTER_KEEP_M, and from LIGHTER_SPACED_M.
+# Nearer where the ground rises from the road, as there the trees behind show between those in front, against the sky.
+LIGHTER_SPACING, LIGHTER_SPACING_RISING = (0.5, 0.9), (0.25, 0.4)
+LIGHTER_SPACED_M = 120.0
+LIGHTER_RISE = (0.05, 0.25)  # metres up for each metre from the road: as level ground to here, and rising in full from here
 
 
 # -- xxHash32 ------------------------------------------------------------------------
@@ -250,8 +267,11 @@ PLANTED = {"orchard_tree": Kind(3.1, 0.13, (5, 6), (12, 30), 0.3, 0.055, sprites
            "orchard_evergreen": Kind(3.2, 0.15, (6, 8), (24, 50), 0.36, 0.07, sprites.MYRTLE_CELLS, 1.05, 4, 2,
                                      sprites.GREY_BARK)}
 PLANTED_LOD_ENDS_M = (10.0, 22.0, 45.0)  # about 1.65 times further in game; only the first rows are models
-DECIDUOUS = ("deciduous", "deciduous_small")
-MODEL_NAMES = (*KINDS, *VARIANTS)
+# The street trees' own models, for the ones whose species a council names (`core.street_models`, which builds them).
+STREET_MODELS = ("palm_feather", "palm_date", "palm_fan", "norfolk_pine", "plane_tree", "shade_tree", "evergreen_tree",
+                 "jacaranda", "she_oak_tree")
+DECIDUOUS = ("deciduous", "deciduous_small", "plane_tree", "shade_tree")
+MODEL_NAMES = (*KINDS, *VARIANTS, *STREET_MODELS)
 # Which models suit trees of each height: (up to metres, {model: share}).
 HEIGHT_BANDS = (
     (9.0, {"wattle": 0.6, "euc_young": 0.4}),
@@ -296,9 +316,9 @@ FAMILY_BANDS = {
     "plantation_euc": ((25.0, {"euc_young": 1.0}), (np.inf, {"euc_tall": 1.0})),
     "willow": _DECIDUOUS,  # willows turn yellow and drop their leaves too
     "mallee": ((np.inf, {"euc_young": 1.0}),),  # a low eucalypt until mallee has its own multi-stemmed model
-    # Street trees (`core.street_trees`) until a plane or a pear has a model of its own: a planted broadleaf draws as
-    # the myrtle's dense domed crown from low down, and a young one (up to 9 m: the myrtle can't go lower at the 0.3
-    # size clip) as the wattle's small rounded one. A street tree of unknown species is mostly broadleaf, with a share of
+    # Broadleaves without a look of their own (`species.street_look`): a council's unnamed evergreen draws as the
+    # myrtle's dense domed crown from low down, and a young one (up to 9 m: the myrtle can't go lower at the 0.3 size
+    # clip) as the wattle's small rounded one. A street tree of unknown species is mostly broadleaf, with a share of
     # gums (an estimate of Hobart's mix: its layer names no species). Those broadleaves are drawn as deciduous: the
     # council's Street Tree Strategy (2017) puts native trees at 12% and gives no deciduous share, so 70% is an estimate.
     "broadleaf": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 1.0})),
@@ -309,7 +329,21 @@ FAMILY_BANDS = {
                       (np.inf, {"euc_spread_rough": 0.6, "euc_tall_rough": 0.4})),
     "savanna_smooth": ((15.0, {"euc_spread": 0.8, "euc_young": 0.2}), (np.inf, {"euc_spread": 0.6, "euc_tall": 0.4})),
     "savanna_low": ((np.inf, {"euc_young": 0.6, "wattle": 0.4}),),
+    # Street trees with a look of their own (`species.street_look`): one model at every height, 3 to 27 m.
+    **{look: ((np.inf, {name: 1.0}),) for look, name in {
+        "palm_feather": "palm_feather", "palm_date": "palm_date", "palm_fan": "palm_fan", "norfolk_pine": "norfolk_pine",
+        "plane": "plane_tree", "shade_tree": "shade_tree", "upright": "shade_tree", "evergreen": "evergreen_tree",
+        "fig": "evergreen_tree", "jacaranda": "jacaranda", "poinciana": "jacaranda",
+        "street_she_oak": "she_oak_tree"}.items()},
 }
+# How wide a look's crown is drawn against its model's own (`street_width`). From the crowns Sydney, the Gold Coast and
+# Adelaide measured (Dec 2026), as a share of the tree's height: pears 0.43 and poplars 0.5 where other shade trees are
+# 0.7 to 0.9, figs 1.0 where other evergreens are 0.5 to 0.86, poincianas a little wider than jacarandas.
+STREET_WIDTH = {"upright": 0.55, "fig": 1.45, "poinciana": 1.1}
+# A palm's crown hardly grows once it has a trunk, so a tall one's is drawn narrower for its height, and a young one's
+# wider: by its size to this power.
+PALM_WIDTH_POWER = -0.5
+PALMS = ("palm_feather", "palm_date", "palm_fan")
 SIZE_CLIP = (0.3, 3.0)  # a tree's scale against its model's own height (trees.txt `size`)
 # Every model a track ships costs draw calls and memory, about 0.3% of frame rate each (the gaming PC's 4 against
 # 12 models), whether it draws thousands of trees or five. So a model drawn by fewer than FOLD_SHARE of a track's
@@ -330,6 +364,16 @@ FOLD_INTO = {
     "deciduous": ("deciduous_small",),
     "deciduous_small": ("deciduous",),
     "pine_young": ("pine",),  # only where the clip allows: a handful of 10-12 m pines among grown ones
+    # A palm only looks like another palm, and nothing looks like a Norfolk Island pine. Not into the date palm: its trunk is
+    # thicker than a place kept for another palm allows (`street_trunks`).
+    "palm_feather": ("palm_fan",),
+    "palm_fan": ("palm_feather",),
+    "palm_date": ("palm_feather", "palm_fan"),
+    "plane_tree": ("shade_tree", "deciduous"),
+    "shade_tree": ("plane_tree", "deciduous"),
+    "evergreen_tree": ("myrtle", "wattle"),
+    "jacaranda": ("evergreen_tree", "myrtle", "wattle"),
+    "she_oak_tree": ("tea_tree", "evergreen_tree"),
 }
 
 
@@ -632,10 +676,53 @@ def model(name: str, seed: int = 5) -> TreeModel:
         return shrub_model(name, seed)
     if name in PLANTED:
         return build_model(name, seed + 100 + list(PLANTED).index(name), PLANTED[name])
+    if name in STREET_MODELS:
+        from mapcreator.core import street_models  # it builds with this module's parts
+
+        return street_models.build(name, seed)
     if name in VARIANTS:
         base, bark = VARIANTS[name]
         return build_model(name, seed + list(KINDS).index(base), replace(KINDS[base], bark=bark))
     return build_model(name, seed + list(KINDS).index(name))
+
+
+@lru_cache(maxsize=len(STREET_MODELS))
+def _street_size(name: str) -> tuple[float, float]:
+    """A street model's own height and its trunk's radius, metres."""
+    m = model(name)
+    return m.box[0], trunk_radius(m)
+
+
+def model_height(name: str) -> float:
+    """A model's own height in metres: a street model's measured, any other's as its `Kind` gives it."""
+    if name in STREET_MODELS:
+        return _street_size(name)[0]
+    return KINDS[VARIANTS[name][0] if name in VARIANTS else name].height
+
+
+def street_width(looks: np.ndarray, size: np.ndarray) -> np.ndarray:
+    """How much wider than its model each street tree is drawn, by its look (`species.street_look`) and its size against
+    the model's; 1 for a family of the bush's."""
+    looks, size = np.asarray(looks, dtype=object), np.asarray(size, float)
+    out = np.array([STREET_WIDTH.get(k, 1.0) for k in looks], float)
+    palms = np.isin(looks.astype(str), PALMS)
+    out[palms] *= np.maximum(size[palms], 1e-6) ** PALM_WIDTH_POWER
+    return out
+
+
+def street_trunks(looks: np.ndarray, height: np.ndarray, widest: float = 1.0) -> np.ndarray:
+    """The trunk's radius each street tree with a look of its own is drawn with at most, `widest` being its own width; 0
+    for the bush's families, whose trunks `street_trees.TRUNK_PER_M` bounds."""
+    looks, height = np.asarray(looks, dtype=object), np.asarray(height, float)
+    out = np.zeros(len(height))
+    for look in {k for k in looks.tolist() if k in FAMILY_BANDS}:
+        name = next(iter(FAMILY_BANDS[look][0][1]))
+        if name in STREET_MODELS:
+            mine = looks == look
+            own, radius = _street_size(name)
+            size = np.clip(height[mine] / own, *SIZE_CLIP)
+            out[mine] = radius * size * street_width(looks[mine], size) * widest
+    return out
 
 
 def reach_below(m: TreeModel, size: np.ndarray, below_m: float) -> np.ndarray:
@@ -673,6 +760,13 @@ def fern_textures() -> dict[str, bytes]:
 def shrub_textures() -> dict[str, bytes]:
     """The bushes' own texture, over the shared ones."""
     return {"shrubs.dds": textures.to_dds(sprites.shrub_sprays(), "DXT5", fill=sprites.solid_fill)}
+
+
+def street_textures() -> dict[str, bytes]:
+    """The street models' own texture, over the shared ones."""
+    from mapcreator.core import street_models
+
+    return {"street.dds": textures.to_dds(street_models.atlas(), "DXT5", fill=sprites.solid_fill)}
 
 
 def texture_files() -> dict[str, bytes]:
@@ -796,6 +890,28 @@ def written(model: TreeModel) -> list[dict[str, Geometry]]:
              for material, g in lod.items()} for lod in model.lods]
 
 
+def thinned(xy: np.ndarray, height: np.ndarray, edge_m: np.ndarray, rise: np.ndarray) -> np.ndarray:
+    """Which trees the lighter trees keep: all within LIGHTER_KEEP_M of the road's edge (`edge_m`), and beyond it those with
+    no taller one that's kept near them (LIGHTER_SPACING, by `rise`, how steeply the ground goes up to each from the road). So
+    a forest keeps its edge and its tallest trees, low trees stay under tall ones, and a tree on its own always stays."""
+    keep = np.ones(len(xy), bool)
+    far = np.flatnonzero(edge_m > LIGHTER_KEEP_M)
+    if not len(far):
+        return keep
+    level, rising = (np.interp(edge_m, (LIGHTER_KEEP_M, LIGHTER_SPACED_M), s) for s in (LIGHTER_SPACING, LIGHTER_SPACING_RISING))
+    apart = (level + (rising - level) * np.interp(rise, LIGHTER_RISE, (0, 1))) * height
+    tallest_first = np.argsort(-height, kind="stable")
+    rank = np.empty(len(xy), np.int64)
+    rank[tallest_first] = np.arange(len(xy))
+    near = cKDTree(xy[far])
+    for i in tallest_first:
+        if keep[i]:
+            j = far[near.query_ball_point(xy[i], max(LIGHTER_SPACING) * height[i])]
+            j = j[rank[j] > rank[i]]
+            keep[j[np.hypot(*(xy[j] - xy[i]).T) < apart[j]]] = False
+    return keep
+
+
 def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
     """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
     height, half_w = model.box
@@ -883,7 +999,7 @@ def fold_rare(model: np.ndarray, height: np.ndarray, names: list[str]) -> tuple[
     for i in np.flatnonzero((counts > 0) & (counts < rare)):
         mine = model == i
         for target in FOLD_INTO.get(names[i], ()):
-            size = height[mine] / KINDS[VARIANTS[target][0] if target in VARIANTS else target].height
+            size = height[mine] / model_height(target)
             if target in stays and SIZE_CLIP[0] <= size.min() and size.max() <= SIZE_CLIP[1]:
                 model[mine] = names.index(target)
                 folded[names[i]] = target

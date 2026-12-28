@@ -22,6 +22,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.providers.venues import catalogue
 from mapcreator.service import api, routing
 from mapcreator.service.settings import ServiceSettings
 
@@ -729,9 +730,10 @@ def test_a_race_track_with_one_way_round_lists_no_layouts(monkeypatch):
     assert found["race_track"] == {"layouts": [], "one_way": False, "message": "It's built as a race track."}
 
 
-def test_only_a_race_track_driven_all_round_is_previewed_as_one(monkeypatch):
+def test_a_preview_says_when_the_road_is_a_race_track(monkeypatch):
     assert "race_track" not in preview(monkeypatch, EMPTY, ROUND, roads=osm((LOOP, {"highway": "tertiary"})))
-    assert "race_track" not in preview(monkeypatch, tracks(), (0, 15), circuit=False)
+    part = preview(monkeypatch, tracks(), (0, 15), circuit=False)["race_track"]
+    assert part["message"] == "It's built as a race track." and not part["layouts"]
     refused = preview(monkeypatch, osm((LOOP * 0.05, RACEWAY)), ROUND, scale=0.05)  # under 300 m round
     assert "too_short" in refused and "race_track" not in refused
 
@@ -769,3 +771,12 @@ def test_a_circuit_on_public_roads_is_named_for_the_venue_not_its_streets():
     assert track_stage._title(runs, "x", race.Venue(1, "Albert Park Circuit")) == "Albert Park Circuit"
     assert track_stage._title(runs, "x", race.Venue(1, None)) == track_stage._title(runs, "x") == "Aughtie Drive"
     assert all((venues.load(way).get("name") or {}).get("value") for way in venues.ROAD_CIRCUITS)
+
+
+def test_a_hillclimb_on_a_public_road_is_named_for_the_climb():
+    runs = [{"from_m": 0.0, "to_m": 1000.0, "tags": {"name": "Avondale Road"}}]
+    climb = next(t for t in catalogue.TRACKS if t.key == "huntley")
+    for points in (climb.waypoints, climb.waypoints[::-1]):
+        assert track_stage._title(runs, "x", None, points) == "Huntley Hillclimb"
+    moved = [Waypoint(lon=climb.waypoints[0].lon + 1e-4, lat=climb.waypoints[0].lat), *climb.waypoints[1:]]
+    assert track_stage._title(runs, "x", None, moved) == "Avondale Road", "any other stretch is that road"

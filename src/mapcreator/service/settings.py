@@ -44,6 +44,9 @@ class ServiceSettings:
     # Offer the ready-made tracks (`example_tracks`) at tracks.html, and have the worker rebuild each one weekly. Off by
     # default: a copy of the service someone runs for themselves shouldn't start building tracks nobody asked it for.
     example_tracks: bool = False
+    # Let people report a fault on a finished track (`reports`), and open the page that lists the reports with this key.
+    # None, the default, is neither: a copy of the service nobody reads the reports of shouldn't ask for them.
+    reports_token: str | None = field(default=None, repr=False)
     # Where finished tracks are stored, and the public URL prefix they're downloaded from. A prefix
     # starting with "/" makes the web app serve `storage_dir` itself, which only suits local runs.
     storage_dir: Path = Path("out/service/downloads")
@@ -85,6 +88,12 @@ class ServiceSettings:
             raise ValueError("MAPCREATOR_GRAPHHOPPER_URL must be an http(s) URL when the router is graphhopper")
         if self.worker_token is not None and len(self.worker_token) < MIN_TOKEN_LENGTH:
             raise ValueError(f"MAPCREATOR_WORKER_TOKEN must be at least {MIN_TOKEN_LENGTH} characters")
+        if self.reports_token is not None:
+            if len(self.reports_token) < MIN_TOKEN_LENGTH:
+                raise ValueError(f"MAPCREATOR_REPORTS_TOKEN must be at least {MIN_TOKEN_LENGTH} characters")
+            if self.reports_token == self.worker_token:
+                raise ValueError("MAPCREATOR_REPORTS_TOKEN must not be the worker's token: whoever reads the reports "
+                                 "could then take jobs")
         if bool(self.turnstile_secret) != bool(self.turnstile_site_key):
             raise ValueError("set both MAPCREATOR_TURNSTILE_SECRET and MAPCREATOR_TURNSTILE_SITE_KEY, or neither")
         if self.storage not in ("local", "s3", "public"):
@@ -139,6 +148,7 @@ class ServiceSettings:
             ("raceway_index", "RACEWAY_INDEX", Path),
             ("route_guide", "ROUTE_GUIDE", _flag),
             ("example_tracks", "EXAMPLE_TRACKS", _flag),
+            ("reports_token", "REPORTS_TOKEN", str),
             ("storage_dir", "STORAGE_DIR", Path),
             ("download_base", "DOWNLOAD_BASE", str),
             ("public_url", "PUBLIC_URL", str),

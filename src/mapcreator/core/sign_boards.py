@@ -677,10 +677,10 @@ def named(placed: Sequence[Placed]) -> list[Board]:
 def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mouths: dict | None = None,
           keep_out: Sequence = (), blocked: dict | None = None, posts: Sequence[tuple[float, float, float]] = (),
           speed: Sequence[tuple[int, str]] = (), standing: Sequence[tuple[float, float]] = (),
-          height: Callable | None = None) -> Built:
+          height: Callable | None = None, paved: shapely.Geometry | None = None) -> Built:
     """The boards as meshes in AC axes, their texture, a summary and a record of each. `mouths`: the side roads'
-    (`core.junctions.Mouth`) by junction id; `keep_out`, `blocked`, `posts` and `height` as `core.signs.build` takes
-    them; `speed`: (station, side) of the speed signs, and `standing`: (e, n) of other signs' own posts, which these
+    (`core.junctions.Mouth`) by junction id; `keep_out`, `blocked`, `posts`, `height` and `paved` as `core.signs.build`
+    takes them; `speed`: (station, side) of the speed signs, and `standing`: (e, n) of other signs' own posts, which these
     keep APART_M from."""
     stats = {"posts": 0, "boards": 0, "by_face": {}, "left_out": 0}
     records: list = []
@@ -689,9 +689,8 @@ def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mo
     tex = atlas([f for b in boards for f in b.faces])
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL))
     registry = signs._Posts(posts)
-    keep = shapely.unary_union(list(keep_out)) if keep_out else None
-    if keep is not None:
-        shapely.prepare(keep)
+    keep = signs._prepared(keep_out)
+    shapely.prepare(paved)
     half_max = np.maximum(road.half["L"], road.half["R"])
     tree = cKDTree(road.xy)
     taken = [(road.s[i], side) for i, side in speed]
@@ -699,7 +698,7 @@ def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mo
     second = []  # a wide board's other post: e, n, the ground's height, its top
     for q in boards:
         got = _on_route(q, road, registry, blocked, taken, others) if q.junction is None else _on_side(
-            q, (mouths or {}).get(q.junction), registry, keep, tree, half_max, height)
+            q, (mouths or {}).get(q.junction), registry, keep, tree, half_max, height, paved)
         if got is None:
             stats["left_out"] += 1
             records.append(_record(q) | {"left_out": "no_clear_place"})
@@ -766,11 +765,12 @@ def _on_route(q: Board, road, registry, blocked, taken, others):
     return None
 
 
-def _on_side(q: Board, mouth, registry, keep, tree, half_max, height):
+def _on_side(q: Board, mouth, registry, keep, tree, half_max, height, paved=None):
     if mouth is None:
         return None
     got = signs._beside(np.asarray(mouth.line, float), q.d_m, mouth.half_m, 1.0 if q.placed.side == "L" else -1.0,
-                        q.height, [-q.placed.facing], registry, keep, tree, half_max, height, top=POST_TOP_M)
+                        q.height, [-q.placed.facing], registry, keep, tree, half_max, height, top=POST_TOP_M,
+                        paved=paved)
     if got is None:
         return None
     p, bottom, outward = got

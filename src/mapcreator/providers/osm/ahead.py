@@ -21,6 +21,7 @@ from scipy.spatial import cKDTree
 from mapcreator.core.distance_signs import NEAR_KM, REACH_KM, Ahead
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import places
+from mapcreator.providers.osm.places import km_between
 
 TILE_DEG = 0.03  # the index is read in squares this wide, as the road runs through them
 AT_KM = 0.05  # the start, on the road
@@ -56,7 +57,7 @@ class _Road:
             if not round_ and self.number not in (r.strip().upper() for r in tags.get("ref", "").replace("/", ";").split(";")):
                 continue
             c, n = np.frombuffer(coords, "<f8").reshape(-1, 2), np.frombuffer(nodes, "<i8").tolist()
-            d = _km(c[:-1], c[1:]).tolist()
+            d = km_between(c[:-1], c[1:]).tolist()
             oneway = tags.get("oneway")
             if oneway == "-1":
                 n, c, d = n[::-1], c[::-1], d[::-1]
@@ -66,12 +67,6 @@ class _Road:
                 if both:
                     self.at[v].append((u, far))
             self.xy.update(zip(n, map(tuple, c.tolist())))
-
-
-def _km(a, b) -> np.ndarray:
-    a, b = np.asarray(a, float), np.asarray(b, float)
-    k = np.cos(np.radians((a[..., 1] + b[..., 1]) / 2))
-    return 111.195 * np.hypot((b[..., 0] - a[..., 0]) * k, b[..., 1] - a[..., 1])
 
 
 def along(index_path, start: tuple[float, float], heading: tuple[float, float], number: str, epsg: int) -> list[Ahead]:
@@ -93,7 +88,7 @@ def along(index_path, start: tuple[float, float], heading: tuple[float, float], 
         begun, behind = _begin(road, p, way, k)
         if not begun:
             return []
-        towns = [t for t in places.everywhere(index_path, tuple(BESIDE_KM)) if _km(t.xy, p) <= REACH_KM]
+        towns = [t for t in places.everywhere(index_path, tuple(BESIDE_KM)) if km_between(t.xy, p) <= REACH_KM]
         if not towns:
             return []
         at = np.array([t.xy for t in towns])

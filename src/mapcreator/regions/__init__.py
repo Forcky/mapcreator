@@ -116,6 +116,9 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
+    # A council's footpaths as areas for a list of bboxes (`core.kerbs.Footways`), or None where there are none to be had
+    # (`providers.councils.footpaths`).
+    footpaths: Callable[[list, Settings], object] | None = None
     # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres; then 1 for one
     # on a timber pole, where that's known), or None: they stand at their own places beside the road
     # (`core.street_lights`). The callable returns None without a mirror.
@@ -128,6 +131,9 @@ class Region:
     # The places ahead on a numbered road (`providers.osm.ahead.along`: from where, which way, the road's number), or None:
     # what's on the green distance signs (`core.distance_signs`).
     places_ahead: Callable[[tuple, tuple, str, Settings], list] | None = None
+    # The fixed speed cameras beside a route, a line in the region's CRS (`core.road_guide.Camera`s), or None: what the
+    # on-screen app warns of.
+    speed_cameras: Callable[[object, Settings], list] | None = None
     # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
     # Wales' own sign. None: nowhere in the region.
     school_zone_end_signs: Callable[[tuple], bool] | None = None
@@ -341,8 +347,9 @@ def _council_road_widths(epsg: int) -> Callable[[list, Settings], object]:
 
 def _council_retaining_walls(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' retaining walls in the boxes (in `epsg`), each once, and their attributions, from the kerb lines'
-    mirror (`kerb_lines`; or, in development, `live` from their servers): the Gold Coast's, in MGA zone 56
-    (`providers.councils.retaining_walls.AREAS`). None where it's not set, or the mirror has no walls."""
+    mirror (`kerb_lines`; or, in development, `live` from their servers): the Gold Coast's in MGA zone 56 and
+    Launceston's in Tasmania (`providers.councils.retaining_walls.AREAS`). None where it's not set, or the mirror has
+    no walls."""
 
     def walls(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -472,6 +479,23 @@ def _act_lights_attribution() -> Attribution:
     from mapcreator.providers.act.assets import LIGHTS_ATTRIBUTION
 
     return LIGHTS_ATTRIBUTION
+
+
+def _tas_footpaths(boxes, settings: Settings):
+    """The City of Hobart's footpaths in the boxes, each once, from the kerb lines' mirror (`kerb_lines`; or, in
+    development, `live` from ArcGIS Online); None where it's not set, the mirror has none, or no box is in its area."""
+    from mapcreator.core.kerbs import Footways
+    from mapcreator.providers.councils import footpaths as fp
+
+    boxes = [b for b in boxes if fp.in_area(b)]
+    if not settings.kerb_lines or not boxes:
+        return None
+    got = [fp.live(b, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+           else fp.read(settings.kerb_lines, b) for b in boxes]
+    if any(g is None for g in got):
+        return None
+    areas = {area.wkb: (area, concrete) for g in got for area, concrete in g.areas}
+    return Footways(list(areas.values()), set().union(*(g.sources for g in got)))
 
 
 def _hobart_kerb_use(boxes, settings: Settings):
@@ -1092,6 +1116,25 @@ def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
     return places
 
 
+def _osm_speed_cameras(epsg: int) -> Callable[[object, Settings], list]:
+    """OSM's fixed speed cameras (`providers.osm.speed_cameras`) from the local index; none without one, or from one built
+    before they were indexed."""
+
+    def speed_cameras(route, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import speed_cameras as osm_cameras
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm_cameras.speed_cameras(settings.osm_index, route, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's speed cameras unavailable: %s", e)
+            return []
+
+    return speed_cameras
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -1158,11 +1201,14 @@ TASMANIA = Region(
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
+    footpaths=_tas_footpaths,
+    retaining_walls=_council_retaining_walls(28355),  # Launceston's
     street_lights=_council_street_lights(28355),
     street_lights_attribution=_council_lights_attribution("launceston_lights"),
     traced_lights=_osm_street_lights(TASMANIA_EPSG),
     places=_osm_places(TASMANIA_EPSG),
     places_ahead=_osm_places_ahead(TASMANIA_EPSG),
+    speed_cameras=_osm_speed_cameras(TASMANIA_EPSG),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -1763,6 +1809,25 @@ def _qld_bridges_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _wa_bridges(epsg: int) -> Callable[[tuple, Settings], list[dict]]:
+    """Western Australia's timber bridges, and those beside them (`providers.wa.bridges`), placed in `epsg`."""
+
+    def register(bbox: tuple, settings: Settings) -> list[dict]:
+        from mapcreator.providers.wa import bridges
+
+        to_xy = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
+        box = to_xy.transform_bounds(*bbox, direction="INVERSE")
+        return [{**b, "xy": to_xy.transform(b["lon"], b["lat"])} for b in bridges.bridges(box)]
+
+    return register
+
+
+def _wa_bridges_attribution() -> Attribution:
+    from mapcreator.providers.wa.bridges import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
     Wales, and Victoria (gates and cattle grids)."""
@@ -1854,11 +1919,14 @@ def australia(zone: int) -> Region:
                   house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
-                  bridge_register=_qld_bridges(epsg) if zone in (54, 55, 56) else None,
-                  bridge_register_attribution=_qld_bridges_attribution() if zone in (54, 55, 56) else None,
+                  bridge_register=(_qld_bridges(epsg) if zone in (54, 55, 56) else
+                                   _wa_bridges(epsg) if zone in (49, 50, 51, 52) else None),
+                  bridge_register_attribution=(_qld_bridges_attribution() if zone in (54, 55, 56) else
+                                               _wa_bridges_attribution() if zone in (49, 50, 51, 52) else None),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
                   places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),
+                  speed_cameras=_osm_speed_cameras(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else

@@ -21,6 +21,8 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import uniform_filter
 
+from mapcreator.core import wear_pictures
+
 DDS_HEADER_FLAGS = 0x000A1007  # CAPS | HEIGHT | WIDTH | PIXELFORMAT | MIPMAPCOUNT | LINEARSIZE
 DDS_CAPS = 0x00401008  # TEXTURE | MIPMAP | COMPLEX
 
@@ -945,7 +947,7 @@ def timber_white(size: int = 256, seed: int = 681) -> Image.Image:
 
 
 LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_white": timber_white, "asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
-           "road_race": road_race, "gravel_road": gravel_road,
+           "road_race": road_race, "road_wear": wear_pictures.sheet, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground,
            "verge_fading": verge_fading, "ground_fading": ground_fading, "steel": steel, "water": water,

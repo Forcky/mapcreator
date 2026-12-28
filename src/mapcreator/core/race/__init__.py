@@ -109,6 +109,7 @@ class Patch:
     centreline: np.ndarray | None = None  # (n, 2), for a road: its texture runs along it, else it's laid flat
     half_width: float | np.ndarray | None = None
     repeat_m: float = 4.0  # its texture's repeat: both ways laid flat, along the line on a road
+    folds: list | None = None  # the lines its surface is shaped along (LineStrings); without them a square grid's
 
 
 @dataclass
@@ -140,7 +141,7 @@ class Context:
     slope_right: np.ndarray
     frame: LocalFrame
     ground: Callable[[np.ndarray, np.ndarray], np.ndarray]  # (e, n) -> the top of the ground and tarmac as built
-    start_m: float  # the start/finish line, along the route
+    start_m: float  # the start/finish line, along the route; a hillclimb's start
     tarmac: shapely.Geometry  # the road and every sealed patch
     corners: list[Corner] = field(default_factory=list)
     patches: list[Patch] = field(default_factory=list)
@@ -149,6 +150,15 @@ class Context:
     grid: list[tuple[float, float]] = field(default_factory=list)  # `layout` only: (metres along it, + = left)
     line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
+    finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
+    crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, where there are some
+    bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
+    # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
+
+    @property
+    def closed(self) -> bool:
+        """Whether the route is a lap, rather than a run from one end to the other."""
+        return is_closed(self.xy)
 
     @property
     def length(self) -> float:
