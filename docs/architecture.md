@@ -37,7 +37,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), the wear drawn on
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), railway lines and level crossings
-                       (railways.json), the overhead wires over trams (planned by the section stage,
+                       (railways.json) with their platforms, the overhead wires over trams (planned by the section stage,
                        tram_wires.json) and over electric railways, the fences, walls and hedges OSM has
                        (mapped_fences.json) and paddock fences along the parcels' boundary with
                        their gates (fences.json), AC dummies

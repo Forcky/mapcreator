@@ -184,6 +184,7 @@ NEW_ZEALAND = regions.Region(
     playgrounds=regions._osm_playgrounds(EPSG),
     sand=regions._osm_sand(EPSG),
     street_items=regions._osm_street_items(EPSG),
+    platforms=regions._osm_platforms(EPSG, rail_rise_m=0.68),  # KiwiRail's, but for Auckland's 0.75 m
     streets=regions._osm_streets(EPSG),
     paths=regions._osm_paths(EPSG),
     fences=regions._osm_fences(EPSG),
