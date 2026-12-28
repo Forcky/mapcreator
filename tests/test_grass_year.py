@@ -88,10 +88,10 @@ def test_ground_under_winter_snow_changes_as_its_own_ground_does():
 def test_native_ground_is_greener_in_a_green_month(name):
     def green(texture):
         r, g, b = np.asarray(textures.LIBRARY[texture](), float).reshape(-1, 3).T
-        return (g > r).mean(), (r + g + b).mean()
+        return g.mean() / r.mean(), (r + g + b).mean()
 
     (was, light), (now, light_now) = green(name), green(f"{name}_green")
-    assert now > was + 0.15 and 0.75 * light < light_now < 1.1 * light
+    assert was < 1 and now > 1.08 and 0.75 * light < light_now < 1.1 * light  # at 1.02 it still read as brown in game
 
 
 def test_a_green_tracks_ground_cures():
