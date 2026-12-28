@@ -1175,11 +1175,11 @@ class Built:
     stats: dict
 
 
-def _triangulate(boundary: np.ndarray, inner: np.ndarray) -> np.ndarray:
+def _triangulate(boundary: np.ndarray, inner: np.ndarray, keep: bool = False) -> np.ndarray:
     """Triangles over a simple polygon's boundary points (in order) and points inside it, indexing
     vstack([boundary, inner]); every boundary edge is a triangle's edge, and the triangles cover the polygon exactly.
     A Delaunay triangulation of them all, kept inside the polygon; if that loses an edge, the polygon's own
-    constrained triangulation, without the inner points."""
+    constrained triangulation, without the inner points unless `keep` (`_insert`)."""
     poly = shapely.Polygon(boundary)
     pts = np.vstack([boundary, inner]) if len(inner) else boundary
     nb = len(boundary)
@@ -1215,7 +1215,51 @@ def _triangulate(boundary: np.ndarray, inner: np.ndarray) -> np.ndarray:
     tri = np.array(out, dtype=np.int64)
     if not ok(tri):
         raise ValueError("throat could not be triangulated")
+    if keep and len(inner):
+        full = _insert(tri, pts - boundary.mean(axis=0), nb)
+        return full if ok(full) else tri
     return tri
+
+
+def _insert(tri: np.ndarray, pts: np.ndarray, nb: int) -> np.ndarray:
+    """A polygon's constrained triangulation (`tri`, over its boundary, the first `nb` of `pts`) with the rest of `pts`,
+    all inside it, put in one at a time: each splits its triangle, and edges are swapped until no triangle's circle
+    holds a point it can see (Lawson). The boundary's edges are never swapped."""
+    def cross(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    xy = pts.tolist()
+    apex: dict[tuple[int, int], int] = {}  # each triangle's edges, anticlockwise, and the corner facing each
+
+    def add(a, b, c):
+        apex[a, b], apex[b, c], apex[c, a] = c, a, b
+
+    def settle(a, b, k):  # the edge facing the new point `k`
+        d = apex.get((b, a))
+        if d is None or (a < nb and b < nb and (b - a) % nb in (1, nb - 1)):
+            return
+        (ax, ay), (bx, by), (cx, cy) = ((xy[i][0] - xy[d][0], xy[i][1] - xy[d][1]) for i in (a, b, k))
+        inside = ((ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay)
+                  + (cx * cx + cy * cy) * (ax * by - bx * ay))
+        if inside > 1e-9:
+            del apex[a, b], apex[b, a]
+            add(a, d, k)
+            add(d, b, k)
+            settle(a, d, k)
+            settle(d, b, k)
+
+    for a, b, c in tri.tolist():
+        add(*((a, b, c) if cross(xy[a], xy[b], xy[c]) > 0 else (a, c, b)))
+    for k in range(nb, len(xy)):
+        # Its triangle: the one it's furthest inside.
+        a, b, c = max(((a, b, c) for (a, b), c in apex.items() if a < b and a < c),
+                      key=lambda t: min(cross(xy[t[0]], xy[t[1]], xy[k]), cross(xy[t[1]], xy[t[2]], xy[k]),
+                                        cross(xy[t[2]], xy[t[0]], xy[k])))
+        for e in ((a, b), (b, c), (c, a)):
+            add(*e, k)
+        for e in ((a, b), (b, c), (c, a)):
+            settle(*e, k)
+    return np.array([(a, b, c) for (a, b), c in apex.items() if a < b and a < c], dtype=np.int64)
 
 
 def _dedupe(points: np.ndarray, heights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1706,13 +1750,14 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             grass.setdefault(leg.window, []).append(piece)
 
     def throat(lead: _Leg, ring, ring_h, inner, inner_h) -> None:
-        tri = _triangulate(ring, inner)
+        whole = bool(lead.st.get("open"))  # driven at speed: never without its points inside
+        tri = _triangulate(ring, inner, whole)
         pts = np.vstack([ring, inner]) if len(inner) else ring
         hts = np.concatenate([ring_h, inner_h])
         fold, fold_h = _fold_points(ring, pts, hts, tri, lead)  # so few triangles cross a fold of its texture
         if len(fold):
             try:
-                more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold)
+                more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold, whole)
             except ValueError:
                 more = tri
             if len(more) and more.max() >= len(pts):  # not the fallback without inner points

@@ -167,6 +167,31 @@ def test_an_open_stubs_mouth_has_no_fold():
     assert np.allclose(level, flat @ [0.1, 0.2])
 
 
+def test_an_open_stubs_mouth_keeps_its_points_where_the_triangles_lose_an_edge(monkeypatch):
+    # A mouth's long thin corner can lose an edge to the points across it, and a closed stub's is then drawn without its
+    # points inside: big flat triangles, with a jolt where they end.
+    t = np.linspace(0, 2 * math.pi, 40, endpoint=False)
+    ring = np.column_stack([30 * np.cos(t), 9 * np.sin(t) * (1 + 0.5 * np.cos(t))]) + [522000.0, 5249000.0]
+    e, n = np.meshgrid(np.arange(-28.0, 29), np.arange(-12.0, 13))
+    inner = np.column_stack([e.ravel(), n.ravel()]) + [522000.0, 5249000.0]
+    poly = shapely.Polygon(ring)
+    inner = inner[shapely.contains_xy(poly.buffer(-0.9), *inner.T)]
+    pts = np.vstack([ring, inner])
+
+    def corners(tri):
+        return {frozenset(q) for q in tri.tolist()}
+
+    def longest(tri):
+        return np.hypot(*(pts[tri] - pts[np.roll(tri, 1, axis=1)]).reshape(-1, 2).T).max()
+
+    whole = stubs._triangulate(ring, inner)
+    monkeypatch.setattr(stubs, "Delaunay", lambda p: SimpleNamespace(simplices=np.array([[0, 1, 2]])))
+    assert stubs._triangulate(ring, inner).max() < len(ring)
+    kept = stubs._triangulate(ring, inner, keep=True)
+    assert set(kept.ravel().tolist()) == set(range(len(pts))) and len(corners(kept)) == len(kept) == len(whole)
+    assert longest(kept) == pytest.approx(longest(whole)) and longest(kept) < 5
+
+
 # -- finding the joints --------------------------------------------------------------------------------------------------
 
 def _junction(node, xy, towards, side="left"):
