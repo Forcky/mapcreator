@@ -38,10 +38,11 @@ class Crowns:
     """Finds the crowns in a `BlockRaster` of heights above the ground."""
 
     window_px = CROWN_WINDOW_PX
+    min_tree_m = MIN_TREE_M  # what stands lower isn't a tree
     attributions = (ATTRIBUTION,)
 
     def crowns(self) -> tuple[np.ndarray, np.ndarray]:
-        """Crown centres (x, y in the raster's CRS) and heights from every loaded tile: local maxima above 4 m.
+        """Crown centres (x, y in the raster's CRS) and heights from every loaded tile: local maxima above `min_tree_m`.
 
         Two things raw maxima get wrong, both measured on test roads (mapcreator#9):
         - Each tile is filtered with a border borrowed from its loaded neighbours. Filtered alone, a tile
@@ -54,7 +55,7 @@ class Crowns:
         for (bx, by) in self.blocks:
             p = self.window_px
             a = self._padded(bx, by, p)
-            peaks = (a == maximum_filter(a, size=p)) & (a > MIN_TREE_M)
+            peaks = (a == maximum_filter(a, size=p)) & (a > self.min_tree_m)
             r, c = np.nonzero(peaks[p:p + b, p:p + b])  # this tile's own pixels only
             xs.append(self.x0 + (bx * b + c + 0.5) * self.res_x)
             ys.append(self.y0 + (by * b + r + 0.5) * self.res_y)

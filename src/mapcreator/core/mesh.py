@@ -1575,7 +1575,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
                    uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
                    points: np.ndarray | None = None, certain=None, edges: list[list] = (), laid=(),
-                   under=None) -> list[Mesh]:
+                   under=None, draped=()) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1598,6 +1598,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       station's paving): there it isn't smoothed into its neighbours, nor they into it, but on a cut batter.
     - `laid`, `under`: the materials of `ground` that people laid (asphalt, gravel), and a function like `ground` for the
       land without them: what a bank too steep for them has instead (`classmap.too_steep`).
+    - `draped`: the materials of `ground` whose texture lies on the face of a steep slope (`classmap.draped`).
     - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
@@ -1703,10 +1704,14 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         name = material[idx[0]]
         letter, tile, warp = classes[name]
         faces, at, height, normal, uvs = tri[idx], pts, hts, normals, None
-        if name == cut:  # along the road and up the face; whole repeats off each group's, to keep them small
+        if name == cut or name in draped:  # whole repeats off each group's, to keep them small
             used, local = np.unique(faces, return_inverse=True)
-            faces, uvs, added = classmap.unsmeared(local.reshape(-1, 3), pts[used], hts[used],
-                                                   classmap.road_uv(pts[used], hts[used], road, tile), tile)
+            local = local.reshape(-1, 3)
+            if name == cut:  # along the road and up the face
+                along = classmap.road_uv(pts[used], hts[used], road, tile)
+                faces, uvs, added = classmap.unsmeared(local, pts[used], hts[used], along, tile)
+            else:
+                faces, uvs, added = classmap.draped(local, pts[used], hts[used], tile)
             used = np.append(used, used[added])
             at, height, normal = pts[used], hts[used], normals[used]
         for first, mine in _class_groups(chunk[idx]):

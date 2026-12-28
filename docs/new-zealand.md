@@ -13,7 +13,7 @@ The first road built was 11.7 km of Crown Range Road, up from Queenstown's side.
 | Road, streets, paths, water, power lines, car parks, landmarks and the like | OpenStreetMap |
 | Heights | LINZ's national 1 m LiDAR model, about nine tenths of the mainland; its 8 m model from contours in the holes |
 | Land seen from kilometres off | the same 8 m model |
-| Trees | LINZ's 1 m surface model less its ground model: each crown where it stands, at its height. ESA WorldCover where the surveys have a gap |
+| Trees | LINZ's 1 m surface model less its ground model: each crown from 2 m up where it stands, at its height. ESA WorldCover where the surveys have a gap |
 | What kind of tree, and the ground's look | the Land Cover Database (LCDB) in Otago, OpenStreetMap's forest, scrub, swamps and towns elsewhere (below) |
 | Buildings | LINZ's outlines, with OpenStreetMap's heights and levels. Where LINZ's can't be reached, OpenStreetMap's alone, about three in four of them |
 | Farm fences, footpaths' widths | LINZ's land parcels |
@@ -24,6 +24,15 @@ Coordinates are in NZTM2000 (EPSG:2193), and heights above NZVD2016.
 **The Land Cover Database.** Its owner's site, LRIS, has the whole country as a download, not as a service a build could ask. The build asks Otago Regional Council's public copy, which stops at the region's edge.
 
 **OpenStreetMap's land cover.** Outside Otago, and for a road that runs out of it, the whole road's trees and ground come from OpenStreetMap instead, never from both. New Zealand's national map (LINZ's Topo50) was brought into OpenStreetMap, so it has 67,000 km² of native forest, 16,600 km² of pine and 17,200 km² of scrub there, close to all there is. It has no farmland or tussock as such: land in none of its areas is pasture, or tussock from 700 m up, a height measured against the LCDB in Otago (`core/lcdb.py`). A tree in a paddock is a pine, a cypress, a poplar or a willow by a draw. The local index keeps these areas for New Zealand alone (`features.KINDS`, "land_cover"), so an index built before 28 December 2026 has none: a tree's kind then comes from its height, and the ground is all pasture. Where either map has forest but what grows is under 4 m, as on much of the Remutaka Hill, the ground is scrub with bushes, not a forest's bare floor. The trees ship by kind in `combined_data.geojson`, since LINZ's heights place them and OpenStreetMap names them.
+
+**Low bush.** Hills cleared for farming have grown back as mānuka, kānuka and gorse: within 250 m of the Remutaka Hill's road, 57% of the ground is under growth of 0.5 to 4 m, too low for a tree and too thick for bare ground. LINZ's surface less its ground says how high it stands, so:
+
+- a crown counts as a tree from 2 m (Australia's from 4 m), those under 4 m only within 250 m of the road.
+- land that three quarters of is under growth of 0.8 m or more is bush, whatever the map has there, but for towns: more than half of the "pasture" beside that road is. Mapped scrub with less than that on it is rough grass.
+- bushes of its own (`treefx.MANUKA_SHRUB`), as tall as the bush stands, grow on it out to 250 m (`shrubs.HILLS`): about 4,000 a kilometre on the Remutaka Hill, thickest near the road and on slopes, and few on ground below the road, out of a driver's sight. Where each one stands is made up. With 7,000 a kilometre, out to 600 m, the road ran at 108 frames a second where Crown Range Road has 137.
+- they hang over a cutting's bare rock too, thicker still, wherever LINZ's heights have growth on it. A painted edge between rock and green showed as a cut-out.
+- beside the road they stand on rough grass, and from about 14 m out the ground between them is a picture of the bush from above (`textures.ground_bush`), with darker hollows and lighter crowns 1 to 6 m across: that's what shows from across a valley. On a slope over 25° the picture stands upright, or it runs in streaks.
+- the picture's brightness was set from colours measured in the game: there, ground is lit about twice as much as a bush's leaves are.
 
 ## What Australia's rules were, and what New Zealand has
 
