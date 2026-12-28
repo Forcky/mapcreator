@@ -136,6 +136,14 @@ OSM_SPORTS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Playgrounds from the local OSM index (`osm.playgrounds`), with made-up equipment: a Produced Work too.
+OSM_PLAYGROUNDS = Attribution(
+    dataset="Playgrounds",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Benches, bins, post boxes and the like from the local OSM index (`osm.street_items`): a Produced Work too.
 OSM_STREET_ITEMS = Attribution(
     dataset="Benches, bins, post boxes and phone boxes",

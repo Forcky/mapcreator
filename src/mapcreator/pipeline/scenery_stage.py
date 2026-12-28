@@ -38,7 +38,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks, garage_doors, house_drives, sports_grounds
+from mapcreator.core import canopies, car_parks, garage_doors, house_drives, playgrounds, sports_grounds
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -71,8 +71,8 @@ from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_trac
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
-from mapcreator.providers.base import (OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_SPORTS, OSM_STREETS,
-                                       OSM_TREES)
+from mapcreator.providers.base import (OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_PLAYGROUNDS,
+                                       OSM_SPORTS, OSM_STREETS, OSM_TREES)
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -142,6 +142,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     stations: list = []  # petrol stations, as mapped (`core.canopies`)
     parks: list = []  # and car parks (`core.car_parks`)
     pitches: list = []  # and sports grounds (`core.sports_grounds`)
+    plays: list = []  # and playgrounds (`core.playgrounds`)
     streets: list = []  # the ground of the streets, driveways, tracks and paths beside the road (`core.streets`)
     if region.buildings is not None:
         bbox = reach.scenery_box(xy)
@@ -157,6 +158,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             everything = [b.poly for b in records]
             parks = mesh_stage.mapped_car_parks(region, settings, xy, everything)
             pitches = mesh_stage.mapped_sports_grounds(region, settings, xy)
+            plays = mesh_stage.mapped_playgrounds(region, settings, xy)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
             streets += [g for kind in mesh_stage.beside_paths(
@@ -384,10 +386,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         walls_cleared = before - int(keep_trees.sum())
     # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a fence or wall, mapped or made up
     # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), or at a letterbox (`core.letterboxes`), but for a
-    # council's street trees; and no made-up one in a car park, on a sports ground or on a beach (`core.sand`). A real one
-    # stands there, and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
+    # council's street trees; and no made-up one in a car park, on a sports ground, in a playground or on a beach
+    # (`core.sand`). A real one stands there, and no car is parked against it. A mapped tree often stands at a fence, or among
+    # parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
-    grounds = parks + pitches + sports_grounds.run_offs(pitches, shapely.LineString(xy))
+    grounds = parks + pitches + plays + sports_grounds.run_offs(pitches, shapely.LineString(xy))
     grounds += [s for s in mesh_stage.mapped_sand(region, settings, xy) if s.treeless] if race_area is None else []
     yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in grounds]) if grounds and canopy is None else None)
     fenced = []
@@ -627,10 +630,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         building_clear, side_roads_zone(scenery.BUILDING_CLEAR_M),
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, stops_zone, rail_zone, bases,
         *(b.poly for b in records if b.kind != buildings_core.CANOPY),
-        *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches else []
+        *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches or plays else []
     car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked) | _house_cars(
         section_stage.house_drives(work), xy, out, sight)
     sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
+    # The playgrounds' equipment keeps off the paths, courts and fences in them too, and every tree and bench that stands
+    # there.
+    playground_summary = _playgrounds(plays, out, attributions, parked_blocked + streets + [p.shape for p in pitches]
+                                      + [line.buffer(FENCE_CLEAR_M) for line in fenced],
+                                      np.vstack([trees.xy, _benches(region, settings, plays)]))
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
     textures = {"walls": out / "walls.png"}
@@ -665,6 +673,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"farm_rows": farm_summary} if farm_summary else {}),
         **({"car_parks": car_park_summary} if car_park_summary else {}),
         **({"sports_grounds": sports_summary} if sports_summary else {}),
+        **({"playgrounds": playground_summary} if playground_summary else {}),
         **({"damp_road": damp_summary} if damp_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"mapped_trees": mapped_summary} if mapped_summary else {}),
@@ -737,6 +746,7 @@ def _with(zone, extra):
 GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)` xor this
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 BESIDE_M = 50.0  # round a car park or a sports ground: past the furthest of its bays, posts and nets
+PLAYGROUND_CLEAR_M = 1.2  # a swing or a slide from a tree or a bench
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
 STREET_WIDTHS = (0.85, 1.15)  # a street tree's own width against others of its look
 
@@ -1590,6 +1600,37 @@ def _sports_grounds(pitches: list, out, attributions: list, blocked: list) -> di
     summary = {"by_sport": dict(Counter(p.sports[0] if p.sports else "" for p in pitches).most_common()),
                "by_ground": dict(Counter(p.ground for p in pitches).most_common())}
     log.info("sports grounds: %s", json.dumps(summary))
+    return summary
+
+
+PLAYGROUNDS = "playgrounds.npz"  # what stands in the playgrounds, for the track stage
+
+
+def _benches(region, settings: Settings, plays: list) -> np.ndarray:
+    """Where the benches, bins and the like are that are mapped by the playgrounds (`core.street_items`, which the mesh stage
+    builds)."""
+    found = []
+    if plays and getattr(region, "street_items", None) is not None:
+        try:
+            found = region.street_items(tuple(shapely.total_bounds([p.shape for p in plays]).tolist()), settings)
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("benches unavailable for the playgrounds (%s: %s)", type(e).__name__, e)
+    return np.array([i.xy for i in found], float).reshape(-1, 2)
+
+
+def _playgrounds(plays: list, out, attributions: list, blocked: list, standing: np.ndarray) -> dict:
+    """What's in the playgrounds planned for the track stage (`PLAYGROUNDS`), clear of what's `standing` there: a summary, {}
+    without any."""
+    (out / PLAYGROUNDS).unlink(missing_ok=True)
+    if not plays:
+        return {}
+    attributions.append(OSM_PLAYGROUNDS)
+    round_each = list(shapely.buffer(shapely.points(standing), PLAYGROUND_CLEAR_M))
+    planned = playgrounds.plan(plays, _beside([p.shape for p in plays], blocked + round_each))
+    if len(planned):
+        playgrounds.save(out / PLAYGROUNDS, planned)
+    summary = {"found": len(plays), "things": len(planned), "by_ground": dict(Counter(p.ground for p in plays).most_common())}
+    log.info("playgrounds: %s", json.dumps(summary))
     return summary
 
 
