@@ -207,6 +207,13 @@ GROUND_COVERS = {
     "ground_court": ((72, 108, 88), (((66, 101, 82), 0.3, 1.6), ((80, 114, 94), 0.12, 1.3))),
     # Beaches and other mapped sand (`core.sand`): pale quartz sand, a little darker where it's damp or trodden.
     "ground_sand": ((206, 190, 156), (((192, 174, 138), 0.3, 1.4), ((216, 203, 174), 0.15, 1.2))),
+    # Native grassland and grassy woodland in the months when the grass there is green (`core.grass_year`): new green
+    # through last summer's straw, and through all but a quarter of the litter (at half of it, the slopes stayed brown in
+    # game beside a green verge).
+    "ground_tussock_green": ((112, 126, 66), (((140, 136, 84), 0.25, 1.0), ((94, 114, 66), 0.25, 1.1),
+                                               ((122, 108, 82), 0.05, 0.9))),
+    "ground_woodland_green": ((104, 120, 64), (((106, 92, 68), 0.28, 1.1), ((86, 110, 54), 0.25, 1.0),
+                                                ((136, 126, 110), 0.04, 0.6))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep

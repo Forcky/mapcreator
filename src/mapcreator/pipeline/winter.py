@@ -33,22 +33,22 @@ class Winter:
         folder = ext / snow.FOLDER
         folder.mkdir()
         for look in self.looks.values():
-            for state in sorted(set(look.states)):
-                name = look.file(state)
+            for texture, state in sorted(set(look.drawn())):
+                name = look.file(state, texture)
                 if name is None or (folder / f"{name}.dds").exists():
                     continue
-                (folder / f"{name}.dds").write_bytes(self._texture(settings, look, state, name))
+                (folder / f"{name}.dds").write_bytes(self._texture(settings, look, texture, state, name))
         (ext / snow.SCRIPT_FILE).write_text(snow.script(self.looks), encoding="ascii", newline="")
         return snow.SCRIPT_FILE
 
-    def _texture(self, settings: Settings | None, look: snow.Look, state: int, name: str) -> bytes:
+    def _texture(self, settings: Settings | None, look: snow.Look, texture: str, state: int, name: str) -> bytes:
         if name == snow.FULL_FILE:
             return drawn_once.kept(settings, "snow_full.dds", lambda: textures.to_dds(snow.full()))
-        png, values = self.under[look.texture]
+        png, values = self.under[texture]
 
         def draw() -> bytes:
             if png is None:
-                ground = textures.LIBRARY[look.texture]()
+                ground = textures.LIBRARY[texture]()
             else:
                 with Image.open(png) as im:
                     ground = im.convert("RGB")
@@ -58,10 +58,12 @@ class Winter:
         return draw() if png is not None else drawn_once.kept(settings, f"snow_{name}.dds", draw)
 
 
-def lay(line: snow.Line | None, scenes: list[Scene], values: Mapping[str, Mapping[str, float]]) -> Winter | None:
+def lay(line: snow.Line | None, scenes: list[Scene], values: Mapping[str, Mapping[str, float]],
+        months: Mapping[str, tuple[str, ...]] | None = None) -> Winter | None:
     """Split the ground, roofs and far hills of `scenes` that lie under snow in some month into meshes with materials of
     their own. Nothing changes, and it returns None, where there's no snow line or too little is above it. `values`: the
-    KN5 values of a material that brings none of its own, by its name's first word (`track_stage.MATERIAL_PROPS`)."""
+    KN5 values of a material that brings none of its own, by its name's first word (`track_stage.MATERIAL_PROPS`).
+    `months`: the texture in each month of each material whose grass follows the date (`grass_year.by_month`)."""
     if line is None or all(h is None for h in line.heights):
         return None
     h0 = scenes[0].frame.h0
@@ -93,10 +95,11 @@ def lay(line: snow.Line | None, scenes: list[Scene], values: Mapping[str, Mappin
                 continue
             own.materials[p.material] = dataclasses.replace(material, name=p.material)
             shares = snow.shares(m.material)
-            winter.looks[p.material] = snow.Look(material.texture, bands[int(p.material.rsplit(snow.SUFFIX)[-1])], shares,
-                                                 "_far" if shares is snow.FOREST_SHARE else "")
-            winter.under[material.texture] = (own.textures.get(material.texture),
-                                              material.properties or values[m.material.split("_")[0]])
+            look = snow.Look(material.texture, bands[int(p.material.rsplit(snow.SUFFIX)[-1])], shares,
+                             "_far" if shares is snow.FOREST_SHARE else "", (months or {}).get(m.material, ()))
+            winter.looks[p.material] = look
+            for texture in {material.texture, *look.months}:
+                winter.under[texture] = (own.textures.get(texture), material.properties or values[m.material.split("_")[0]])
     log.info("winter snow: %.2f km2 in %d materials, in midwinter half the ground white at %d m", area / 1e6,
              len(winter.looks), min(h for h in line.heights if h is not None))
     return winter
