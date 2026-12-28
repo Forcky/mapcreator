@@ -1,0 +1,615 @@
+"""A finished track's work folder made into a level for BeamNG.drive (`docs/beamng.md`).
+
+No build runs this yet, and it changes nothing in the folder it reads: `scripts/beamng_level.py` calls it by hand. It reads what
+the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import tempfile
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import shapely
+from PIL import Image
+from scipy import ndimage
+
+from mapcreator import cpus, regions
+from mapcreator.config import Settings
+from mapcreator.core import far_ground, grass, grassfx, section, textures, treefx
+from mapcreator.core.beamng import formats, from_ac, ground, persistent_id, plants
+from mapcreator.core.scene import Material, Scene
+from mapcreator.pipeline import mesh_stage, profile_stage, scenery_stage, section_stage, track_stage
+from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.osm import roads as osm_roads
+
+log = logging.getLogger(__name__)
+
+TILE_M = 500.0
+# What an ordinary track closes its side roads with, and its invisible walls: here a car can turn off and drive on.
+LEFT_OUT = ("1WALL", "CLOSURE", "POLICE", "TRACKTAPE", "TRACKMOUTH", "WATER")
+FAR = ("FARGROUND", "HORIZON")  # the scenery stage's country past the track's own ground
+WIDE = ("1GRASS_T", *FAR)  # ground the terrain takes the place of, but for what's outside it
+# Drawn, and driven through: thin or small things, whose shapes would cost the game more to feel than they're worth.
+NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGSI", "POWER_WIRES", "LANDMARK_FAR")
+SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
+SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
+LAID = ("1ROAD", "1GRAVEL", "1DIRT", "1FOOTWAY", "KERB", "1GRASS_V", "1GRASS_K", "1GRASS_J")
+UNDER = "under_road"  # the terrain material under the road and all that's paved: out of sight, and no grass grows through it
+# How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
+GROUND_MODELS = (("road", "ASPHALT"), ("kerb", "CONCRETE"), ("footpath_concrete", "CONCRETE"), ("footpath", "ASPHALT"),
+                 ("gravel", "GRAVEL"), ("dirt", "DIRT"), ("terrain_paved", "ASPHALT"), ("terrain_street", "ASPHALT"),
+                 ("terrain_gravel", "GRAVEL"), ("terrain_sand", "SAND"), ("terrain_cut", "DIRT"), ("terrain_bare", "DIRT"),
+                 ("terrain_forest", "DIRT"), ("terrain", "GRASS"), ("grass", "GRASS"), ("rail", "METAL"))
+# The verges' own grass is greener than most ground beside it, which shows where no tufts stand on the edge between them:
+# how far (0 to 1) its colour goes to that ground's, and how much darker the game draws ground. Beside bare or paved ground
+# it goes to the pasture's.
+VERGE = "grass"
+VERGE_LIKE_GROUND, GROUND_SHADE = 0.75, 0.93
+GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough", "terrain_forest", "terrain_bracken")
+ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
+             ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
+METALLIC = (("rail", 0.8), ("power_metal", 0.6))
+BOTH_SIDES = ("fence", "power_cable", "farm")
+
+# Side roads drawn and driven by the game's traffic: lanes, width where OpenStreetMap has none (m) and how willingly the
+# game's own drivers use them (0 to 1).
+SIDE_ROADS = {"motorway": (2, 7.4, 1.0), "trunk": (2, 7.0, 1.0), "primary": (2, 7.0, 1.0), "secondary": (2, 6.4, 1.0),
+              "tertiary": (2, 6.4, 0.9), "unclassified": (2, 6.0, 0.8), "residential": (2, 7.0, 0.8), "living_street": (1, 5.0, 0.5)}
+NODE_EVERY_M = 12.0
+JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
+WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
+
+
+@dataclass
+class Level:
+    """The files of one level, gathered before any is written."""
+    name: str
+    files: dict[str, bytes | str] = field(default_factory=dict)
+    materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
+    pictures: dict[str, str] = field(default_factory=dict)
+
+    def path(self, local: str) -> str:
+        return f"/levels/{self.name}/{local}"
+
+    def picture(self, name: str, im: Image.Image, folder: str = "art/textures", kind: str = "color") -> str:
+        """A picture's path in the level, written the first time it's asked for. `kind`: "color", "normal" or "data"."""
+        local = f"{folder}/{name}.{kind}.png"
+        if local not in self.files:
+            im = formats.power_of_two(im.convert("L" if kind == "data" else "RGB"))
+            self.files[local] = formats.png(im)
+        return self.path(local)
+
+    def material(self, folder: str, made: dict) -> str:
+        self.materials.setdefault(folder, {})[made["name"]] = made
+        return made["name"]
+
+    def objects(self, group: str, items: list[dict]) -> None:
+        """One group of the level's objects, `group` as "level_objects/water"."""
+        parent = group.rsplit("/", 1)[-1]
+        for o in items:
+            o.setdefault("persistentId", persistent_id(self.name, group, o["name"]))
+            o["__parent"] = parent
+        self.files[f"main/MissionGroup/{group}/items.level.json"] = formats.lines(items)
+
+
+def _first(table: tuple, name: str, otherwise):
+    return next((v for key, v in table if name.startswith(key)), otherwise)
+
+
+@lru_cache(maxsize=64)
+def _drawn(texture: str) -> Image.Image:
+    return textures.LIBRARY[texture]()
+
+
+def _picture_of(scene: Scene, texture: str) -> Image.Image:
+    if texture in scene.textures:
+        with Image.open(scene.textures[texture]) as im:
+            return im.copy()
+    return _drawn(texture)
+
+
+def _draw_ahead(scenes: list[Scene]) -> None:
+    """The pictures the scenes' materials take from our library, as many at a time as there are processors: about a second
+    each."""
+    wanted = {m.texture for s in scenes for m in s.materials.values() if m.texture not in s.textures}
+    with ThreadPoolExecutor(cpus.count()) as pool:
+        list(pool.map(_drawn, sorted(wanted | {"asphalt", "gravel_road_narrow"})))
+
+
+def _mesh_material(level: Level, scene: Scene, mat: Material) -> str:
+    """One of our materials in the level, by its name there."""
+    name = f"{level.name}_{mat.name}"
+    if name in level.materials.get("art/shapes/world", {}):
+        return name
+    im = _picture_of(scene, mat.texture)
+    cut = mat.kind != "opaque"
+    opacity = level.picture(f"{mat.texture}_o", im.convert("RGBA").getchannel("A"), kind="data") if cut else ""
+    return level.material("art/shapes/world", formats.material(
+        name, level.picture(mat.texture, im), opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
+        metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend",
+        both_sides=cut or mat.name.startswith(BOTH_SIDES), ground=_first(GROUND_MODELS, mat.name, "")))
+
+
+def _part(m, material: str) -> formats.Part:
+    return formats.Part(material, from_ac(m.positions), from_ac(m.normals), np.asarray(m.uvs, float), np.asarray(m.triangles))
+
+
+def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Grid, beside: np.ndarray, names: list[str]) -> list[formats.Part]:
+    """A piece of verge as one part for each kind of ground beside it, its grass coloured towards that ground's. `beside`:
+    the nearest ground at every post, as an index into `names`."""
+    at = np.round((part.pos[part.tri].mean(axis=1)[:, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int).clip(0, grid.size - 1)
+    kind, out = beside[at[:, 1], at[:, 0]], []
+    for k in np.unique(kind):
+        name = names[k] if k < len(names) and names[k] in GREEN_GROUND else GREEN_GROUND[0]
+        used, tri = np.unique(part.tri[kind == k], return_inverse=True)
+        out.append(formats.Part(_verge_material(level, scene, name), part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
+    return out
+
+
+def _verge_material(level: Level, scene: Scene, ground_name: str) -> str:
+    name = f"{level.name}_{VERGE}_by_{ground_name}"
+    if name in level.materials.get("art/shapes/world", {}):
+        return name
+    im = _picture_of(scene, scene.materials[VERGE].texture).convert("RGB")
+    texture = scene.materials[ground_name].texture if ground_name in scene.materials else grass.BY_MATERIAL[ground_name].texture
+    want = np.array(textures.mean_colour(_picture_of(scene, texture).convert("RGB"))) * GROUND_SHADE
+    tint = 1 + VERGE_LIKE_GROUND * (want / np.maximum(textures.mean_colour(im), 1) - 1)
+    im = Image.fromarray(np.clip(np.asarray(im, float) * tint, 0, 255).round().astype(np.uint8))
+    return level.material("art/shapes/world", formats.material(
+        name, level.picture(f"{VERGE}_by_{ground_name}", im), ground=_first(GROUND_MODELS, VERGE, "")))
+
+
+def _joined(parts: list[formats.Part]) -> formats.Part:
+    at = np.cumsum([0] + [len(p.pos) for p in parts])
+    return formats.Part(parts[0].material, *(np.concatenate([getattr(p, k) for p in parts]) for k in ("pos", "nrm", "uv")),
+                        np.concatenate([p.tri + n for p, n in zip(parts, at)]))
+
+
+def _tiles(parts: list[formats.Part], tile_m: float) -> dict[tuple[int, int], list[formats.Part]]:
+    """The parts cut into squares, each triangle in the one its middle is in."""
+    out: dict[tuple[int, int], list[formats.Part]] = {}
+    by_material: dict[str, list[formats.Part]] = {}
+    for p in parts:
+        by_material.setdefault(p.material, []).append(p)
+    for same in by_material.values():
+        p = _joined(same)
+        tile = np.floor(p.pos[p.tri].mean(axis=1)[:, :2] / tile_m).astype(int)
+        for key in np.unique(tile, axis=0):
+            used, tri = np.unique(p.tri[(tile == key).all(axis=1)], return_inverse=True)
+            out.setdefault((int(key[0]), int(key[1])), []).append(
+                formats.Part(p.material, p.pos[used], p.nrm[used], p.uv[used], tri.reshape(-1, 3)))
+    return out
+
+
+def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, px: int, tile_m: float = TILE_M) -> list[dict]:
+    """Shapes for `parts`, one a square of the map, and the objects that stand them there."""
+    out = []
+    for (i, j), mine in sorted(_tiles(parts, tile_m).items()):
+        at = np.array([(i + 0.5) * tile_m, (j + 0.5) * tile_m, 0.0])
+        name = f"{kind}_{i}_{j}".replace("-", "m")
+        for p in mine:
+            p.pos = p.pos - at
+        level.files[f"art/shapes/world/{name}.dae"] = formats.dae([(px, mine)])
+        collision = "Visible Mesh Final" if felt else "None"
+        out.append({"class": "TSStatic", "name": name, "position": formats.rounded(at), "rotationMatrix": formats.turned(0),
+                    "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), "collisionType": collision,
+                    "decalType": "None", "useInstanceRenderData": False})
+    return out
+
+
+# -- the ground ----------------------------------------------------------------------
+
+def _corners(meshes) -> np.ndarray:
+    tri = [from_ac(np.asarray(m.positions, float))[np.asarray(m.triangles)] for m in meshes if len(m.triangles)]
+    return np.concatenate(tri) if tri else np.zeros((0, 3, 3))
+
+
+def _height_data(dem, frame, grid: ground.Grid) -> np.ndarray:
+    """The height data at every post (level z)."""
+    across = np.arange(grid.x0, grid.x0 + grid.side + 1, 250.0) + frame.e0
+    for y in np.arange(grid.y0, grid.y0 + grid.side + 1, 500.0) + frame.n0:
+        dem.load_corridor(np.column_stack([across, np.full(len(across), y)]), 300.0)
+    z = np.empty((grid.size, grid.size), np.float32)
+    for at in range(0, grid.size, 256):
+        x, y = grid.points(slice(at, at + 256))
+        z[at:at + 256] = dem.sample(x + frame.e0, y + frame.n0) - frame.h0
+    return z
+
+
+def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> tuple[dict, np.ndarray, list[str], np.ndarray]:
+    """The terrain block, its files and materials. Returns (the object, its heights, its materials' names, the nearest
+    ground's at every post, under the road too)."""
+    own = [m for m in scene.meshes if m.name.startswith("1GRASS_T")]
+    built, _ = ground.rasterise(grid, _corners(own))
+    over = [m for m in scene.meshes if m.renderable and m.name.startswith(LAID)]
+    laid, _ = ground.rasterise(grid, _corners(over))
+    hard, _ = ground.rasterise(grid, _corners(m for m in over if m.material not in SOFT))
+    water, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.name.startswith("WATER")))
+    z = ground.heights(grid, _height_data(dem, scene.frame, grid), built, laid, water)
+
+    # What it's covered in: our ground's classes, and past them the far ground's.
+    like = {far_ground.OPEN: far.materials[far_ground.OPEN].texture if far_ground.OPEN in far.materials else "",
+            far_ground.TREES: "ground_canopy", far_ground.TOWN: "ground_street", far_ground.WATER: "ground_wet"}
+    by_texture = {m.texture: m.name for m in scene.materials.values() if m.name in grass.BY_MATERIAL}
+    wide = [(m, m.material) for m in own] + [(m, by_texture.get(like.get(m.material, ""), "terrain")) for m in far.meshes
+                                             if m.name.startswith(FAR)]
+    names = sorted({name for _, name in wide})
+    # The track's own ground wins over the far ground where they meet: rasterised last.
+    layers = np.full((grid.size, grid.size), 255, np.uint8)
+    for some in ([w for w in wide if w[0].name.startswith(FAR)], [w for w in wide if w[0].name.startswith("1GRASS_T")]):
+        if some:
+            tri = _corners(m for m, _ in some)
+            value = np.concatenate([np.full(len(m.triangles), names.index(name), np.uint8) for m, name in some if len(m.triangles)])
+            _, got = ground.rasterise(grid, tri, value)
+            layers = np.where(got != 255, got, layers)
+    if (layers == 255).any():  # beside the road and between the two grounds: whatever's nearest
+        near = ndimage.distance_transform_edt(layers == 255, return_distances=False, return_indices=True)
+        layers = layers[tuple(near)]
+    beside = layers.copy()
+    names.append(UNDER)
+    layers[ndimage.binary_dilation(np.isfinite(hard), np.ones((3, 3), bool)) & np.isfinite(laid)] = len(names) - 1
+
+    stored, low, span = ground.stored(z)
+    called = [_layer(level, n) for n in names]
+    level.files["theTerrain.ter"] = formats.ter(stored, layers, called)
+    level.files["theTerrain.terrain.json"] = json.dumps(formats.ter_json(level.name, "theTerrain.ter", grid.size, called), indent=1)
+    _terrain_materials(level, scene, names)
+    block = {"class": "TerrainBlock", "name": "theTerrain", "position": formats.rounded([grid.x0, grid.y0, low]),
+             "terrainFile": level.path("theTerrain.ter"), "materialTextureSet": f"{level.name}_texture_set", "squareSize": grid.cell,
+             "maxHeight": span, "screenError": 16, "castShadows": True}
+    # What the game has after rounding, for everything that stands on it.
+    return block, (stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low), names, beside
+
+
+TERRAIN_PX = 1024
+
+
+def _layer(level: Level, name: str) -> str:
+    """A ground material's name in the level: never one a mesh's material has too, as our verge's and our ground's are."""
+    return f"{level.name}_ground_{name.removeprefix('terrain_')}"
+
+
+def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
+    folder, px = "art/terrains", TERRAIN_PX
+
+    def noise(seed: int, beta: float) -> np.ndarray:  # its mean 0, its spread 1
+        n = textures.tileable_noise(px, beta, seed)
+        return (n - n.mean()) / n.std()
+
+    def grey(seed: int, beta: float, spread: float) -> Image.Image:
+        return Image.fromarray(np.clip(128 + spread * noise(seed, beta), 0, 255).astype(np.uint8))
+
+    def slopes(seed: int, beta: float, strength: float) -> Image.Image:
+        h = noise(seed, beta) * strength
+        dx, dy = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) / 2, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) / 2
+        n = np.stack([-dx, dy, np.ones_like(h)], axis=-1)  # green up the picture, as the game has it
+        n = n / np.linalg.norm(n, axis=-1, keepdims=True)
+        return Image.fromarray(np.round((n * 0.5 + 0.5) * 255).astype(np.uint8))
+
+    shared = {"grey_macro": level.picture("grey_macro", grey(301, 2.0, 22), folder),
+              "grey_detail": level.picture("grey_detail", grey(302, 1.0, 26), folder),
+              "normal": level.picture("flat", Image.new("RGB", (px, px), (128, 128, 255)), folder, "normal"),
+              "normal_macro": level.picture("macro", slopes(303, 2.2, 1.5), folder, "normal"),
+              "normal_detail": level.picture("detail", slopes(304, 1.4, 0.5), folder, "normal"),
+              "rough": level.picture("rough", Image.new("L", (px, px), 235), folder, "data"),
+              "white": level.picture("white", Image.new("L", (px, px), 255), folder, "data"),
+              "half": level.picture("half", Image.new("L", (px, px), 128), folder, "data")}
+    for name in names:
+        source = "terrain" if name == UNDER else name
+        ground_class = grass.BY_MATERIAL[source]
+        texture = scene.materials[source].texture if source in scene.materials else ground_class.texture
+        im = _picture_of(scene, texture).convert("RGB").resize((px, px), Image.Resampling.LANCZOS)
+        level.material(folder, formats.terrain_material(
+            _layer(level, name), _first(GROUND_MODELS, source, "GRASS"),
+            shared | {"colour": level.picture(texture, im, folder)}, ground_class.tile_m))
+    level.material(folder, {"name": f"{level.name}_texture_set", "class": "TerrainMaterialTextureSet",
+                            "persistentId": persistent_id("texture set", level.name), "baseTexSize": [px, px],
+                            "macroTexSize": [px, px], "detailTexSize": [px, px]})
+
+
+# -- trees and grass -------------------------------------------------------------------
+
+def _forest(level: Level, work: WorkDir, scene: Scene, far: Scene, grid: ground.Grid, z: np.ndarray) -> dict[str, int]:
+    """The trees, stood on the ground this level has. Returns how many of each kind."""
+    placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
+    if not placement.exists():
+        return {}
+    dropped = track_stage._drop_colliders_on_road([scene, far])
+    p = dict(np.load(placement))
+    keep = np.ones(len(p["model"]), bool)
+    if dropped:  # a trunk on the road goes with its tree, as on the ordinary track
+        from scipy.spatial import cKDTree
+
+        gone = cKDTree([(d["x"], d["z"]) for d in dropped])
+        keep = gone.query(p["pos"][:, [0, 2]])[0] > track_stage.DROPPED_TREE_M
+    built = track_stage._tree_ground(work, scene)
+    pos = np.array(p["pos"], float)
+    if built is not None:
+        stand = built(pos[:, [0, 2]])
+        pos[:, 1] = np.where(np.isfinite(stand), stand, pos[:, 1])
+    pos = from_ac(pos)
+    inside = grid.inside(pos)
+    pos[inside, 2] = grid.height(z, pos[inside])
+    names = [str(n) for n in p["names"]]
+    definitions, count, materials = {}, {}, {}
+    for k, kind in enumerate(names):
+        mine = np.flatnonzero(keep & (p["model"] == k))
+        if not len(mine):
+            continue
+        model = treefx.model(kind)
+        for m in {m for lod in model.lods for m in lod} - set(materials):
+            im, cut = plants.PICTURES[m](), m in plants.CUT_OUT
+            folder = "art/shapes/trees"
+            opacity = level.picture(f"{m}_o", im.convert("RGBA").getchannel("A"), folder, "data") if cut else ""
+            materials[m] = level.material(folder, formats.material(
+                f"{level.name}_{m}", level.picture(m, im, folder), opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
+                roughness=0.85, ground="" if cut else "WOOD", leaf=cut))
+        name = f"{level.name}_{kind}"
+        level.files[f"art/shapes/trees/{kind}.dae"] = plants.shape(model, materials)
+        definitions[name] = plants.definition(name, level.path(f"art/shapes/trees/{kind}.dae"), model) | {
+            "persistentId": persistent_id("tree", name)}
+        level.files[f"forest/{name}.forest4.json"] = formats.lines(
+            {"type": name, "pos": formats.rounded(pos[i]), "rotationMatrix": formats.turned(p["angle"][i]),
+             "scale": round(float(p["size"][i]), 3)} for i in mine)
+        count[kind] = len(mine)
+    level.files["art/forest/managedItemData.json"] = json.dumps(definitions, indent=1)
+    return count
+
+
+def grass_atlas(look: grass.Look) -> str:
+    """Whose grass pieces a look grows: a summer look draws a green one's (`grassfx.LAYOUTS`)."""
+    return look.plants or look.key
+
+
+def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> list[dict]:
+    out = []
+    atlas = grassfx.atlas(look=grass_atlas(look))
+    folder = "art/shapes/groundcover"
+    for name in names:
+        ground_class = grass.BY_MATERIAL.get(name)
+        if ground_class is None or look.config(ground_class)[0] is None:
+            continue
+        texture = scene.materials[name].texture if name in scene.materials else ground_class.texture
+        im = plants.tinted(atlas, textures.mean_colour(_picture_of(scene, texture).convert("RGB")))
+        material = level.material(folder, formats.material(
+            f"{level.name}_grass_{name}", level.picture(f"grass_{name}", im, folder),
+            opacity=level.picture("grass_o", im.getchannel("A"), folder, "data"), alpha_ref=100, both_sides=True, roughness=0.95,
+            leaf=True))
+        out.append(plants.cover(f"cover_{name}", _layer(level, name), material, ground_class, look))
+    return out
+
+
+# -- roads the game's own traffic knows ----------------------------------------------------
+
+def _nodes(line: shapely.LineString, every: float = NODE_EVERY_M) -> np.ndarray:
+    """Points along a line: its own corners, and between them no gap over `every`."""
+    return np.asarray(shapely.segmentize(line, every).coords)[:, :2]
+
+
+def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: float, material: str, drivability: float, *,
+                lanes: int = 2, one_way: bool = False, over_objects: bool = False, priority: int = 10) -> dict:
+    left = 0 if one_way else lanes // 2
+    nodes = np.column_stack([xy, z, np.full(len(xy), width)])
+    return {"class": "DecalRoad", "name": name, "position": formats.rounded(nodes[0, :3]), "material": material,
+            "nodes": [formats.rounded(n) for n in nodes], "textureLength": 12, "breakAngle": 3, "renderPriority": priority,
+            "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "drivability": drivability,
+            "autoLanes": False, "lanesLeft": left, "lanesRight": max(lanes - left, 1), "oneWay": one_way,
+            "startEndFade": [0, 0], "distanceFade": [0, 0]}
+
+
+def _roads(level: Level, settings: Settings, region, scene: Scene, c, sec, grid: ground.Grid, z: np.ndarray) -> tuple[list[dict], dict]:
+    """The route, unseen under its own mesh, and the mapped roads round it, drawn on the ground. Returns the objects and the
+    side roads as GeoJSON: they're OpenStreetMap's."""
+    folder, frame = "art/road", scene.frame
+    clear = Image.new("L", (16, 16), 0)
+    unseen = level.material(folder, formats.material(
+        f"{level.name}_unseen", level.picture("unseen", Image.new("RGB", (16, 16), (128, 128, 128)), folder),
+        opacity=level.picture("unseen_o", clear, folder, "data"), alpha_ref=255, blend=True))
+    seal = level.material(folder, formats.material(
+        f"{level.name}_side_road", level.picture("side_road", _drawn("asphalt"), folder), roughness=0.9))
+    loose = level.material(folder, formats.material(
+        f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow").transpose(
+            Image.Transpose.ROTATE_90), folder), roughness=0.95))
+    xy = c["xy"] - (frame.e0, frame.n0)
+    step = np.unique(np.append(np.arange(0, len(xy), 10), len(xy) - 1))
+    width = float(np.median(sec["half_left"] + sec["half_right"]))
+    out = [_decal_road(level, "route", xy[step], c["z"][step] - frame.h0, round(width, 1), unseen, 1.0, over_objects=True, priority=1)]
+
+    route = shapely.LineString(xy)
+    lonlat, to_xy = region.to_lonlat(), region.to_xy()
+    cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
+    lon, lat = lonlat.transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
+    data = osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings)
+    at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
+    box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
+    beside = shapely.buffer(route, JOINS_M / 2)
+    features = []
+    for way in data["elements"]:
+        tags = way.get("tags", {})
+        kind = SIDE_ROADS.get(tags.get("highway", "").removesuffix("_link"))
+        points = [at[n] for n in way.get("nodes", ()) if n in at]
+        if way["type"] != "way" or kind is None or len(points) < 2 or tags.get("tunnel", "no") != "no":
+            continue
+        e, n = to_xy.transform(*np.array(points).T)
+        line = shapely.LineString(np.column_stack([e, n]) - (frame.e0, frame.n0))
+        gravel = section.surface_class(tags) not in (None, section.SEALED)
+        one_way = tags.get("oneway") == "yes"
+        for i, piece in enumerate(shapely.get_parts(shapely.difference(shapely.intersection(line, box), beside))):
+            if piece.geom_type != "LineString" or piece.length < 5:
+                continue
+            nodes = _nodes(piece)
+            for end, put in ((0, 0), (-1, len(nodes))):  # it meets the route in the middle, as the real one's centre line does
+                p = shapely.Point(nodes[end])
+                if route.distance(p) < JOINS_M:
+                    nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
+                        route.interpolate(route.project(p)))[0], axis=0)
+            lanes = 1 if one_way else kind[0]
+            name = f"road_{way['id']}_{i}"
+            out.append(_decal_road(level, name, nodes, grid.height(z, nodes), kind[1], loose if gravel else seal, kind[2],
+                                   lanes=lanes, one_way=one_way))
+            glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
+            features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
+                [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
+                "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
+                               "width_m": kind[1], "license": "ODbL-1.0"}})
+    return out, {"type": "FeatureCollection", "features": features}
+
+
+# -- where a player starts, and the sky ----------------------------------------------------
+
+def _spawns(c, half_left: np.ndarray, frame, title: str) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: in the lane's
+    middle, 60 m from the road's end. `half_left`: from the road's middle to its left edge."""
+    s, xy, z = c["s"], c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0
+    ahead = np.column_stack([np.gradient(xy[:, 0]), np.gradient(xy[:, 1])])
+    ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+
+    def at(i: int, back: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        d = -ahead[i] if back else ahead[i]
+        left = np.array([-d[1], d[0]])
+        return np.array([*(xy[i] + 0.45 * min(half_left[i], WIDEST_HALF_M) * left), z[i] + 0.3]), d
+
+    start, end = int(np.searchsorted(s, min(60, s[-1] / 2))), int(np.searchsorted(s, max(s[-1] - 60, s[-1] / 2)))
+    return [("spawns_default", title, *at(start)), ("spawns_top", f"{title}: the highest point", *at(int(np.argmax(z)))),
+            ("spawns_end", f"{title}: the end", *at(end, True))]
+
+
+def _sky(lat: float, lon: float) -> list[dict]:
+    """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
+    return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "startTime": 0.9, "time": 0.9,
+             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), "year": 2026,
+             "month": 1, "day": 15, "celestialProfile": "earth"},
+            {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
+             "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap"},  # the game's own spelling, and sky
+            {"class": "ScatterSky", "name": "sunsky"}]
+
+
+# -- the level -----------------------------------------------------------------------------
+
+def _notes(work: WorkDir, title: str) -> str:
+    """The track's own sources and estimates, without what's only so in the other game."""
+    text = next((work.root / track_stage.STAGE).glob("*/ATTRIBUTION.txt")).read_text(encoding="utf-8")
+    kept = [ln for ln in text.splitlines()[1:] if not any(w in ln for w in ("CSP", "Custom Shaders Patch", "Kunos", "Assetto Corsa", "street light"))]
+    return "\n".join([
+        f"{title}: a level for BeamNG.drive, generated by mapcreator.", *kept,
+        "side_roads.geojson holds the roads round the route, from OpenStreetMap, as they're drawn here and as the game's traffic "
+        "uses them. It's available under the Open Database License (ODbL) 1.0 too.",
+        "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
+
+
+def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None) -> dict:
+    """The level of the finished track in `work`, as `out/<name>.zip`, with `picture` in the game's menu. Returns what it
+    holds."""
+    name = name or work.root.name
+    level, stats = Level(name), {}
+    centre = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
+    c = {k: centre[k] for k in ("s", "xy", "z", "heading")}
+    scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
+    look = track_stage._grass_look(work)
+    track_stage._match_far_ground([scene, far], look)
+    _draw_ahead([scene, far])
+    frame = scene.frame
+    region = region_of(work)
+    lon, lat = region.to_lonlat().transform(*c["xy"].mean(axis=0))
+    title = track_stage._title(work.read_json("01_route", "runs.json"), name)
+
+    grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
+    log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
+    block, z, names, beside = _terrain(level, grid, region.elevation(settings), scene, far)
+
+    with tempfile.TemporaryDirectory() as scratch:
+        farms = track_stage._FarmGround(work, c, scene)
+        extras = [s for s in (farms.scene(sec, Path(scratch), stats), farms.car_parks(Path(scratch), stats),
+                              farms.sports_grounds(Path(scratch), stats)) if s is not None]
+        solid, small, wide, water = [], [], [], []
+        for s in (scene, far, *extras):
+            for m in s.meshes:
+                if not m.renderable or not m.visible or not len(m.triangles):
+                    continue
+                if m.name.startswith("WATER"):
+                    water.append(_part(m, _mesh_material(level, s, s.materials[m.material])))
+                elif m.name.startswith(WIDE):
+                    left = ground.beyond(grid, z, _part(m, f"{name}_{m.material}"))
+                    if left is not None:
+                        _mesh_material(level, s, s.materials[m.material])
+                        wide.append(left)
+                elif not m.name.startswith(LEFT_OUT):
+                    felt = not m.name.startswith(NOT_FELT) and s not in extras
+                    part = _part(m, _mesh_material(level, s, s.materials[m.material]))
+                    of_verge = s is scene and m.material == VERGE
+                    (solid if felt else small).extend(_verge_parts(level, s, part, grid, beside, names) if of_verge else [part])
+    roads, side_roads = _roads(level, settings, region, scene, c, sec, grid, z)
+    trees = _forest(level, work, scene, far, grid, z)
+    cover = _grass(level, scene, look, names)
+    spawns = _spawns(c, sec["half_left"], frame, title)
+
+    level.objects("terrain", [block])
+    level.objects("sky_and_sun", _sky(lat, lon))
+    level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "small", small, felt=False, px=SMALL_PX))
+    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", water, felt=False, px=1, tile_m=2_000.0))
+    level.objects("roads", roads)
+    level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
+    level.objects("PlayerDropPoints", [
+        {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
+         "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
+        for n, _, at, d in spawns])
+    groups = ("terrain", "sky_and_sun", "built", "far", "roads", "vegetation", "PlayerDropPoints")
+    level.files["main/items.level.json"] = formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}])
+    level.files["main/MissionGroup/items.level.json"] = formats.lines(
+        {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups)
+    for folder, made in level.materials.items():
+        level.files[f"{folder}/main.materials.json"] = formats.materials_json(made.values())
+
+    level.files["preview.png"] = _preview(work, picture)
+    level.files["info.json"] = json.dumps({
+        "title": title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
+        "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
+        "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
+        "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
+        "country": "Australia", "region": "asiaPacific",  # the game picks its traffic's cars by the region
+        "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
+        "localUnits": "metric"}, indent=1)
+    level.files["ATTRIBUTION.txt"] = _notes(work, title)
+    level.files["side_roads.geojson"] = json.dumps(side_roads)
+    level.files["centreline.geojson"] = next((work.root / track_stage.STAGE).glob("*/centreline.geojson")).read_bytes()
+
+    zip_path = _write(level, out)
+    return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": names, "trees": trees, "roads": len(roads),
+                    "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
+                    "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
+
+
+def region_of(work: WorkDir) -> regions.Region:
+    """The region the track was built in, from its own route."""
+    line = work.read_json("01_route", "route.geojson")["features"][0]["geometry"]["coordinates"]
+    return regions.same_region([line[0][:2], line[-1][:2]])
+
+
+def _preview(work: WorkDir, picture: Path | None) -> bytes:
+    """`picture`, or without one the ordinary track's own preview."""
+    path = picture or next((work.root / track_stage.STAGE).glob("*/ui/**/preview.png"))
+    with Image.open(path) as im:
+        return formats.png(im.convert("RGB"))
+
+
+def _write(level: Level, out: Path) -> Path:
+    """The level's folder, `out/levels/<name>`, and the zip a player puts in the game's mods folder."""
+    root = out / "levels" / level.name
+    if root.exists():
+        shutil.rmtree(root)
+    for local, data in level.files.items():
+        formats.write(root / local, data)
+    path = out / f"{level.name}.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for local in sorted(level.files):
+            z.write(root / local, f"levels/{level.name}/{local}")
+    return path

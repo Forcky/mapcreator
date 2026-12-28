@@ -1,0 +1,9 @@
+{
+  "track_id": "grasstree_hill_south",
+  "waypoints": [
+    {"lon": 147.335987, "lat": -42.810979},
+    {"lon": 147.374931, "lat": -42.776329}
+  ],
+  "width": "as_mapped",
+  "layouts": "both"
+}
