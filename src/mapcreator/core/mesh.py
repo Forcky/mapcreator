@@ -1547,7 +1547,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
                    uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
                    points: np.ndarray | None = None, certain=None, edges: list[list] = (), laid=(),
-                   under=None) -> list[Mesh]:
+                   under=None, bush=None) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1560,7 +1560,8 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       named `1GRASS_T###`, as before.
       - The materials are then tidied over the triangles (`classmap.tidy`): an 8 m majority, and regions under
         100 m^2 merged. With `cut` (a material in `classes`), the cut batters above the road take it, with texture
-        coordinates along the road and up the face (`classmap.road_uv`).
+        coordinates along the road and up the face (`classmap.road_uv`), but for those under bush, which take `bush`'s
+        material (`classmap.tidy`).
       - Vertex normals are the whole terrain's, so two classes' meshes meet without a change of shading.
       - Where two classes meet, triangles with edges over CLASS_EDGE_M are divided first, and once tidied the edge is
         cut across the triangles in a smooth line (`core.class_edges`).
@@ -1649,7 +1650,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     if len(bank):
         material[bank] = land = np.asarray(under(cen[bank], dist[bank]), dtype=object)
         loose[bank] = True
-    material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
+    material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut, bush=bush)
     if len(bank):  # one too small to be a region of its own is still no place for asphalt
         back = np.isin(material[bank].astype(str), list(laid))
         material[bank[back]] = land[back]

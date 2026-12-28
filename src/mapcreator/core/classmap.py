@@ -22,6 +22,7 @@ the road turns so sharply that it does, they're the face's own (`unsmeared`).
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -225,6 +226,17 @@ def slopes(p3: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return slope, twice / 2
 
 
+def _mean_slope(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, look: np.ndarray, tree: cKDTree) -> np.ndarray:
+    """The slope averaged by area over CUT_MEAN_M round each of the triangles `look`."""
+    out = np.zeros(len(look))
+    for b in range(0, len(look), BLOCK):
+        mine = look[b:b + BLOCK]
+        owner, other = _neighbours(tree, cen[mine], CUT_MEAN_M)
+        out[b:b + BLOCK] = (np.bincount(owner, weights=slope[other] * area[other], minlength=len(mine))
+                            / np.maximum(np.bincount(owner, weights=area[other], minlength=len(mine)), 1e-12))
+    return out
+
+
 def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.ndarray, above: np.ndarray,
                 i: np.ndarray, j: np.ndarray, tree: cKDTree | None = None) -> np.ndarray:
     """Which triangles are a cut batter: the slope averaged by area over CUT_MEAN_M is over CUT_SLOPE_DEG, above the
@@ -237,12 +249,7 @@ def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.nd
     look = np.flatnonzero(may | (out <= CLIFF_REACH_M) & (slope > CUT_SLOPE_DEG))
     if len(look):
         tree = cKDTree(cen) if tree is None else tree
-        for b in range(0, len(look), BLOCK):
-            mine = look[b:b + BLOCK]
-            owner, other = _neighbours(tree, cen[mine], CUT_MEAN_M)
-            mean = (np.bincount(owner, weights=slope[other] * area[other], minlength=len(mine))
-                    / np.maximum(np.bincount(owner, weights=area[other], minlength=len(mine)), 1e-12))
-            flag[mine] = mean > over[mine]
+        flag[look] = _mean_slope(slope, area, cen, look, tree) > over[look]
     if not flag.any():
         return flag
     # The skirt's triangles are a metre along the road and 2-5 m across it, so the mark's edge through them is a comb
@@ -285,14 +292,14 @@ def too_steep(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray) -> np.ndarray:
 
 
 def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road | None = None,
-         cut: str | None = None) -> np.ndarray:
+         cut: str | None = None, bush: tuple[str, Callable] | None = None) -> np.ndarray:
     """Each terrain triangle's material, tidied: the majority within MAJORITY_M, then `cut` (a material name) on the
-    cut batters beside `road`, then regions under MIN_REGION_M2 merged. `tri` indexes `pts` (easting, northing) and
-    `hts`."""
+    cut batters beside `road`, or `bush`'s (a material name, and whether bush covers points) where they're overgrown,
+    then regions under MIN_REGION_M2 merged. `tri` indexes `pts` (easting, northing) and `hts`."""
     material = np.asarray(material, dtype=object)
     if not len(tri):
         return material
-    names = sorted(set(material.tolist()) | ({cut} if cut else set()))
+    names = sorted(set(material.tolist()) | ({cut} if cut else set()) | ({bush[0]} if cut and bush else set()))
     lookup = {n: c for c, n in enumerate(names)}
     code = np.fromiter((lookup[m] for m in material), np.int64, len(material))
     p3 = np.column_stack([pts, hts])[tri]
@@ -303,7 +310,12 @@ def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray
     code = majority(code, cen, area, i, j, tree=tree)
     if cut and road is not None:
         _, out, above = road.beside(cen, p3[:, :, 2].mean(axis=1))
-        code[cut_batters(slope, area, cen, out, above, i, j, tree)] = lookup[cut]
+        faces = np.flatnonzero(cut_batters(slope, area, cen, out, above, i, j, tree))
+        code[faces] = lookup[cut]
+        if bush is not None and len(faces):
+            # A face as steep as a cliff is bare rock whatever hangs over it.
+            faces = faces[_mean_slope(slope, area, cen, faces, tree) <= CLIFF_SLOPE_DEG]
+            code[faces[bush[1](cen[faces])]] = lookup[bush[0]]
     code = merge_small(code, area, i, j, length)
     return np.array(names, dtype=object)[code]
 

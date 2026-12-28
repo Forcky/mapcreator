@@ -187,6 +187,11 @@ PACK_MATERIALS = tuple(c.material for c in CLASSES if c.material != "terrain")
 VERGE_MATERIALS = ("grass", "gravel_narrow", "dirt_narrow")
 CANOPY_FROM_M = scenery.NEAR_M  # 250 m: where made-up trees thin to their far bands
 CANOPY_BLEND_M = 60.0
+# Scrub whose height is measured (`GroundMap.growth`) is dark green where bush really covers it, which on average stands
+# this high within 7 m: grass and tussock stand lower. The bushes drawn one by one stop at 35 m, so it starts nearer.
+BUSH_M = 0.8
+BUSH_FROM_M, BUSH_BLEND_M = 20.0, 14.0
+CUT_BUSH_M = 1.5  # a cutting is under bush from here up: on a steep face a metre is only the height model's error
 # A triangle takes the class of a point up to this far from its centre near the road, moved in smooth waves of where
 # it is (`warped`), so a class's edge is ragged over about twice this. Further out it grows with the terrain's
 # lattice (4 m near the road, 32 m far out), up to five times as much.
@@ -299,6 +304,8 @@ class GroundMap:
         self.months: tuple[int, ...] | None = None
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
         self.yards = None  # petrol stations', car parks' and streets' ground, whose edge is a sharp line (`paved.Roofs`)
+        # How high what grows round points stands (metres, NaN where nobody measured it), for a map that knows.
+        self.growth: Callable[[np.ndarray], np.ndarray] | None = None
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -318,6 +325,10 @@ class GroundMap:
         keys = np.array([k for _, k in self.areas], dtype=object)
         out[pts[first]] = keys[polys[first]]
         return out
+
+    def on_cuttings(self) -> tuple[str, Callable] | None:
+        """The material of a cutting under bush, and whether points are (`classmap.tidy`); None where that isn't known."""
+        return None if self.growth is None else (BY_KEY[CANOPY].material, lambda xy: self.growth(xy) >= CUT_BUSH_M)
 
     def _waters(self) -> tuple[shapely.Geometry, ...]:
         """The map's water, its shore and what's near it, and the track's water with its strip of shore and without its
@@ -356,13 +367,17 @@ class GroundMap:
     def materials(self, xy: np.ndarray, dist: np.ndarray, laid: bool = True) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
-        half CANOPY_BLEND_M in long waves), and a city centre, a petrol station, a car park and a street paved, or
+        half CANOPY_BLEND_M in long waves), and so is scrub under bush (`growth`, beyond BUSH_FROM_M), and a city centre, a petrol station, a car park and a street paved, or
         gravel, a sports ground mown or painted, and a beach sand, whatever the map says. Over the terrain's triangles
         `classmap.tidy` then clears what speckle is left and merges small regions. `laid` False: without what people laid."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
+        if self.growth is not None:
+            out = np.asarray(dist, dtype=float) + BUSH_BLEND_M / 2 * _canopy_wave(xy) > BUSH_FROM_M
+            scrub = np.flatnonzero((keys == HEATH) & out)
+            keys[scrub[~(self.growth(xy[scrub]) < BUSH_M)]] = CANOPY  # where it isn't measured, too
         if self.yards is not None:  # sand is land, too: a bank on a beach is sand
             bare = np.flatnonzero(keys == BARE)
             keys[bare[self.yards.by_sand(xy[bare])]] = SAND

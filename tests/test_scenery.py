@@ -47,6 +47,12 @@ def test_real_crowns_are_all_kept_and_made_up_trees_are_thinned():
     assert len(made_up) == scenery.MAX_TREES_PER_KM  # tree cover only: thinned, then capped for 1 km
 
 
+def test_small_crowns_are_kept_only_where_they_can_be_seen():
+    road = np.column_stack([np.arange(0.0, 500.0, 4), np.zeros(125)])
+    trees = scenery.Trees(np.array([(100.0, 50), (100, 200), (100, 300), (100, 300)]), np.array([2.5, 2.5, 2.5, 6.0]))
+    assert scenery.without_far_saplings(trees, road).height.tolist() == [2.5, 2.5, 6.0]
+
+
 def _edge(xy):
     heading, half = np.zeros(len(CENTRE)), np.full(len(CENTRE), 3.0)
     edge, station = scenery.edge_distance(xy, CENTRE, heading, half, half)

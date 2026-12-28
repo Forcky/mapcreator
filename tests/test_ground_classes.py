@@ -324,6 +324,23 @@ def test_on_a_bend_the_cut_batters_streaks_fan_out_along_the_radii(side):
     assert np.abs(np.abs(jac[:, 1, 1]) - 1).max() < 0.03
 
 
+@pytest.mark.parametrize("degrees, bare", [(48.0, False), (65.0, True)])
+def test_bush_covers_a_cutting_unless_its_a_cliff(degrees, bare):
+    # A face 14 m across beside the road, under bush for the first 300 m of it.
+    x, y = np.meshgrid(np.arange(0.0, 601.0, 2), np.arange(4.0, 19.0, 2))
+    k = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = (q.ravel() for q in (k[:-1, :-1], k[:-1, 1:], k[1:, :-1], k[1:, 1:]))
+    tri = np.vstack([np.column_stack([a, b, c]), np.column_stack([b, d, c])])
+    pts, hts = np.column_stack([x.ravel(), y.ravel()]), (y.ravel() - 4) * np.tan(np.radians(degrees))
+    s = np.arange(0.0, 601.0, 4)
+    edges = np.stack([np.column_stack([s, np.full(len(s), e), np.zeros(len(s))]) for e in (4.0, -4.0)], axis=1)
+    road = classmap.Road.from_line(np.column_stack([s, np.zeros(len(s))]), edges)
+    out = classmap.tidy(np.full(len(tri), "land", object), tri, pts, hts, road, cut="rock",
+                        bush=("bush", lambda xy: xy[:, 0] < 300))
+    first = pts[tri].mean(axis=1)[:, 0] < 290
+    assert set(out[first]) == ({"rock"} if bare else {"bush"}) and set(out[~first]) >= {"rock"}
+
+
 def test_without_a_cut_material_steep_ground_keeps_its_class(cut_road):
     frame, _ = cut_road
     t = np.linspace(0, 1200, 120)

@@ -205,7 +205,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         cxy, ch = canopy.crowns()
         shapely.prepare(tree_region)
         inside = shapely.contains_xy(tree_region, cxy[:, 0], cxy[:, 1]) if len(cxy) else np.zeros(0, bool)
-        trees = scenery.Trees(cxy[inside], np.clip(ch[inside], *scenery.CROWN_HEIGHT_M))
+        least = min(getattr(canopy, "min_tree_m", scenery.CROWN_HEIGHT_M[0]), scenery.CROWN_HEIGHT_M[0])
+        trees = scenery.Trees(cxy[inside], np.clip(ch[inside], least, scenery.CROWN_HEIGHT_M[1]))
+        trees = scenery.without_far_saplings(trees, xy)
         source = "canopy model"
         tree_credits.extend(getattr(canopy, "attributions", None) or [_attr("mapcreator.providers.tas_list.canopy")])
         attributions.extend(tree_credits)

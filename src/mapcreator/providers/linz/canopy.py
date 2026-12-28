@@ -24,6 +24,9 @@ TALLEST_M = 75.0  # the tallest tree in New Zealand is 81 m; higher than this is
 
 class Canopy(Crowns, Mosaic):
     window_px = 8  # 8 m, as Tasmania's: one crown peak a window
+    # Half as high as Tasmania's: hills cleared for farming have grown back as mānuka, kānuka and gorse. Beside the Remutaka
+    # Hill's road 57% of the ground is under growth of 0.5 to 4 m, and 28% under anything taller (28 Dec 2026).
+    min_tree_m = 2.0
     attributions = (ATTRIBUTION, heights.ATTRIBUTION)
 
     def __init__(self, cache_dir: Path, *, ground: heights.Lidar1m | None = None, **kw):

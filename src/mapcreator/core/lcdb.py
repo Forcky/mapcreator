@@ -132,10 +132,13 @@ class CoverGround(GroundMap):
             out[open_land] = np.where(high, TUSSOCK, PASTURE)
         forest = np.flatnonzero(out == FOREST) if self.grown is not None else ()
         if len(forest):
-            near = (xy[forest, None] + AROUND).reshape(-1, 2)
-            low = self.grown(*near.T).reshape(len(forest), -1).mean(axis=1) < LOW_BUSH_M
-            out[forest[low]] = HEATH
+            out[forest[self._around(xy[forest]) < LOW_BUSH_M]] = HEATH
         return out
+
+    def _around(self, xy: np.ndarray) -> np.ndarray:
+        """How high what grows round each point stands, on average."""
+        near = (np.asarray(xy, dtype=float).reshape(-1, 2)[:, None] + AROUND).reshape(-1, 2)
+        return self.grown(*near.T).reshape(-1, len(AROUND)).mean(axis=1)
 
 
 def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
@@ -143,6 +146,7 @@ def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = 
     """The land cover as the ground's classes, in the temperate look (`CoverGround`)."""
     out = CoverGround([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas], attributions)
     out.elevation, out.grown = elevation, grown
+    out.growth = None if grown is None else out._around
     out.look = TEMPERATE
     out.water_areas = [g for g, k in areas if k in WATER]
     return out

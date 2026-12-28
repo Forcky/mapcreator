@@ -70,6 +70,7 @@ TASVEG = {**{c: _LIKE_HEATH for c in "SHS SSZ".split()},
 GORSE_WEED = "GO"  # TASVEG's WEED_TYPE
 GORSE_COVER = (0.70, 1.9)
 MAINLAND_HEATH = (0.40, 1.5)
+MEASURED_COVER = 0.70  # where a height model shows bush and says how tall (`from_ground`): as Tasmania's scrub
 
 
 @dataclass
@@ -102,12 +103,20 @@ def from_communities(vmap) -> Callable[[np.ndarray], Cover]:
 
 
 def from_ground(gmap) -> Callable[[np.ndarray], Cover]:
-    """The mainland's cover at points, from its ground classes (`grass.GroundMap`): heath only."""
+    """The mainland's cover at points, from its ground classes (`grass.GroundMap`): heath only. Where the map knows how
+    high what grows there stands (`grown`, New Zealand's), bushes stand only where there are some, that tall."""
+    grown = getattr(gmap, "grown", None)
 
     def at(xy: np.ndarray) -> Cover:
         out = Cover.none(len(xy))
         heath = gmap.classes(xy) == grass.HEATH
         out.share[heath], out.height[heath] = MAINLAND_HEATH
+        if grown is not None and heath.any():
+            tall = grown(*np.asarray(xy, dtype=float)[heath].T)
+            known = np.isfinite(tall)
+            share = np.where(tall >= MIN_HEIGHT_M, MEASURED_COVER, 0.0)
+            out.share[heath] = np.where(known, share, out.share[heath])
+            out.height[heath] = np.where(known, np.clip(tall, MIN_HEIGHT_M, MAX_HEIGHT_M), out.height[heath])
         return out
 
     return at
