@@ -152,7 +152,7 @@ EXAMPLES: tuple[Example, ...] = (
              "open country near the end. It was a stage of the 2025 Targa Tasmania rally, and has a layout for each "
              "direction.",
         picture="The Sideling's hairpin in open country, with guard rails and yellow bend markers.",
-        points=((147.38195, -41.275283), (147.455233, -41.2333)), options=ROAD),
+        points=((147.38195, -41.275283), (147.455233, -41.2333)), options=(*ROAD, ("follow_road", True))),
     Example(
         name="hellyer_gorge", title="Hellyer Gorge", kind="Sealed road, Murchison Highway, Tasmania",
         text="The highway drops through tall wet forest to the Hellyer River and climbs out the other side. In the "

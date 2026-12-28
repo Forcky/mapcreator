@@ -245,6 +245,7 @@ def test_the_finest_source_that_covers_the_road_wins(tmp_path):
     full.load_corridor(xy, 300.0)
     assert full.chosen.name == "state_1m" and full.resolution_m == 1.0
     assert full.attributions[0].dataset == "State 1 m DEM"
+    assert full.lidar_mask(xy).all()
 
     east_of = float(np.median(xy[:, 0]))  # the state survey covers only the western half of the road
     partial = NationalElevation(tmp_path / "b", EPSG, coarse=FakeCoarse(),

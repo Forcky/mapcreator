@@ -1577,11 +1577,12 @@ def _flare_verge(rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, verge_co
                 p = kerbs_core.pram_weights(pram_ramps.along(fxy), [c])
         cols = kerbs_core.columns(np.column_stack([fxy, fh]), np.column_stack([outer, outer_h]), k,
                                   np.zeros(len(fxy)), paved, p)
-        return None, np.vstack([fxy, outer[::-1]]), outer, outer_h, cols, p
+        patch = mesh.strip_patch([c[:, :2] for c in (cols.lip, cols.back, cols.paved, cols.out)])
+        return None, patch, outer, outer_h, cols, p
     strip_xy = np.stack([fxy, outer], axis=1)
     strip_h = np.stack([fh, outer_h], axis=1)
     piece = (np.column_stack([strip_xy.reshape(-1, 2), strip_h.ravel()]), None, mesh._grid_triangles(len(fxy), 2))
-    return piece, np.vstack([fxy, outer[::-1]]), outer, outer_h, None, None
+    return piece, mesh.strip_patch([fxy, outer]), outer, outer_h, None, None
 
 
 def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, dem_sample, *, skirt: bool,

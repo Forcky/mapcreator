@@ -705,4 +705,9 @@ def _placed(data: dict, places: dict[int, tuple[float, float]]) -> dict:
 
 def redrawn(way_nodes: dict[int, list[int]]) -> list[int]:
     """The ways among `way_nodes` (each way's node ids) with a redrawn stretch."""
-    return sorted(w for w, ids in way_nodes.items() if any(n <= -1000 for n in ids))
+    return sorted(w for w, ids in way_nodes.items() if any(map(is_redrawn, ids)))
+
+
+def is_redrawn(node: int) -> bool:
+    """Whether a node id is one `apply` gave a point of a redrawn stretch."""
+    return -(10 ** 6) < node <= -1000

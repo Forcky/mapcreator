@@ -30,7 +30,7 @@ from mapcreator.core import police_car
 from mapcreator.core import rail_wires, railways, road_guide, road_survey, road_wear, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
+from mapcreator.core import (damp, far_ground, farm_rows, ferns, grass_year, hold_lines, landmarks, marshal_flags, race, sprites,
                              tunnels)
 from mapcreator.core import road_cameras
 from mapcreator.core.mesh import RACE_ROAD
@@ -521,7 +521,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (out_root / CAMERAS).unlink(missing_ok=True)
     replay = _replay_cameras(work, logic, lines, scenes) if place is None or not job.circuit else {}
     # Snow on the high ground in winter (`core.snow`), last: what reads the ground by its materials has.
-    snowed = winter.lay(snow_line, scenes, MATERIAL_PROPS)
+    snowed = winter.lay(snow_line, scenes, MATERIAL_PROPS, grass_year.by_month(
+        _grass_look(work), _grass_months(work), {name: m.texture for s in scenes for name, m in s.materials.items()}))
     snow_script = snowed.write(settings, ext) if snowed is not None else None
     tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
@@ -771,6 +772,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if turning is not None:
         _write_text(ext / landmarks.SCRIPT_FILE, turning, encoding="ascii")
 
+    # The ground's textures for the months its grass isn't as built, and the script that gives it them (`core.grass_year`).
+    year = _write_grass_year(settings, work, ext, look, mats)
+    if year:
+        summary["grass_year"] = year
+
     def present(*names: str) -> list[str]:  # of these materials, the track's, each with its copy inside a tunnel
         return [n for name in names for n in (name, name + rain.TUNNEL_SUFFIX) if n in mat_index]
 
@@ -808,7 +814,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
         scripts=[f for f, text in ((signals.SCRIPT_FILE, cycle), (marshal_flags.SCRIPT_FILE, flags),
-                                 (landmarks.SCRIPT_FILE, turning), (snow.SCRIPT_FILE, snow_script))
+                                 (landmarks.SCRIPT_FILE, turning), (grass_year.SCRIPT_FILE, year or None),
+                                 (snow.SCRIPT_FILE, snow_script))
                  if text is not None],
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
@@ -1285,6 +1292,33 @@ def _grass_look(work: WorkDir) -> grass.Look:
     path = work.root / mesh_stage.STAGE / "grass.json"
     key = json.loads(path.read_text(encoding="utf-8")).get("look") if path.exists() else None
     return grass.LOOKS.get(key or "", grass.TASMANIA)
+
+
+def _grass_months(work: WorkDir) -> list[int] | None:
+    """The grass's state in each month, where it follows the game's date (`grass.GroundMap.months`)."""
+    path = work.root / mesh_stage.STAGE / "grass.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("months") if path.exists() else None
+
+
+def _write_grass_year(settings: Settings | None, work: WorkDir, ext, look: grass.Look, mats: list[kn5.Kn5Material]) -> str:
+    """Write what changes the ground's grass by the game's date (`core.grass_year`): the script and the textures it names,
+    drawn once for every track as the KN5s' are. Returns the year as the track shows it, a letter a month (`g`reen,
+    `f`ading, `s`traw, or `-` as built), or "" where it's the same all year."""
+    year = grass_year.states(look, _grass_months(work))
+    was = {m.name: m.textures["txDiffuse"].removesuffix(".dds") for m in mats}
+    sets = {k: grass_year.textures(look, k, was) for k in sorted({k for k in year if k is not None})}
+    text = grass_year.script(year, sets)
+    if text is None:
+        return ""
+    _write_text(ext / grass_year.SCRIPT_FILE, text, encoding="ascii")
+    folder = ext / grass_year.FOLDER
+    folder.mkdir()
+    soft = {m.name for m in mats if m.alpha_tested or m.blend}
+    formats = {texture: "DXT5" if name in soft else "DXT1" for found in sets.values() for name, texture in found.items()}
+    for texture, fmt in formats.items():
+        (folder / f"{texture}.dds").write_bytes(drawn_once.kept(
+            settings, f"{texture}_{fmt}.dds", lambda: textures.to_dds(textures.LIBRARY[texture](), fmt)))
+    return "".join("-" if k is None else "gfs"[k] for k in year)
 
 
 def _write_grass_atlas(settings: Settings | None, ext, look: grass.Look = grass.TASMANIA) -> float:
