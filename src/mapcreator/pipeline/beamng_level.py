@@ -29,7 +29,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import damp, far_ground, grass, grassfx, section, signals, sprites, street_lights, textures, treefx
-from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, races, rally, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import Material, Scene
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -82,6 +82,7 @@ NODE_EVERY_M = 12.0
 LEAST_LANE_M = 2.7
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
 STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
+MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -788,6 +789,12 @@ class Route:
         half = min(self.sec["half_right" if back else "half_left"][i], WIDEST_HALF_M)
         return np.array([*(self.xy[i] + 0.45 * half * np.array([-d[1], d[0]])), self.z[i] + 0.3]), d
 
+    def gate(self, name: str, i: int, back: bool, behind: float = 0.0) -> timed_runs.Gate:
+        """A gate right across the road, and a place to stand in the lane `behind` metres before it."""
+        lane, along = self.in_lane(i, back)
+        half = float(self.sec["half_left"][i] + self.sec["half_right"][i]) / 2
+        return timed_runs.Gate(name, np.array([*self.xy[i], self.z[i]]), along, half, lane - behind * np.array([*along, 0.0]))
+
     def backwards(self, way: beamng_track.Way) -> bool:
         at, faces = way.start
         return bool(self.ahead[self.nearest(at)] @ faces[:2] < 0)
@@ -813,15 +820,6 @@ def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
     """The gates of a timed run, in the order they're driven: a lap's line and its two sectors, or a road's start, a split time
     every few kilometres, and its finish."""
     back = route.backwards(way)
-
-    def gate(name: str, i: int, half: float, behind: float) -> timed_runs.Gate:
-        lane, along = route.in_lane(i, back)
-        middle = np.array([*route.xy[i], route.z[i]])
-        return timed_runs.Gate(name, middle, along, half, lane - behind * np.array([*along, 0.0]))
-
-    def half(i: int) -> float:
-        return float(route.sec["half_left"][i] + route.sec["half_right"][i]) / 2
-
     ends = {k: route.nearest(np.mean(v, axis=0)) for k, v in way.gates.items()}
     if way.closed:
         order = [("Start and finish", ends["line"]), *((f"Split {k}", ends[f"sector_{k}"]) for k in (1, 2) if f"sector_{k}" in ends)]
@@ -830,7 +828,7 @@ def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
         splits = min(MOST_SPLITS, max(1, round(abs(b - a) / SPLIT_EVERY_M) - 1))
         order = [("Start", ends["start"]), *((f"Split {k}", int(np.abs(route.s - (a + (b - a) * k / (splits + 1))).argmin()))
                                             for k in range(1, splits + 1)), ("Finish", ends["finish"])]
-    return [gate(name, i, half(i), timed_runs.BEHIND_M if k == 0 else 0.0) for k, (name, i) in enumerate(order)]
+    return [route.gate(name, i, back, 0.0 if k else timed_runs.BEHIND_M) for k, (name, i) in enumerate(order)]
 
 
 def _pictures(picture: bytes) -> dict[str, bytes]:
@@ -876,10 +874,7 @@ def _rally_stages(level: Level, route: Route, title: str, ways: list[beamng_trac
         length = finish - stations[0]
         if length < rally.LEAST_M:
             continue
-        here = int(np.abs(onward * route.s - finish).argmin())
-        lane, along = route.in_lane(here, onward < 0)
-        half = float(route.sec["half_left"][here] + route.sec["half_right"][here]) / 2
-        gates = [g for g, s in zip(gates[:-1], stations) if s < finish - 100] + [timed_runs.Gate("Finish", at[here], along, half, lane)]
+        gates = [g for g, s in zip(gates[:-1], stations) if s < finish - 100] + [route.gate("Finish", route.at_station(onward * finish), onward < 0)]
         road = rally.road(route.s, at, route.sec["unsealed"], route.bridge, route.tunnel, onward * stations[0],
                           onward * (finish + rally.AFTER_M + rally.LAST_M), min(rally.BEFORE_M, stations[0] - first))
         words = f"{length / 1000:.1f} km with a co-driver. Stop at the stop control, {rally.AFTER_M:.0f} m past the finish."
@@ -917,6 +912,32 @@ def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
                  "intensity": LAMP_CD[lamp.kind.key], "color": colour, "range": lamp.kind.range_m, "innerAngle": LAMP_DEG[0],
                  "outerAngle": LAMP_DEG[1], "castShadows": False}]
     return out
+
+
+def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
+    """A race against the computer's cars for each way the road is driven, from the ordinary track's grid. Returns how many."""
+    made, pictures, when = 0, _pictures(picture), int(time.time())
+    for way in (w for w in ways if len(w.grid) > 1):
+        back = route.backwards(way)
+        onward, whole = -1 if back else 1, float(route.s[-1])
+        start = float(route.s[route.nearest(way.gates["line" if way.closed else "start"].mean(axis=0))])
+        length = whole if way.closed else abs(float(route.s[route.nearest(way.gates["finish"].mean(axis=0))]) - start)
+        stretches = int(np.clip(round(length / races.GATE_EVERY_M), 3, races.MOST_GATES))
+        at = start + onward * length * np.arange(stretches + (not way.closed)) / stretches
+        where = [route.at_station(s) for s in (at % whole if way.closed else at)]
+        gates = [route.gate(f"Gate {k + 1}", i, back, 0.0 if k else timed_runs.BEHIND_M) for k, i in enumerate(where)]
+        laps = 0 if not way.closed else 5 if length < 2000 else 3
+        words = f"Against up to {min(len(way.grid) - 1, races.MOST_CARS)} computer cars like yours, " + (
+            f"over {laps} laps of {length / 1000:.1f} km." if laps else f"{length / 1000:.1f} km from one end to the other.")
+        mark = route.gate("Mark", route.at_station((start + onward * MARK_M) % whole), back)
+        files = races.files(gates, way.grid, mark, level.name, way.key, f"{way.title or title}: race", words, way.seconds, laps, when)
+        folder = f"gameplay/missions/{level.name}/{races.KIND}/{way.key}"
+        for file, doc in files.items():
+            level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
+        for file, data in pictures.items():
+            level.beside(f"{folder}/{file}", data)
+        made += 1
+    return made
 
 
 def _on_side_roads(junctions: list[traffic_lights.Junction], roads: list[dict]) -> list[traffic_lights.Junction]:
@@ -1096,7 +1117,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     preview = _preview(work, picture)
     level.put("preview.png", preview)
-    runs, stages = _timed_runs(level, route, title, ways, preview), _rally_stages(level, route, title, ways, preview)
+    runs, stages, against = (f(level, route, title, ways, preview) for f in (_timed_runs, _rally_stages, _races))
     level.put("info.json", json.dumps({
         "title": title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
@@ -1110,7 +1131,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.put("centreline.geojson", next((work.root / track_stage.STAGE).glob("*/centreline.geojson")).read_bytes())
 
     zip_path = _zipped(level, out / f"{name}.zip")
-    return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(roads), "timed_runs": runs, "rally_stages": stages,
+    return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(roads), "timed_runs": runs,
+                    "rally_stages": stages, "races": against,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 
