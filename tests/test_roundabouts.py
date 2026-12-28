@@ -561,9 +561,10 @@ def test_a_graphhopper_that_won_t_say_which_detail_it_lacks_is_asked_without_any
 
 # -- kerbs round a town roundabout ----------------------------------------------------------------------------------
 
-def town_kerbs(c, rings, margin=10.0):
+def town_kerbs(c, rings, margin=10.0, path_m=None):
     """The route's kerbs as the kerb plan leaves them round a ring (`kerbs.plan`): full height both sides, 1.5 m
-    asphalt footpaths, none on the ring's arc and `margin` either side, tapering over KERB_TAPER_M."""
+    asphalt footpaths (their backs `path_m` from the kerb), none on the ring's arc and `margin` either side, tapering
+    over KERB_TAPER_M."""
     from mapcreator.core import kerbs
 
     s = c["s"]
@@ -573,18 +574,19 @@ def town_kerbs(c, rings, margin=10.0):
     free = ~kerbs._dilate(arc, s, margin)
     k = kerbs.ramp_in(free, s, kerbs.KERB_TAPER_M)
     full = np.full(n, kerbs.PATH_DEFAULT_M)
-    return kerbs.Kerbs({"L": k, "R": k.copy()}, {"L": full, "R": full.copy()}, {"L": full.copy(), "R": full.copy()},
+    back = full if path_m is None else np.full(n, path_m)
+    return kerbs.Kerbs({"L": k, "R": k.copy()}, {"L": back, "R": back.copy()}, {"L": full, "R": full.copy()},
                        {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
 
 
-def built_town(radius=30.0):
+def built_town(radius=30.0, path_m=None):
     """`built`, with the route kerbed up to the ring (`kerbs`, `roundabouts.kerb_fill`): its kerb pieces, the stubs'
     and the ring's, and the terrain."""
     from mapcreator.core import kerbs, pram_ramps
 
     found, c, sec, p = planned(radius)
     rings = p["roundabouts"]
-    planned_k = town_kerbs(c, rings)
+    planned_k = town_kerbs(c, rings, path_m=path_m)
     filled = roundabouts.kerb_fill(rings, planned_k, c["s"])
     plan = stubs.plan(found["junctions"], c, sec, flat, avoid=roundabouts.avoid(rings))["stubs"]
     kb = pram_ramps.built_kerbs(filled, c["s"], [], rings)
@@ -689,6 +691,19 @@ def test_a_town_ring_s_kerb_footpath_returns_and_exit_are_drawn_joined_with_no_h
     road = [m for m in meshes if m.name.startswith("1ROAD_RB0_0")]
     u = np.concatenate([m.uvs[:, 0] for m in road])
     assert not np.isclose(u, 0.0, atol=1e-6).any()
+
+
+@pytest.mark.parametrize("radius,path_m", [(7.0, 8.0), (10.0, 5.0)])
+def test_no_ground_stands_over_a_kerb_round_a_corner_tighter_than_its_footpath_is_wide(radius, path_m):
+    """In game (West Hobart, Dec 2026) grass covered the gutter where the route's kerb turns into a small ring's."""
+    meshes = built_town(radius, path_m)[-2]
+    ground = np.vstack([m.positions[m.triangles] for m in meshes if m.name.startswith("1GRASS_T")]).astype(float)
+    kerb = np.vstack([m.positions[m.triangles] for m in meshes if m.name.startswith("KERB_")]).astype(float)
+    area = shapely.area(shapely.polygons(kerb[:, :, [0, 2]]))
+    kerb = kerb[area > 1e-3]  # not its face
+    at, over = shapely.STRtree(shapely.polygons(ground[:, :, [0, 2]])).query(
+        shapely.points(kerb.mean(axis=1)[:, [0, 2]]), predicate="within")
+    assert len(kerb) > 100 and not len(at), np.unique(kerb[at].mean(axis=1).round(1), axis=0)
 
 
 def test_a_town_ring_s_crossings_get_a_ramp_on_the_route_s_kerb_opposite_each_return():

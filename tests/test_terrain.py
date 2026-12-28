@@ -199,6 +199,43 @@ def test_a_step_where_two_pieces_outlines_cross_is_closed_with_faces():
     assert mesh._step_mesh(found[:0], LocalFrame(0.0, 0.0, 0.0), 8.0) == []
 
 
+def corner(radius, width_m, columns):
+    """A strip `width_m` wide round the inside of a right-angled corner: its lines of points, from the kerb inwards."""
+    turn = np.radians(np.linspace(0.0, 90.0, 10))
+    kerb, inwards = radius * np.column_stack([np.sin(turn), 1.0 - np.cos(turn)]), np.column_stack([-np.sin(turn), np.cos(turn)])
+    return [kerb + inwards * w for w in np.linspace(0.0, width_m, columns)]
+
+
+def test_a_strip_round_a_gentle_corner_takes_the_ground_inside_its_outline():
+    lines = corner(8.0, 3.0, 3)
+    assert np.array_equal(mesh.strip_patch(lines), np.vstack([lines[0], lines[-1][::-1]]))
+
+
+@pytest.mark.parametrize("columns", [2, 4])
+def test_a_strip_round_a_corner_tighter_than_its_width_takes_all_the_ground_its_triangles_cover(columns):
+    """Its outline crosses itself, and part of it was left to the terrain, which stood over the kerb."""
+    lines = corner(1.0, 3.0, columns)
+    kerb = shapely.LineString(lines[0]).buffer(0.3).intersection(shapely.Polygon([*lines[0], (0.0, 1.0)]))
+    assert kerb.area > 0.3
+    assert shapely.Polygon(np.vstack([lines[0], lines[-1][::-1]])).buffer(0).intersection(kerb).area < 0.9 * kerb.area
+    took = mesh.strip_patch(lines)
+    assert took.is_valid and took.intersection(kerb).area == pytest.approx(kerb.area, rel=1e-6)
+    points = np.stack(lines, axis=1).reshape(-1, 2)
+    drawn = shapely.union_all(shapely.polygons(points[mesh._grid_triangles(len(lines[0]), columns)]))
+    assert took.symmetric_difference(drawn).area < 1e-6
+
+
+def test_a_hair_between_two_pieces_edges_is_no_hole_for_the_terrain_and_a_real_hole_is():
+    square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    hair, hole = [(1.0, 1.0), (2.0, 1.0), (1.5, 1.0 + 1e-7)], [(5.0, 5.0), (6.0, 5.0), (6.0, 6.0)]
+    got = mesh._no_hairs(shapely.Polygon(square, [hair, hole]))
+    assert got.equals(shapely.Polygon(square, [hole]))
+    assert mesh._no_hairs(shapely.Polygon(square, [hair])).equals(shapely.Polygon(square))
+    apart = shapely.Polygon([(20.0, 0.0), (21.0, 0.0), (21.0, 1.0)])
+    both = mesh._no_hairs(shapely.MultiPolygon([shapely.Polygon(square, [hair]), apart]))
+    assert both.equals(shapely.MultiPolygon([shapely.Polygon(square), apart]))
+
+
 def test_a_corner_poking_a_centimetre_into_another_piece_is_the_terrain_s_point_there():
     # b's left corner pokes 1 cm across a's right edge, so its edges cross a's at (6, 2.99) and (6, 3.01), a centimetre
     # from the corner: the terrain takes the corner itself, a point b's mesh has, and adds none.
