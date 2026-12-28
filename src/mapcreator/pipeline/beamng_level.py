@@ -426,6 +426,7 @@ def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
     """The game's own water for the track's, and the names of the track's meshes it stands in for."""
     grid = land.grid
     own = _corners(m for m in scene.meshes if _own(m))
+    own_from, own_to = own[..., :2].min(axis=1), own[..., :2].max(axis=1)
     out, done = [] if land.sea is None else [water.sea("sea", land.sea)], set(land.of_sea)
 
     # Each water of the terrain's as one, with the whole of its lake.
@@ -453,7 +454,7 @@ def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
             surface = np.where((names[i, j] == k) & (np.abs(land.water[i, j] - top) < water.FLAT_M), top, surface)
         if grid.cell > 1:  # its shore is in the track's own ground, where that lies over the terrain
             lo, hi = (near.x0, near.y0), (near.x0 + near.side, near.y0 + near.side)
-            some = own[((own[..., :2].max(axis=1) >= lo) & (own[..., :2].min(axis=1) <= hi)).all(axis=1)]
+            some = own[((own_to >= lo) & (own_from <= hi)).all(axis=1)]
             mine = ground.rasterise(near, some)[0]
             round_it = np.where(np.isfinite(mine), mine, round_it)
         return near, surface, round_it
@@ -541,8 +542,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     _snow_on(level.look, grid, z, layers, names)
     if grid.cell == 1:
         # Every square with its middle under it, and the ones beside those as far as something's laid there.
-        middles = np.isfinite(ground.rasterise(replace(grid, x0=grid.x0 + grid.cell / 2, y0=grid.y0 + grid.cell / 2), hard)[0])
-        hard = middles | ndimage.binary_dilation(np.isfinite(ground.rasterise(grid, hard)[0]), np.ones((3, 3), bool)) & np.isfinite(laid)
+        hard = (ground.middles(grid, hard) < 255) | ndimage.binary_dilation(np.isfinite(ground.rasterise(grid, hard)[0]), np.ones((3, 3), bool)) & np.isfinite(laid)
     else:
         hard = ground.squares(grid, hard)
     layers[hard] = names.index(UNDER)
@@ -608,14 +608,14 @@ def _under_side_roads(level: Level, land: Land, roads: list[dict]) -> None:
     stored, layers, called = formats.read_ter((level.root / TERRAIN).read_bytes())
     names, grid = land.names, land.grid
     soft = np.array([_feels(n) in SOFT_MODELS for n in names] + [False] * (256 - len(names)))
-    layers = layers.copy()
+    strips, under = [np.zeros((0, 3, 3))], []
     for road in roads:
         if road["name"].startswith("road_"):
-            nodes = np.array(road["nodes"])
-            i, j = ground.along_line(grid, nodes[:, :2], max(float(nodes[0, 3]), grid.cell) / 2)
-            on = soft[layers[i, j]]
-            layers[i[on], j[on]] = names.index(UNDER_GRAVEL if road["material"].endswith("gravel") else UNDER_SEAL)
-    level.put(TERRAIN, formats.ter(stored, layers, called))
+            nodes, sealed = np.array(road["nodes"]), not road["material"].endswith("gravel")
+            strips.append(ground.strip(nodes[:, :2], max(float(nodes[0, 3]), grid.cell) / 2, float(sealed)))  # asphalt goes over gravel
+            under += [names.index(UNDER_SEAL if sealed else UNDER_GRAVEL)] * len(strips[-1])
+    found = ground.middles(grid, np.concatenate(strips), np.array(under, np.uint8))
+    level.put(TERRAIN, formats.ter(stored, np.where((found < 255) & soft[layers], found, layers).astype(np.uint8), called))
 
 
 def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
@@ -823,7 +823,7 @@ def _named(work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str,
         if name and name != title and part.sum() > 1:
             half = float(np.max((sec["half_left"] + sec["half_right"])[part])) / 2
             streets.append(street_names.Street(name, shapely.LineString(xy[part]), half + BESIDE_M, 10))
-    route = shapely.LineString(xy)
+    route = shapely.LineString(xy).simplify(0.1)
     ranks = list(reversed(SIDE_ROADS))
     return streets + [street_names.Street(name, line, width / 2 + BESIDE_M, 1 + ranks.index(kind))
                       for name, kind, line, width in sorted(sides, key=lambda x: route.distance(x[2])) if name != title]
@@ -850,7 +850,9 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
     data = osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings)
     at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
-    beside = shapely.buffer(route, JOINS_M / 2)
+    near = route.simplify(0.1)  # a route has a point every metre: too many to measure to
+    beside = shapely.buffer(near, JOINS_M / 2)
+    shapely.prepare(beside)
     features, named = [], []
     for way in data["elements"]:
         tags = way.get("tags", {})
@@ -864,7 +866,8 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
         one_way = signals.is_one_way(tags)
         if tags.get("oneway") == "-1":  # against the way it's drawn
             line = shapely.reverse(line)
-        for i, piece in enumerate(shapely.get_parts(shapely.difference(shapely.intersection(line, box), beside))):
+        line = shapely.intersection(line, box)
+        for i, piece in enumerate(shapely.get_parts(shapely.difference(line, beside) if beside.intersects(line) else line)):
             if piece.geom_type != "LineString" or piece.length < 5:
                 continue
             if tags.get("name"):
@@ -872,7 +875,7 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
             nodes = _nodes(piece)
             for end, put in ((0, 0), (-1, len(nodes))):  # it meets the route in the middle, as the real one's centre line does
                 p = shapely.Point(nodes[end])
-                if route.distance(p) < JOINS_M:
+                if near.distance(p) < JOINS_M + 0.1 and route.distance(p) < JOINS_M:
                     joins.append(route.project(p))
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
                         route.interpolate(joins[-1]))[0], axis=0)
