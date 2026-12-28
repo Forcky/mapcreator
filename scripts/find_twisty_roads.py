@@ -23,12 +23,13 @@ import math
 import sys
 import time
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import shapely
 
-from mapcreator.core.twistiness import bends, best_stretch
+from mapcreator.core.twistiness import Bends, bends, best_stretch
 from mapcreator.providers.osm.graph import ACCESS_KEYS, access_value, one_way
 from mapcreator.regions import OutOfArea, region_for
 
@@ -128,10 +129,15 @@ def _roads(ways: list):
     return groups.values()
 
 
+def point_places(length_m: float, every_m: float = POINT_EVERY_M) -> np.ndarray:
+    """How far along a road of this length a job's points go."""
+    end = length_m - POINT_INSET_M
+    return np.linspace(POINT_INSET_M, end, max(int(math.ceil((end - POINT_INSET_M) / every_m)), 1) + 1)
+
+
 def job_points(lonlat: np.ndarray, along: np.ndarray) -> list[list[float]]:
     """Where a job's points go on a road whose nodes are `along` metres from its start."""
-    end = along[-1] - POINT_INSET_M
-    at = np.linspace(POINT_INSET_M, end, max(int(math.ceil((end - POINT_INSET_M) / POINT_EVERY_M)), 1) + 1)
+    at = point_places(along[-1])
     return [[round(float(np.interp(a, along, lonlat[:, k])), 6) for k in (0, 1)] for a in at]
 
 
@@ -162,33 +168,46 @@ def closed(tags: dict) -> bool:
             or any(tags.get(k) == "yes" for k in ("disused", "abandoned")))
 
 
-def measure(ways: list, streets: Counter) -> dict | None:
-    """One road's best stretch and what's known of it, or None if it can't go on the list."""
-    if sum(len(w[2]) for w in ways) < 30:
-        return None
+@dataclass(frozen=True)
+class Followed:
+    """A road from end to end along its longest line: its nodes, how far along each is, and the way each step is on."""
+
+    ways: list
+    nodes: list[int]
+    on: list[int]  # a number in `ways` for each step
+    lonlat: np.ndarray
+    xy: np.ndarray  # metres
+    along: np.ndarray
+    bends: Bends
+
+
+def follow(ways: list) -> Followed | None:
+    """The road these ways make, or None if it isn't here."""
     line, on = _longest_line(ways)
     where = {}
     for _, _, nodes, at in ways:
         where.update(zip(nodes, at))
     lonlat = np.array([where[n] for n in line])
-    if not in_australia(*lonlat[len(lonlat) // 2]):
+    if len(line) < 10 or not in_australia(*lonlat[len(lonlat) // 2]):
         return None
     xy = (lonlat - lonlat[0]) * [math.cos(math.radians(lonlat[len(lonlat) // 2, 1])) * EARTH_M, EARTH_M]
     along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
-    if along[-1] < MIN_KM * 1000:
-        return None
-    every = bends(xy)
-    start, end = best_stretch(every, MOST_KM * 1000)
+    return Followed(ways, line, on, lonlat, xy, along, bends(xy))
+
+
+def describe(road: Followed, streets: Counter, start: float, end: float) -> dict | None:
+    """What's known of the road from `start` to `end` (metres along it), or None if there's too little of it."""
+    along, lonlat = road.along, road.lonlat
     i, j = int(np.searchsorted(along, start)), int(np.searchsorted(along, end, side="right")) - 1
     if j - i < 10:
         return None
     length, step = float(along[j] - along[i]), np.diff(along[i:j + 1]).tolist()
-    tags = [ways[k][1] for k in on[i:j]]
+    tags = [road.ways[k][1] for k in road.on[i:j]]
 
     def share(test) -> float:
         return float(sum(d for d, t in zip(step, tags) if test(t)) / length)
 
-    b = every.between(along[i], along[j])
+    b = road.bends.between(along[i], along[j])
     kinds = Counter()
     for d, t in zip(step, tags):
         kinds[t.get("maxspeed", "?")] += d
@@ -198,13 +217,24 @@ def measure(ways: list, streets: Counter) -> dict | None:
         "sealed": round(share(lambda t: t.get("surface", "").split(":")[0] in SEALED), 3),
         "closed": round(share(closed), 3), "one_way": round(share(one_way), 3),
         "street": round(share(lambda t: t["highway"] == "residential"), 3),
-        "streets_per_km": round(sum(1 for n in line[i:j + 1] if streets[n]) / length * 1000, 2),
+        "streets_per_km": round(sum(1 for n in road.nodes[i:j + 1] if streets[n]) / length * 1000, 2),
         "limits": {k: round(v / length, 2) for k, v in kinds.most_common(4)},
         "odd": sorted({f"{k}={t[k]}" for t in tags for k in ("seasonal", "toll", "access:conditional", "access",
                                                             "motor_vehicle", "motor_vehicle:conditional") if k in t}),
-        "ways": sorted({ways[k][0] for k in on[i:j]}),
-        "points": job_points(lonlat[i:j + 1], along[i:j + 1] - along[i]), "line": drawn_line(lonlat[i:j + 1], xy[i:j + 1]),
+        "ways": sorted({road.ways[k][0] for k in road.on[i:j]}),
+        "points": job_points(lonlat[i:j + 1], along[i:j + 1] - along[i]),
+        "line": drawn_line(lonlat[i:j + 1], road.xy[i:j + 1]),
     }
+
+
+def measure(ways: list, streets: Counter) -> dict | None:
+    """One road's best stretch and what's known of it, or None if it can't go on the list."""
+    if sum(len(w[2]) for w in ways) < 30:
+        return None
+    road = follow(ways)
+    if road is None or road.along[-1] < MIN_KM * 1000:
+        return None
+    return describe(road, streets, *best_stretch(road.bends, MOST_KM * 1000))
 
 
 def fits(road: dict) -> bool:
