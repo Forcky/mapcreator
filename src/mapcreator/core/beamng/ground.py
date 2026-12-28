@@ -1,5 +1,9 @@
-"""One height every metre, for a game whose ground is a grid: from the track's own meshes near the road and the height
-data beyond them, sunk under everything that's laid on it (`docs/beamng.md`)."""
+"""The land for a game whose ground is a grid: from the track's own meshes near the road and the height data beyond them,
+sunk under everything that's laid on it (`docs/beamng.md`).
+
+A road that spans up to about 4 km gets a height every metre, and only the road and its verges lie over it. A longer one gets
+them further apart, up to 16 m, which is too coarse beside a road: there the track's own ground is laid over it as well, as far
+out as it's the finer of the two (`OWN_GROUND_M`), and the terrain runs just under that."""
 
 from __future__ import annotations
 
@@ -18,6 +22,17 @@ UNDER_M = 0.03, 0.15, 0.3
 MESH_TO_M, DATA_FROM_M = 40.0, 90.0
 HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past its edge
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
+# The game's largest terrain with every feature of it working, in posts a side, and how far apart its posts may be (m).
+MOST, CELLS_M = 4096, (1.0, 2.0, 4.0, 8.0, 16.0)
+# How far from the road and all that's laid the track's own ground lies over the terrain too, by the metres between posts:
+# as far as its triangles are smaller than the terrain's squares.
+OWN_GROUND_M = {2.0: 30.0, 4.0: 70.0, 8.0: 160.0, 16.0: np.inf}
+CLEAR_M = 0.05  # and how far over the terrain it lies: tufts that grow on the terrain come up through it
+EDGE_UNDER_M = 0.3  # where it ends, its edge goes this far down under the terrain
+JOIN_M = 250.0  # past the track's own ground the coarse land's heights take over within this distance
+CHUNK = 200_000  # triangles looked at together: a long road has millions
+TOUCHING_M = 0.001
+DECK_M = 0.8  # what's laid this far over the track's own ground is a bridge's deck, with the ground under it
 
 
 @dataclass(frozen=True)
@@ -45,12 +60,11 @@ class Grid:
         return ndimage.map_coordinates(z, [d[..., 1], d[..., 0]], order=1, mode="nearest")
 
 
-def fitting(xy: np.ndarray, reach_m: float = 64.0, sizes=(1024, 2048, 4096)) -> Grid:
-    """The smallest terrain that holds every point of the road with `reach_m` round it: a height every metre, or every
-    second metre for a road the largest wouldn't hold."""
+def fitting(xy: np.ndarray, reach_m: float = 64.0, sizes=(MOST // 4, MOST // 2, MOST)) -> Grid:
+    """The finest and then the smallest terrain that holds every point of the road with `reach_m` round it."""
     lo, hi = np.min(xy, axis=0), np.max(xy, axis=0)
     need = float((hi - lo).max()) + 2 * reach_m
-    for cell in (1.0, 2.0):
+    for cell in CELLS_M:
         for size in sizes:
             if size * cell >= need:
                 mid = np.round((lo + hi) / 2)
@@ -127,6 +141,7 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
     top of the road and everything else drawn over the ground; `water`: the ponds' and rivers' surface. NaN where any has
     nothing."""
     data = filled(np.where(np.isfinite(data), data, built)).astype(np.float32)
+    laid = under_decks(laid, built)
     on = np.isfinite(laid)
     if on.any():
         away = ndimage.distance_transform_edt(~on, sampling=grid.cell).astype(np.float32)
@@ -142,6 +157,95 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
         deep = np.clip(ndimage.distance_transform_edt(wet, sampling=grid.cell) * rate, least, most)
         z = np.where(wet, np.minimum(z, np.nan_to_num(water) - deep), z)
     return z.astype(np.float32)
+
+
+def under_decks(laid: np.ndarray, built: np.ndarray) -> np.ndarray:
+    """`laid` without what stands well over the track's own ground: a bridge, whose ground is the one under it."""
+    return np.where(np.isfinite(built) & (laid - np.nan_to_num(built) > DECK_M), np.nan, laid)
+
+
+def joined(near: np.ndarray, data: np.ndarray, cell: float) -> np.ndarray:
+    """`near`, and where it has nothing the coarser land `data`: from `near`'s own height at its edge to the land's within
+    `JOIN_M`."""
+    on, data = np.isfinite(near), filled(np.where(np.isfinite(data), data, near)).astype(np.float32)
+    if not on.any():
+        return data
+    away, at = ndimage.distance_transform_edt(~on, sampling=cell, return_indices=True)
+    step = np.where(on, np.nan_to_num(near) - data, 0).astype(np.float32)[tuple(at)]
+    return np.where(on, np.nan_to_num(near), data + step * np.clip(1 - away / JOIN_M, 0, 1)).astype(np.float32)
+
+
+def along_edges(tri: np.ndarray, every: float) -> np.ndarray:
+    """Points on the triangles' edges, corners included and no gap over `every` (m, in plan)."""
+    a = np.asarray(tri, float).reshape(-1, 3)
+    b = np.asarray(tri, float)[:, [1, 2, 0]].reshape(-1, 3)
+    n = np.maximum(np.ceil(np.hypot(*(b - a)[:, :2].T) / every), 1).astype(np.int64)
+    edge = np.repeat(np.arange(len(a)), n)
+    t = (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)) / n[edge]
+    return a[edge] + (b - a)[edge] * t[:, None]
+
+
+def squares(grid: Grid, tri: np.ndarray) -> np.ndarray:
+    """Which of the grid's squares the triangles touch, each at the place of its south-west post."""
+    out = np.zeros((grid.size, grid.size), bool)
+    if not len(tri):
+        return out
+    for at in range(0, len(tri), CHUNK):
+        p = np.floor((along_edges(tri[at:at + CHUNK], grid.cell / 4)[:, :2] - (grid.x0, grid.y0)) / grid.cell).astype(np.int32)
+        p = p[((p >= 0) & (p < grid.size)).all(axis=1)]
+        out[p[:, 1], p[:, 0]] = True
+    on = np.isfinite(rasterise(grid, tri)[0])  # the squares round a post that's covered: those wholly inside a triangle too
+    out |= on
+    out[:-1] |= on[1:]
+    out[:, :-1] |= on[:, 1:]
+    out[:-1, :-1] |= on[1:, 1:]
+    return out
+
+
+def sunk(grid: Grid, z: np.ndarray, tri: np.ndarray, clear_m: np.ndarray, holes: np.ndarray, passes: int = 24) -> np.ndarray:
+    """`z` lowered, by no more than it takes, until the triangles `tri` lie at least `clear_m` (one each) over it everywhere,
+    whichever way the game cuts its squares in two. Not where there's no ground (`holes`, by square).
+
+    The gap between two such surfaces is least on an edge or a post, so points on the triangles' edges are enough."""
+    tri = np.array(tri, float)
+    tri[:, :, 2] -= np.asarray(clear_m, float)[:, None]
+    low = -rasterise(grid, tri * (1, 1, -1))[0]  # at the posts themselves, under a triangle's middle
+    out = np.where(holes, z, np.fmin(z, low)).astype(np.float32).ravel()
+    del low
+
+    def over(at, u, v, most):
+        """How far the ground stands over points in its squares `at`, the higher of its two ways."""
+        a, b, c, e = out[at], out[at + 1], out[at + grid.size], out[at + grid.size + 1]
+        one = np.where(u > v, a + u * (b - a) + v * (e - b), a + v * (c - a) + u * (e - c))
+        other = np.where(u + v < 1, a + u * (b - a) + v * (c - a), e + (1 - u) * (c - e) + (1 - v) * (b - e))
+        return np.maximum(one, other) - most
+
+    # The ground only ever goes down, so what's under it now stays under: only the points it stands over are kept.
+    left = []
+    for k in range(0, len(tri), CHUNK):
+        p = along_edges(tri[k:k + CHUNK], grid.cell / 4)
+        d = (p[:, :2] - (grid.x0, grid.y0)) / grid.cell
+        i = np.floor(d).astype(np.int32)
+        ok = ((i >= 0) & (i < grid.size - 1)).all(axis=1)
+        ok[ok] = ~holes[i[ok, 1], i[ok, 0]]
+        u, v = (d - i)[ok].astype(np.float32).T
+        some = i[ok, 1] * grid.size + i[ok, 0], u, v, p[ok, 2].astype(np.float32)
+        high = over(*some) > TOUCHING_M
+        left.append([a[high] for a in some])
+    at, u, v, most = (np.concatenate(a) for a in zip(*left)) if left else (np.zeros(0, np.int32),) * 4
+    for k in range(passes + 1):
+        too_high = over(at, u, v, most)
+        keep = too_high > TOUCHING_M
+        if not keep.any():
+            break
+        at, u, v, most, too_high = at[keep], u[keep], v[keep], most[keep], too_high[keep]
+        share = np.stack([(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v])
+        share = np.ones_like(share) if k == passes else share / (share**2).sum(axis=0)
+        less = np.zeros_like(out)
+        for to, w in zip((0, 1, grid.size, grid.size + 1), share):
+            np.maximum.at(less, at + to, too_high * w)
+        out -= less
+    return out.reshape(z.shape)
 
 
 def stored(z: np.ndarray) -> tuple[np.ndarray, float, float]:
@@ -162,3 +266,18 @@ def beyond(grid: Grid, z: np.ndarray, part: formats.Part, sink_m: float = 6.0) -
     pos[inside, 2] = np.minimum(pos[inside, 2], grid.height(z, pos[inside])) - sink_m
     used, tri = np.unique(part.tri[keep], return_inverse=True)
     return formats.Part(part.material, pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3))
+
+
+def corners(pos: np.ndarray) -> np.ndarray:
+    """Points by their place in plan to the centimetre, one number each, to find the same one in another mesh."""
+    return np.round(pos[..., 0], 2).ravel() + 1j * np.round(pos[..., 1], 2).ravel()
+
+
+def dipped(grid: Grid, z: np.ndarray, part: formats.Part, use: np.ndarray, ends: np.ndarray) -> formats.Part:
+    """The triangles `use` of the track's own ground, which lie over the terrain, with the edge where that ends taken down
+    under it. `ends`: the corners of those left out, in whichever mesh (`corners`)."""
+    used, tri = np.unique(part.tri[use], return_inverse=True)
+    pos = np.array(part.pos[used], float)
+    edge = np.isin(corners(pos), ends) & grid.inside(pos)
+    pos[edge, 2] = np.minimum(pos[edge, 2], grid.height(z, pos[edge]) - EDGE_UNDER_M)
+    return formats.Part(part.material, pos, part.nrm[used], part.uv[used], tri.reshape(-1, 3))
