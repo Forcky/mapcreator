@@ -74,6 +74,9 @@
 # The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers, road signs and land parcels: the file written by
 # python scripts/mirror_act.py <file>.
 # act_assets = "D:/mirror/act.sqlite"                                      # MAPCREATOR_ACT_ASSETS
+# New Zealand's building outlines, land parcels and speed limits, and Otago's land cover: the file written by
+# python scripts/mirror_new_zealand.py <file>. Without it, each comes from its own service.
+# nz_records = "D:/mirror/nz_records.sqlite"                               # MAPCREATOR_NZ_RECORDS
 # Tasmania's bridge records (State Growth's structures and low bridge clearances), mirrored into one file by
 # python scripts/mirror_structures.py <file>. Their licences are unconfirmed: leave this empty for any build you
 # publish. Without it, clearances come from OSM's maxheight alone. "live" reads the services directly: development only.
