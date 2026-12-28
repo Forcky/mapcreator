@@ -600,7 +600,7 @@ def _named(level: Level, work: WorkDir, c, sec, frame, title: str, sides: list[t
     route = shapely.LineString(xy)
     ranks = list(reversed(SIDE_ROADS))
     streets += [street_names.Street(name, line, width / 2 + BESIDE_M, 1 + ranks.index(kind))
-                for name, kind, line, width in sorted(sides, key=lambda x: route.distance(x[2]))]
+                for name, kind, line, width in sorted(sides, key=lambda x: route.distance(x[2])) if name != title]
     if streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(level.name, streets)))
 
