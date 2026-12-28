@@ -90,6 +90,7 @@ POLE_OFF_M, POLE_M, POLE_COLOUR = 1.2, 3.4, (150, 154, 156)
 POLE = (((0, 0, 1.5), (0.14, 0.14, 3.2)), ((0, 0, 3.4), (0.42, 0.6, 0.6)))
 ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
+DATE = {"year": 2026, "month": 1, "day": 15}  # midsummer, as the grass and the trees are drawn
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -1055,8 +1056,8 @@ def _traffic_lights(level: Level, junctions: list[traffic_lights.Junction]) -> l
 def _sky(lat: float, lon: float) -> list[dict]:
     """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
     return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "startTime": 0.9, "time": 0.9,
-             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), "year": 2026,
-             "month": 1, "day": 15, "celestialProfile": "earth"},
+             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), **DATE,
+             "celestialProfile": "earth"},
             {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
              "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap"},  # the game's own spelling, and sky
             {"class": "ScatterSky", "name": "sunsky"},
@@ -1188,6 +1189,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
+        "defaultDate": DATE,  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "country": "New Zealand" if region.key == "nz" else "Australia", "region": "asiaPacific",  # the game picks its traffic's cars by the region
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1))

@@ -293,25 +293,26 @@ def _arms(grid: ground.Grid, surface: np.ndarray) -> list[np.ndarray]:
 CORE, SHARED = "/core/art/water", "/assets/materials/tileable/water"
 POND, RIVER, SEA = "pond", "river", "sea"
 # What each looks like: its colour, how that changes with depth and down to how deep (m), how soon the bed can't be seen, and how
-# high its ripples stand.
+# high its ripples stand, and how much of a mirror it is.
 LOOKS = {
-    POND: ([92, 84, 58, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_mud1_b.png", 5, 1.2, 0.3),
-    RIVER: ([84, 80, 60, 255], f"{SHARED}/depthcolor_ramp/river_depthcolor_ramp_b.png", 5, 0.9, 0.6),
-    SEA: ([10, 60, 84, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_b.png", 15, 0.5, 0.8),
+    POND: ([92, 84, 58, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_mud1_b.png", 5, 1.2, 0.3, 0.7),
+    RIVER: ([84, 80, 60, 255], f"{SHARED}/depthcolor_ramp/river_depthcolor_ramp_b.png", 5, 0.9, 0.6, 0.4),
+    SEA: ([10, 60, 84, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_b.png", 15, 0.5, 0.8, 0.5),
 }
 RIPPLES = (((0, 1), -0.015, 7.0), ((0.707, 0.707), 0.015, 13.0), ((0.5, 0.866), 0.01, 47.0))  # which way, how fast, how large (m)
 LISTS = "Ripples (texture animation)", "Waves (vertex undulation)", "Foam"  # the game's own names for these fields
+CURRENT = 1.5  # how hard a river pushes a car along its points: the least that the game's own rivers have
 THROUGH_M = 5.0  # how deep a ribbon goes: under its bed, whatever that is
 MOST_NODES = 40
 
 
 def _look(kind: str) -> dict:
-    colour, ramp, deep, fog, ripple = LOOKS[kind]
+    colour, ramp, deep, fog, ripple, mirror = LOOKS[kind]
     return {
         "baseColor": colour, "underwaterColor": colour, "depthGradientTex": ramp, "depthGradientMax": deep,
         "rippleTex": f"{CORE}/ripple_nm.normal.dds", "foamTex": f"{CORE}/foam_b.color.dds", "cubemap": "cubemap_ocean_reflection",
         "waterFogDensity": fog, "waterFogDensityOffset": 0.05, "wetDepth": 0.3, "wetDarkening": 0.3, "viscosity": 0.001,
-        "fullReflect": False, "specularPower": 200, "fresnelBias": 0.1, "fresnelPower": 8,
+        "fullReflect": False, "reflectivity": mirror, "specularPower": 200, "fresnelBias": 0.1, "fresnelPower": 8,
         "overallRippleMagnitude": ripple, "overallWaveMagnitude": 0, "overallFoamOpacity": 0, "foamMaxDepth": 0.5,
         LISTS[0]: [{"rippleDir": list(way), "rippleMagnitude": 0.5, "rippleSpeed": speed,
                                          "rippleTexScale": [size, size]} for way, speed, size in RIPPLES],
@@ -329,13 +330,14 @@ def block(name: str, b: Block) -> dict:
 
 
 def river(name: str, line: np.ndarray, kind: str) -> list[dict]:
-    """The objects of one ribbon (rows of x, y, height and width): several, end to end, where it has many points."""
+    """The objects of one ribbon (rows of x, y, height and width, from its upper end): several, end to end, where it has many points."""
+    flows = {"flowMagnitudePhysics": CURRENT, "reflectNormalUp": True} if kind == RIVER else {"reflectNormalUp": True}
     out, ends = [], np.linspace(0, len(line) - 1, -(-(len(line) - 1) // (MOST_NODES - 1)) + 1).round().astype(int)
     for k, (a, b) in enumerate(zip(ends[:-1], ends[1:])):
         some = line[a:b + 1]
         out.append({"class": "River", "name": f"{name}_{k}", "position": formats.rounded(some[0, :3]),
                     "nodes": [[*formats.rounded(p), THROUGH_M, 0, 0, 1] for p in some],
-                    "segmentLength": 5, "subdivideLength": 5, **_look(kind)})
+                    "segmentLength": 5, "subdivideLength": 5, **flows, **_look(kind)})
     return out
 
 

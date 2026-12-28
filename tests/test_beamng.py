@@ -962,6 +962,8 @@ def test_a_long_river_s_pieces_meet():
     pieces = water.river("creek", line, water.RIVER)
     assert len(pieces) == 3 and all(2 <= len(p["nodes"]) <= water.MOST_NODES for p in pieces)
     assert all(a["nodes"][-1] == b["nodes"][0] for a, b in zip(pieces, pieces[1:]))
+    assert all(p["flowMagnitudePhysics"] > 0 and p["nodes"][0][2] > p["nodes"][-1][2] for p in pieces)  # it pushes a car downstream
+    assert "flowMagnitudePhysics" not in water.river("lake", line, water.POND)[0]
     assert not water.problems(pieces)
     assert water.problems([pieces[0] | {"nodes": pieces[0]["nodes"][:1]}]) and water.problems([pieces[0] | {"foamTex": "/levels/x/foam.dds"}])
 
@@ -1069,8 +1071,10 @@ def test_a_cut_out_keeps_its_colour_at_every_size(tmp_path):
     assert np.allclose(np.array(ends) * 2 + 1, (60, 120, 50), atol=4)
 
 
-def test_it_s_morning_as_the_game_counts_time_today(level):
+def test_it_s_a_summer_morning_however_the_level_is_started(level):
     day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
+    info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
+    assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
 
 

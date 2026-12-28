@@ -53,7 +53,8 @@ def cameras(found: Sequence[Camera]) -> list[dict]:
                  "speedTrapType": "speed", "speedLimit": f"{c.limit / 3.6:.4f}", "speedTrapLightName": f"{name}_flash"},
                 {"class": "SpotLight", "name": f"{name}_flash", "position": formats.rounded(c.head + CLEAR_M * to_car),
                  "rotationMatrix": _looking(to_car),
-                 "isEnabled": False, "brightness": 2.5, "intensity": 12500, "range": 60, "outerAngle": 60, "color": [0.7, 0.95, 1, 1]}]
+                 "isEnabled": False, "brightness": 2.5, "intensity": 12500, "range": 60, "outerAngle": 60, "color": [0.7, 0.95, 1, 1],
+                 "flareType": "BNG_Sunflare_3", "flareScale": 10}]
     return out
 
 
