@@ -12,6 +12,7 @@ import json
 import logging
 import shutil
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +29,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import damp, far_ground, grass, grassfx, section, signals, sprites, street_lights, textures, treefx
-from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants, rally, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import Material, Scene
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -80,6 +81,7 @@ SIDE_ROADS = {"motorway": (7.4, 1.0), "trunk": (7.0, 1.0), "primary": (7.0, 1.0)
 NODE_EVERY_M = 12.0
 LEAST_LANE_M = 2.7
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
+STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -770,6 +772,7 @@ class Route:
 
     def __init__(self, c, sec, frame):
         self.s, self.xy, self.z, self.sec = c["s"], c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0, sec
+        self.bridge, self.tunnel = c["bridge"], c["tunnel"]
         ahead = np.column_stack([np.gradient(self.xy[:, 0]), np.gradient(self.xy[:, 1])])
         self.ahead = ahead / np.linalg.norm(ahead, axis=1, keepdims=True)
 
@@ -830,11 +833,16 @@ def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
     return [gate(name, i, half(i), timed_runs.BEHIND_M if k == 0 else 0.0) for k, (name, i) in enumerate(order)]
 
 
+def _pictures(picture: bytes) -> dict[str, bytes]:
+    """The two pictures the game's menu has of a run."""
+    with Image.open(io.BytesIO(picture)) as im:
+        return {name: formats.jpeg(ImageOps.fit(im.convert("RGB"), size, Image.Resampling.LANCZOS))
+                for name, size in (("preview.jpg", (1920, 1080)), ("thumbnail.jpg", (200, 200)))}
+
+
 def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
     """A run against the clock for each way the road is driven. Returns how many."""
-    with Image.open(io.BytesIO(picture)) as im:
-        pictures = {name: formats.jpeg(ImageOps.fit(im.convert("RGB"), size, Image.Resampling.LANCZOS))
-                    for name, size in (("preview.jpg", (1920, 1080)), ("thumbnail.jpg", (200, 200)))}
+    pictures, when = _pictures(picture), int(time.time())
     for way in ways:
         gates, laps = _gates(route, way), 0
         name = way.title or title
@@ -847,11 +855,43 @@ def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.
         else:
             words = f"{length / 1000:.1f} km against the clock, from one end to the other, with {times}."
         folder = f"gameplay/missions/{level.name}/{timed_runs.KIND}/{way.key}"
-        level.beside(f"{folder}/info.json", json.dumps(timed_runs.info(level.name, way.key, name, words, gates[0], way.seconds, laps), indent=1))
-        level.beside(f"{folder}/race.race.json", json.dumps(timed_runs.race(gates, name, laps), indent=1))
+        level.beside(f"{folder}/info.json", json.dumps(timed_runs.info(level.name, way.key, name, words, gates[0], way.seconds, laps, when=when),
+                                                      indent=1))
+        level.beside(f"{folder}/race.race.json", json.dumps(timed_runs.race(gates, name, laps, when), indent=1))
         for file, data in pictures.items():
             level.beside(f"{folder}/{file}", data)
     return len(ways)
+
+
+def _rally_stages(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
+    """A rally stage with a co-driver's notes for each way a road is driven, but for a circuit or a short road. Returns how many."""
+    made, pictures, when = 0, _pictures(picture), int(time.time())
+    at = np.column_stack([route.xy, route.z])
+    for way in (w for w in ways if not w.closed):
+        gates, onward = _gates(route, way), -1 if route.backwards(way) else 1
+        stations = [onward * float(route.s[route.nearest(g.at)]) for g in gates]
+        first, last = sorted(onward * route.s[[0, -1]])
+        # Its cars stop some way past its finish: where the road ends too soon for that, the finish comes earlier.
+        finish = min(stations[-1], last - rally.LAST_M - rally.AFTER_M)
+        length = finish - stations[0]
+        if length < rally.LEAST_M:
+            continue
+        here = int(np.abs(onward * route.s - finish).argmin())
+        lane, along = route.in_lane(here, onward < 0)
+        half = float(route.sec["half_left"][here] + route.sec["half_right"][here]) / 2
+        gates = [g for g, s in zip(gates[:-1], stations) if s < finish - 100] + [timed_runs.Gate("Finish", at[here], along, half, lane)]
+        road = rally.road(route.s, at, route.sec["unsealed"], route.bridge, route.tunnel, onward * stations[0],
+                          onward * (finish + rally.AFTER_M + rally.LAST_M), min(rally.BEFORE_M, stations[0] - first))
+        words = f"{length / 1000:.1f} km with a co-driver. Stop at the stop control, {rally.AFTER_M:.0f} m past the finish."
+        files = rally.stage(road, gates, length, level.name, way.key, f"{way.title or title}: rally stage", words,
+                            way.seconds * length / max(stations[-1] - stations[0], 1.0), when)
+        folder = f"gameplay/missions/{level.name}/{rally.KIND}/{way.key}"
+        for file, doc in files.items():
+            level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
+        for file, data in pictures.items():
+            level.beside(f"{folder}/{file}", data)
+        made += 1
+    return made
 
 
 def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
@@ -877,6 +917,25 @@ def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
                  "intensity": LAMP_CD[lamp.kind.key], "color": colour, "range": lamp.kind.range_m, "innerAngle": LAMP_DEG[0],
                  "outerAngle": LAMP_DEG[1], "castShadows": False}]
     return out
+
+
+def _on_side_roads(junctions: list[traffic_lights.Junction], roads: list[dict]) -> list[traffic_lights.Junction]:
+    """The same junctions, with every side road's stop line on that road as the game's traffic drives it: a road that bends before
+    the junction isn't where its last few metres point."""
+    lines = [(r, shapely.LineString(np.array(r["nodes"])[:, :2])) for r in roads if not r["name"].startswith("route")]
+    for way in (w for j in junctions for w in j.ways_in if w.side):
+        here, near = shapely.Point(way.stop[:2]), []
+        for r, line in lines:
+            at = line.project(here)
+            a, b = (np.array(line.interpolate(v).coords[0]) for v in (max(at - 1, 0), min(at + 1, line.length)))
+            along = (b - a) / np.linalg.norm(b - a)
+            if (off := line.distance(here)) < STOP_OFF_M and abs(along @ way.along) > 0.5 and not (r["oneWay"] and along @ way.along < 0):
+                near.append((off, np.array(line.interpolate(at).coords[0]), along * np.sign(along @ way.along), r["oneWay"]))
+        if near:
+            _, at, along, one_way = min(near, key=lambda n: n[0])
+            aside = 0.0 if one_way else beamng_track.SIDE_LANE_M
+            way.stop, way.along = np.array([*(at + aside * np.array([-along[1], along[0]])), way.stop[2]]), along
+    return junctions
 
 
 def _traffic_lights(level: Level, junctions: list[traffic_lights.Junction]) -> list[dict]:
@@ -956,7 +1015,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             shutil.rmtree(old)
     centre = work.arrays(profile_stage.STAGE, "centreline.npz")
     sec = work.arrays(section_stage.STAGE, "section.npz")
-    c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run")}
+    c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
     scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
     look = track_stage._grass_look(work)
     track_stage._match_far_ground([scene, far], look)
@@ -1022,7 +1081,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("water", waters)
     level.objects("roads", roads)
     level.objects("street_lights", _street_lights(level, lamps))
-    level.objects("traffic_lights", _traffic_lights(level, beamng_track.junctions(work, scene, route)))
+    level.objects("traffic_lights", _traffic_lights(level, _on_side_roads(beamng_track.junctions(work, scene, route), roads)))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
     level.objects("PlayerDropPoints", [
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
@@ -1037,7 +1096,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     preview = _preview(work, picture)
     level.put("preview.png", preview)
-    runs = _timed_runs(level, route, title, ways, preview)
+    runs, stages = _timed_runs(level, route, title, ways, preview), _rally_stages(level, route, title, ways, preview)
     level.put("info.json", json.dumps({
         "title": title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
@@ -1051,7 +1110,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.put("centreline.geojson", next((work.root / track_stage.STAGE).glob("*/centreline.geojson")).read_bytes())
 
     zip_path = _zipped(level, out / f"{name}.zip")
-    return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(roads), "timed_runs": runs,
+    return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(roads), "timed_runs": runs, "rally_stages": stages,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 

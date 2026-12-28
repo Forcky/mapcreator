@@ -154,7 +154,7 @@ def junctions(work: WorkDir, scene: Scene, route) -> list[traffic_lights.Junctio
                 along, left = -out_from, np.array([out_from[1], -out_from[0]])
                 place = np.array([*(j.at[:2] + (leg.get("stop_m") or SIDE_STOP_M) * out_from
                                     + (SIDE_LANE_M if leg.get("outbound") else 0.0) * left), j.at[2]])
-            j.ways_in.append(traffic_lights.WayIn(group_of[id(leg)], place, along))
+            j.ways_in.append(traffic_lights.WayIn(group_of[id(leg)], place, along, kind != "route"))
         out.append(j)
     for slot, group, colour, tri in lenses:
         mine = [j for j in out if j.slot == slot]

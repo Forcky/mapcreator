@@ -31,6 +31,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
+| Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their leaves move in a light breeze, most at a branch's end. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
@@ -88,6 +89,27 @@ The three times to beat are set against the ordinary track's fastest driver, who
 (`core/ai_line.py`): 1.15 times that for gold, 1.35 for silver and 1.7 for bronze. That's our choice. Nobody has driven against
 them yet.
 
+## Rally stages
+
+`core/beamng/rally.py` makes one of the game's own "rally stage" missions for each way a road is driven. The car starts from the
+line, crosses the finish and stops at a stop control 200 m past it. Where the road ends sooner than that, the finish comes earlier.
+The times to beat are worked out as a timed run's are.
+
+The game's co-driver has recorded words for its notes, and measures a bend itself: the way it goes, a number for how tight it is
+(1 the tightest, 6 the fastest), how long it is, and how far to the next. It measures along a line down the middle of the road,
+between two points that each note gives. So what the track adds is where every bend starts and ends, and what that line doesn't
+say:
+
+- a hairpin (a turn of 125° or more), a square bend, one that tightens or opens on the way, one over a crest;
+- a warning before a 1 or a 2 that comes after 200 m or more without a bend;
+- a crest, a bridge, a tunnel, and where the asphalt ends or starts again;
+- the finish, and "to stop".
+
+A bend starts and ends where it's 0.4 times as sharp as at its sharpest, and leaves no more than 15% of its turn out at either end:
+a long bend that slowly tightens is called from its start. One that turns less than 11° isn't called. That makes a note for every
+115 m on Dyers Pass Road, 141 m on Macquarie Pass and 200 m on the south side of Grasstree Hill Road; the game's own stages have
+one for every 67 to 122 m.
+
 ## Pictures
 
 A material names a picture `x.color.png`, and the file is `x.color.dds`. The game would make that from a PNG itself the first time
@@ -130,7 +152,11 @@ how the game's own levels do it.
   them, and shine along their own +y †. A lamp's lens is an object of its own that names its light as its `child`. The game puts the
   light's colour in that object's `instanceColor` at night, and a material with `instanceEmissive` glows in it †.
 - **Timed runs** are folders beside the level, `gameplay/missions/<level>/timeTrial/<name>/`, with `info.json`, `race.race.json` and two
-  pictures. The documentation gives only the place †.
+  pictures. The documentation gives only the place †. `date`, in seconds since 1970, is what the menu shows and sorts by †.
+- **Rally stages** are folders of the same kind, under `rallyStage`, with the line down the road in `rally/drivelineSpline.json` and the
+  notes in `rally/notebooks/structured.notebook.json` †. The race has exactly two places to stand, `SS_start_line` and
+  `SS_stop_control`, and its last gate is the finish †. A note's six `items` are what's said, in order: a warning, two things before
+  the bend, the bend, two things after it †.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
   one piece of road a car obeys the first listed †. A lamp is an object whose `signalInstance` is a light's name. The game sets
@@ -158,7 +184,7 @@ how the game's own levels do it.
 - 42 to 50 frames a second at 2560 × 1440 with a graphics card at the least the game asks for (6 GB). Ten times the grass cost at
   most 7% of that.
 
-Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, damp road,
+Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages, damp road,
 clouds and rain, trees moving, traffic lights, speed limits, street names, and water.
 
 Still to do: a tuft here and there grows at a paved edge.
