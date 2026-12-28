@@ -81,16 +81,19 @@ def test_every_texture_it_can_ask_for_is_in_the_library():
                 assert set(grass_year.textures(look, state, was).values()) <= set(textures.LIBRARY)
 
 
-def _run(script, day):
-    """What the script sets on a day of the year: material to (slot, file), after two updates."""
+def _run(script, day, weather_fx=True, module=True):
+    """What the script sets on a day of the year: material to (slot, file), after two updates. `weather_fx`, `module`:
+    whether the session has Weather FX, and whether CSP has it switched on."""
     lua, found, looks = lupa.LuaRuntime(), {}, []
 
     def meshes(query):
         looks.append(query)
         return lua.table_from({"setMaterialTexture": lambda _, slot, file: found.__setitem__(query, (slot, file))})
 
-    lua.globals().ac = lua.table_from({"getSim": lambda: lua.table_from({"dayOfYear": day}), "findMeshes": meshes,
-                                       "getTrackID": lambda: "hills"})
+    lua.globals().ac = lua.table_from({
+        "getSim": lambda: lua.table_from({"dayOfYear": day, "isWeatherFXActive": weather_fx}), "findMeshes": meshes,
+        "CSPModuleID": lua.table_from({"WeatherFX": "weather_fx"}), "getTrackID": lambda: "hills",
+        "isModuleActive": lambda name: module and name == "weather_fx"})
     lua.globals().script = lua.table()
     lua.execute(script)
     lua.globals().script.update(0.01)
@@ -108,6 +111,14 @@ def test_the_script_gives_the_ground_its_months_textures(day, state):
     found = _run(grass_year.script(grass_year.states(straw, ADELAIDE), sets), day)
     assert found == {f"material:{name}": ("txDiffuse", f"content/tracks/hills/extension/grass_year/{texture}.dds")
                      for name, texture in sets.get(state, {}).items()}
+
+
+@pytest.mark.parametrize("weather_fx, module", [(False, True), (True, False), (None, False)])
+def test_the_track_stays_as_built_without_weather_fx(weather_fx, module):
+    # CSP then gives scripts a day in winter that isn't the session's.
+    straw = grass.LOOKS["temperate_straw"]
+    script = grass_year.script(grass_year.states(straw, ADELAIDE), {k: grass_year.textures(straw, k, STRAW_TRACK) for k in (G, F)})
+    assert _run(script, 227) and not _run(script, 227, weather_fx, module)
 
 
 def test_no_script_where_the_grass_is_the_same_all_year():

@@ -4,12 +4,17 @@ Queensland's coast.
 A track is built with midsummer's grass (`grass.cured`), which is what the game shows without a date. This adds a track Lua
 script (`extension/grass_year.lua`) that reads the date once, as the session starts, and in a month when the grass there
 is in another state (`GroundMap.months`, from `providers.silo.dry_country`) gives the ground that state's textures:
-the verge, paddocks, towns, regrowth, loose roads' grass and the far country. Grass FX's blades take the colour of the
-ground under them, so they should follow; its masks stay as built, which straw's and fading's take greener ground too.
+the verge, paddocks, towns, regrowth, loose roads' grass and the far country. Grass FX's blades may not follow: they stood
+in straw's colour on ground that a script had turned white (0.2.11, seen in game, Dec 2026). Its masks stay as built, which
+straw's and fading's take greener ground too.
 
-It calls only what CSP's library documents: `ac.getSim().dayOfYear`, `ac.findMeshes('material:...')` and
-`ac.SceneReference:setMaterialTexture(slot, filename)` (acc-lua-sdk, `lib_scene.lua` at `7cf60f5`), with the file named
-from the game's root folder as CSP's own scripts name theirs. Its docs say a missing file changes nothing (from 0.2.2).
+CSP passes the session's date on only with Weather FX on. With it off, the day it gives scripts isn't the session's (that
+same script turned a track without a date white, as in June or September), so then the track stays as built.
+
+It calls only what CSP's library documents: `dayOfYear` and `isWeatherFXActive` of `ac.getSim()`, `ac.isModuleActive`,
+`ac.findMeshes('material:...')` and `ac.SceneReference:setMaterialTexture(slot, filename)` (acc-lua-sdk, `lib_scene.lua`
+at `7cf60f5`), with the file named from the game's root folder as CSP's own scripts name theirs. Its docs say a missing
+file changes nothing (from 0.2.2).
 
 A race track is watered, and arid and savanna country keep the look they're built with, so none of those has a script.
 """
@@ -72,7 +77,10 @@ local done = false
 function script.update(dt)
   if done then return end
   done = true
-  local day = ac.getSim().dayOfYear
+  -- With Weather FX off the day isn't the session's, but one of CSP's own: the grass stays as built.
+  local sim = ac.getSim()
+  if not sim.isWeatherFXActive or not ac.isModuleActive(ac.CSPModuleID.WeatherFX) then return end
+  local day = sim.dayOfYear
   local month = 1
   while month < 12 and day > ENDS[month] do month = month + 1 end
   local set = SETS[MONTHS[month]]
