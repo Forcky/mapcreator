@@ -1,6 +1,7 @@
 """New Zealand as a trial region: LINZ's heights and canopy, the speed limit register, land cover and road rules."""
 
 import json
+import sqlite3
 import subprocess
 import sys
 from dataclasses import replace
@@ -12,11 +13,11 @@ import shapely
 from rasterio.transform import from_origin
 
 from mapcreator import config, regions
-from mapcreator.core import furniture, lcdb, police_car, species, speed_zones, treefx
+from mapcreator.core import buildings, furniture, lcdb, police_car, species, speed_zones, treefx
 from mapcreator.core import grass as ground_classes
 from mapcreator.core.road_rules import AUSTRALIA, NEW_ZEALAND
 from mapcreator.job import Job
-from mapcreator.providers.base import OSM_LAND_COVER
+from mapcreator.providers.base import OSM_BUILDINGS, OSM_LAND_COVER
 from mapcreator.providers.landcare import lcdb as lcdb_source
 from mapcreator.providers.linz import canopy, heights, sheets
 from mapcreator.providers.nzta import speed_limits
@@ -309,10 +310,10 @@ def test_osm_s_land_cover_comes_in_the_same_classes():
 AT = {"wellington": (175.2, -41.1), "hobart": (147.3, -42.8)}
 
 
-def mapped(tmp_path, *things):
-    """An index of squares about a kilometre wide: (place, size against it, tags)."""
+def mapped(tmp_path, *things, first=0):
+    """An index of squares about a kilometre wide: (place, size against it, tags), their OSM ids from `first` on."""
     nodes, ways = [], []
-    for n, (place, size, tags) in enumerate(things):
+    for n, (place, size, tags) in enumerate(things, first):
         x, y = AT[place]
         for i, (a, b) in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
             nodes.append(f'<node id="{n * 10 + i + 1}" lon="{x + a * 0.012 * size}" lat="{y + b * 0.009 * size}"/>')
@@ -336,6 +337,67 @@ def test_the_index_keeps_new_zealand_s_land_cover_and_not_australia_s(tmp_path):
     cut = land_cover.areas(settings, [(x, y, x + 5000, y + 5000)], 2193)
     assert 0 < cut[0][0].area < got[0][0].area / 3
     assert land_cover.areas(settings, [], 2193) == []
+
+
+def test_two_countries_indexes_join_into_what_one_of_both_would_be(tmp_path):
+    places = [("hobart", 1, {"building": "house"}), ("hobart", 0.8, {"natural": "water"}),
+              ("wellington", 1, {"building": "yes"}), ("wellington", 1, {"natural": "wood"}),
+              ("wellington", 0.5, {"highway": "residential", "name": "x"})]
+    alone = []
+    for name, of in (("au", places[:2]), ("nz", places[2:]), ("both", places)):
+        (tmp_path / name).mkdir()
+        alone.append(mapped(tmp_path / name, *of, first=len(places) if name == "nz" else 0))
+    au, nz, both = alone
+    joined = tmp_path / "joined.sqlite"
+    counts = index.join_indexes(au, nz, joined)
+    assert (counts["buildings"], counts["roads"], counts["water"], counts["land_cover"]) == (2, 1, 1, 1)
+    assert index.metadata(joined)["source"] == "x.osm + x.osm" and index.metadata(joined)["buildings"] == "2"
+    boxes = {28355: (520_000, 5_250_000, 530_000, 5_270_000), 2193: (1_740_000, 5_420_000, 1_800_000, 5_460_000)}
+    for epsg, box in boxes.items():
+        assert len(index.buildings(joined, box, epsg)) == len(index.buildings(both, box, epsg)) == 1
+        for kind in ("water", "land_cover"):
+            got, want = (features.query(i, kind, box, epsg) for i in (joined, both))
+            assert [f.tags for f in got] == [f.tags for f in want]
+    # Australia's own index from before land cover was kept can be joined too: it has no road in New Zealand.
+    forget(au, "land_cover")
+    assert index.join_indexes(au, nz, joined)["land_cover"] == 1
+    assert len(features.query(joined, "land_cover", boxes[2193], 2193)) == 1
+    with pytest.raises(ValueError, match="overlap"):
+        index.join_indexes(nz, nz, joined)
+    forget(nz, "water")
+    with pytest.raises(index.IndexUnavailable, match=r"\(water\)"):
+        index.join_indexes(au, nz, joined)
+    assert index.metadata(joined)["roads"] == "1" and not list(tmp_path.glob("*.partial"))  # the last good one stays
+
+
+def forget(path, kind):
+    """Makes an index one from before a kind of feature was kept."""
+    with sqlite3.connect(path) as con:
+        rules = json.loads(con.execute("SELECT value FROM meta WHERE key = 'feature_kinds'").fetchone()[0])
+        del rules[kind]
+        con.execute("UPDATE meta SET value = ? WHERE key = 'feature_kinds'", (json.dumps(rules),))
+        con.execute("DELETE FROM meta WHERE key = ?", (kind,))
+    con.close()
+
+
+def test_osm_s_buildings_stand_in_where_linz_s_cannot_be_reached(tmp_path, monkeypatch):
+    built = mapped(tmp_path, ("wellington", 1, {"building": "house", "building:levels": "2"}))
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(built))
+    box = (1_740_000, 5_420_000, 1_800_000, 5_460_000)
+
+    def refused(*args):
+        raise OSError("403 Forbidden")
+
+    monkeypatch.setattr(new_zealand.buildings, "records", refused)
+    (b,) = REGION.building_records(box, settings)
+    assert (b.kind, b.levels) == ("house", 2) and buildings.credits({b.source}, REGION) == [OSM_BUILDINGS]
+    assert REGION.buildings(box, settings).sources == {b.source}
+    monkeypatch.setattr(new_zealand.buildings, "records", lambda *a: [buildings.Building(b.poly)])
+    (b,) = REGION.building_records(box, settings)
+    assert b.levels == 2 and buildings.credits({b.source}, REGION) == [new_zealand.buildings.ATTRIBUTION]
+    with pytest.raises(OSError):
+        monkeypatch.setattr(new_zealand.buildings, "records", refused)
+        REGION.building_records(box, replace(settings, osm_index=""))
 
 
 def test_an_extract_without_new_zealand_is_not_searched_for_its_land_cover(tmp_path):
