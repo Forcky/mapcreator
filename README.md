@@ -38,7 +38,7 @@ The original Assetto Corsa on PC, with [Custom Shaders Patch](https://acstuff.cl
 - **A circuit on public roads,** with a start/finish line and counted laps.
 - **A real race track or hillclimb.** The map page offers more than 80 by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. A bit over a third of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
 
-On the map page you can search for a road, suburb or town, and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
+On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
 
 The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.html) as well, rebuilt every week, and puts up a road of the week every Monday.
 
@@ -50,7 +50,7 @@ The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.htm
 - **Town streets:** kerbs, footpaths, driveways, letterboxes, parking bays, bus stops, benches, post boxes, street lights, and, if you ask for them, the speed humps and raised crossings on the map. A street tree is drawn as its species where a council or the map names it: palms, Norfolk Island pines, planes, jacarandas.
 - **Country roads:** guard rails, guide posts, speed signs, town names, distance signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, and snow lies on the high country in winter, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
-- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, beaches, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
+- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, playgrounds, beaches, rivers, lakes and the sea, power lines, railway lines, stations' platforms and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
 An optional app for the game, [MapCreator Roads](app/MapCreatorRoads), shows the road's name, speed limit and distance left as you drive, and warns of fixed speed cameras.
 
@@ -83,7 +83,7 @@ Each state and territory adds to that, or has something better:
 
 Where the table has nothing for a road, the build goes by OpenStreetMap or by a rule. Guard rails follow the ground's slope, lane widths the kind of road, and footpaths get a standard width. Paddock fences are made up only where there are land parcels to follow.
 
-**In New Zealand**, heights come from the national 1 m LiDAR model, or an 8 m model from contours where no survey has been flown. Each tree stands where the LiDAR has it. The road, buildings, speed limits and land cover come from OpenStreetMap, and a copy you run yourself can also read New Zealand's own building outlines, land parcels and speed limits. Signs and paint follow New Zealand's rules. [docs/new-zealand.md](docs/new-zealand.md) has what's still missing.
+**In New Zealand**, heights come from the national 1 m LiDAR model, or an 8 m model from contours where no survey has been flown. Each tree stands where the LiDAR has it. The road and most of what's mapped beside it come from OpenStreetMap. Buildings, farm fences, footpath widths and speed limits come from New Zealand's own records where a site keeps a copy of them, and otherwise OpenStreetMap stands in. Signs and paint follow New Zealand's rules. [docs/new-zealand.md](docs/new-zealand.md) has what's still missing.
 
 The help page [Data in each state](https://mapcreator.com.au/help/state-data) says what the site uses today. A copy you run yourself reads several of these from local files that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

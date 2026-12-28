@@ -14,6 +14,7 @@
   <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
   <script src="report.js" defer></script>
   <script src="names.js" defer></script>
+  <script src="twisty.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -63,7 +64,33 @@
         </div>
       </div>
 
+      <div id="twisty-panel" hidden>
+        <h3 id="twisty-title" class="track-title" tabindex="-1">The twistiest roads</h3>
+        <p class="hint">Click a road on the map or in the list, and it's ready to build. These are the sealed public roads that turn the most in each kilometre.</p>
+        <ul id="twisty-key" class="twisty-key" aria-label="Key to the map"></ul>
+        <div id="twisty-countries" class="row" hidden>
+          <button type="button" class="button button-small button-quiet" value="au">Show Australia</button>
+          <button type="button" class="button button-small button-quiet" value="nz">Show New Zealand</button>
+        </div>
+        <label for="twisty-search" class="field-label">Find one by its name or place</label>
+        <input type="search" id="twisty-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Road, suburb or state" aria-describedby="twisty-status">
+        <p id="twisty-status" class="hint" role="status"></p>
+        <ul id="twisty-list" class="track-list twisty-list" aria-label="Twisty roads"></ul>
+        <button type="button" id="twisty-close" class="button button-small button-quiet">Back to drawing a road</button>
+      </div>
+
       <div id="road-panel">
+      <button type="button" id="twisty-open" class="button twisty-open" hidden>Show me the twistiest roads</button>
+      <div id="twisty-card" class="track-card" hidden>
+        <h3 id="twisty-name" class="track-title" tabindex="-1"></h3>
+        <p id="twisty-place" class="track-place"></p>
+        <p id="twisty-about" class="hint"></p>
+        <div class="row">
+          <button type="button" id="twisty-build" class="button button-small">Options and build</button>
+          <button type="button" id="twisty-change" class="button button-small button-quiet">Choose another twisty road</button>
+        </div>
+      </div>
+      <div id="draw-help">
       <div id="place-finder" hidden>
         <label for="place-search" class="field-label">Find a road, suburb or town</label>
         <input type="search" id="place-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, and suburb if you know it" aria-describedby="place-status">
@@ -72,6 +99,7 @@
       </div>
       <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop of road or a real race track.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
+      </div>
       </div>
 
       <div id="map-tools" class="map-tools">

@@ -77,8 +77,12 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
     sports_grounds: Callable[[tuple, Settings], list] | None = None
+    # Playgrounds by bbox (`core.playgrounds.Playground`s), or None.
+    playgrounds: Callable[[tuple, Settings], list] | None = None
     # Benches, bins, post boxes and the like by bbox (`core.street_items.Item`s), or None.
     street_items: Callable[[tuple, Settings], list] | None = None
+    # Railway and tram platforms by bbox (`core.platforms.Found`s), or None.
+    platforms: Callable[[tuple, Settings], list] | None = None
     # Beaches and other sand by bbox (`core.sand.Sand`s), or None.
     sand: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
@@ -889,6 +893,26 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_platforms(epsg: int, rail_rise_m: float | None = None) -> Callable[[tuple, Settings], list]:
+    """OSM's railway and tram platforms in a box, from the local index: `rail_rise_m` high beside a railway, or as high as most
+    of Australia's. None without an index, or from one built before they were indexed."""
+
+    def platforms(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import platforms as osm_platforms
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm_platforms.platforms(settings, bbox, epsg,
+                                           **({"rail_rise_m": rail_rise_m} if rail_rise_m is not None else {}))
+        except INDEX_ERRORS as e:
+            log.warning("OSM's railway platforms unavailable: %s", e)
+            return []
+
+    return platforms
+
+
 def _osm_street_items(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's benches, bins, post boxes and the like in a box, from the local index. None without an index, or from one built
     before they were indexed."""
@@ -944,6 +968,25 @@ def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
             return []
 
     return grounds
+
+
+def _osm_playgrounds(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's playgrounds in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def playgrounds(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import playgrounds as osm
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm.playgrounds(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's playgrounds unavailable: %s", e)
+            return []
+
+    return playgrounds
 
 
 def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
@@ -1229,8 +1272,10 @@ TASMANIA = Region(
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
+    playgrounds=_osm_playgrounds(TASMANIA_EPSG),
     sand=_osm_sand(TASMANIA_EPSG),
     street_items=_osm_street_items(TASMANIA_EPSG),
+    platforms=_osm_platforms(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
@@ -1959,8 +2004,10 @@ def australia(zone: int) -> Region:
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
                   sports_grounds=_osm_sports_grounds(epsg),
+                  playgrounds=_osm_playgrounds(epsg),
                   sand=_osm_sand(epsg),
                   street_items=_osm_street_items(epsg),
+                  platforms=_osm_platforms(epsg),
                   streets=_osm_streets(epsg),
                   # With the City of Moreton Bay's own (`providers.councils.footpath_lines`), in MGA zone 56.
                   paths=_paths_with_councils(epsg) if zone == 56 else _osm_paths(epsg),

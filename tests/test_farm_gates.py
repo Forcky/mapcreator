@@ -25,12 +25,12 @@ def way(x=300.0, kind="track", width=4.0, lean=0.0, k=0, **more):
             "width_m": width, "length_m": 30.0, "line": [[x, 0.0], [x + lean * n, n]], **more}
 
 
-def planned(drives, signs=None, **kw):
+def planned(drives, **kw):
     c, sec = route()
     ms = junctions.mouths(drives, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"])
     p = fences.plan(c, sec, LOT, lambda xy: np.full(len(np.asarray(xy).reshape(-1, 2)), grass.PASTURE, dtype=object),
                     keep_out=junctions.zone(ms, c["s"], c["xy"], fences.DRIVE_CLEAR_M), **kw)
-    return farm_gates.in_fences(p, drives, c, signs)
+    return farm_gates.in_fences(p, drives, c)
 
 
 def flat(h=20.0):
@@ -82,13 +82,14 @@ def test_a_mapped_gate_at_the_fence_is_the_fences_own():
     assert g.node == 5 and g.a[1] == pytest.approx(10.0)
 
 
-def test_a_tracks_gate_stands_open_where_its_closure_sign_would_be_in_it():
-    on = {"tape": {"d_m": 5.0}, "sign": {"d_m": 7.5}}
-    signs = farm_gates.closure_signs([{"driveway": 0, "edge_m": 3.0, "elements": on},
-                                      {"driveway": 1, "left_out": "batter"}])
-    assert signs == {0: 10.5}
-    assert planned([way()], signs)[1][0].open
-    assert not planned([way()], {0: 16.0})[1][0].open
+def test_the_ways_a_shut_gate_closes_are_told_by_their_ids():
+    _, gates = planned([way(k=4), way(x=600.0, kind="driveway", k=5)])
+    c, sec = route()
+    gates += farm_gates.mapped([way(x=800.0, k=6, gates=[{"node": 5, "kind": "gate", "at_m": 18.0}])], c, sec)
+    _, records = farm_gates.build(gates, flat())
+    assert [r["driveway"] for r in records] == [4, 5, 6] and farm_gates.shut_ways(records) == {4, 6}
+    # One that isn't built, as where its ground is too steep for it, closes nothing.
+    assert farm_gates.shut_ways(farm_gates.build(gates, lambda e, n: 0.5 * np.asarray(e))[1]) == set()
 
 
 def test_the_gates_mapped_on_a_way_are_found_on_its_line():

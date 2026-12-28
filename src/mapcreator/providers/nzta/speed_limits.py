@@ -3,7 +3,12 @@
 The register is the law's own record: a limit holds because it's in it. NZTA publishes it every night on its open data
 site as areas, each round the road or the town it holds for, under CC BY 4.0 (the item's own licence, read 27 Dec 2026).
 It keeps the limits of the past and those to come, and those that hold for some hours or months only, so `areas` takes
-the permanent ones in force today.
+the permanent ones in force today. They come from a local file (`providers.nz_records`), which has
+those to come as well, so a new limit starts on its day.
+
+Some nights' publication is short. That of 28 December 2026 had lost the open road's 100 km/h in 50 of 67 districts, and
+its limits in force covered 54,000 km² of the country's 268,000 (`LAYER.least_km2` is what the local file asks for). A
+road it says nothing about has OpenStreetMap's limit.
 """
 
 from __future__ import annotations
@@ -11,7 +16,7 @@ from __future__ import annotations
 import time
 
 from mapcreator.config import Settings
-from mapcreator.providers import parcels as par
+from mapcreator.providers import nz_records
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.speed_zones import Area, SpeedZones
 from mapcreator.providers.tas_list.tasveg import esri_polygon
@@ -24,6 +29,8 @@ FIELDS = ("OBJECTID,rcaZoneReferenceName,speedLimitZoneValue,speedLimitZoneName,
 # An old limit's area can be a whole district's, so those that have ended aren't asked for.
 WHERE = ("speedCategoryName = 'Permanent' AND (speedLimitZoneEndDate IS NULL OR speedLimitZoneEndDate > "
          "CURRENT_TIMESTAMP) AND (whenIneffective IS NULL OR whenIneffective > CURRENT_TIMESTAMP)")
+LAYER = nz_records.Layer("speed_limits", URL, FIELDS, cache="nz_speed_limits", where=WHERE, page=200, decimals=1,
+                         least_km2=200_000.0)  # of 268,000: every road has a limit
 KMH = range(10, 121, 10)
 
 
@@ -55,7 +62,5 @@ def areas(boxes: list[tuple], epsg: int, settings: Settings, now_ms: float | Non
     now_ms = time.time() * 1000 if now_ms is None else now_ms
     out = SpeedZones()
     for box in boxes:
-        found = par.arcgis_features(URL, box, epsg, FIELDS, settings, cache="nz_speed_limits", page=200,
-                                    where=WHERE, order_by="OBJECTID", decimals=1)
-        out = out.merged(from_features(found, now_ms))
+        out = out.merged(from_features(nz_records.ask(LAYER, box, epsg, settings), now_ms))
     return out
