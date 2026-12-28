@@ -29,9 +29,9 @@ Coordinates are in NZTM2000 (EPSG:2193), and heights above NZVD2016.
 
 - a crown counts as a tree from 2 m (Australia's from 4 m), those under 4 m only within 250 m of the road.
 - land that three quarters of is under growth of 0.8 m or more is bush, whatever the map has there, but for towns: more than half of the "pasture" beside that road is. Mapped scrub with less than that on it is rough grass.
-- bushes of its own (`treefx.MANUKA_SHRUB`), as tall as the bush stands, grow on it out to 600 m (`shrubs.HILLS`): about 7,000 a kilometre on the Remutaka Hill, thickest near the road and on slopes. Where each one stands is made up.
+- bushes of its own (`treefx.MANUKA_SHRUB`), as tall as the bush stands, grow on it out to 250 m (`shrubs.HILLS`): about 4,000 a kilometre on the Remutaka Hill, thickest near the road and on slopes, and few on ground below the road, out of a driver's sight. Where each one stands is made up. With 7,000 a kilometre, out to 600 m, the road ran at 108 frames a second where Crown Range Road has 137.
 - they hang over a cutting's bare rock too, thicker still, wherever LINZ's heights have growth on it. A painted edge between rock and green showed as a cut-out.
-- beside the road they stand on rough grass, and from about 14 m out the ground between them is a picture of the bush from above (`textures.ground_bush`), with darker hollows and lighter crowns 1 to 6 m across: that's what shows from across a valley.
+- beside the road they stand on rough grass, and from about 14 m out the ground between them is a picture of the bush from above (`textures.ground_bush`), with darker hollows and lighter crowns 1 to 6 m across: that's what shows from across a valley. On a slope over 25° the picture stands upright, or it runs in streaks.
 - the picture's brightness was set from colours measured in the game: there, ground is lit about twice as much as a bush's leaves are.
 
 ## What Australia's rules were, and what New Zealand has

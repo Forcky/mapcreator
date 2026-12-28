@@ -213,7 +213,7 @@ def test_new_zealands_bush_is_leafy_below_its_base_too():
 
 
 def test_measured_bush_stands_out_over_the_hills_thickest_by_the_road_and_on_slopes():
-    near, far, farthest = shrubs.HILLS
+    near, far = shrubs.HILLS
     line = shapely.LineString(ROAD)
     region = line.buffer(far.reach[1]).difference(line.buffer(far.reach[0]))
     cover = _cover(share=shrubs.MEASURED_COVER, height=1.5, model=shrubs.BUSH)
@@ -224,7 +224,11 @@ def test_measured_bush_stands_out_over_the_hills_thickest_by_the_road_and_on_slo
                    for z in (FLAT, lambda x, y: 0.7 * np.asarray(y, float)))
     d = [shapely.distance(shapely.points(p.xy), line) for p in (by_road, flat)]
     assert (d[0] < 20).sum() / 12 > 1.1 * (d[0] > 35).sum() / 10 and 45 <= d[1].min() and d[1].max() <= 250
-    assert farthest.reach[0] == far.reach[1] and farthest.per_km < far.per_km
+    # Few on the ground below the road, where nobody sees them.
+    hill = shrubs.place(line.buffer(30).difference(VERGE), thin, lambda x, y: 0.4 * np.asarray(y, float), FAR_TREE, ROAD, S,
+                        np.random.default_rng(1), near)
+    side = hill.xy[:, 1] - ROAD[0, 1]
+    assert (side < -10).sum() < 0.5 * (side > 10).sum()
     assert len(steep) > 1.7 * len(flat)
     assert len(shrubs.place(region, cover, FLAT, FAR_TREE, ROAD, S, np.random.default_rng(1), far)) <= 2 * far.per_km
     assert flat.radius.mean() == pytest.approx(1.5 * shrubs.BUSH_SPREAD * far.wider, rel=0.05)

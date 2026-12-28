@@ -78,8 +78,9 @@ MEASURED_COVER = 0.70
 NOT_BUSH = (grass.CROP, grass.BARE, grass.WET)
 TREE_M = 4.0  # from here up it's a tree's crown
 BUSH_SPREAD, BUSH_RADIUS_M = 0.9, (0.9, 2.6)
+BELOW_M = 2.5  # ground this far under the road is out of a driver's sight (`Band.below`)
 STEEP, LEVEL_SHARE = 0.5, 0.5  # on slopes gentler than the first, the share that stands
-STEEP_FACE, FACE_SHARE = 0.9, 2.5  # as steep as a cutting, and how many times as thick they stand there
+STEEP_FACE, FACE_SHARE = 0.9, 1.5  # as steep as a cutting, and how many times as thick they stand there
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class Band:
     spacing: float  # the candidates'
     per_km: float  # the most in any kilometre
     wider: float = 1.0  # how much wider than its own each is drawn
+    below: float = 1.0  # the share of measured bush that stands on ground BELOW_M under the road
 
     def weight(self, d: np.ndarray) -> np.ndarray:
         near, far = self.share
@@ -99,11 +101,10 @@ class Band:
 
 
 BESIDE = Band((0.0, REACH_M), (1.0, FAR_SHARE), FULL_M, SPACING_M, MAX_PER_KM)
-# Bush that's measured stands on the hills too, as far as trees do: fewer, wider clumps farther out, over ground that's its
-# colour (`grass.BUSH_FROM_M`). Ten thousand of them in view cost little: past 65 m each is a few cards
-# (`treefx.MANUKA_LODS`), and past 250 m a billboard.
-HILLS = (Band((0.0, 45.0), (1.0, 0.6), 25.0, 2.0, 6000.0), Band((45.0, 250.0), (0.6, 0.3), 45.0, 4.5, 2600.0, 1.4),
-         Band((250.0, 600.0), (0.3, 0.15), 250.0, 9.0, 1500.0, 2.2))
+# Bush that's measured stands on the hills too, as far as the small trees among it do (`scenery.NEAR_M`): fewer, wider
+# clumps farther out, over ground that's its colour (`grass.BUSH_FROM_M`). A hundred thousand on one road, out to 600 m, took
+# a sixth off the frame rate, and far off each was a flat dash on a hill the ground's own picture draws better.
+HILLS = (Band((0.0, 45.0), (1.0, 0.5), 25.0, 2.0, 4000.0, below=0.3), Band((45.0, 250.0), (0.5, 0.08), 45.0, 4.5, 1300.0, 1.4))
 
 
 @dataclass
@@ -203,13 +204,15 @@ def place(region: shapely.Geometry, cover: Callable[[np.ndarray], Cover], ground
     c = cover(xy)
     radius = np.asarray(CLUMP_M)[c.model]
     radius = band.wider * np.where(c.model == BUSH, np.clip(BUSH_SPREAD * c.height, *BUSH_RADIUS_M), radius)
-    d, _ = cKDTree(centre_xy).query(xy)
+    d, station = cKDTree(centre_xy).query(xy)
     lie, bush = np.ones(n), np.flatnonzero(c.model == BUSH)
     if len(bush):  # a hillside or a cutting is seen face on, and level ground from its edge
         rise = _rise(ground, xy[bush])
         lie[bush] = np.where(rise > STEEP, 1.0, LEVEL_SHARE)
         face = rise > STEEP_FACE  # bare rock behind them, and more of it than its plan
         lie[bush[face]] = FACE_SHARE * np.hypot(1.0, np.minimum(rise[face], 2.0))
+        road = centre_xy[station[bush]]
+        lie[bush[ground(*xy[bush].T) < ground(*road.T) - BELOW_M]] *= band.below
         # As narrow as `settle` lets it stand.
         fits = 0.75 * treefx.MANUKA_SKIRT * c.height[bush] / (FOOT * np.maximum(rise, 0.1))
         radius[bush] = np.maximum(np.minimum(radius[bush], fits), 0.7 * BUSH_RADIUS_M[0])

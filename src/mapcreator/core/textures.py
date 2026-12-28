@@ -237,7 +237,7 @@ def ground_cover(name: str, size: int | tuple[int, int] = GROUND_COVER_PX, seed:
 
 # Bush growing back, from outside: its clumps' greens over their leaves' own (`sprites.bush_sprays`), as what they're
 # multiplied by. Dark: ground is lit more than Tree FX's leaves are, and lighter read as yellow moss beside the bushes.
-BUSH_TINTS = ((0.6, 0.62, 0.62), (0.54, 0.58, 0.55), (0.67, 0.65, 0.64), (0.5, 0.54, 0.54), (0.64, 0.64, 0.58))
+BUSH_TINTS = ((0.45, 0.51, 0.57), (0.4, 0.47, 0.5), (0.51, 0.54, 0.6), (0.37, 0.44, 0.49), (0.49, 0.53, 0.54))
 BUSH_CLUMPS, BUSH_CLUMP_M = 9000, (0.5, 1.1)  # how many in the picture, and how wide
 BUSH_LIGHT = (0.55, 1.4)  # from its hollows to its high crowns, in patches 1 to 6 m across: what shows from far off
 
@@ -256,7 +256,7 @@ def ground_bush(size: int = GROUND_COVER_PX, seed: int = 283, across_m: float = 
     patches = gaussian_filter(tileable_noise(size, 1.3, seed + 1), 0.4 * px, mode="wrap")
     # No patch wider than about 6 m, or it shows in rows across a hill, once in every repeat.
     patches = np.interp(_uniform(patches - uniform_filter(patches, int(6 * px), mode="wrap")), (0.0, 1.0), BUSH_LIGHT)
-    out = Image.new("RGB", (size, size), (24, 31, 18))
+    out = Image.new("RGB", (size, size), (18, 25, 16))
     for wide in rng.uniform(*BUSH_CLUMP_M, BUSH_CLUMPS):
         x, y = (int(v) for v in rng.integers(0, size, 2))
         one = leaves[int(rng.random() < 0.2)].copy()

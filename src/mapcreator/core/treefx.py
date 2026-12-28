@@ -597,7 +597,7 @@ def skirt(name: str) -> float:
 
 
 # Per LOD: leaf cards, and how much bigger they're drawn.
-MANUKA_LODS = ((80, 1.05), (36, 1.5), (15, 2.2))
+MANUKA_LODS = ((56, 1.05), (26, 1.5), (12, 2.15))
 # Its lobes: where each stands and how wide and tall it is, as shares of the clump's radius and height.
 MANUKA_LOBES = ((0.0, 0.0, 0.62, 1.0), (0.42, 0.08, 0.56, 0.8), (-0.3, 0.38, 0.58, 0.86), (-0.22, -0.42, 0.56, 0.7))
 MANUKA_CARD_M = 0.8

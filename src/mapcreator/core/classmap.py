@@ -50,7 +50,9 @@ LAID_LEAST_M2 = 6.0
 SMEARED = 0.45  # a metre across a face with less than this many metres of texture along it is smeared, and one with
 # more than its inverse squeezed (`unsmeared`)
 FACE_LEVEL_DEG = 5.0
-DRAPED_DEG = 38.0  # ground steeper than this has its texture on the face, not its plan, where that shows (`draped`)
+# Ground steeper than this has its texture upright, not laid on its plan, where that shows (`draped`): a metre of it for each
+# metre up, and a little for each metre in, so it's never drawn out far.
+DRAPED_DEG, DRAPED_IN = 25.0, 0.35
 FACE_UP = 1 / 1.2  # height and distance in, added up, go 1 to 1.41 m for a metre up a face
 HEADING_TREND_M = 20.0  # a cut's texture runs along the road from the heading smoothed over this (`Road.beside`)
 BLOCK = 50_000  # triangles queried at a time: bounds the neighbour lists' memory on a long road
@@ -343,16 +345,19 @@ def unsmeared(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, uv: np.ndarray, ti
 
 
 def draped(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, tile_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """As `unsmeared`, for ground whose texture is laid from above: where it's steeper than DRAPED_DEG the texture lies on the
-    face instead, or it runs down the slope in streaks."""
+    """As `unsmeared`, for ground whose texture is what grows there: where it's steeper than DRAPED_DEG the texture stands
+    upright, as it's seen from the road or from across a valley. Laid from above, it ran in streaks: down a steep slope, and
+    along a gentler one far off."""
     p3 = np.column_stack([xy, h])[tri]
     slope, area = slopes(p3)
-    return _on_faces(tri, xy, h, np.asarray(xy, dtype=float) / tile_m, tile_m, slope > DRAPED_DEG, p3, area)
+    return _on_faces(tri, xy, h, np.asarray(xy, dtype=float) / tile_m, tile_m, slope > DRAPED_DEG, p3, area, (1.0, DRAPED_IN))
 
 
 def _on_faces(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, uv: np.ndarray, tile_m: float, these: np.ndarray,
-              p3: np.ndarray, area: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """What `unsmeared` returns, with the texture of the triangles `these` lying on the face."""
+              p3: np.ndarray, area: np.ndarray, up: tuple[float, float] = (FACE_UP, FACE_UP),
+              ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What `unsmeared` returns, with the texture of the triangles `these` lying on the face: `up` is how far it goes for a
+    metre of height and for a metre in."""
     if not these.any():
         return tri, uv, np.zeros(0, np.int64)
     normal = np.cross(p3[:, 1] - p3[:, 0], p3[:, 2] - p3[:, 0])
@@ -369,7 +374,7 @@ def _on_faces(tri: np.ndarray, xy: np.ndarray, h: np.ndarray, uv: np.ndarray, ti
         tri[way == k] = n + at.reshape(-1, 3)
         e, north = (xy[used] - mid).T
         uvs.append(np.column_stack([(north, north, e, e)[k - 1],
-                                    FACE_UP * (h[used] + (-e, e, -north, north)[k - 1])]) / tile_m)
+                                    up[0] * h[used] + up[1] * (-e, e, -north, north)[k - 1]]) / tile_m)
         added.append(used)
         n += len(used)
     return tri, np.vstack(uvs), np.concatenate(added)
