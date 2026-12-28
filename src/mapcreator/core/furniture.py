@@ -117,9 +117,13 @@ SIGN_FACE_GLOW = "255, 255, 255, 0.0015"  # ksEmissive, times the face's own col
 # ksDiffuse at night of the guide posts' reflectors (by day the KN5's value, 0.6), tuned in game at 22:00 with CSP 0.2.11
 # (5 Nov 2026): small and one solid colour, at 12 one stands out in the beam at 25-80 m with a slight halo, as a real
 # one does; at 24 it blooms like a lamp; at 6 or less it reads as paint.
-# New Zealand's yellow one was plain white in the beam at 12 (28 Dec 2026), so it has a value of its own, an estimate
-# until it's been seen in game, and no blue in its colour.
-NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, YELLOW_REFLECTOR_MATERIAL: 4.0, RETRO_MATERIAL: SIGN_FACE_NIGHT}
+# New Zealand's yellow one was plain white in the beam at 12 (28 Dec 2026) and at 7, 4 and 2, cream at 1.2 and pale amber
+# at 0.8, so two things that added white to it are gone: the specular (as `closures.KN5_PROPERTIES`), and the white posts
+# beside it on the atlas, which its small mips took in (`_marker_posts`). Its value is an estimate since.
+NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, YELLOW_REFLECTOR_MATERIAL: 1.2, RETRO_MATERIAL: SIGN_FACE_NIGHT}
+# KN5 values by day where they aren't the walls' (`track_stage.MATERIAL_PROPS`).
+KN5_PROPERTIES = {YELLOW_REFLECTOR_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0,
+                                              "ksSpecularEXP": 10.0}}
 CELL = 128
 COLS = 8
 
@@ -237,6 +241,9 @@ def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
             d.rectangle([x0 + a * (x1 - x0), y0 + 10, x0 + b * (x1 - x0) - 1, y0 + 40], fill=red)
     x0, y0, x1, y1 = cell("reflector_yellow", 7.75, 0, 0.25)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 180, 0))
+    # Only its middle is drawn from: seen from 25 m the whole of it is two pixels wide, and a mip that small mixes in the
+    # white beside it (and above it, where the texture wraps).
+    cell("reflector_yellow", 7.75 + 12 / CELL, 48 / CELL, 8 / CELL, 32 / CELL)
 
 
 def speed_limits(run: np.ndarray, runs: list[dict]) -> np.ndarray:

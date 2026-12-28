@@ -2621,7 +2621,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **railways.materials(used),
             **({"water": Material("water", texture="water")} if water else {}),
             # The furniture's materials (plain, reflectors, the boards' faces) all draw on the one atlas.
-            **{name: Material(name, furniture.MATERIAL) for name in sorted({m.material for m in furn})},
+            **{name: Material(name, furniture.MATERIAL, properties=furniture.KN5_PROPERTIES.get(name))
+               for name in sorted({m.material for m in furn})},
             # The signals' and blades' (`core.signals`): their own KN5 values, the boards' and blades' faces brighter
             # at night, and the amber lenses flashing (`package.ext_config_ini`); or, cycling, every lens on
             # `signal_lens`, lit by the track script (`signals.cycle_script`).

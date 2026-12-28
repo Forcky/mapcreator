@@ -423,6 +423,16 @@ def test_new_zealand_posts_stand_closer_and_lower():
     assert count["reflector_white"] == count["reflector_yellow"] > 0
     night = furniture.NIGHT_DIFFUSE
     assert night[furniture.YELLOW_REFLECTOR_MATERIAL] < night[furniture.REFLECTOR_MATERIAL]
+    # Nothing white gets into the yellow: no specular, and 25 m off or more the mips still hold its colour alone.
+    assert furniture.KN5_PROPERTIES[furniture.YELLOW_REFLECTOR_MATERIAL]["ksSpecular"] == 0
+    pixels = np.asarray(tex.image, float)
+    u0, v0, u1, v1 = tex.cells["reflector_yellow"]
+    for level in range(5):
+        size = 2 ** level
+        small = pixels.reshape(pixels.shape[0] // size, size, pixels.shape[1] // size, size, 3).mean((1, 3))
+        rows, cols = (np.arange(int(np.floor(a * n - 0.5)), int(np.ceil(b * n - 0.5)) + 1)
+                      for a, b, n in ((v0, v1, small.shape[0]), (u0, u1, small.shape[1])))
+        assert (small[np.ix_(rows, cols)][..., 2] < 1).all(), level
 
 
 def test_new_zealand_limits_are_discs_on_both_sides():
