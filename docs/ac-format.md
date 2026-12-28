@@ -24,6 +24,7 @@ A job with `"layouts": "both"` produces:
                                  without it: "Lane widths", below)
   combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
                                  (docs/data-sources.md)
+  road_guide.json                ODbL: what the on-screen app reads ("Road names on screen", below)
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
@@ -69,6 +70,7 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_BK<k>L/R` (the route's own bridge's kerb and footway strip, `core/bridges.py`) | ROAD | `kerb`: `kerb` |
 | `1ROAD_SH###`, `1ROAD_SH###_n` (a speed hump or raised table, a speed cushion, `core/speed_humps.py`) | ROAD | `road_hump`: `asphalt` |
 | `HUMP_PAINT_###` (the keys painted on its ramps) | visual only | `hump_paint` |
+| `WEAR_###` (the wear on the sealed road: wheel tracks, patches, sealed cracks and skid marks, `core/road_wear.py`) | visual only | `road_wear`: `road_wear` (see-through) |
 | `KERB_###`, `KERB_J###` (a kerbed town road's kerb and channel; its returns' and side roads' kerbs, `core/kerbs.py`) | visual only | `kerb`: `kerb` |
 | `1ROAD_KB###`, `1ROAD_JKB###` (the hidden ramp under each kerb: never drawn) | ROAD | `kerb` |
 | `1ROAD_KP###`, `1ROAD_JKP###` (a pram ramp's level foot, on the route's kerb or a return: drawn, and its own physics) | ROAD | `kerb`: `kerb` |
@@ -227,11 +229,11 @@ Every layout has `data/cameras.ini`, a set of trackside cameras for replays. A r
 
 - **Where:** one at the start, one at the finish, one by each bend (bends under 90 m apart share one), one at the end of a run-off longer than 100 m, and more between them so that they're no more than 260 m apart. On a road long enough to need about 200, both distances grow with it. On a circuit the one over the start line is written twice, first and last.
 - **Which place:** of those 3.5 to 15 m from the road's edge, on either side, up to 40 m along and 3 or 5 m up, the one that sees most of its stretch over the ground as built, past buildings, tree trunks, leaves and bushes. Standing within 2.5 m of a trunk or leaves counts against a place. Beside a bridge or a drop the camera stays at the road's height.
-- **Where trees hide the cars** for more than 40% of a stretch, one more camera goes halfway back to the one before.
+- **Where trees hide the cars** for more than 40% of a stretch, one more camera goes halfway back to the one before. One that would see a tenth of its stretch or less, as on the hill over a tunnel, is left out, and the cameras before and after it take its stretch.
 - **The view** is about 6 m high at the car, narrowest at the far end of the stretch.
 - **`05_track/cameras.json`** lists each layout's cameras: place, stretch along the AI line in metres, the share of it in view (`seen`) and the angles of view.
 - **In game** (28 Dec 2026, Hellyer Gorge, 117 cameras in one set): a replay followed an AI car for five minutes over the first 53, each for 3 to 8 seconds at 7 to 226 m, without sticking, skipping or crashing. The car was in all 120 pictures taken, a good size, and mostly behind a bank in two. The rest of the 117 weren't watched.
-- **Not looked at:** posts, signs, fences and spectators. In a tunnel the cars are out of sight.
+- **Not looked at:** posts, signs, fences and spectators. In a tunnel the cars are out of sight, and the picture stays on the end they come out of.
 
 ## Surfaces (`data/surfaces.ini`)
 
@@ -424,6 +426,29 @@ Vanilla AC ignores this folder. `ext_config.ini` holds:
   - The `configure:` lines at the top switch off CSP's own random variation.
   - No comment lines. CSP 0.2.11 read a `;` line without a colon as a model name, then loaded no trees at all (`Tree manifest is missing`).
 - **`<model>.bin`:** a zip of `tree.ini`, one `.mesh` per LOD and the DDS textures. The byte layout is in `core/treefx.py`. It was re-implemented from Content Manager's tree converter, which is the reference writer.
+
+### Road names on screen (`app/MapCreatorRoads`, `core/road_guide.py`)
+
+A CSP Lua app that shows the road's name and number, its speed limit and the distance left, and warns of fixed speed cameras. The player installs it once, in `assettocorsa/apps/lua/MapCreatorRoads/`, and opens it from the app bar.
+
+- **Why an app, not a script in the track.** A track's own script (`[SCRIPT_...]` in `ext_config.ini`) runs for everyone who drives it, so it couldn't be off unless a player wants it. The track carries only data, `road_guide.json`, which the game never opens and which isn't among the files a server compares.
+- **The app** needs `manifest.ini` and `<folder>.lua`. With `[CORE] LAZY=FULL` nothing of it runs until its window is open. It finds the car on the road's line from its position, and which way it goes from the way it faces, so one file does for both layouts. It reads the track's folder through `ac.getFolder` and `io.load`.
+- **The website serves it** as a zip from `apps/lua` down, made by `scripts/pack_app.py`: run that after any change to the app, and commit the zip (a test compares the two).
+- **`road_guide.json`** has everything in metres of stations along the road as built, whichever layout is driven:
+
+  | Key | Each item |
+  |---|---|
+  | `roads` | from, name, number ("" for none), each up to where the next begins |
+  | `limits` | from, km/h for traffic going as the stations run, km/h for the other way (0: not known) |
+  | `schools` | from, to, km/h, the hours |
+  | `cameras` | at, km/h (0: not mapped) |
+  | `line` | x, y, z in the game's axes, station: within 0.5 m of the road's middle |
+  | `finish_m` | the finish gate's station for a run `forward` and `back`; on a circuit (`closed`), the line's |
+
+  With them go `version` (the app takes only 1), `length_m`, the licence and the credits. A race track has no such file.
+- **A camera counts as on the road** within 20 m of its middle, if no other road is nearer by 2 m or the nearer one has the same name (a divided road's other carriageway). Cameras within 60 m of each other are one, and each is warned of both ways: the map doesn't say reliably which way one looks.
+- **The warning** comes 12 seconds ahead, never under 200 m or over 500. The flash is for more than 3 km/h over the limit there, or over the camera's own where the road's isn't known.
+- **Seen in game** (28 Dec 2026, CSP 0.2.11): Content Manager installs the zip, and the names, limits, distance left, camera warning and flash work on both layouts of a road, its tick boxes too. School zones and circuits have only been run outside the game (`tests/test_road_guide.py`). The settings window opens on top of the app's own until it's moved.
 
 ### Grass FX (`core/grass.py`, `core/grassfx.py`)
 
@@ -969,6 +994,24 @@ Painted turn arrows, with the lane lines they stand between, on every stretch of
 - **Arrows:** one in each lane with a turn, its tip 8 m short of the end of the approach, repeated every 30 m back along it, three at most (estimates: where along a lane an arrow lies isn't mapped, and `ATTRIBUTION.txt` says so). They keep 2.5 m off a pedestrian crossing's middle. 6 m long for straight and combined arrows, 4 m for turns, the least lengths in Brisbane City Council's standard drawing BSD-3157; their other sizes are estimates, drawn from plain shapes. A lane tagged `none` or `merge_to_...` has no arrow.
 - **Mesh:** `LANES_0` (and on, past the vertex limit), visual only, material `lane_paint` (the road's ksAmbient and ksDiffuse, no specular), 15 mm above the road. Every piece is cut at the road mesh's own rows and columns, so it lies flat on its faces. The physics and the AI line are unchanged.
 - **Files:** `03_section/lanes.json` has `version`, `stretches` (each `from_m`, `to_m`, `way_ids` and `lanes`, from the route's left: [direction, arrows], 1 with the route, -1 against it, 0 a centre lane for both) and `skipped`. `04_mesh/lanes.json` has the counts and `drawn`: each stretch's `arrows` and mean `lane_m`, or `left_out` (`in_a_mouth`). `section.npz` has `lane_marked`, the stations without the road's own centre line, only where there are any.
+
+## Worn roads (`core/road_wear.py`)
+
+Darker wheel tracks, patches, sealed cracks and skid marks drawn on the route's own sealed road. Only drawn: the road's surface, its grip and the AI line are the same with it or without. Not on a race track, which has its rubbered line (`race-tracks.md`).
+
+- **Made up,** and `ATTRIBUTION.txt` says so: no record of each patch and crack is used. Every number is our estimate unless a source is named here. The same track is worn the same way each time it's built.
+- **How much** goes by the kind of road (`KINDS`, so many of each a kilometre): little on a motorway or trunk road, more patches on a country road, and the most on a street with kerbs, which also has trenches dug across and along it. It comes and goes over stretches of 150 to 900 m, from none to 2.5 times as much.
+- **OpenStreetMap's `smoothness`** scales it, where a stretch has the tag (about 26,000 road ways in Australia, December 2026), by [what its wiki says](https://wiki.openstreetmap.org/wiki/Key:smoothness) of paved roads: `excellent` is as new, so it has no patches or cracks; `good` has cracks, filled with tar where they're wide; `intermediate` has patches and repairs; `bad` more. Road ways keep all their tags in the OSM index, so any index layout has it.
+- **Wheel tracks:** a pair 0.78 m either side of each lane's middle, and a fainter line of drips between them, darker where cars brake for a bend. The lanes are those painted one by one ("Lane arrows and lane lines"), one down the middle of a single-lane seal, and otherwise one either side of the middle, at most 3.4 m wide. Where the number of lanes changes, one lane's tracks fade out as the next one's fade in.
+- **Patches** are square-cut, most of them darker than the road and some paler: small ones on a wheel track or at the road's edge, whole lanes for 8 to 35 m, trenches, and small round ones where a hole was filled. They keep 0.15 m off a painted line between lanes and 0.35 m or more off the road's edge line, and none overlaps another.
+- **Sealed cracks** run across a lane or the road, or along a wheel track. Austroads' [ATS 3472](https://austroads.gov.au/__data/assets/pdf_file/0024/746142/ATS-3472_Sealing_of_Cracks_in_Flexible_Pavements.pdf) (6.7) has the sealant 35 to 50 mm wide; ours is about 50 mm.
+- **Skid marks,** a pair 1.5 m apart and 6 to 22 m long, lie before some of the bends that need 20 km/h or more less than the road before them, in the lane of the cars that brake there.
+- **Where none goes:** loose road, a tunnel, a timber bridge, a speed hump, a level crossing, a cattle grid, a ford and a roundabout. Any other bridge has wheel tracks only. Side roads have none.
+- **Mesh:** one `WEAR_###` for each 200 m, casting no shadow. Wheel tracks lie 10 mm over the road, patches 11, cracks 12 and skid marks 13, all under the lane paint's 15. A piece is cut at the road's crown, and at its rows wherever leaving one out would put it 2 mm off the road's faces, so a banked bend has more than a straight.
+- **Material:** `road_wear`, `ksPerPixelAlpha`, blended, with the road's own light values. It darkens the road under it and never hides it: the strongest wheel track is 44% of its own colour. Its KN5 depth mode is 1 (draw without writing depth; `scene.Material.depth_write`), so pieces that cross can't flicker against each other.
+- **Texture:** one 1024 x 1024 sheet for everything (`core/wear_pictures.py`), DXT5, drawn once and kept with the shared textures.
+- **What it costs** (28 December 2026): on 12.8 km of Grasstree Hill Road 21,600 triangles in 65 meshes, 0.7 MB of a 39 MB download and half a second of the build; on 1 km of a town street 1,800 triangles in 6 meshes and 0.3 MB, nearly all of it the texture.
+- **File:** `04_mesh/road_wear.json` has `version`, `wheel_tracks_m` (the length of all the lanes' together) and how many there are of each other kind.
 
 ## Stop lines and crossing lines at traffic signals (`core/signal_lines.py`)
 

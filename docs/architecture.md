@@ -22,7 +22,7 @@ section   03_section   sealed or unsealed (OSM surface, short runs merged), widt
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
                        stubs (stubs.json), the slip ramps and the shallow forks' gore stubs (ramps.json) and the
                        roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), the houses' made-up driveways (house_drives.json), fences (yard_fences.json) and letterboxes (letterboxes.json), and the lanes to paint (lanes.json), planned
-mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side roads' 100 m stubs joined to the road by
+mesh      04_mesh      road chunks (≤ 65,535 vertices each), the wear drawn on the sealed ones (road_wear.json), verges, the side roads' 100 m stubs joined to the road by
                        their flares, each roundabout's ring, island and closed exits, each slip ramp's
                        taper, painted gore, nose island and 60 m stub (and each shallow fork's, its stub to 100 m
                        in from the road's edge), adaptive terrain corridor (in
@@ -45,7 +45,7 @@ scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/W
                        terrain's edge that the road sees (landmarks.json)
 track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip; each layout's rally
                        stage boards at its own gates, in its KN5 alone: stage_boards.json; replay cameras: cameras.json), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
-                       centreline.geojson and combined_data.geojson (ODbL), the zip
+                       centreline.geojson, combined_data.geojson and road_guide.json (ODbL), the zip
 validate  06_validate  static checks (report.json); the in-game harness is for development only
 ```
 

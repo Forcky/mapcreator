@@ -177,6 +177,23 @@ def test_beside_a_bridge_a_camera_stays_at_the_road_s_height():
     assert all(v["at"][2] >= road_cameras.UP_M[0] - road_cameras.BELOW_M and v["seen"] == 1.0 for v in views)
 
 
+def test_no_camera_stands_on_the_hill_over_a_tunnel():
+    r = straight(2000)
+
+    def hill(e, n):  # over the road from 800 m to 1,200 m, and beside it there
+        return np.where((e > 800) & (e < 1200), 20.0, 0.0)
+
+    views, line = shoot(r, road_cameras.Surroundings(ground=hill))
+    at = [beside(r, v)[0] for v in views]
+    assert not any(800 < a < 1200 for a in at)
+    assert any(600 < a <= 800 for a in at) and any(1200 <= a < 1400 for a in at)  # those before and after it stay
+    assert all(v["seen"] > 0 for v in views)
+    assert views[0]["from"] == 0.0 and views[-1]["to"] == pytest.approx(line.length[-1])
+    assert all(v["to"] == after["from"] for v, after in zip(views, views[1:]))
+    # With nothing to see from anywhere, the cameras stand as they are.
+    assert shoot(r, road_cameras.Surroundings(ground=lambda e, n: np.where(np.abs(n) < 60, 20.0, 0.0)))[0]
+
+
 def test_a_circuit_s_camera_over_the_start_line_comes_first_and_last():
     r = ring()
     views, line = shoot(r)

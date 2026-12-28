@@ -111,6 +111,7 @@
     download: $("download"),
     downloadLink: $("download-link"),
     contentManagerLink: $("cm-link"),
+    roadsAppLink: $("roads-app-link"),
     override: $("override"),
     overrideButton: $("override-button"),
     bendNote: $("bend-note"),
@@ -1154,6 +1155,7 @@
     if (url) {
       el.downloadLink.href = url;
       el.contentManagerLink.href = contentManagerLink(url);
+      el.roadsAppLink.href = contentManagerLink(new URL("vendor/roads-app/MapCreatorRoads.zip", window.location.href).href);
       el.download.hidden = false;
       showSummary(job.summary || {});
     }
