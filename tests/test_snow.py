@@ -189,6 +189,10 @@ def test_the_script_names_materials_and_files_that_are_there(tmp_path):
     assert all(len(row) == 12 and not any(row[m] for m in (0, 1, 2, 3, 11)) and max(row) <= len(files) for row in rows.values())
     assert any(files[row[JULY] - 1] == "snow.dds" for name, row in rows.items() if name.startswith("roof_red"))
     assert {snow.base(m) for m in rows} == {"terrain_alpine", "grass", "roof_red", far_ground.TREES}  # not the street
+    # CSP gives a day of the year without Weather FX too, but not the session's: it's asked for first.
+    update = text[text.index("function script.update"):]
+    assert "if not sim.isWeatherFXActive or not ac.isModuleActive(ac.CSPModuleID.WeatherFX) then return end" in update
+    assert update.index("isWeatherFXActive") < update.index("dayOfYear")
     for copy in copies:  # built as the ground they're copies of
         assert s.materials[copy].texture == s.materials[snow.base(copy)].texture
 

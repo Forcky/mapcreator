@@ -1,7 +1,8 @@
 """Winter snow on high ground, by the game's date.
 
-A track is built without snow, which is what the game shows without a date (CSP passes one on only with Weather FX on).
-Where its ground is high enough for snow to lie in winter, this adds a track Lua script (`extension/snow.lua`) that reads
+A track is built without snow, which is what the game shows without a date. CSP passes the session's date on only with
+Weather FX on. With it off, the day it gives scripts isn't the session's: a track showed June's or September's snow
+(0.2.11, seen in game, Dec 2026), so the script changes nothing then. Where a track's ground is high enough for snow to lie in winter, this adds a track Lua script (`extension/snow.lua`) that reads
 the date once, as the session starts, and in a month with snow gives the ground, the roofs and the far hills snowy
 textures. Only pictures change: every mesh a car can touch keeps its place, its surface and its grip, and the road, its
 shoulders, kerbs, footpaths and the paved ground beside it are drawn as cleared.
@@ -17,11 +18,12 @@ script can change it by name. The height is moved up and down across the country
 real snow line, and that much is taken off the curve's own spread. Faces steeper than `STEEP` keep none. The hills far
 off are cut along the line; the verges, roofs and other small pieces change whole.
 
-Grass FX draws its blades from the colour of the ground under them and grows them only where it's green enough, so they
-should go from under the snow by themselves (`docs/known-issues.md`: to see in the game).
+Grass FX's blades stay, though it draws them from the colour of the ground under them: tufts of straw through full snow and
+a few green ones through the patches, which look natural (seen in game, Dec 2026).
 
 The script calls only what CSP's library documents (acc-lua-sdk, `lib_scene.lua` at `7cf60f5`): `ac.findMeshes`,
-`setMaterialTexture` and `setMaterialProperty`, and `ac.getSim().dayOfYear`. Its docs say a missing file changes nothing.
+`setMaterialTexture` and `setMaterialProperty`, `ac.isModuleActive`, and `dayOfYear` and `isWeatherFXActive` of
+`ac.getSim()`. Its docs say a missing file changes nothing.
 """
 
 from __future__ import annotations
@@ -58,9 +60,10 @@ STEEP = 0.6  # a face's normal less upright than this (over about 53 degrees) sh
 WHOLE_M = 250.0  # a piece of ground no longer or wider than this isn't split between two bands: it's in its middle's
 MIN_M2 = 20_000.0  # less snowy ground than this, the far hills' included, isn't worth a script
 
-# The KN5 values of ground under snow: a white wall's (`track_stage.MATERIAL_PROPS`), where grass has 0.36 and 0.44, so
-# snow is as bright as white paint. The ground that shows between is darkened by as much (`over`).
-AMBIENT, DIFFUSE = 0.4, 0.6
+# The KN5 values of ground under snow, where grass has 0.36 and 0.44. A white wall's 0.6 in the sun burnt it out to plain
+# white in game, with none of its hollows showing; in the shade 0.4 looked right (Dec 2026). The ground that shows between
+# is darkened by as much as these are over its own (`over`).
+AMBIENT, DIFFUSE = 0.4, 0.48
 
 # The ground that takes snow: all of `grass.CLASSES` but the asphalt laid beside the road, and courts. Nobody clears the
 # gravel tracks: left out, they were brown stripes across a white hill.
@@ -339,7 +342,10 @@ function script.update(dt)
   if wait == 0 then return end
   wait = wait - 1
   if wait > 0 then return end
-  local day = ac.getSim().dayOfYear
+  -- With Weather FX off the day isn't the session's, but one of CSP's own: no snow.
+  local sim = ac.getSim()
+  if not sim.isWeatherFXActive or not ac.isModuleActive(ac.CSPModuleID.WeatherFX) then return end
+  local day = sim.dayOfYear
   local month = 1
   while month < 12 and day > ENDS[month] do month = month + 1 end
   local folder = 'content/tracks/' .. ac.getTrackID() .. '/extension/{FOLDER}/'

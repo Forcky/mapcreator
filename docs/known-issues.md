@@ -55,13 +55,14 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - Frame rate against the same road without it: -2.0% on Hill Street, +2.4% on Collins Street (average of 3 runs each).
   - **Screenshots crashed CSP, very likely through its own fault** ("CSP can crash just after a screenshot" below, with the way round it). By day with Weather FX on, 5 of 33 screenshot runs crashed with the season settings and none of 22 without them (about a 7% chance of being luck). With CSP's accumulation off, none of 20 crashed with the season settings on, 10 of them in autumn colour. Without screenshots nothing crashed either: 6 short runs, then 4 drives of 3.5 minutes with the settings and 4 without. Whether the settings make the crash more likely with accumulation on isn't known.
   - The colour is slightly strong in full sun. The dates and the shares of deciduous trees are estimates, and winter trees keep their leaves, since CSP can't drop them.
-- winter snow on high roads (`core/snow.py`; "Winter snow" in `docs/ac-format.md`). Seen only in drawn views of built tracks: Mount Hotham, Dead Horse Gap, Charlotte Pass and Hobart's Pinnacle Road (Dec 2026). In game, with Weather FX on and a date in July:
-  - whether the script changes the ground's textures at all, and how long the change holds up the start of a session
-  - whether Grass FX's blades go from under the white, or stand green in the snow
-  - how bright it is in sun, in shade and at night, and how the edge between two bands of height looks from the road
-  - the trees: a model is white everywhere or nowhere on a track, so a road that climbs through the line has white trees a little below it, or green ones above
-  - frame rate against the same road without it, for the extra meshes
-  - in January, and with Weather FX off, that nothing changes
+- winter snow on high roads (`core/snow.py`; "Winter snow" in `docs/ac-format.md`). Seen in game on Dead Horse Gap on 28 Dec 2026 (CSP 0.2.11, Weather FX on):
+  - **15 July, noon:** patchy at 1,430 m and white at 1,530 m, with the road clear, and far hills white along a natural line. Shade and headlights look right. In full sun it burnt out to plain white, so it has been made darker since (`snow.DIFFUSE`).
+  - **15 January:** green, as without it.
+  - Grass FX's blades stay, as straw tufts through the snow and a few green ones in the patches. They look natural.
+  - Low on the slopes the verge can be patchy beside whiter ground, as a piece of verge changes whole.
+  - **With Weather FX off** it showed some snow, as CSP then gives scripts a day that isn't the session's. The script asks for Weather FX first since.
+  - **Still to check:** that nothing changes with Weather FX off, the darker snow in full sun, how long the change holds up the start of a session, flicker, and frame rate against the same road without it.
+  - Known gap: a tree model is white everywhere or nowhere on a track, so a road that climbs through the line has white trees a little below it, or green ones above.
 - whether the bark atlas holds up close: a column goes once around a branch, so a thick trunk's bark is stretched across (about 2.6 times on a 1 m-wide trunk)
 - a few canopy-model crowns in paddocks and towns are far taller than any forest beside them (100 m and 65 m on the Huon Highway, where the tallest wet-forest crowns are 57-58 m). They're probably artefacts in the canopy model (a mast, a cliff edge). Crowns outside forest codes are capped at 45 m, so they stand as 45 m trees rather than vanish (`species.height_caps`)
 - the lighter trees (`Job.lighter_trees`, Dec 2026) in a headset, and on roads other than Weldborough Pass, where they gained 15 and 19% on a flat screen
