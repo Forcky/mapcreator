@@ -279,6 +279,23 @@ A build leaves out most of those false cross-falls, and with them the real ones.
 | Map display | OpenFreeMap | OSM / OpenMapTiles attribution | Free, no keys |
 | Adelaide's circuits from 2027 | Department for Infrastructure and Transport (South Australia), "Circuit maps", 30 August 2026: a PDF of three pages, the second the motorcycles' lap and the third the Supercars', drawn to scale (`dit.sa.gov.au/__data/assets/pdf_file/0009/1643985/circuit-maps.pdf`, from the "Adelaide circuit redevelopment" project page) | CC BY 4.0 (`dit.sa.gov.au/copyright`: the site's material is under it unless marked otherwise, and mustn't be used to suggest that the department endorses anything); credited as "© Government of South Australia, Department for Infrastructure and Transport" (`venues.ADELAIDE_MAP`) | In use (`providers/venues/adelaide.py`, `w4053959731.py`, `w4053959732.py`), traced once by us and kept as facts: no page or picture from it is in a track, nor either event's logo. An affine fit to 1 to 2 m on OpenStreetMap's streets puts it in MGA zone 54; its two axes come out 89.8° apart and at one scale. It's a plan: the circuit may be built otherwise. The lap in `centreline.geojson` is this line for all of its length: OpenStreetMap's streets under it are left out, not mixed with it, and the file, placed on those streets, ships under the ODbL with both credited. OpenStreetMap's own barriers and sand aren't used beside it either, so neither kind of thing comes from both |
 
+## New Zealand
+
+A trial that a job file can build and the service doesn't offer (`docs/new-zealand.md`). Each licence was read at its source on 27 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation (in use) | LINZ, New Zealand LiDAR 1m DEM (`nz-elevation.s3-ap-southeast-2.amazonaws.com`, `new-zealand/new-zealand/dem_1m/2193`) | CC BY 4.0 (the `license` of its `collection.json`) | Every survey LINZ holds, joined: one COG a Topo50 sheet of 24 by 36 km, read by window. NZTM2000 (EPSG:2193), heights above NZVD2016. Credited as LINZ asks, "Sourced from LINZ" |
+| Trees (in use) | LINZ, New Zealand LiDAR 1m DSM (the same bucket, `dsm_1m`) | CC BY 4.0 (the same) | Its height over the 1 m DEM is a canopy model, read as Tasmania's is |
+| Elevation where no LiDAR flew, and the far ground (in use) | New Zealand Contour-Interpolated 8m DEM, Geographx, from LINZ (the same bucket, `new-zealand/new-zealand-contour/dem_8m/2193`) | CC BY 4.0 (the same) | From the 20 m contours; "suitable for cartographic visualisation purposes only", so it only fills holes and draws the country past 700 m |
+| Speed limits (in use) | NZ Transport Agency Waka Kotahi, National Speed Limit Register (ArcGIS Online, `services.arcgis.com/CXBb7LAjgIIdcsPt`, `SpeedLimitZoneFull__View`) | CC BY 4.0 (the item's `licenseInfo`) | 92,433 areas, refreshed every night. The permanent limits in force on the day are taken |
+| Buildings (in use) | LINZ, NZ Building Outlines (ArcGIS Online, `services.arcgis.com/xdsHIIxuCWByZiCB`) | CC BY 4.0 (the item's `licenseInfo`) | No heights: OSM's are joined, and both ship in `combined_data.geojson` |
+| Land parcels (in use) | LINZ, NZ Primary Parcels (the same host) | CC BY 4.0 (the item's `licenseInfo`) | Roads, railways and water are left out by `parcel_intent` |
+| Land cover (in use, in Otago) | Manaaki Whenua Landcare Research, Land Cover Database version 5.0, as Otago Regional Council publishes it (ArcGIS Online, `services6.arcgis.com/ALxeDxaeNjQo1Mf0`) | CC BY 4.0 (the layer's item; the owner's record of version 6.0, [doi:10.26060/WM99-RY32](https://doi.org/10.26060/WM99-RY32), says the same) | 33 classes from 1 ha up. The whole country is on the owner's LRIS portal (`lris.scinfo.org.nz`; whether a download needs an account wasn't checked); the other public copies found name no licence |
+| Rivers (not usable) | NIWA's river network | CC BY-NC | NonCommercial. OSM's are used |
+| Road widths (not used) | NZTA's "Carriageway" layer | Not settled: its item only points to "Legal Constraints" | They'd also sit beside OSM's `width` for the same road, which needs a decision of its own |
+| Roads, and everything else mapped | OpenStreetMap (Geofabrik's New Zealand extract) | ODbL | An index of its own, built as Australia's is |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.

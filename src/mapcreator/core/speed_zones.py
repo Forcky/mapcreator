@@ -22,6 +22,9 @@ coarsely, strays from OSM's in a run of tight bends, or a realignment moved the 
 40-350 m). The zones' own positions
 are good to about 50 m, so a sign may stand that far from the real one.
 
+A zone can also be an area (New Zealand's), whose limit holds both ways: each station takes the smallest area it stands
+in, since a road's own zone lies inside a district's. Then the same short stretches go and the same gaps close.
+
 **Which wins** (`merge`): the zone's limit where a zone covers, OSM's `maxspeed` elsewhere, and neither (NaN, no
 sign, and the furniture's default for its curve markers) where neither has one.
 
@@ -87,6 +90,8 @@ def project(s, xy, heading, zones) -> Projected:
     xy = np.asarray(xy, float)
     n = len(s)
     fwd, back, which = np.full(n, np.nan), np.full(n, np.nan), np.full(n, -1)
+    if n and len(zones) and all(hasattr(z, "area") for z in zones):
+        return _in_areas(s, xy, zones)
     zones = [z for z in zones if z.line is not None and not z.line.is_empty and (z.forward or z.backward)]
     if not n or not zones:
         return Projected(fwd, back, which)
@@ -130,6 +135,20 @@ def project(s, xy, heading, zones) -> Projected:
             r = r if r is not None else f
             fwd[i], back[i], which[i] = float(f), float(r), zk
     _clean(s, xy, lines, fwd, back, which)
+    return Projected(fwd, back, which)
+
+
+def _in_areas(s, xy, zones) -> Projected:
+    """Each station's zone where the zones are areas (objects with `area` and `limit`, km/h)."""
+    shapes = [z.area for z in zones]
+    size = shapely.area(shapes)
+    which = np.full(len(s), -1)
+    points, areas = shapely.STRtree(shapes).query(shapely.points(xy), predicate="intersects")
+    order = np.lexsort((areas, -size[areas]))  # the smallest last, so that it stays
+    which[points[order]] = areas[order]
+    limit = np.append(np.array([z.limit for z in zones], float), np.nan)[which]  # -1, in none, is the NaN at the end
+    fwd, back = limit, limit.copy()
+    _clean(s, xy, shapes, fwd, back, which)
     return Projected(fwd, back, which)
 
 

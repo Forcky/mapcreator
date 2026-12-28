@@ -81,7 +81,8 @@ DRAWN = (*IN_USE, TRAM, DISUSED)
 REACH_M = 700.0  # `reach.TERRAIN_M`: the ground ends there
 JOIN_DEG = 40.0  # two ways that meet end to end at less than this are one line
 GROUP_M = 30.0  # crossings this near each other along the route are one (a double line's two tracks)
-STATE_GAUGE_M = {"Tasmania": 1.067, "Queensland": 1.067, "Victoria": 1.6}  # else standard gauge
+# By state, or by country outside Australia; else standard gauge.
+STATE_GAUGE_M = {"Tasmania": 1.067, "Queensland": 1.067, "Victoria": 1.6, "New Zealand": 1.067}
 STANDARD_GAUGE_M = 1.435
 
 # -- the line ---------------------------------------------------------------------------------------------------------
