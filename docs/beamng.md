@@ -36,6 +36,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their leaves move in a light breeze, most at a branch's end. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
+| Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
 | Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
@@ -47,7 +48,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
-Left out: the closures and tape across side roads, the police cars and the invisible walls.
+Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
 
 ## Size
 
@@ -174,7 +175,7 @@ how the game's own levels do it.
 - **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
   is its start's own -y †.
 - **`GroundCover`:** a list of `Types`, one object a kind of plant †.
-- **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †. `groundType` in a mesh's material says how it
+- **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †, and none at all for one that's felt by its `Colmesh-1` †. `groundType` in a mesh's material says how it
   feels under a tyre †.
 - **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
   without one gets a day in June, with a low sun †.

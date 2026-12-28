@@ -99,15 +99,34 @@ def _across(way: Road, a: float, b: float) -> float:
     return circle(*p)
 
 
-def _parts(k: np.ndarray, heading: np.ndarray, i: int, j: int) -> list[tuple[int, int]]:
-    """A stretch that bends one way all along (`k`: how much), cut wherever it eases between two bends."""
+def _bend(way: Road, k: np.ndarray, i: int, j: int) -> Bend | None:
+    """The bend between two rows of a road that bends one way all along there (`k`: how much), or None if it's hardly one."""
+    tight = np.flatnonzero(k[i:j + 1] >= SHARE * k[i:j + 1].max()) + i
+    turned = np.abs(way.heading[i:j + 1] - way.heading[i])
+    first, last = i + np.searchsorted(turned, np.array([LEFT_OUT, 1 - LEFT_OUT]) * turned[-1])
+    i, j = min(tight[0], first), max(tight[-1], last)
+    a, b = float(way.s[i]), float(way.s[j])
+    if np.degrees(turned[-1]) < TURN_DEG or b - a < 2 * STEP_M:
+        return None
+    return Bend(a, b, float(np.degrees(way.heading[j] - way.heading[i])), _across(way, a, b))
+
+
+def _is_hairpin(bend: Bend) -> bool:
+    return abs(bend.turn) >= HAIRPIN_DEG and bend.across <= HAIRPIN_M[2]
+
+
+def _parts(way: Road, k: np.ndarray, i: int, j: int) -> list[Bend]:
+    """The bends of such a stretch: it's cut wherever it eases between two, but a hairpin is always one."""
+    whole = _bend(way, k, i, j)
+    if whole is None or _is_hairpin(whole):
+        return [whole] if whole else []
     before, after = np.maximum.accumulate(k[i:j + 1]), np.maximum.accumulate(k[i:j + 1][::-1])[::-1]
-    turned = np.degrees(np.abs(heading[i:j + 1] - heading[i]))
+    turned = np.degrees(np.abs(way.heading[i:j + 1] - way.heading[i]))
     less, more = np.minimum(before, after), np.maximum(before, after)
     eased = k[i:j + 1] / less / np.where(more >= TWICE * less, EASES_AT_ALL, EASES)
     eased[(turned < TURN_DEG) | (turned[-1] - turned < TURN_DEG)] = np.inf
     at = i + int(np.argmin(eased))
-    return [*_parts(k, heading, i, at), *_parts(k, heading, at, j)] if eased.min() < 1 else [(i, j)]
+    return [*_parts(way, k, i, at), *_parts(way, k, at, j)] if eased.min() < 1 else [whole]
 
 
 def bends(way: Road) -> list[Bend]:
@@ -123,23 +142,14 @@ def bends(way: Road) -> list[Bend]:
             if i and (r[0] - runs[i - 1][1]) * STEP_M < GAP_M and (k[runs[i - 1][1]:r[0] + 1] * sign > 0).all():
                 runs[i - 1][1] = r[1]
                 runs.remove(r)
-        for i, j in (part for r in runs for part in _parts(k * sign, way.heading, *r)):
-            tight = np.flatnonzero(k[i:j + 1] * sign >= SHARE * (k[i:j + 1] * sign).max()) + i
-            turned = np.abs(way.heading[i:j + 1] - way.heading[i])
-            whole = float(np.degrees(turned[-1]))
-            first, last = i + np.searchsorted(turned, np.array([LEFT_OUT, 1 - LEFT_OUT]) * turned[-1])
-            i, j = min(tight[0], first), max(tight[-1], last)
-            a, b = way.s[i], way.s[j]
-            if whole < TURN_DEG or b - a < 2 * STEP_M:
-                continue
-            out.append(Bend(float(a), float(b), float(np.degrees(way.heading[j] - way.heading[i])), _across(way, a, b)))
+        out += [bend for r in runs for bend in _parts(way, k * sign, *r)]
     return sorted(out, key=lambda x: x.a)
 
 
 def _describe(way: Road, bend: Bend) -> dict:
     """What the note says of a bend that the game doesn't measure."""
     turn, words = abs(bend.turn), {}
-    if turn >= HAIRPIN_DEG and bend.across <= HAIRPIN_M[2]:
+    if _is_hairpin(bend):
         return {"descriptor": ("tightHairpin", "hairpin", "openHairpin")[int(np.searchsorted(HAIRPIN_M[:2], bend.across))]}
     if SQUARE_DEG[0] <= turn <= SQUARE_DEG[1] and bend.across <= SQUARE_M:
         return {"descriptor": "square"}
