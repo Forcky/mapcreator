@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import dds, formats
+from mapcreator.core.beamng import dds, formats, timed_runs
 
 SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
@@ -122,6 +122,9 @@ def problems(root: Path) -> list[str]:
         file(prefix + p, "info.json")
     starts = {s["objectname"] for s in info["spawnPoints"]} | {info["defaultSpawnPointName"]}
     found += [f"info.json starts at {n}, which isn't there" for n in sorted(starts - set(names))]
+
+    found += timed_runs.problems(root.parent.parent / "gameplay" / "missions" / root.name, root.name,
+                                 [o["position"] for o in everything if o["class"] == "SpawnSphere"])
 
     known = ("info.json", "art/forest/managedItemData.json", *SPARE_IS_FINE)
     for path in sorted(root.rglob("*")):

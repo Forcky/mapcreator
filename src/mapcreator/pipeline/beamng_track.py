@@ -8,6 +8,7 @@ wrote. What the mesh and scenery stages saved comes from their own scenes.
 from __future__ import annotations
 
 import io
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from mapcreator.core import kn5, street_lights
+from mapcreator.core import ai_line, damp, kn5, street_lights
 from mapcreator.core.beamng import from_ac
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import track_stage
@@ -37,10 +38,20 @@ class Way:
     gates: dict[str, np.ndarray]  # each gate's two ends, left and right (level axes)
     start: tuple[np.ndarray, np.ndarray]  # where a car waits for the start, in its lane or its grid box, and which way it faces
     pits: tuple[np.ndarray, np.ndarray]  # the first pit box; on an ordinary road, only where another car waits
+    title: str = ""  # the layout's name
+    seconds: float = 0.0  # how long the ordinary track's fastest driver plans to take from its start to its end
 
     @property
     def closed(self) -> bool:
         return "line" in self.gates
+
+
+@dataclass
+class Lamp:
+    kind: street_lights.Kind
+    at: np.ndarray  # the middle of its lens (level axes)
+    degrees: float  # how far its lens is turned from east, counter-clockwise
+    lens: np.ndarray  # the lens's triangles about its middle, before that turn
 
 
 def _folder(work: WorkDir) -> Path:
@@ -61,7 +72,12 @@ def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[
               if n["class"] == 1 and n["name"].startswith("AC_")}
         gates = {which: np.array([at[f"{name}_L"][0], at[f"{name}_R"][0]]) for which, name in GATES.items() if f"{name}_L" in at}
         if gates:
-            ways.append(Way("reverse" if path.stem.endswith("_reverse") else "forward", gates, at["AC_START_0"], at["AC_PIT_0"]))
+            layout = path.stem.removeprefix(folder.name).strip("_")
+            line = ai_line.read(folder / layout / "ai" / "fast_lane.ai")
+            speed = np.maximum((line.extra[1:, 0] + line.extra[:-1, 0]) / 2, 1.0)
+            title = json.loads((folder / "ui" / layout / "ui_track.json").read_text(encoding="utf-8"))["name"]
+            ways.append(Way("reverse" if layout.endswith("reverse") else "forward", gates, at["AC_START_0"], at["AC_PIT_0"],
+                            title.replace(f", {damp.DAMP})", ")").replace(f" ({damp.DAMP})", ""), float((np.diff(line.length) / speed).sum())))
         if 0 < i < len(ways_in):
             continue
         for n in data["nodes"]:
@@ -80,16 +96,23 @@ def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[
     return scene, ways
 
 
-def lamps(scene: Scene) -> list[tuple[street_lights.Kind, np.ndarray]]:
-    """Each street light's kind and the middle of its lens (level axes): the lenses' meshes have nothing else in them."""
+def lamps(scene: Scene) -> list[Lamp]:
+    """The street lights, by their lenses: those meshes have nothing else in them."""
     out = []
     for key, kind in street_lights.KINDS.items():
-        middles = [from_ac(np.asarray(m.positions, float))[m.triangles].mean(axis=1) for m in scene.meshes
-                   if m.material == street_lights.LENS[key]]
-        if not middles:
+        found = [from_ac(np.asarray(m.positions, float))[np.asarray(m.triangles)] for m in scene.meshes
+                 if m.material == street_lights.LENS[key]]
+        if not found:
             continue
-        p = np.concatenate(middles)
-        pairs = cKDTree(p).query_pairs(max(kind.lantern), output_type="ndarray")
-        count, lamp = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(p), len(p))), directed=False)
-        out += [(kind, p[lamp == i].mean(axis=0)) for i in range(count)]
+        tri = np.concatenate(found)
+        pairs = cKDTree(tri.mean(axis=1)).query_pairs(max(kind.lantern), output_type="ndarray")
+        count, lamp = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(tri), len(tri))), directed=False)
+        for i in range(count):
+            mine = tri[lamp == i]
+            corners = np.unique(mine.reshape(-1, 3).round(3), axis=0)
+            at = (corners.min(axis=0) + corners.max(axis=0)) / 2
+            flat = (corners - at)[:, :2]
+            along = np.linalg.eigh(flat.T @ flat)[1][:, -1]  # the way it's longest
+            c, s = along
+            out.append(Lamp(kind, at, float(np.degrees(np.arctan2(s, c))), (mine - at) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])))
     return out
