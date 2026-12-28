@@ -272,10 +272,17 @@ def test_new_zealand_posts_stand_closer_and_lower():
     assert nz["guide_posts"]["L"] > au["guide_posts"]["L"]
     posts = [m for m in meshes if m.material == furniture.REFLECTOR_MATERIAL]
     assert max(float(m.positions[:, 1].max()) for m in posts) < 100.9 - furniture.REFLECTOR_TOP_M  # on the road at 100 m
-    used = np.concatenate([m.uvs for m in posts])
-    white, yellow = (tex.cells[c] for c in ("reflector_white", "reflector_yellow"))
-    of = [((used[:, 0] >= a - 1e-6) & (used[:, 0] <= b + 1e-6)).sum() for a, _, b, _ in (white, yellow)]
-    assert of[0] == of[1] == len(used) / 2  # each post: white to one way's traffic, yellow to the other's
+    # Each post: white to one way's traffic, yellow to the other's, on a material that's less bright at night.
+    count = {}
+    for cell, material in (("reflector_white", furniture.REFLECTOR_MATERIAL),
+                           ("reflector_yellow", furniture.YELLOW_REFLECTOR_MATERIAL)):
+        used = np.concatenate([m.uvs for m in meshes if m.material == material])
+        a, _, b, _ = tex.cells[cell]
+        assert ((used[:, 0] >= a - 1e-6) & (used[:, 0] <= b + 1e-6)).all()
+        count[cell] = len(used)
+    assert count["reflector_white"] == count["reflector_yellow"] > 0
+    night = furniture.NIGHT_DIFFUSE
+    assert night[furniture.YELLOW_REFLECTOR_MATERIAL] < night[furniture.REFLECTOR_MATERIAL]
 
 
 def test_new_zealand_limits_are_discs_on_both_sides():

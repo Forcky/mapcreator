@@ -2,7 +2,7 @@
 
 A job file can build a road in New Zealand: `mapcreator build job.json`, as for any other. The hosted service refuses one, and says so when the route is previewed: `regions.job_region`, which the pipeline reads, knows the country, and `regions.region_for`, which the service asks first, doesn't. A build needs an OpenStreetMap index of New Zealand (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
 
-The first road built was 11.7 km of Crown Range Road, up from Queenstown's side. It's the only one looked at so far.
+The first road built was 11.7 km of Crown Range Road, up from Queenstown's side. It's the only one looked at so far. In the game (28 Dec 2026) four AI cars finish it, through hairpins of 6 to 8 m radius, and nothing jolts.
 
 ## What it's built from
 
@@ -41,7 +41,7 @@ Coordinates are in NZTM2000 (EPSG:2193), and heights above NZVD2016.
 
 Left out in New Zealand, because each was measured in Australian streets or follows an Australian standard: driveways and letterboxes made up for houses, fences between houses, solar panels, tree ferns, damp road in the shade of forest, signs with towns' names and distances, school zones' signs, and police cars at closed side roads.
 
-Still Australian where a road has them: bus stops' signs, street names' blades, floodway and speed hump signs, and the colours of parked cars (from South Australia's registrations).
+Still Australian where a road has them: the reflectors on bridges' parapets, bus stops' signs, street names' blades, floodway and speed hump signs, and the colours of parked cars (from South Australia's registrations).
 
 Trees are drawn with the models there are. None of the gums is used: a tall native tree is drawn as a conifer or a round-headed tree, and a tree fern isn't drawn. Bright green verges beside dry tussock are the temperate look's; a dry verge like the one Australia's dry farmland has would suit Central Otago better.
 
