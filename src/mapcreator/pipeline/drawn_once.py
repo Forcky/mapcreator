@@ -95,7 +95,8 @@ def tree(settings: Settings | None, name: str) -> Tree:
     def sizes() -> bytes:
         return json.dumps({"box": model().box, "trunk_radius": treefx.trunk_radius(model())}).encode()
 
-    own = (treefx.fern_textures if name == treefx.TREE_FERN else treefx.shrub_textures if name in treefx.SHRUBS
+    own = (treefx.fern_textures if name == treefx.TREE_FERN else treefx.bush_textures if name == treefx.MANUKA_SHRUB
+           else treefx.shrub_textures if name in treefx.SHRUBS
            else treefx.street_textures if name in treefx.STREET_MODELS else dict)
     size = json.loads(kept(settings, f"tree_{name}.json", sizes))
     data = kept(settings, f"tree_{name}.bin", lambda: treefx.model_bin(model(), _tree_textures() | own()))

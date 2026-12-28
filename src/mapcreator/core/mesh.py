@@ -1690,12 +1690,13 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         pts, tri, np.fromiter((rank[m] for m in material), np.int64, len(material)), sharp[tri].any(axis=1), hts, normals)
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     material, chunk = np.array(list(classes), dtype=object)[code], chunk[parent]
+    up_the_face = [] if cut is None else [cut] if bush is None else [cut, bush[0]]
     if rb.closed and cut is not None:
         # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.
         at = s[cKDTree(cxy[:-1]).query(pts, workers=cpus.count())[1]][tri]
-        across = (material == cut) & (np.ptp(at, axis=1) > s[-1] / 2)
+        across = np.isin(material.astype(str), up_the_face) & (np.ptp(at, axis=1) > s[-1] / 2)
         if across.any():
-            material = np.where(across, next(m for m in classes if m != cut), material)
+            material = np.where(across, next(m for m in classes if m not in up_the_face), material)
     # Meshes of each material in `classes` order, each of a few chunks; then sorted along the road.
     code = np.fromiter((rank[m] for m in material), np.int64, len(material))
     order = np.argsort(code, kind="stable")
@@ -1704,7 +1705,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         name = material[idx[0]]
         letter, tile, warp = classes[name]
         faces, at, height, normal, uvs = tri[idx], pts, hts, normals, None
-        if name == cut:  # along the road and up the face; whole repeats off each group's, to keep them small
+        if name in up_the_face:  # along the road and up the face; whole repeats off each group's, to keep them small
             used, local = np.unique(faces, return_inverse=True)
             faces, uvs, added = classmap.unsmeared(local.reshape(-1, 3), pts[used], hts[used],
                                                    classmap.road_uv(pts[used], hts[used], road, tile), tile)

@@ -72,9 +72,9 @@ def test_every_class_has_its_own_material_texture_and_mesh_letter():
     assert grass.BY_KEY[grass.UNKNOWN] is grass.BY_KEY[grass.PASTURE] and {c.tile_m for c in grass.CLASSES} == {16.0}
     assert "terrain" not in grass.PACK_MATERIALS
     for field in ("key", "material", "texture", "letter"):
-        # Spinifex and saltbush under trees share their open forms' ground; nothing else shares a texture.
+        # Spinifex and saltbush under trees share their open forms' ground, and bush on a cutting the hills'.
         values = [getattr(c, field) for c in grass.CLASSES
-                  if field != "texture" or c.key not in (grass.HUMMOCK_W, grass.CHENOPOD_W)]
+                  if field != "texture" or c.key not in (grass.HUMMOCK_W, grass.CHENOPOD_W, grass.CUT_BUSH)]
         assert len(set(values)) == len(values)
     assert grass.BY_KEY[grass.HUMMOCK_W].texture == grass.BY_KEY[grass.HUMMOCK].texture
     assert grass.BY_KEY[grass.CHENOPOD_W].texture == grass.BY_KEY[grass.CHENOPOD].texture

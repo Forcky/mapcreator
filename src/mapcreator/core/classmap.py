@@ -42,6 +42,7 @@ CUT_REACH_M = 25.0  # how far from the road's edge a cut batter may reach: beyon
 # Seacliff Bridge's cliff had grass stretched down it from 25 m out, over a scalloped edge, and Jacob's Ladder's banks, each
 # below one leg of the road, had moor on their top half (Dec 2026).
 CLIFF_SLOPE_DEG, CLIFF_REACH_M = 55.0, 80.0
+BUSH_STOPS_DEG = (46.0, 60.0)  # how steep a face bush still grows on: anywhere between these, from place to place
 # No street or drive climbs this: Baldwin Street, Dunedin, the steepest there is, rises 35 in 100 (19 degrees). Ground that
 # steep is the bank beside one, which its mapped line or its width laps over (Launceston, Dec 2026). At 25 degrees streets
 # and tracks along a hillside, whose own bench is too narrow for the heights to show, had gaps in them.
@@ -237,6 +238,13 @@ def _mean_slope(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, look: np.n
     return out
 
 
+def _ragged(xy: np.ndarray) -> np.ndarray:
+    """A field of position, -1 to 1, in waves of 7 to 19 m."""
+    x, y = np.asarray(xy, dtype=float).T
+    return (np.sin(2 * np.pi * x / 11 + 0.9) + np.sin(2 * np.pi * y / 13 + 2.1) + np.sin(2 * np.pi * (x + y) / 19 + 4.0)
+            + 0.8 * np.sin(2 * np.pi * (x - y) / 10 + 5.2)) / 3.8
+
+
 def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.ndarray, above: np.ndarray,
                 i: np.ndarray, j: np.ndarray, tree: cKDTree | None = None) -> np.ndarray:
     """Which triangles are a cut batter: the slope averaged by area over CUT_MEAN_M is over CUT_SLOPE_DEG, above the
@@ -313,8 +321,9 @@ def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray
         faces = np.flatnonzero(cut_batters(slope, area, cen, out, above, i, j, tree))
         code[faces] = lookup[cut]
         if bush is not None and len(faces):
-            # A face as steep as a cliff is bare rock whatever hangs over it.
-            faces = faces[_mean_slope(slope, area, cen, faces, tree) <= CLIFF_SLOPE_DEG]
+            # A face as steep as a cliff is bare rock whatever hangs over it, and the bush ends raggedly, not along one slope.
+            most = np.interp(_ragged(cen[faces]), (-1.0, 1.0), BUSH_STOPS_DEG)
+            faces = faces[_mean_slope(slope, area, cen, faces, tree) <= most]
             code[faces[bush[1](cen[faces])]] = lookup[bush[0]]
     code = merge_small(code, area, i, j, length)
     return np.array(names, dtype=object)[code]

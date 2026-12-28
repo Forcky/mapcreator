@@ -19,8 +19,8 @@ import numpy as np
 import shapely
 
 from mapcreator.core import species
-from mapcreator.core.grass import (ALPINE, BARE, BRACKEN, CROP, FOREST, HEATH, PASTURE, ROUGH, SHORT, TEMPERATE, TUSSOCK,
-                                   UNKNOWN, WET, GroundMap)
+from mapcreator.core.grass import (ALPINE, BARE, BRACKEN, BUSH_M, CROP, FOREST, HEATH, PASTURE, ROUGH, SHORT, TEMPERATE,
+                                   TUSSOCK, UNKNOWN, WET, GroundMap)
 
 # Class codes, as in the database's own list ("LCDB Class Names and codes").
 FARMED = (30, 33, 40, 41, 44)
@@ -55,6 +55,10 @@ TUSSOCK_FROM_M = 700.0
 # Mapped forest lower than this has none of our trees on it (`scenery.CROWN_HEIGHT_M`): bush growing back, as on the
 # Remutaka Hill, or pines just planted. A forest's bare floor would show as brown hills, so it's scrub.
 LOW_BUSH_M = 4.0
+# Land no map has as forest or scrub is under it all the same where three quarters of what's within 14 m is (BUSH_M):
+# OpenStreetMap leaves out half the bush beside the Remutaka Hill's road. A garden, a hedge or a row of pines doesn't.
+BUSH_SHARE = 0.75
+WIDER = np.array([(x, y) for x in np.linspace(-14, 14, 5) for y in np.linspace(-14, 14, 5)])
 AROUND = np.array([(x, y) for x in (-5.0, 0.0, 5.0) for y in (-5.0, 0.0, 5.0)])  # where its height is read
 
 
@@ -122,6 +126,7 @@ class CoverGround(GroundMap):
 
     elevation: Heights | None = None
     grown: Heights | None = None
+    towns: shapely.Geometry | None = None  # whose gardens and houses aren't bush, however thick
 
     def classes(self, xy: np.ndarray) -> np.ndarray:
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
@@ -130,15 +135,28 @@ class CoverGround(GroundMap):
         if len(open_land):
             high = self.elevation(*xy[open_land].T) >= TUSSOCK_FROM_M
             out[open_land] = np.where(high, TUSSOCK, PASTURE)
-        forest = np.flatnonzero(out == FOREST) if self.grown is not None else ()
-        if len(forest):
-            out[forest[self._around(xy[forest]) < LOW_BUSH_M]] = HEATH
+        if self.grown is None:
+            return out
+        open_land = np.flatnonzero(np.isin(out, (PASTURE, TUSSOCK, ROUGH)))
+        if self.towns is not None:
+            open_land = open_land[~shapely.contains_xy(self.towns, *xy[open_land].T)]
+        if len(open_land):
+            tall = self._heights(xy[open_land], WIDER)
+            out[open_land[(tall >= BUSH_M).mean(axis=1) >= BUSH_SHARE]] = HEATH  # under tall trees too: it's green there
+        wild = np.flatnonzero(np.isin(out, (FOREST, HEATH)))
+        if len(wild):
+            growth = self._around(xy[wild])
+            out[wild[(out[wild] == FOREST) & (growth < LOW_BUSH_M)]] = HEATH
+            out[wild[growth < BUSH_M]] = ROUGH  # mapped as bush, and only grass and bracken: a road's edge, a clearing
         return out
 
     def _around(self, xy: np.ndarray) -> np.ndarray:
-        """How high what grows round each point stands, on average."""
-        near = (np.asarray(xy, dtype=float).reshape(-1, 2)[:, None] + AROUND).reshape(-1, 2)
-        return self.grown(*near.T).reshape(-1, len(AROUND)).mean(axis=1)
+        """How high what grows round each point stands: the middle of it, so a tree on its own doesn't count."""
+        return np.median(self._heights(xy, AROUND), axis=1)
+
+    def _heights(self, xy: np.ndarray, near: np.ndarray) -> np.ndarray:
+        at = (np.asarray(xy, dtype=float).reshape(-1, 2)[:, None] + near).reshape(-1, 2)
+        return self.grown(*at.T).reshape(-1, len(near))
 
 
 def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
@@ -147,6 +165,10 @@ def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = 
     out = CoverGround([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas], attributions)
     out.elevation, out.grown = elevation, grown
     out.growth = None if grown is None else out._around
+    towns = [g for g, k in areas if k in TOWN]
+    if towns:
+        out.towns = shapely.union_all(towns)
+        shapely.prepare(out.towns)
     out.look = TEMPERATE
     out.water_areas = [g for g, k in areas if k in WATER]
     return out

@@ -425,28 +425,38 @@ def test_low_bush_is_scrub_not_a_forests_bare_floor():
 
     at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0), (450.0, 50.0)])
     ground = lcdb.ground_map([forest, pasture], grown=grown)
-    # Low all round; tall; a lone crown in low bush; a height nobody has.
-    assert list(ground.classes(at)) == ["heath", "forest", "heath", "forest", "pasture"]
+    # Low all round; tall; a lone crown in grass; a height nobody has.
+    assert list(ground.classes(at)) == ["heath", "forest", "rough", "forest", "pasture"]
     assert list(lcdb.ground_map([forest, pasture]).classes(at)) == ["forest"] * 4 + ["pasture"]
 
 
-def test_hills_under_low_bush_are_dark_green_with_bushes_as_tall_as_it_is():
+def test_low_bush_is_drawn_as_its_leaves_with_bushes_as_tall_as_it_is():
     def grown(x, y):
         return np.select([x < 100, x < 200, x < 300], [0.2, 1.2, 5.0], np.nan)
 
     ground = lcdb.ground_map([(shapely.box(0, 0, 400, 100), 52)], grown=grown)  # mānuka and kānuka
     at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0)])
-    canopy_, heath = (ground_classes.BY_KEY[k].material for k in (ground_classes.CANOPY, ground_classes.HEATH))
+    rough, heath, bush = (ground_classes.BY_KEY[k].material for k in ("rough", "heath", "bush"))
     # Beside the road the ground under the bushes; farther out what's seen is the bush, but for where there's none.
-    assert list(ground.materials(at, np.full(4, 8.0))) == [heath] * 4
-    assert list(ground.materials(at, np.full(4, 60.0))) == [heath, canopy_, canopy_, canopy_]
+    assert list(ground.materials(at, np.full(4, 8.0))) == [rough] * 4
+    assert list(ground.materials(at, np.full(4, 60.0))) == [rough, bush, bush, bush]
     assert list(lcdb.ground_map([(shapely.box(0, 0, 400, 100), 52)]).materials(at, np.full(4, 60.0))) == [heath] * 4
     material, under_bush = ground.on_cuttings()
-    assert material == canopy_ and under_bush(at).tolist() == [False, False, True, False]
+    assert material == "terrain_cut_bush" and under_bush(at).tolist() == [False, False, True, False]
     assert ground_classes.GroundMap([]).on_cuttings() is None
     c = shrubs.from_ground(ground)(at)
-    assert c.share.tolist() == [0.0, shrubs.MEASURED_COVER, shrubs.MEASURED_COVER, shrubs.MAINLAND_HEATH[0]]
-    assert c.height[1:].tolist() == [1.2, shrubs.MAX_HEIGHT_M, shrubs.MAINLAND_HEATH[1]]
+    # None in grass, none under a tree, and the mainland's share where nobody measured.
+    assert c.share.tolist() == [0.0, shrubs.MEASURED_COVER, 0.0, shrubs.MAINLAND_HEATH[0]]
+    assert c.height[1] == 1.2 and c.model[[1, 3]].tolist() == [shrubs.BUSH, shrubs.HEATH]
+
+
+def test_bush_no_map_has_is_bush_all_the_same_but_not_a_hedge_or_a_town():
+    def grown(x, y):
+        return np.select([x < 100, (x > 148) & (x < 154), (x > 200) & (x < 300), x > 400], [2.0, 6.0, 9.0, 3.0], 0.0)
+
+    ground = lcdb.ground_map([(shapely.box(0, 0, 400, 100), 40), (shapely.box(400, 0, 500, 100), 1)], grown=grown)
+    at = np.array([(50.0, 50.0), (150.0, 50.0), (250.0, 50.0), (350.0, 50.0), (450.0, 50.0)])
+    assert list(ground.classes(at)) == ["heath", "pasture", "heath", "pasture", "pasture"]
 
 
 def test_one_map_or_the_other_says_what_covers_the_land(monkeypatch, tmp_path):

@@ -235,6 +235,35 @@ def ground_cover(name: str, size: int | tuple[int, int] = GROUND_COVER_PX, seed:
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
+# Bush growing back, from above: its crowns' greens over their leaves' own (`sprites.bush_sprays`), as what they're multiplied by.
+BUSH_TINTS = ((0.92, 0.94, 0.9), (0.82, 0.88, 0.8), (1.04, 1.0, 0.96), (0.74, 0.8, 0.74), (1.0, 1.0, 0.86))
+BUSH_CROWNS = 520
+
+
+def ground_bush(size: int = GROUND_COVER_PX, seed: int = 283, across_m: float = 16.0) -> Image.Image:
+    """New Zealand's low bush from outside: leafy crowns 0.9 to 3 m across, crowded together, each light on top and dark
+    where it goes in under the next. Flat green reads as a paddock from the road, however dark (Remutaka Hill, in game)."""
+    from mapcreator.core import sprites
+
+    rng, px = np.random.default_rng(seed), size / across_m
+    sheet, cell = sprites.bush_sprays(), sprites.SHRUB_CELL
+    leaves = [sheet.crop((k * cell, 0, (k + 1) * cell, cell)) for k in range(2)]
+    yy, xx = np.mgrid[0:cell, 0:cell] / (cell / 2) - 1
+    dome = np.clip(1.12 - 0.85 * (xx ** 2 + yy ** 2), 0.25, 1.1)[..., None]
+    out = Image.new("RGB", (size, size), (20, 26, 15))
+    for r in rng.uniform(0.55, 1.0, BUSH_CROWNS) ** 2 * 1.5:
+        one = np.asarray(leaves[int(rng.random() < 0.35)].rotate(90 * int(rng.integers(4)))).astype(np.float32)
+        one[..., :3] *= dome * np.array(BUSH_TINTS[int(rng.integers(len(BUSH_TINTS)))]) * rng.uniform(0.85, 1.1)
+        wide, high = (max(int(2 * r * px / 0.86 * k), 4) for k in (1.0, rng.uniform(0.65, 1.0)))  # leaves fill 86% of a cell
+        stamp = Image.fromarray(np.clip(one, 0, 255).astype(np.uint8), "RGBA").resize((wide, high), Image.Resampling.BOX)
+        stamp = stamp.rotate(float(rng.uniform(0, 180)), Image.Resampling.BILINEAR, expand=True)
+        x, y = (int(v) for v in rng.integers(0, size, 2))
+        for i in (x, x - size):
+            for j in (y, y - size):
+                out.paste(stamp, (i, j), stamp)
+    return out
+
+
 def _streaks(size: int, beta: float, stretch: float, seed: int) -> np.ndarray:
     """Tileable noise drawn out `stretch` times longer down the columns than across them, in [0, 1]: streaks
     running along v, which on a cut batter (`classmap.road_uv`) is up and down the face."""
@@ -974,7 +1003,7 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_flush": rail_flush,
            "rail_flush_old": partial(rail_flush, old=True),
            **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
-           "ground_cut": ground_cut, "tunnel_light": tunnel_light,
+           "ground_bush": ground_bush, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}

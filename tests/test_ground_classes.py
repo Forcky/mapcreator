@@ -324,7 +324,7 @@ def test_on_a_bend_the_cut_batters_streaks_fan_out_along_the_radii(side):
     assert np.abs(np.abs(jac[:, 1, 1]) - 1).max() < 0.03
 
 
-@pytest.mark.parametrize("degrees, bare", [(48.0, False), (65.0, True)])
+@pytest.mark.parametrize("degrees, bare", [(42.0, False), (65.0, True)])
 def test_bush_covers_a_cutting_unless_its_a_cliff(degrees, bare):
     # A face 14 m across beside the road, under bush for the first 300 m of it.
     x, y = np.meshgrid(np.arange(0.0, 601.0, 2), np.arange(4.0, 19.0, 2))

@@ -1416,17 +1416,21 @@ SHRUBS = "shrubs.json"  # written where the track has any: its note goes in ATTR
 
 def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
     """How bushes cover the ground at points (`core.shrubs`): by TASVEG's communities, or on the mainland by the ground
-    classes; None without either map."""
+    classes, and the bands they stand in; None without either map."""
     if isinstance(vmap, species.VegetationMap):
-        return shrubs_core.from_communities(vmap)
+        return shrubs_core.from_communities(vmap), (shrubs_core.BESIDE,)
     if region.grass is None:
         return None
+    bands = (shrubs_core.BESIDE,)
     try:
         gmap = region.grass(xy, shrubs_core.REACH_M + 10, settings, elevation=dem.sample)
+        if getattr(gmap, "grown", None) is not None:  # it's measured, so they stand on the hills too
+            bands = shrubs_core.HILLS
+            gmap = region.grass(xy, bands[-1].reach[1] + 10, settings, elevation=dem.sample)
     except Exception as e:  # noqa: BLE001 - scenery, not the road
         log.warning("bushes: the ground classes are unavailable (%s: %s); none placed", type(e).__name__, e)
         return None
-    return shrubs_core.from_ground(gmap) if gmap is not None and len(gmap) else None
+    return (shrubs_core.from_ground(gmap), bands) if gmap is not None and len(gmap) else None
 
 
 def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,
@@ -1440,14 +1444,18 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     cover = _shrub_cover(region, settings, vmap, xy, dem)
     if cover is None:
         return {}
-    where = _clear_of(shapely.LineString(xy).buffer(shrubs_core.REACH_M), blocked)
-    rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
-    placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
+    cover, bands = cover
+    line, rng, placed = shapely.LineString(xy), np.random.default_rng(_seed(job) ^ SHRUB_SEED), None
+    for band in bands:
+        where = line.buffer(band.reach[1])
+        where = _clear_of(where.difference(line.buffer(band.reach[0])) if band.reach[0] else where, blocked)
+        more = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng, band)
+        placed = more if placed is None else placed.joined(more)
     ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)
     ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z) & ~water_core.covered(water, placed.xy)
     if kerbed is not None and len(placed):  # a kerbed town street has gardens and footpaths, whatever the map says
-        _, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
-        ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station]
+        beside, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
+        ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station] | (beside > shrubs_core.REACH_M)
     if sight is not None and len(placed):
         ok &= ~stub_closures.sight_blocked(sight, placed.xy, placed.radius / stub_closures.SIGHT_CROWN_PER_M)
     placed = placed.subset(ok)
@@ -1456,7 +1464,8 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     angle = rng.uniform(0, 360, len(placed))
     pos = frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z)
     counts = {}
-    for k, name in ((shrubs_core.HEATH, treefx.HEATH_SHRUB), (shrubs_core.GORSE, treefx.GORSE_SHRUB)):
+    for k, name in ((shrubs_core.HEATH, treefx.HEATH_SHRUB), (shrubs_core.GORSE, treefx.GORSE_SHRUB),
+                    (shrubs_core.BUSH, treefx.MANUKA_SHRUB)):
         mine = placed.model == k
         if not mine.any():
             continue

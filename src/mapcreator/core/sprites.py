@@ -197,6 +197,7 @@ def frond(seed: int = 29) -> Image.Image:
 SHRUB_CELL = 256
 HEATH_CELL, GORSE_CELL = 0, 1  # side by side
 HEATH_GREENS = ((85.0, 108.0, 67.0), (101.0, 120.0, 83.0), (69.0, 92.0, 53.0))  # olive, grey-green, dark
+BUSH_LEAVES = (((92.0, 108.0, 62.0), (0.042, 0.012)), ((70.0, 100.0, 50.0), (0.045, 0.026)))  # mānuka's, a broadleaf's
 GORSE_GREEN, GORSE_FLOWER = (58.0, 82.0, 40.0), (214, 174, 30)
 
 
@@ -242,6 +243,29 @@ def shrub_sprays(seed: int = 31) -> Image.Image:
     atlas = Image.new("RGBA", (2 * SHRUB_CELL, SHRUB_CELL), (0, 0, 0, 0))
     for cell in (HEATH_CELL, GORSE_CELL):
         atlas.paste(_bush(rng, cell == GORSE_CELL), (cell * SHRUB_CELL, 0))
+    return solid_fill(atlas)
+
+
+def bush_sprays(seed: int = 37) -> Image.Image:
+    """The outside of a leafy bush, twice, side by side: a mass of small leaves, dark deep in it and light at its tips, with a
+    ragged edge. On a texture only New Zealand's bushes carry (`treefx.MANUKA_SHRUB`)."""
+    rng, size = np.random.default_rng(seed), SHRUB_CELL * SUPERSAMPLE
+    atlas = Image.new("RGBA", (2 * SHRUB_CELL, SHRUB_CELL), (0, 0, 0, 0))
+    for cell, (base, leaf) in enumerate(BUSH_LEAVES):
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        lobes = [(0.5 + 0.2 * np.cos(a), 0.5 + 0.2 * np.sin(a), rng.uniform(0.2, 0.27)) for a in np.arange(7) * 0.898]
+        for depth in np.linspace(0, 1, 2200):  # from deep inside to the tips
+            x0, y0, r = lobes[int(rng.integers(len(lobes)))]
+            a, out = rng.uniform(0, 2 * np.pi), r * np.sqrt(rng.random()) * (0.85 + 0.15 * depth)
+            x, y = x0 + np.cos(a) * out, y0 + np.sin(a) * out
+            c = np.array(base) * (0.42 + 0.62 * depth) * (1.12 - 0.35 * y) * rng.uniform(0.85, 1.15)
+            c[1] = max(c[1], c[0] + MIN_LEAF_GREEN)
+            colour = tuple(int(v) for v in np.clip(c, 0, 255)) + (255,)
+            for _ in range(3):
+                _leaf(d, x * size, y * size, a + rng.normal(0, 0.7), size * leaf[0] * rng.uniform(0.8, 1.2),
+                      size * leaf[1], colour, curve=0.0)
+        atlas.paste(_downsample(img, (SHRUB_CELL, SHRUB_CELL)), (cell * SHRUB_CELL, 0))
     return solid_fill(atlas)
 
 
