@@ -87,5 +87,6 @@ def test_a_kerb_s_grass_is_straw_whole_where_the_ground_round_it_mostly_is():
     bush = grass.GroundMap([(near.union(far), grass.SAVANNA)])  # no cleared land there: as the look's verge is
     bush.look = grass.SAVANNA_LOOK
     assert paved.strips([strip], FRAME, paved.cured(bush), grass.PASTURE_DRY)[0].material == "terrain_pasture_dry"
-    bush.look = grass.TEMPERATE
-    assert paved.strips([strip], FRAME, paved.cured(bush), grass.PASTURE_DRY) == [strip]
+    for key in ("temperate", "temperate_fading", "temperate_straw_town"):  # nor is a part-green verge straw
+        bush.look = grass.LOOKS[key]
+        assert paved.strips([strip], FRAME, paved.cured(bush), grass.PASTURE_DRY) == [strip]

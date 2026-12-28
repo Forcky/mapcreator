@@ -66,6 +66,7 @@ from mapcreator.core import banks, validate
 from mapcreator.core import timber_bridges
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core import water as water_core
+from mapcreator.core.centreline import normals
 from mapcreator.core.layout import layouts_for
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Signals
@@ -83,6 +84,7 @@ POST_OFF_PAVED_M = 0.3  # a side road's sign stands this far off the ground that
 # Terrain reaches this far either side of the road: the world's edge, 100 m beyond the scenery (`core.reach`).
 # Beyond 300 m its lattice is coarse (mesh.OUTER_LATTICE_M). The DEM corridor covers it (profile_stage).
 TERRAIN_CORRIDOR_M = reach.TERRAIN_M
+TOWN_ASIDE_M = 20.0  # how far each side of the road's middle its ground says whether it's in town (`grass.in_town`)
 # The closures on the side roads' stubs, one record each (`core.stub_closures`; the format is in docs/ac-format.md).
 CLOSURES = "closures.json"
 TRACK_CLOSURES = "track_closures.json"
@@ -187,15 +189,16 @@ def _combined_water(water: list[water_core.WaterBody], region) -> list[combined.
     return [combined.Item(w.polygon, credits(w), {"width": "estimated" if w.estimated else None}) for w in water]
 
 
-def _ground(region, c, settings: Settings, dem=None):
+def _ground(region, c, settings: Settings, dem=None, race: bool = False):
     """The region's ground classes over the terrain corridor (`core.grass.GroundMap`), or None: without a map
     for the region, or if it can't be read (the ground is then one material, as before). `dem`: its heights, for
-    the mainland's alpine rule, and whether it's fine enough for cut batters (`cut_batters`)."""
+    the mainland's alpine rule, and whether it's fine enough for cut batters (`cut_batters`). `race`: whether it's a
+    race track, whose grass is watered."""
     if region.grass is None:
         return None, "none"
     try:
         gmap = region.grass(c["xy"], reach.GROUND_M, settings,
-                            elevation=dem.sample if dem is not None else None)
+                            elevation=dem.sample if dem is not None else None, **({"race": True} if race else {}))
     except Exception as e:  # noqa: BLE001 - the ground's classes are scenery, not the road
         log.warning("ground classes unavailable (%s: %s); one terrain material", type(e).__name__, e)
         return None, "unavailable"
@@ -1774,7 +1777,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec)
 
     frame = frame_for(c["xy"], c["z"])
-    gmap, ground_note = _ground(region, c, settings, dem)
+    gmap, ground_note = _ground(region, c, settings, dem, race=race_track.venue(work) is not None)
     sand, city, mapped, path_credits = [], None, [], []
     if race_track.venue(work) is None:
         sand = mapped_sand(region, settings, c["xy"], gmap.look if gmap is not None else None)
@@ -2574,6 +2577,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes += solid_banks
     used = {m.material for m in meshes}
     look = gmap.look if gmap is not None else grass.TASMANIA
+    if gmap is not None:
+        aside = TOWN_ASIDE_M * normals(c["heading"])[::10]
+        look = grass.in_town(look, gmap.classes(np.vstack([c["xy"][::10] + aside, c["xy"][::10] - aside])))
     scene = Scene(
         frame=frame,
         meshes=meshes,
@@ -2673,8 +2679,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                       else ground_note}
     if gmap is not None:
         ground_summary |= {"areas": len(gmap), **_ground_shares(meshes, frame, c["xy"])}
-        if look is grass.TASMANIA:  # Tasmania's heath where heath outweighs moorland near the road
-            look = grass.tasmania_look(ground_summary["within_250m"])
+        if look.key.startswith(grass.TASMANIA.key):  # its heath's where heath outweighs moorland near the road
+            look = grass.tasmania_look(ground_summary["within_250m"], look)
             if look is not grass.TASMANIA:
                 ground_summary["look"] = look.key
         else:  # the mainland's (`core.landcover`): which look, and why

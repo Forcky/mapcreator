@@ -755,10 +755,12 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     return VegetationMap(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
 
 
-def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
-    from mapcreator.core import reach
+def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False):
+    from mapcreator.core import grass, reach
     from mapcreator.core.farm_rows import CEREAL, GREEN, STUBBLE
-    from mapcreator.core.grass import CROP, CROP_GREEN, WATER_CODES, GroundMap, tasveg_areas, with_crops
+    from mapcreator.core.grass import (CROP, CROP_GREEN, TOWN_CODES, WATER_CODES, GroundMap, dried, tasveg_areas,
+                                       with_crops)
+    from mapcreator.providers.silo import dry_country
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
     found = list(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
@@ -773,7 +775,13 @@ def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
         cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
         if len(cropped) > len(areas):
             areas, credits = cropped, (*credits, *farms.attributions)
+    summer = _summer_grass(centre_xy, TASMANIA_EPSG, race)
+    if summer != grass.GREEN:
+        credits = (*credits, dry_country.ATTRIBUTION)
+    if summer >= grass.STRAW:
+        areas = dried(areas, [c.polygon for c in found if c.code in TOWN_CODES])
     out = GroundMap(areas, attributions=credits)
+    out.look = grass.cured(grass.TASMANIA, summer)
     out.water_areas = [c.polygon for c in found if c.code in WATER_CODES]
     return out
 
@@ -1380,6 +1388,23 @@ def _latitude(centre_xy, epsg: int) -> float:
     return _middle(centre_xy, epsg)[1]
 
 
+def _summer_grass(centre_xy, epsg: int, race: bool) -> int:
+    """How dry the grass along the road is in midsummer (`grass.GREEN` to DRY): the middle one of what's found at
+    points spread along it. A race track's is watered, so it's dry only where the climate is dry all year."""
+    import numpy as np
+
+    from mapcreator.core import grass
+    from mapcreator.providers.silo import dry_country as dc
+
+    xy = np.asarray(centre_xy, dtype=float).reshape(-1, 2)
+    xy = xy[np.linspace(0, len(xy) - 1, 51).astype(int)]
+    lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(xy[:, 0], xy[:, 1])
+    found = sorted(dc.summer_grass(x, y) for x, y in zip(lon, lat))[len(xy) // 2]
+    if race and found != grass.DRY:
+        return grass.GREEN
+    return found
+
+
 def _mainland_vegetation(epsg: int) -> Callable:
     """Tree families from the local mirrors, each handing over to the next where the corridor leaves its state: NSW's
     SVTM in NSW (`svtm_source`), Queensland's REs in Queensland (`qld_re_source`), NVIS's subgroups elsewhere
@@ -1458,14 +1483,14 @@ def _mainland_grass(epsg: int) -> Callable:
     terrain stays one material. Without CLUM, or if WorldCover can't be read, the classes come from what's left,
     with a warning."""
 
-    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None):
+    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False):
         if not settings.nvis_source:
             return None
         import logging
 
         import numpy as np
 
-        from mapcreator.core import landcover, savanna
+        from mapcreator.core import grass as grass_core, landcover, savanna
         from mapcreator.providers.dcceew import nvis
         from mapcreator.providers.silo import dry_country
 
@@ -1510,15 +1535,17 @@ def _mainland_grass(epsg: int) -> Callable:
             cover, notes = None, notes + ["WorldCover unavailable"]
         lon, lat = _middle(centre_xy, epsg)
         savanna_cover = landcover.savanna_cover(around, lat)
-        dry_climate = dry_country.is_dry(lon, lat)
-        dry = savanna_cover is None and not landcover.is_arid(share) and dry_climate
-        temperate = not dry_climate and lat <= savanna.SAVANNA_SOUTH_LAT
-        if dry or temperate and share > 0:  # where the climate decided the look, or what the arid classes are drawn as
+        temperate = not dry_country.is_dry(lon, lat) and lat <= savanna.SAVANNA_SOUTH_LAT
+        arid = landcover.is_arid(share) and not temperate
+        summer = _summer_grass(centre_xy, epsg, race) if savanna_cover is None and not arid else grass_core.GREEN
+        # Where the climate decided the look, or what the arid classes are drawn as.
+        if summer != grass_core.GREEN or temperate and share > 0:
             credits.append(dry_country.ATTRIBUTION)
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=savanna_cover, dry=dry, temperate=temperate, attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, summer=summer, temperate=temperate, attributions=tuple(credits),
+            notes=tuple(notes))
 
     return ground
 
