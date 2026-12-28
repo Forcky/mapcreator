@@ -24,8 +24,8 @@ Regions are checked in order, best data first:
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
-- New Zealand (`regions.new_zealand`), which the hosted service doesn't offer yet (`NEW_ZEALAND_OPEN`): `job_region`
-  knows it, and `region_for`, which the service asks first, doesn't.
+- New Zealand (`regions.new_zealand`). A service without its maps can refuse it (`NEW_ZEALAND_OPEN`): `job_region` still
+  knows it then, and `region_for`, which the service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 """
@@ -2009,8 +2009,8 @@ def australia(zone: int) -> Region:
 
 
 # Whether the hosted service offers New Zealand (`regions.new_zealand`). A job file can ask for a road there either way.
-# docs/new-zealand.md has what must be in place before this is True.
-NEW_ZEALAND_OPEN = False
+# docs/new-zealand.md ("Hosting it") has what must be in place for this to be True.
+NEW_ZEALAND_OPEN = True
 
 
 def _new_zealand() -> Region:
@@ -2053,7 +2053,7 @@ def same_region(points: list[tuple[float, float]]) -> Region:
 def job_region(waypoints) -> Region:
     """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). New Zealand
     (`regions.new_zealand`) is always here: a job file can ask for a road there, and the service, which asks `region_for`
-    first, refuses one until it's open (`NEW_ZEALAND_OPEN`)."""
+    first, can refuse one (`NEW_ZEALAND_OPEN`)."""
     points = [(w.lon, w.lat) for w in waypoints]
     if points and all(_new_zealand().contains(*p) for p in points):
         return _new_zealand()

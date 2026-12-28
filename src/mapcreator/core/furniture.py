@@ -119,7 +119,7 @@ SIGN_FACE_GLOW = "255, 255, 255, 0.0015"  # ksEmissive, times the face's own col
 # one does; at 24 it blooms like a lamp; at 6 or less it reads as paint.
 # New Zealand's yellow one was plain white in the beam at 12 (28 Dec 2026) and at 7, 4 and 2, cream at 1.2 and pale amber
 # at 0.8, so two things that added white to it are gone: the specular (as `closures.KN5_PROPERTIES`), and the white posts
-# beside it on the atlas, which its small mips took in (`_marker_posts`). Its value is an estimate since.
+# beside it on the atlas, which its small mips took in (`_marker_posts`). Since then 0.8, 1.2 and 2 are all clear yellow, and 1.2 looks best.
 NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, YELLOW_REFLECTOR_MATERIAL: 1.2, RETRO_MATERIAL: SIGN_FACE_NIGHT}
 # KN5 values by day where they aren't the walls' (`track_stage.MATERIAL_PROPS`).
 KN5_PROPERTIES = {YELLOW_REFLECTOR_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0,

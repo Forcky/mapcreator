@@ -282,7 +282,7 @@ A build leaves out most of those false cross-falls, and with them the real ones.
 
 ## New Zealand
 
-A trial that a job file can build and the service doesn't offer (`docs/new-zealand.md`). Each licence was read at its source on 27 Dec 2026.
+What a New Zealand road is built from (`docs/new-zealand.md`). Each licence was read at its source on 27 Dec 2026.
 
 | Need | Dataset | Licence | Notes |
 |---|---|---|---|
@@ -357,4 +357,4 @@ ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.
 - **§4.2, the licence with the data.** `ATTRIBUTION.txt` gives the ODbL's address (https://opendatacommons.org/licenses/odbl/1-0/) next to `centreline.geojson`, `power.geojson`, `road_guide.json` and `combined_data.geojson`.
 - **What the on-screen app reads.** `road_guide.json` is a Derivative Database: the road's names and numbers, school zones and speed cameras, all OSM's, and its limits, which are the `speed_limits` list's where a state's zones are used. It's under the ODbL, and has the licence's address and each source's credit in it.
 - The index itself stays on the build machines and isn't published.
-- **The map page's names are published.** `src/mapcreator/service/static/vendor/osm-names/` is a Derivative Database: the names of Australia's roads, suburbs and towns and where each is, about 506,000 roads and 23,000 places, for the page's search box. It's under the ODbL, with its notice beside it (`LICENCE.txt`, §4.2), and `scripts/make_place_names.py` is the method that made it (§4.6). All of it comes from OSM, suburb boundaries included; no other source's names may be put in.
+- **The map page's names are published.** `src/mapcreator/service/static/vendor/osm-names/` is a Derivative Database: the names of Australia's and New Zealand's roads, suburbs and towns and where each is, about 580,000 roads and 29,000 places, for the page's search box. It's under the ODbL, with its notice beside it (`LICENCE.txt`, §4.2), and `scripts/make_place_names.py` is the method that made it (§4.6). All of it comes from OSM, suburb boundaries included; no other source's names may be put in.
