@@ -96,6 +96,17 @@ EXAMPLES: tuple[Example, ...] = (
         points=((143.97893, -38.543965), (143.975368, -38.562205), (143.949166, -38.575003),
                 (143.923433, -38.59179), (143.91282, -38.616759), (143.891773, -38.637017)), options=ROAD),
     Example(
+        name="royal_national_park", title="Royal National Park and Sea Cliff Bridge",
+        kind="Sealed road, Waterfall to Coalcliff, New South Wales",
+        text="McKell Avenue drops into the national park south of Sydney, then Lady Wakehurst Drive winds through "
+             "rainforest and tall eucalypts up to the lookout at Bald Hill. From there the road falls to the coast and "
+             "runs out over the sea on Sea Cliff Bridge. Parts of the forest road are damp and a little slippery, and "
+             "a dry version comes with it. It has layouts for each direction.",
+        picture="Sea Cliff Bridge curving away along the foot of the cliffs, on piers beside the sea.",
+        points=((150.994779, -34.135219), (151.028409, -34.152035), (151.017629, -34.169779),
+                (151.013267, -34.18292), (151.006414, -34.214458), (150.994922, -34.22335),
+                (150.985258, -34.233962), (150.974021, -34.245912), (150.9705, -34.259)), options=ROAD),
+    Example(
         name="gorge_road", title="Gorge Road", kind="Sealed road, Athelstone to Cudlee Creek, South Australia",
         text="The road up the Torrens gorge in the Adelaide Hills, winding beside the river, then climbing past the "
              "Kangaroo Creek dam and along its reservoir. It has a layout for each direction.",
