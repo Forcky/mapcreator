@@ -775,13 +775,13 @@ def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None, ra
         cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
         if len(cropped) > len(areas):
             areas, credits = cropped, (*credits, *farms.attributions)
-    summer = _summer_grass(centre_xy, TASMANIA_EPSG, race)
-    if summer != grass.GREEN:
+    summer, months = _grass_dryness(centre_xy, TASMANIA_EPSG, race)
+    if summer != grass.GREEN or any(months or ()):
         credits = (*credits, dry_country.ATTRIBUTION)
     if summer >= grass.STRAW:
         areas = dried(areas, [c.polygon for c in found if c.code in TOWN_CODES])
     out = GroundMap(areas, attributions=credits)
-    out.look = grass.cured(grass.TASMANIA, summer)
+    out.look, out.months = grass.cured(grass.TASMANIA, summer), months
     out.water_areas = [c.polygon for c in found if c.code in WATER_CODES]
     return out
 
@@ -1388,9 +1388,10 @@ def _latitude(centre_xy, epsg: int) -> float:
     return _middle(centre_xy, epsg)[1]
 
 
-def _summer_grass(centre_xy, epsg: int, race: bool) -> int:
-    """How dry the grass along the road is in midsummer (`grass.GREEN` to DRY): the middle one of what's found at
-    points spread along it. A race track's is watered, so it's dry only where the climate is dry all year."""
+def _grass_dryness(centre_xy, epsg: int, race: bool) -> tuple[int, tuple[int, ...] | None]:
+    """How dry the grass along the road is in midsummer (`grass.GREEN` to DRY), and in each month (GREEN, FADING or
+    STRAW): the middle one of what's found at points spread along it. A race track's is watered: green, or straw all year
+    where the climate is dry, so it has no months."""
     import numpy as np
 
     from mapcreator.core import grass
@@ -1399,10 +1400,11 @@ def _summer_grass(centre_xy, epsg: int, race: bool) -> int:
     xy = np.asarray(centre_xy, dtype=float).reshape(-1, 2)
     xy = xy[np.linspace(0, len(xy) - 1, 51).astype(int)]
     lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(xy[:, 0], xy[:, 1])
-    found = sorted(dc.summer_grass(x, y) for x, y in zip(lon, lat))[len(xy) // 2]
-    if race and found != grass.DRY:
-        return grass.GREEN
-    return found
+    middle = len(xy) // 2
+    found = sorted(dc.summer_grass(x, y) for x, y in zip(lon, lat))[middle]
+    if race:
+        return (found if found == grass.DRY else grass.GREEN), None
+    return found, tuple(int(k) for k in np.sort([dc.year_grass(x, y) for x, y in zip(lon, lat)], axis=0)[middle])
 
 
 def _mainland_vegetation(epsg: int) -> Callable:
@@ -1537,15 +1539,18 @@ def _mainland_grass(epsg: int) -> Callable:
         savanna_cover = landcover.savanna_cover(around, lat)
         temperate = not dry_country.is_dry(lon, lat) and lat <= savanna.SAVANNA_SOUTH_LAT
         arid = landcover.is_arid(share) and not temperate
-        summer = _summer_grass(centre_xy, epsg, race) if savanna_cover is None and not arid else grass_core.GREEN
+        summer, months = (_grass_dryness(centre_xy, epsg, race) if savanna_cover is None and not arid
+                          else (grass_core.GREEN, None))
         # Where the climate decided the look, or what the arid classes are drawn as.
-        if summer != grass_core.GREEN or temperate and share > 0:
+        if summer != grass_core.GREEN or any(months or ()) or temperate and share > 0:
             credits.append(dry_country.ATTRIBUTION)
-        return landcover.RasterGroundMap(
+        out = landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
             savanna_cover=savanna_cover, summer=summer, temperate=temperate, attributions=tuple(credits),
             notes=tuple(notes))
+        out.months = months
+        return out
 
     return ground
 

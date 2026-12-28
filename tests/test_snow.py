@@ -198,6 +198,22 @@ def test_the_script_names_materials_and_files_that_are_there(tmp_path):
         assert s.materials[copy].texture == s.materials[snow.base(copy)].texture
 
 
+def test_patches_of_snow_lie_on_the_months_own_ground(tmp_path):
+    straw, winter_green = "ground_tussock", "ground_tussock_green"
+    months = (straw,) * 5 + (winter_green,) * 5 + (straw,) * 2
+    s = scene(ground())
+    laid = winter.lay(HOTHAM, [s], MATERIAL_PROPS, {"terrain_alpine": months})
+    text = (tmp_path / laid.write(None, tmp_path)).read_text("ascii")
+    files = re.findall(r"^  '(\S+)\.dds',$", text, re.M)
+    assert {p.stem for p in (tmp_path / snow.FOLDER).iterdir()} == set(files)
+    shown = {m: [files[int(k) - 1] if int(k) else None for k in v.split(", ")]
+             for m, v in re.findall(r"\['(\w+)'\] = \{ ([\d, ]+) \}", text)}
+    patchy = {f for row in shown.values() for f in row} - {None, snow.FULL_FILE}
+    assert patchy and all(f == f"{months[m]}_{f[-1]}" for row in shown.values() for m, f in enumerate(row)
+                          if f in patchy)
+    assert any(f.startswith(winter_green) for f in patchy)
+
+
 def test_low_country_is_left_as_it_was():
     s = scene(ground(foot=100.0), ground("1GRASS_V000L", "grass", foot=100.0, size=4))
     before, materials = list(s.meshes), dict(s.materials)
