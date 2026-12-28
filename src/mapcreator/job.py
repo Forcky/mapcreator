@@ -86,6 +86,10 @@ def check_circuit(waypoints: list[Waypoint]) -> None:
         raise ValueError(f"a circuit needs at least {MIN_CIRCUIT_POINTS} different points round the loop")
 
 
+class Season(StrEnum):
+    SUMMER, AUTUMN, WINTER, SPRING = "summer", "autumn", "winter", "spring"
+
+
 class Job(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -117,6 +121,9 @@ class Job(BaseModel):
     # A map for BeamNG.drive (`pipeline.beamng_level`) in place of the Assetto Corsa track. That track is built and checked
     # first all the same: the map is made from it.
     beamng: bool = False
+    # The season that map is drawn in (`core.beamng.seasons`): that game has none of its own. A track's grass, leaves and snow
+    # follow the date set in the game instead, so it takes no season.
+    season: Season = Season.SUMMER
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
@@ -141,6 +148,12 @@ class Job(BaseModel):
     def _circuit_closes(self) -> Job:
         if self.circuit:
             check_circuit(self.waypoints)
+        return self
+
+    @model_validator(mode="after")
+    def _season_for_beamng(self) -> Job:
+        if self.season != Season.SUMMER and not self.beamng:
+            raise ValueError("only a map for BeamNG.drive has a season")
         return self
 
     @model_validator(mode="after")

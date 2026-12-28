@@ -213,6 +213,9 @@ def test_a_map_for_beamng_is_a_job_of_its_own_and_waits_for_a_worker_that_makes_
     jobs = [client.post("/api/worker/claim", headers=AUTH, json={"builds": ["beamng"]}).json()["job"] for _ in range(2)]
     assert [j.get("beamng", False) for j in jobs] == [False, True]
     assert jobs[0]["track_id"] != jobs[1]["track_id"]  # so neither download is taken for the other
+    assert submit(client, job(beamng=True, season="winter")).json()["id"] not in (track.json()["id"], level.json()["id"])
+    assert submit(client, job(beamng=True, season="summer")).json()["id"] == level.json()["id"]
+    assert submit(client, job(season="winter")).status_code == 422  # a track follows the game's date
 
 
 def test_a_road_built_by_older_code_is_built_again(client):

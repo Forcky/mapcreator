@@ -1157,7 +1157,7 @@ def _notes(work: WorkDir, title: str) -> str:
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     """The build's last stage, for a job that asks for a level: the level as a zip, checked, without the same files unpacked."""
-    stats = build(work, settings, work.stage(STAGE), job.track_id)
+    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season))
     root = work.root / STAGE / "levels" / job.track_id
     if wrong := check.problems(root):
         raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")

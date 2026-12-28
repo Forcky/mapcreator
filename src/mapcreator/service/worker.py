@@ -153,7 +153,7 @@ def run_pipeline(job: Job, work_root: Path,
         summary["tight_bend"] = results["validate"]["tight_bend"]
     summary["build"] = buildinfo.version()  # which code made it: the web app reuses only a current build
     if job.beamng:
-        summary |= {"game": BEAMNG, "zip_mb": results[BEAMNG]["zip_mb"]}
+        summary |= {"game": BEAMNG, "season": job.season, "zip_mb": results[BEAMNG]["zip_mb"]}
         return BuildOutput(work.root / results[BEAMNG]["zip"], summary)
     return BuildOutput(work.root / track_stage.STAGE / f"{job.track_id}.zip", summary)
 

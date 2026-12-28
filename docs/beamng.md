@@ -129,8 +129,9 @@ gate about every 180 m (60 at most): between two gates that near, no side street
 
 ## Seasons
 
-The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`,
-`--season`), and has a day in it as its date. Everything comes from the rules the ordinary track follows by the game's date:
+The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`),
+the one the job asks for (`"season": "winter"`) or `--season` says, and has a day in it as its date. Everything comes from the rules
+the ordinary track follows by the game's date:
 
 | | Date | What changes |
 |---|---|---|

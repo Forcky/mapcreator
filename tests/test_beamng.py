@@ -19,7 +19,7 @@ from mapcreator import config
 from mapcreator.core import buildings, canopies, damp, far_ground, grass, grassfx, signals, snow, street_lights, textures, treefx
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, Season
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -313,6 +313,10 @@ def test_every_look_has_grass_to_grow():
 # -- seasons -----------------------------------------------------------------------------------------------------------------
 
 LINE = snow.Line((None,) * 4 + (1900, 1500, 1400, 1400, 1500, 1800, None, None), 140.0)
+
+
+def test_a_job_can_ask_for_each_season():
+    assert list(Season) == list(seasons.Season)
 
 
 def test_snow_lies_as_high_as_in_the_season_s_month():
@@ -1189,13 +1193,14 @@ def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level,
     out, _, work = level
     copy = WorkDir(tmp_path / "the_block")
 
-    def made(work, settings, to, name):
+    def made(work, settings, to, name, season):
+        assert season is seasons.Season.WINTER
         shutil.copytree(out / "levels" / name, to / "levels" / name)
         shutil.copy(out / f"{name}.zip", to)
         return {"zip_mb": 1.0}
 
     monkeypatch.setattr(beamng_level, "build", made)
-    job = ROUTE.model_copy(update={"track_id": "the_block", "beamng": True})
+    job = ROUTE.model_copy(update={"track_id": "the_block", "beamng": True, "season": Season.WINTER})
     got = beamng_level.run(job, None, copy)
     assert (copy.root / got["zip"]).is_file() and got["zip_mb"] == 1.0
     assert [p.name for p in (copy.root / beamng_level.STAGE).iterdir()] == ["the_block.zip"]

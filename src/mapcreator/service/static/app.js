@@ -61,6 +61,7 @@
     lighterChoice: $("lighter-choice"),
     gameChoice: $("game-choice"),
     beamngHint: $("beamng-hint"),
+    seasonChoice: $("season-choice"),
     layoutsChoice: $("layouts-choice"),
     beamngInstall: $("beamng-install"),
     acInstall: $("ac-install"),
@@ -770,6 +771,7 @@
   function showGameChoices() {
     const beamng = isBeamng();
     el.beamngHint.hidden = !beamng;
+    el.seasonChoice.hidden = !beamng;
     el.layoutsChoice.hidden = beamng;
     el.signalsChoice.hidden = beamng || Boolean(state.race);
     el.lighterChoice.hidden = beamng || !state.config.lighter_trees;
@@ -1147,6 +1149,7 @@
       // A map is one place that's driven either way, and its traffic lights always change, because the game's traffic obeys
       // them: neither choice is on show.
       job.beamng = true;
+      job.season = checkedValue("season");
       job.layouts = state.raceTrack || isClimb() ? "forward" : "both";
       if (!state.race) job.signals = "cycling";
     }
@@ -1355,8 +1358,10 @@
     const rows = [];
     if (typeof summary.title === "string") rows.push(["Road", summary.title]);
     if (typeof summary.length_m === "number") rows.push(["Length", formatKm(summary.length_m)]);
-    if (summary.game === "beamng") rows.push(["Game", "BeamNG.drive"]);
-    else if (Array.isArray(summary.layouts)) {
+    if (summary.game === "beamng") {
+      rows.push(["Game", "BeamNG.drive"]);
+      if (typeof summary.season === "string") rows.push(["Season", summary.season[0].toUpperCase() + summary.season.slice(1)]);
+    } else if (Array.isArray(summary.layouts)) {
       const names = summary.layouts.map((l) => l && l.name).filter((name) => typeof name === "string");
       if (names.length) rows.push(["Layouts", names.join("; ")]);
     }
