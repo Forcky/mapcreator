@@ -215,6 +215,10 @@ def test_ground_cover_grows_where_grass_does():
             assert t["layer"] == "l" and t["probability"] > 0 and t["sizeMin"] <= t["sizeMax"]
 
 
+def test_every_look_has_grass_to_grow():
+    assert all(beamng_level.grass_atlas(look) in grassfx.LAYOUTS for look in grass.LOOKS.values())
+
+
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")

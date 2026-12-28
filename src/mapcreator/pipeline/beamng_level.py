@@ -364,9 +364,14 @@ def _forest(level: Level, work: WorkDir, scene: Scene, far: Scene, grid: ground.
     return count
 
 
+def grass_atlas(look: grass.Look) -> str:
+    """Whose grass pieces a look grows: a summer look draws a green one's (`grassfx.LAYOUTS`)."""
+    return look.plants or look.key
+
+
 def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> list[dict]:
     out = []
-    atlas = grassfx.atlas(look=look.key)
+    atlas = grassfx.atlas(look=grass_atlas(look))
     folder = "art/shapes/groundcover"
     for name in names:
         ground_class = grass.BY_MATERIAL.get(name)
