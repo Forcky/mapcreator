@@ -31,7 +31,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, section, signals, snow, sprites, street_lights, textures, treefx
+from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, police_car, section, signals, snow, sprites, street_lights, textures, treefx
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
@@ -1157,7 +1157,7 @@ def _notes(work: WorkDir, title: str) -> str:
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     """The build's last stage, for a job that asks for a level: the level as a zip, checked, without the same files unpacked."""
-    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season))
+    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season), waypoints=job.waypoints)
     root = work.root / STAGE / "levels" / job.track_id
     if wrong := check.problems(root):
         raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
@@ -1167,9 +1167,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
 
 def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None,
-          season: seasons.Season = seasons.Season.SUMMER) -> dict:
-    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu.
-    Returns what it holds."""
+          season: seasons.Season = seasons.Season.SUMMER, waypoints=()) -> dict:
+    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu. A
+    hillclimb is known by the job's `waypoints`. Returns what it holds."""
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
     for old in (level.root, out / "gameplay"):
@@ -1184,7 +1184,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     frame = scene.frame
     region = region_of(work)
     lon, lat = region.to_lonlat().transform(*c["xy"].mean(axis=0))
-    title = track_stage._title(work.read_json("01_route", "runs.json"), name)
+    title = track_stage._title(work.read_json("01_route", "runs.json"), name, race_track.venue(work), waypoints)
     level.look = _season(season, region, c, [scene, far])
     look = _month_s_grass(work, look, level.look.day.month, [scene, far])
     _draw_ahead([scene, far])
@@ -1266,7 +1266,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.put("preview.png", preview)
     runs, stages, against = (f(level, route, title, ways, preview) for f in (_timed_runs, _rally_stages, _races))
     level.put("info.json", json.dumps({
-        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
+        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
@@ -1302,6 +1302,12 @@ def _month_s_grass(work: WorkDir, look: grass.Look, month: int, scenes: list[Sce
     for s in scenes:
         s.materials |= {name: replace(m, texture=now[name]) for name, m in s.materials.items() if name in now}
     return grass.in_month(look, state)
+
+
+def _whereabouts(region, c) -> str:
+    """The state, or the country, that a road is in."""
+    lonlat = region.to_lonlat().transform(*c["xy"][::50].T)
+    return police_car.state_name(region, list(zip(*lonlat)))
 
 
 def region_of(work: WorkDir) -> regions.Region:
