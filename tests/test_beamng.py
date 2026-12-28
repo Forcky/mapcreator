@@ -17,7 +17,7 @@ from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F
 
 from mapcreator import config
 from mapcreator.core import damp, far_ground, grass, grassfx, signals, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, races, rally, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
@@ -550,7 +550,7 @@ def straight(length=12_000.0):
 
     class Frame:
         e0 = n0 = h0 = 0.0
-    return beamng_level.Route({"s": s, "xy": np.column_stack([0 * s, s]), "z": s / 100},
+    return beamng_level.Route({"s": s, "xy": np.column_stack([0 * s, s]), "z": s / 100, "bridge": s < 0, "tunnel": s < 0},
                               {"half_left": np.full(len(s), 3.5), "half_right": np.full(len(s), 3.5)}, Frame)
 
 
@@ -630,6 +630,23 @@ def test_each_way_into_a_junction_stops_at_its_line_in_its_own_lane(tmp_path):
     assert set(j.lenses) == {("A", "RED"), ("A", "AMBER"), ("A", "GREEN"), ("B", "RED"), ("B", "PED_GREEN")}
 
 
+def test_a_side_road_s_stop_line_follows_its_bend(tmp_path):
+    level = beamng_level.Level("town", tmp_path / "levels" / "town")
+
+    def road(name, *points, **more):
+        xy = np.array(points, float)
+        return beamng_level._decal_road(level, name, xy, np.zeros(len(xy)), 6.0, "seal", 0.8, **more)
+
+    bent = road("road_1_0", (-30, 530), (-9, 505), (0, 500))  # from the north-west, where the lights' record has it from the west
+    others = [road("route", (0, 0), (0, 1000)), road("road_2_0", (-9, 480), (-9, 520)), road("road_3_0", (0, 500), (-40, 500), lanes=(1, 0))]
+    (j,) = beamng_level._on_side_roads(crossroads(tmp_path), [*others, bent])
+    _, ahead, side = j.ways_in
+    along = np.array([9, -5]) / np.hypot(9, 5)
+    assert side.along == pytest.approx(along) and ahead.along == pytest.approx([0, 1])
+    line = shapely.LineString([p[:2] for p in bent["nodes"]])
+    assert line.distance(shapely.Point(side.stop[:2])) == pytest.approx(beamng_track.SIDE_LANE_M, abs=0.05)
+
+
 def test_traffic_lights_take_turns_and_cars_obey_no_walker_s(tmp_path):
     (j,) = crossroads(tmp_path)
     made, walkers = traffic_lights.files([j])
@@ -704,6 +721,121 @@ def test_a_broken_timed_run_is_found(level, tmp_path):
     for words in ("two things have the same number", "nothing has the number", "Start stands past", "has no thumbnail.jpg", "is for the level the_block",
                   "over 200 m from anywhere"):
         assert words in found
+
+
+# -- races against the computer's cars ------------------------------------------------------------------------------------
+
+def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
+    folder = level[0] / "gameplay/missions/the_block"
+    assert level[1]["races"] == len(list((folder / "aiRace").iterdir()))
+    about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
+    told = about["missionTypeData"]
+    assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
+    grid = [p for p in race["startPositions"] if p["name"].startswith(races.GRID)]
+    assert [p["name"] for p in grid] == [f"{races.GRID} {k + 1}" for k in range(len(grid))] and len(grid) > told["maxRacerCount"] >= told["racerCount"] >= 1
+    (folder / "aiRace/forward" / told["raceFile"].split("/")[-1]).resolve(strict=True)
+    line, ahead = (np.array(race["pathnodes"][0][k][:2]) for k in ("pos", "normal"))
+    before = [(line - p["pos"][:2]) @ ahead for p in grid[:4]]
+    assert 0 < before[0] == min(before)  # the first is in front, and none past the line
+
+
+@pytest.mark.parametrize("back", (False, True))
+def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
+    route, level = straight(3000.0), beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    y, on = {"start": 2900.0, "finish": 100.0} if back else {"start": 100.0, "finish": 2900.0}, -1 if back else 1
+    face = np.array([0.0, on, 0.0])
+    grid = [(np.array([-2.0 * on, y["start"] - on * (5 + 8 * k), 0.0]), face) for k in range(12)]
+    way = beamng_track.Way("forward", {k: np.array([[-4.0, v, 0], [4, v, 0]]) for k, v in y.items()}, grid[0], None, seconds=100, grid=grid)
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._races(level, route, "A road", [way], picture.getvalue()) == 1
+    folder = tmp_path / "gameplay/missions/a_road"
+    road = np.column_stack([0 * route.s, route.s, route.z, 0 * route.s + 7])
+    assert races.problems(folder, "a_road", [road]) == []
+    path = folder / "aiRace/forward/race.race.json"
+    race, told = json.loads(path.read_text()), json.loads((path.parent / "info.json").read_text())["missionTypeData"]
+    at = np.array([n["pos"][1] for n in race["pathnodes"]])
+    assert at[[0, -1]] == pytest.approx(list(y.values())) and np.abs(np.diff(at)) == pytest.approx(races.GATE_EVERY_M, abs=20)
+    assert race["endNode"] == race["pathnodes"][-1]["oldId"] and told["lapCount"] == 1 and told["maxRacerCount"] == races.MOST_CARS
+    race["startPositions"] = [p for p in race["startPositions"] if p["name"] != f"{races.GRID} 3"][:-3]
+    race["startPositions"][-1]["pos"] = race["startPositions"][-2]["pos"]
+    path.write_text(json.dumps(race))
+    found = "\n".join(races.problems(folder, "another", [road[:200]]))
+    for words in ("another level", "places for 9 cars", "0.0 m from each other", "no road leads to Gate"):
+        assert words in found
+
+
+# -- rally stages --------------------------------------------------------------------------------------------------------
+
+def driven(pieces, z=lambda s: 0 * s, **where):
+    """A road of `pieces`, each a length and a radius (0 for a straight, over 0 to the left), as a stage sees it."""
+    turn = np.concatenate([np.full(int(length), 1 / radius if radius else 0.0) for length, radius in pieces])
+    heading = np.concatenate([[0], np.cumsum(turn)])
+    at = np.concatenate([[[0, 0]], np.cumsum(np.column_stack([np.cos(heading), np.sin(heading)]), axis=0)])[:-1]
+    s = np.arange(len(at), dtype=float)
+    kinds = {k: (s >= where.get(k, (0, 0))[0]) & (s < where.get(k, (0, 0))[1]) for k in ("unsealed", "bridge", "tunnel")}
+    return rally.road(s, np.column_stack([at, z(s)]), *kinds.values(), 0.0, s[-1])
+
+
+def test_a_co_driver_calls_each_bend_by_its_size():
+    around = {"2 left": (40, 25), "5 right": (120, -110), "4 left": (110, 70), "6 right": (100, -200), "1 left": (18, 12)}
+    way = driven([p for piece in around.values() for p in ((150, 0), piece)] + [(150, 0)])
+    found = rally.bends(way)
+    assert [f"{rally.called(b.across)} {'left' if b.turn > 0 else 'right'}" for b in found] == list(around)
+    starts = np.cumsum([150 + length for length, _ in around.values()])
+    assert [b.b for b in found] == pytest.approx(starts, abs=8)  # each ends where its arc does
+
+
+def test_a_co_driver_says_what_the_game_can_t_measure():
+    way = driven([(300, 0), (48, 15), (200, 0), (80, -130), (45, -28), (200, 0), (20, 12), (400, 0)], unsealed=(700, 2000),
+                 z=lambda s: 12 * np.exp(-((s - 1050) / 40) ** 2))
+    said = rally.notes(way, way.s[-1] - 40)
+    corners = [n.items["4"] for n in said if "4" in n.items]
+    assert corners[0]["descriptor"] == "hairpin" and said[0].slow and said[0].items["1"]["type"] == "caution"
+    assert corners[1]["shape"] == "tightens" and corners[2]["descriptor"] == "square"
+    others = [n.items["2"]["type"] for n in said if "2" in n.items]
+    assert others.index("ontoGravel") < others.index("bigCrest") < others.index("finish") == len(others) - 1
+    assert all(p.b < n.a for p, n in zip(said, said[1:]))
+
+
+def test_a_bend_the_same_way_as_the_last_is_part_of_it():
+    assert len(rally.bends(driven([(200, 0), (50, 60), (6, 0), (50, 60), (200, 0)]))) == 1
+    assert len(rally.bends(driven([(200, 0), (50, 60), (60, 0), (50, 60), (200, 0)]))) == 2
+
+
+def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
+    s = np.arange(0, 3001.0)
+    xy = np.column_stack([s, 60 * np.sin(s / 90)])
+    c = {"s": s, "xy": xy, "z": 5 + s / 100, "bridge": s < 0, "tunnel": s < 0}
+    sec = {k: np.full(len(s), 3.5) for k in ("half_left", "half_right")} | {"unsealed": s < 0}
+    route = beamng_level.Route(c, sec, LocalFrame(0, 0, 0))
+    ends = {"start": np.array([[30, 0, 5], [30, 8, 5.0]]), "finish": np.array([[2970, 0, 5], [2970, 8, 5.0]])}
+    ways = [beamng_track.Way("forward", ends, (np.array([30, 0, 5.0]), np.array([1, 0.6])), None, seconds=120),
+            beamng_track.Way("reverse", {"start": ends["finish"], "finish": ends["start"]}, (np.array([2970, 0, 5.0]), np.array([-1, -0.6])), None, seconds=120)]
+    level = beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._rally_stages(level, route, "A road", ways, picture.getvalue()) == 2
+    folder = tmp_path / "gameplay" / "missions" / "a_road"
+    assert not rally.problems(folder, "a_road")
+    race = json.loads((folder / "rallyStage/reverse/race.race.json").read_text())
+    finish, stop = (np.array(p["pos"]) for p in (race["pathnodes"][-1], race["startPositions"][-1]))
+    assert finish[0] < 400 and stop[0] > 0 and race["startPositions"][-1]["name"] == rally.STOP  # the finish comes earlier, for room to stop
+    assert [p["name"] for p in race["startPositions"]] == [rally.START, rally.STOP]
+    about, spline = (json.loads((folder / "rallyStage/forward" / f).read_text()) for f in ("info.json", rally.LINE_FILE))
+    run = about["missionTypeData"]
+    assert about["missionType"] == "rallyStage" and about["date"] > 1.7e9
+    assert run["baselineTime"] < run["goldTime"] < run["silverTime"] < run["bronzeTime"]
+    assert len(spline["nodes"]) == len(spline["widths"]) == len(spline["nmls"]) and spline["nodes"][0][0] < 10  # from before the start
+    notes = folder / "rallyStage/forward" / rally.NOTES_FILE
+    book = json.loads(notes.read_text())
+    assert [n["triggerType"] for n in book["pacenotes"][:3]] == [rally.AT_ONCE, rally.IN_TIME, rally.IN_TIME]
+    book["pacenotes"].reverse()
+    notes.write_text(json.dumps(book))
+    (folder / "rallyStage/reverse/info.json").unlink()
+    assert len(rally.problems(folder, "a_road")) == 2
+    short = beamng_level.Route({k: v[:1200] for k, v in c.items()}, {k: v[:1200] for k, v in sec.items()}, LocalFrame(0, 0, 0))
+    assert beamng_level._rally_stages(level, short, "A road", ways, picture.getvalue()) == 0
 
 
 # -- water ----------------------------------------------------------------------------------------------------------------

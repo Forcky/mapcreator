@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import dds, formats, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import dds, formats, races, rally, street_names, timed_runs, traffic_lights, water
 
 SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
@@ -128,8 +128,10 @@ def problems(root: Path) -> list[str]:
     used |= {traffic_lights.FILE, traffic_lights.DEFINITIONS_FILE, street_names.FILE}
     found += traffic_lights.problems(json.loads(lights.read_text(encoding="utf-8")) if lights.exists() else {}, everything)
 
-    found += timed_runs.problems(root.parent.parent / "gameplay" / "missions" / root.name, root.name,
-                                 [o["position"] for o in everything if o["class"] == "SpawnSphere"])
+    missions = root.parent.parent / "gameplay" / "missions" / root.name
+    found += timed_runs.problems(missions, root.name, [o["position"] for o in everything if o["class"] == "SpawnSphere"])
+    found += rally.problems(missions, root.name)
+    found += races.problems(missions, root.name, [o["nodes"] for o in everything if o["class"] == "DecalRoad"])
 
     known = ("info.json", "art/forest/managedItemData.json", *SPARE_IS_FINE)
     for path in sorted(root.rglob("*")):
