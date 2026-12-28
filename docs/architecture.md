@@ -29,7 +29,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), the wear drawn on
                        in from the road's edge), adaptive terrain corridor (in
                        ground classes from TASVEG in Tasmania, NSW's SVTM, Victoria's EVCs and Queensland's REs in their states, and NVIS, CLUM and WorldCover elsewhere, for Grass FX), the route's own bridges (a kerb strip and
                        parapets; an open deck over the ground, with abutments and piers, where the gap allows;
-                       bridges.json), 1:2 batters on fills, guard rails (a road authority's survey's, else by the ground's slope; up to a bridge over a gap) and furniture (none in
+                       bridges.json), 1:2 batters on fills, guard rails (a road authority's survey's or OSM's, else by the ground's slope; up to a bridge over a gap) and furniture (none in
                        side roads' mouths, on a roundabout's island side or on a bridge), traffic signals at OSM's
                        signal sites (flashing amber) and street-name blades at named junctions (signals.json), ONE WAY,
                        NO ENTRY and OSM's tagged GIVE WAY, STOP and zebra crossings and turn bans (signs.json), its bus stops and shelters (bus_stops.json), a council's retaining walls, each

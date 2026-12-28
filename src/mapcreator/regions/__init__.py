@@ -170,6 +170,9 @@ class Region:
     # a mirror; `road_survey_attributions` has each `source`'s, credited where something of its was used.
     road_survey: Callable[[list, Settings], object] | None = None
     road_survey_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # The guard rails and other safety barriers OSM has, in the boxes, as a `core.road_survey.Survey`, or None: read for a
+    # route no road authority's survey says anything of the barriers of, never beside one that does.
+    road_barriers: Callable[[list, Settings], object] | None = None
     # A road authority's bridge records for a list of bboxes (`providers.tas_list.structures.Records`), or None: the
     # structures and the clearances under them, matched to OSM's bridges by the route stage (`core.bridge_records`) and
     # kept beside OSM's tags. The callable returns None without a mirror (`structures` in the settings).
@@ -1074,6 +1077,30 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
     return fences
 
 
+def _osm_road_barriers(epsg: int) -> Callable:
+    """OSM's guard rails and other safety barriers in the boxes (in `epsg`), from the local index. None without an index,
+    or from one built before they were indexed."""
+
+    def barriers(boxes, settings: Settings):
+        from mapcreator.core.road_survey import Survey
+
+        out = Survey()
+        if not settings.osm_index:
+            return out
+        from mapcreator.providers.osm import road_barriers
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            for box in boxes:
+                out = out.merged(road_barriers.survey(settings, box, epsg))
+        except INDEX_ERRORS as e:
+            log.warning("OSM's guard rails unavailable: %s", e)
+            return Survey()
+        return out
+
+    return barriers
+
+
 def _osm_trees(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's trees and rows of trees in a box, from the local index; none without an index, or from one built before
     layout 8."""
@@ -1253,6 +1280,7 @@ TASMANIA = Region(
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
     fences=_osm_fences(TASMANIA_EPSG),
+    road_barriers=_osm_road_barriers(TASMANIA_EPSG),
     yard_fences=True,
     letterboxes=True,
     power=_tas_power,
@@ -1985,7 +2013,7 @@ def australia(zone: int) -> Region:
                   paths=_paths_with_councils(epsg) if zone == 56 else _osm_paths(epsg),
                   paths_attributions=_paths_attributions() if zone == 56 else {},
                   whole_paths=_whole_paths(epsg) if zone == 56 else None,
-                  fences=_osm_fences(epsg),
+                  fences=_osm_fences(epsg), road_barriers=_osm_road_barriers(epsg),
                   mapped_trees=_osm_trees(epsg),
                   house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
