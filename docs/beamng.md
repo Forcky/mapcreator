@@ -115,8 +115,8 @@ say:
 A bend starts and ends where it's 0.4 times as sharp as at its sharpest, and leaves no more than 15% of its turn out at either end:
 a long bend that slowly tightens is called from its start. One that eases a good deal on the way, or at all between two parts of
 which one is twice as tight, is called as two: the game has one number for a bend, and it would fit neither. One that turns less
-than 11° isn't called. That makes a note for every 113 m on Dyers Pass Road, 134 m on Macquarie Pass and 200 m on the south side of Grasstree Hill Road; the game's own stages have
-one for every 67 to 122 m.
+than 11° isn't called. That makes a note for every 113 m on Dyers Pass Road, 134 m on Macquarie Pass and 200 m on the south
+side of Grasstree Hill Road; the game's own stages have one for every 67 to 122 m.
 
 ## Races against the computer
 
@@ -126,6 +126,22 @@ from the ordinary track's grid, with the player last, and there are stars for th
 
 The game's cars have no racing line of ours. They follow the level's roads from gate to gate by the shortest way, so there's a
 gate about every 180 m (60 at most): between two gates that near, no side street is shorter than the road itself.
+
+## Seasons
+
+The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`,
+`--season`), and has a day in it as its date. Everything comes from the rules the ordinary track follows by the game's date:
+
+| | Date | What changes |
+|---|---|---|
+| Summer | 15 January | Nothing: it's how every track is built. |
+| Autumn | 1 May | Planes, elms, poplars and willows have turned. Grass that's green again after the summer is. |
+| Winter | 15 July | The same trees stand bare. Snow lies on ground, roofs and hills as high as it does there in July (`core/snow.py`), in patches at first and whole further up, and on the leaves of the trees above it. |
+| Spring | 15 October | Leaves are back, grass is green, and the highest ground still has snow. |
+
+The road is drawn cleared, and grips as it does in summer. Ground wholly under snow is the game's `SNOW`, which has about half the
+grip of grass. Among snow the game's rain slider brings snow instead of rain. How the snow lies and how the leaves turn are
+estimates, as they are on the ordinary track.
 
 ## Pictures
 
@@ -181,6 +197,8 @@ how the game's own levels do it.
   drive along its own +y †, so a camera has one for each way. It goes off over 1.1 times the limit †.
 - **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
   `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †.
+- **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
+  is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
@@ -214,6 +232,6 @@ how the game's own levels do it.
 
 Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages,
 races, damp road, clouds and rain, trees moving, traffic lights, speed limits, street names, water, speed cameras, petrol
-stations and parked cars.
+stations, parked cars and any season but summer.
 
 Still to do: a tuft here and there grows at a paved edge.

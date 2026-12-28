@@ -31,8 +31,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import damp, far_ground, grass, grassfx, section, signals, sprites, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, section, signals, snow, sprites, street_lights, textures, treefx
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -64,6 +64,8 @@ GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal
                  ("gravel", "GRAVEL"), ("dirt", "DIRT"), ("terrain_paved", "ASPHALT"), ("terrain_street", "ASPHALT"),
                  ("terrain_gravel", "GRAVEL"), ("terrain_sand", "SAND"), ("terrain_cut", "DIRT"), ("terrain_bare", "DIRT"),
                  ("terrain_forest", "DIRT"), ("terrain", "GRASS"), ("grass", "GRASS"), ("rail", "METAL"))
+SNOW_DAY_C = [0, 1, 0.25, -2, 0.5, -4, 0.75, -3, 1, 1]  # pairs of a time of day, 0 at noon, and how warm it is then: an estimate
+SNOW_MODEL = "SNOW"  # and of any of them under a full cover of it
 # The same for the road's damp stretches (`core.damp.STEPS`), whose grip falls in steps from dry to damp.
 DAMP_MODELS = {"DAMPA": "ASPHALT_OLD", "DAMPB": "ASPHALT_WET", "DAMPC": "ASPHALT_WET", "MOISTA": "GRAVEL_WET", "MOISTB": "GRAVEL_WET",
                "MUDDYA": "GRAVEL_WET", "MUDDYB": "GRAVEL_WET"}
@@ -93,7 +95,6 @@ POLE_OFF_M, POLE_M, POLE_COLOUR = 1.2, 3.4, (150, 154, 156)
 POLE = (((0, 0, 1.5), (0.14, 0.14, 3.2)), ((0, 0, 3.4), (0.42, 0.6, 0.6)))
 ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
-DATE = {"year": 2026, "month": 1, "day": 15}  # midsummer, as the grass and the trees are drawn
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -115,6 +116,7 @@ class Level:
     others: set[str] = field(default_factory=set)  # what goes in the zip beside the level, by its whole path there
     materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
     pictures: dict[str, str] = field(default_factory=dict)
+    look: seasons.Look = seasons.Look(seasons.Season.SUMMER)
 
     def path(self, local: str) -> str:
         return f"/levels/{self.name}/{local}"
@@ -191,14 +193,18 @@ def _draw_ahead(scenes: list[Scene]) -> None:
         list(pool.map(_drawn, sorted(wanted | {"asphalt", "gravel_road_narrow"})))
 
 
-def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "") -> str:
+def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", snowy: int = snow.BARE) -> str:
     """One of our materials in the level, by its name there. On a damp stretch of road it's one of its own for each step
-    of the grip, which the name of its `mesh` says."""
+    of the grip, which the name of its `mesh` says, and so it is for each state of the snow on it (`snowy`)."""
     damp_step = next((k for k in DAMP_MODELS if mesh.startswith(f"1{k}_")), "")
-    name = f"{level.name}_{mat.name}{damp_step and '_' + damp_step.lower()}"
+    name = f"{level.name}_{mat.name}{damp_step and '_' + damp_step.lower()}{_snowy(snowy)}"
     if name in level.materials.get("art/shapes/world", {}):
         return name
     im = _picture_of(scene, mat.texture)
+    if snowy:
+        return level.material("art/shapes/world", formats.material(
+            name, level.picture(f"{mat.texture}{_snowy(snowy)}", seasons.snowed(im, mat.name, snowy)),
+            ground=_ground_model(mat.name, snowy)))
     cut = mat.kind != "opaque"
     colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, im), "")
     return level.material("art/shapes/world", formats.material(
@@ -206,6 +212,21 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "") ->
         metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend",
         both_sides=cut or mat.name.startswith(BOTH_SIDES), retro=mat.name.endswith(RETRO),
         ground=DAMP_MODELS.get(damp_step) or _first(GROUND_MODELS, mat.name, "")))
+
+
+def _snowy(state: int) -> str:
+    """What the name of a material, or of its picture, ends with under snow."""
+    return f"{snow.SUFFIX}{state}" if state else ""
+
+
+def _ground_model(name: str, snowy: int, otherwise: str = "") -> str:
+    return SNOW_MODEL if snowy == snow.FULL else _first(GROUND_MODELS, name, otherwise)
+
+
+def _lying(level: Level, scene: Scene, part: formats.Part, mat: Material, mesh: str = "") -> list[formats.Part]:
+    """A part of a mesh in its material, or in several where some of it is under snow."""
+    return [replace(p, material=_mesh_material(level, scene, mat, mesh, state)) for p, state in seasons.lying(
+        level.look, part, mat.name if mat.kind == "opaque" else "", far=mesh.startswith(FAR))]
 
 
 def _part(m, material: str) -> formats.Part:
@@ -220,12 +241,13 @@ def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Gr
     for k in np.unique(kind):
         name = names[k] if k < len(names) and names[k] in GREEN_GROUND else GREEN_GROUND[0]
         used, tri = np.unique(part.tri[kind == k], return_inverse=True)
-        out.append(formats.Part(_verge_material(level, scene, name), part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
+        piece = formats.Part("", part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3))
+        out += [replace(p, material=_verge_material(level, scene, name, state)) for p, state in seasons.lying(level.look, piece, VERGE)]
     return out
 
 
-def _verge_material(level: Level, scene: Scene, ground_name: str) -> str:
-    name = f"{level.name}_{VERGE}_by_{ground_name}"
+def _verge_material(level: Level, scene: Scene, ground_name: str, snowy: int = snow.BARE) -> str:
+    name = f"{level.name}_{VERGE}_by_{ground_name}{_snowy(snowy)}"
     if name in level.materials.get("art/shapes/world", {}):
         return name
     im = _picture_of(scene, scene.materials[VERGE].texture).convert("RGB")
@@ -233,8 +255,10 @@ def _verge_material(level: Level, scene: Scene, ground_name: str) -> str:
     want = np.array(textures.mean_colour(_picture_of(scene, texture).convert("RGB"))) * GROUND_SHADE
     tint = 1 + VERGE_LIKE_GROUND * (want / np.maximum(textures.mean_colour(im), 1) - 1)
     im = Image.fromarray(np.clip(np.asarray(im, float) * tint, 0, 255).round().astype(np.uint8))
+    if snowy:
+        im = seasons.snowed(im, VERGE, snowy)
     return level.material("art/shapes/world", formats.material(
-        name, level.picture(f"{VERGE}_by_{ground_name}", im), ground=_first(GROUND_MODELS, VERGE, "")))
+        name, level.picture(f"{VERGE}_by_{ground_name}{_snowy(snowy)}", im), ground=_ground_model(VERGE, snowy)))
 
 
 def _joined(parts: list[formats.Part]) -> formats.Part:
@@ -494,11 +518,12 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         layers = layers[tuple(near)]
     beside = layers.copy()
     names.append(UNDER)
+    _snow_on(level.look, grid, z, layers, names)
     if grid.cell == 1:
         hard = ndimage.binary_dilation(np.isfinite(ground.rasterise(grid, hard)[0]), np.ones((3, 3), bool)) & np.isfinite(laid)
     else:
         hard = ground.squares(grid, hard)
-    layers[hard] = len(names) - 1
+    layers[hard] = names.index(UNDER)
     layers[holes] = formats.HOLE
 
     stored, low, span = ground.stored(z)
@@ -512,6 +537,28 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
     return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea))
+
+
+def _snow_on(at: seasons.Look, grid: ground.Grid, z: np.ndarray, layers: np.ndarray, names: list[str]) -> None:
+    """The snow on the terrain: each of `layers` (an index into `names` for every post) as one of its own under each state of
+    the snow, `terrain_snow2` say, put after the rest of the `names`."""
+    if not at.snow:
+        return
+    plain = len(names)
+    for a in range(0, grid.size, 256):  # in strips: a long road's whole terrain at once is over a gigabyte
+        rows = slice(a, min(a + 256, grid.size))
+        more = slice(max(a - 1, 0), min(rows.stop + 1, grid.size))
+        up, along = np.gradient(z[more], grid.cell)
+        steep = np.hypot(up, along)[a - more.start:][:rows.stop - a]
+        x, y = grid.points(rows)
+        state, these = seasons.states(at, x[0], y[:, 0], z[rows], steep), layers[rows]
+        was = these.copy()
+        for k, s in np.unique(np.stack([was[state > 0], state[state > 0]]), axis=1).T:
+            if k < plain and seasons.shows(names[k], s):
+                called = f"{names[k]}{_snowy(s)}"
+                if called not in names:
+                    names.append(called)
+                these[(was == k) & (state == s)] = names.index(called)
 
 
 TERRAIN_PX = 1024
@@ -548,13 +595,16 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
               "white": level.ground_picture("white", Image.new("L", (px, px), 255), "data"),
               "half": level.ground_picture("half", Image.new("L", (px, px), 128), "data")}
     for name in names:
-        source = "terrain" if name == UNDER else name
+        source, state = "terrain" if name == UNDER else snow.base(name), int(name.rpartition(snow.SUFFIX)[2]) if snow.base(name) != name else snow.BARE
         ground_class = grass.BY_MATERIAL[source]
         texture = scene.materials[source].texture if source in scene.materials else ground_class.texture
-        im = _picture_of(scene, texture).convert("RGB").resize((px, px), Image.Resampling.LANCZOS)
+        im = _picture_of(scene, texture).convert("RGB")
+        if state:
+            im = seasons.snowed(im, source, state)
         level.material(folder, formats.terrain_material(
-            _layer(level, name), _first(GROUND_MODELS, source, "GRASS"),
-            shared | {"colour": level.ground_picture(texture, im)}, ground_class.tile_m))
+            _layer(level, name), _ground_model(source, state, "GRASS"),
+            shared | {"colour": level.ground_picture(f"{texture}{_snowy(state)}", im.resize((px, px), Image.Resampling.LANCZOS))},
+            ground_class.tile_m))
     level.material(folder, {"name": f"{level.name}_texture_set", "class": "TerrainMaterialTextureSet",
                             "persistentId": persistent_id("texture set", level.name), "baseTexSize": [px, px],
                             "macroTexSize": [px, px], "detailTexSize": [px, px]})
@@ -583,26 +633,33 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
     on_terrain[on_terrain] = ~land.covered[at[:, 1], at[:, 0]]
     pos[on_terrain, 2] = grid.height(land.z, pos[on_terrain])
     names = [str(n) for n in p["names"]]
-    definitions, count, materials = {}, {}, {}
+    definitions, count, materials = {}, {}, set()
     for k, kind in enumerate(names):
         mine = np.flatnonzero(keep & (p["model"] == k))
         if not len(mine):
             continue
-        model = treefx.model(kind)
-        for m in {m for lod in model.lods for m in lod} - set(materials):
-            im, cut = plants.PICTURES[m](), m in plants.CUT_OUT
-            folder = "art/shapes/trees"
-            colour, opacity = level.cut_out(m, im, folder) if cut else (level.picture(m, im, folder), "")
-            materials[m] = level.material(folder, formats.material(
-                f"{level.name}_{m}", colour, opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
-                roughness=0.85, ground="" if cut else "WOOD", leaf=cut))
-        name = f"{level.name}_{kind}"
-        level.put(f"art/shapes/trees/{kind}.dae", plants.shape(model, materials))
-        definitions[name] = plants.definition(name, level.path(f"art/shapes/trees/{kind}.dae"), model) | {
-            "persistentId": persistent_id("tree", name)}
-        level.put(f"forest/{name}.forest4.json", formats.lines(
-            {"type": name, "pos": formats.rounded(pos[i]), "rotationMatrix": formats.turned(p["angle"][i]),
-             "scale": round(float(p["size"][i]), 3)} for i in mine))
+        model, has, folder = treefx.model(kind), level.look.leaves(kind, pos[mine]), "art/shapes/trees"
+        for leaves in np.unique(has):
+            own, these = {}, mine[has == leaves]
+            for m in sorted({m for lod in model.lods for m in lod}):
+                cut = m in plants.CUT_OUT
+                called = f"{m}_{leaves}" if cut and leaves else m
+                own[m] = f"{level.name}_{called}"
+                if called in materials:
+                    continue
+                materials.add(called)
+                im = seasons.leaves(m, plants.PICTURES[m](), leaves) if called != m else plants.PICTURES[m]()
+                colour, opacity = level.cut_out(called, im, folder) if cut else (level.picture(called, im, folder), "")
+                level.material(folder, formats.material(
+                    own[m], colour, opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
+                    roughness=0.85, ground="" if cut else "WOOD", leaf=cut))
+            shape = f"{folder}/{kind}{leaves and '_' + leaves}.dae"
+            name = f"{level.name}_{Path(shape).stem}"
+            level.put(shape, plants.shape(model, own))
+            definitions[name] = plants.definition(name, level.path(shape), model) | {"persistentId": persistent_id("tree", name)}
+            level.put(f"forest/{name}.forest4.json", formats.lines(
+                {"type": name, "pos": formats.rounded(pos[i]), "rotationMatrix": formats.turned(p["angle"][i]),
+                 "scale": round(float(p["size"][i]), 3)} for i in these))
         count[kind] = len(mine)
     level.put("art/forest/managedItemData.json", json.dumps(definitions, indent=1))
     return count
@@ -617,9 +674,10 @@ def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> li
     out = []
     atlas = grassfx.atlas(look=grass_atlas(look))
     folder = "art/shapes/groundcover"
-    for name in names:
+    for layer in names:
+        name = snow.base(layer)
         ground_class = grass.BY_MATERIAL.get(name)
-        if ground_class is None or look.config(ground_class)[0] is None:
+        if layer.endswith(_snowy(snow.FULL)) or ground_class is None or look.config(ground_class)[0] is None:
             continue
         texture = scene.materials[name].texture if name in scene.materials else ground_class.texture
         im = plants.tinted(atlas, textures.mean_colour(_picture_of(scene, texture).convert("RGB")))
@@ -627,7 +685,7 @@ def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> li
         material = level.material(folder, formats.material(
             f"{level.name}_grass_{name}", colour, opacity=opacity, alpha_ref=100, both_sides=True, roughness=0.95,
             leaf=True))
-        out.append(plants.cover(f"cover_{name}", _layer(level, name), material, ground_class, look))
+        out.append(plants.cover(f"cover_{layer}", _layer(level, layer), material, ground_class, look))
     return out
 
 
@@ -1056,22 +1114,29 @@ def _traffic_lights(level: Level, junctions: list[traffic_lights.Junction]) -> l
     return out
 
 
-def _sky(lat: float, lon: float) -> list[dict]:
+def _date(at: seasons.Look) -> dict[str, int]:
+    return {"year": at.day.year, "month": at.day.month, "day": at.day.day}
+
+
+def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
     """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
-    return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "startTime": 0.9, "time": 0.9,
-             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), **DATE,
-             "celestialProfile": "earth"},
+    return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), **_date(at),
+             "startTime": seasons.STARTS[at.season], "time": seasons.STARTS[at.season], "celestialProfile": "earth"},
             {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
-             "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap"},  # the game's own spelling, and sky
+             "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap",  # the game's own spelling, and sky
+             **({"temperatureCurveC": SNOW_DAY_C} if at.snowfall else {})},
             {"class": "ScatterSky", "name": "sunsky"},
             # A few clouds, drawn with the game's own picture, and rain for a player who turns it on: the level has none falling.
-            {"class": "CloudLayer", "name": "clouds", "texture": "art/skies/clouds/clouds_normal_displacement.png", "coverage": 0.35,
+            # It snows instead on a road among snow, as the game's slider for rain moves the first of these it finds.
+            {"class": "CloudLayer", "name": "clouds", "texture": "art/skies/clouds/clouds_normal_displacement.png", "coverage": 0.8 if at.snowfall else 0.35,
              "baseColor": [0.99, 0.99, 0.99, 0.4], "exposure": 1.45, "windSpeed": 0.1, "altitudeKm": 1.4, "Textures": [
                  {"texDirection": [1, 0.5], "texScale": 0.4, "texSpeed": 0.001}, {"texDirection": [1, 0.3], "texScale": 1.5, "texSpeed": 0.002},
                  {"texDirection": [0.8, 1], "texScale": 4, "texSpeed": 0.002}]},
-            {"class": "Precipitation", "name": "rain", "dataBlock": "rain_medium", "numDrops": 0, "boxWidth": 14, "boxHeight": 8,
-             "dropSize": 0.5, "minSpeed": 0.4, "maxSpeed": 0.5, "minMass": 4, "maxMass": 5, "splashSize": 0.25, "splashMS": 80,
-             "useTurbulence": False, "useWind": True, "fadeDist": 5, "fadeDistEnd": 10},
+            {"class": "Precipitation", "numDrops": 0, "minMass": 4, "maxMass": 5, "useWind": True, "fadeDist": 5, "fadeDistEnd": 10} | (
+                {"name": "snow", "dataBlock": "Snow_menu", "boxWidth": 16, "boxHeight": 10, "dropSize": 1, "minSpeed": 0.1, "maxSpeed": 0.2,
+                 "useTurbulence": True} if at.snowfall else
+                {"name": "rain", "dataBlock": "rain_medium", "boxWidth": 14, "boxHeight": 8, "dropSize": 0.5, "minSpeed": 0.4, "maxSpeed": 0.5,
+                 "splashSize": 0.25, "splashMS": 80, "useTurbulence": False}),
             # A light breeze, for the trees: about the middle of what the game's own levels have.
             {"class": "ForestWindEmitter", "name": "breeze", "position": [0, 0, 0], "strength": 0.5, "gustYawFrequency": 0.1,
              "hasMount": False}]
@@ -1101,9 +1166,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     return stats | {"zip": f"{STAGE}/{job.track_id}.zip"}
 
 
-def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None) -> dict:
-    """The level of the finished track in `work`, as `out/<name>.zip`, with `picture` in the game's menu. Returns what it
-    holds."""
+def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None,
+          season: seasons.Season = seasons.Season.SUMMER) -> dict:
+    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu.
+    Returns what it holds."""
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
     for old in (level.root, out / "gameplay"):
@@ -1115,11 +1181,13 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
     look = track_stage._grass_look(work)
     track_stage._match_far_ground([scene, far], look)
-    _draw_ahead([scene, far])
     frame = scene.frame
     region = region_of(work)
     lon, lat = region.to_lonlat().transform(*c["xy"].mean(axis=0))
     title = track_stage._title(work.read_json("01_route", "runs.json"), name)
+    level.look = _season(season, region, c, [scene, far])
+    look = _month_s_grass(work, look, level.look.day.month, [scene, far])
+    _draw_ahead([scene, far])
 
     grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
     log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
@@ -1150,19 +1218,18 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     if m.name not in as_water:
                         ponds.append(_part(m, _mesh_material(level, s, s.materials[m.material])))
                 elif m.name.startswith(WIDE) and not m.name.startswith(LID):
-                    part = _part(m, f"{name}_{m.material}")
+                    part = _part(m, "")
                     left, use = ground.beyond(grid, land.z, part), land.over.get(m.name)
-                    if left is not None or (use is not None and use.any()):
-                        _mesh_material(level, s, s.materials[m.material])
                     if left is not None:
-                        wide.append(left)
+                        wide += _lying(level, s, left, s.materials[m.material], m.name)
                     if use is not None and use.any():
-                        solid.append(ground.dipped(grid, land.z, part, use, land.ends))
+                        solid += _lying(level, s, ground.dipped(grid, land.z, part, use, land.ends), s.materials[m.material], m.name)
                 elif not m.name.startswith(LEFT_OUT):
-                    part = _part(m, _mesh_material(level, s, s.materials[m.material], m.name))
+                    part = _part(m, "")
                     of_verge = s is scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or any(s is e for e in extras) else solid
-                    kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else [part])
+                    kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else
+                                _lying(level, s, part, s.materials[m.material], m.name))
     roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
     if (bays := _bays(work, frame, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
@@ -1172,7 +1239,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     spawns = _spawns(route, title, ways, any(m.name.startswith("1PITLANE") for m in scene.meshes))
 
     level.objects("terrain", [land.block])
-    level.objects("sky_and_sun", _sky(lat, lon))
+    level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
                   + _statics(level, "small", small, felt=False, px=SMALL_PX))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
@@ -1199,11 +1266,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.put("preview.png", preview)
     runs, stages, against = (f(level, route, title, ways, preview) for f in (_timed_runs, _rally_stages, _races))
     level.put("info.json", json.dumps({
-        "title": title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
+        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
-        "defaultDate": DATE,  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
+        "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "country": "New Zealand" if region.key == "nz" else "Australia", "region": "asiaPacific",  # the game picks its traffic's cars by the region
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1))
@@ -1216,6 +1283,25 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     "rally_stages": stages, "races": against,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
+
+
+def _season(season: seasons.Season, region, c, scenes: list[Scene]) -> seasons.Look:
+    """How the level looks in its season: where the snow lies, by the track's own snow line."""
+    line, h0 = region.snow_line(c["xy"]) if region.snow_line is not None else None, scenes[0].frame.h0
+    top = max((float(m.positions[:, 1].max()) for s in scenes for m in s.meshes if m.renderable and len(m.positions)), default=0.0)
+    return seasons.look(season, line, h0, float(np.median(c["z"])), top + h0)
+
+
+def _month_s_grass(work: WorkDir, look: grass.Look, month: int, scenes: list[Scene]) -> grass.Look:
+    """Give the scenes' materials the pictures they have in a month, as an ordinary track's script does by the game's date
+    (`core.grass_year`). Returns the look of that month's grass."""
+    state = grass_year.states(look, track_stage._grass_months(work))[month - 1]
+    if state is None:
+        return look
+    now = grass_year.textures(look, state, {name: m.texture for s in scenes for name, m in s.materials.items()})
+    for s in scenes:
+        s.materials |= {name: replace(m, texture=now[name]) for name, m in s.materials.items() if name in now}
+    return grass.in_month(look, state)
 
 
 def region_of(work: WorkDir) -> regions.Region:
