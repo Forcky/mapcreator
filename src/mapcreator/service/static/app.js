@@ -531,11 +531,13 @@
     const numbers = parts ? parts[2].split(",").map((n) => (n === "" ? NaN : Number(n))) : [];
     const points = [];
     for (let i = 0; i + 1 < numbers.length; i += 2) points.push({ lat: numbers[i], lng: numbers[i + 1] });
-    const [[west, south], [east, north]] = AUSTRALIA;
+    // Any place a road can be built: the service says which countries it offers.
+    const offered = state.config.regions.map((region) => region.bbox);
     const circuit = Boolean(parts) && parts[1] === "circuit" && Boolean(state.config.circuits);
     const good = numbers.length % 2 === 0 && points.length >= (circuit ? 3 : 2) &&
       points.length <= state.config.max_waypoints - (circuit ? 1 : 0) &&
-      points.every((p) => p.lng >= west && p.lng <= east && p.lat >= south && p.lat <= north);
+      points.every((p) => offered.some(([west, south, east, north]) => (
+        p.lng >= west && p.lng <= east && p.lat >= south && p.lat <= north)));
     if (!good) {
       showError("That link doesn't hold a route this page can read. Ask for it to be copied again.");
       return;

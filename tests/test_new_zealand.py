@@ -1,6 +1,8 @@
 """New Zealand as a trial region: LINZ's heights and canopy, the speed limit register, land cover and road rules."""
 
 import json
+import subprocess
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -48,7 +50,38 @@ def test_the_service_does_not_offer_it():
             regions.region_for(lon, lat)
     with pytest.raises(Exception, match="(?i)australia"):
         routing.check_region([At(*p) for p in CROWN_RANGE])
-    assert all(r.country == "Australia" for r in regions.REGIONS)
+    assert not regions.NEW_ZEALAND_OPEN and all(r.country == "Australia" for r in regions.REGIONS)
+
+
+OPENED = """
+import importlib.util, json, sys
+spec = importlib.util.find_spec("mapcreator.regions")
+source = open(spec.origin, encoding="utf-8").read()
+assert source.count("\\nNEW_ZEALAND_OPEN = False\\n") == 1
+regions = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = regions
+exec(compile(source.replace("NEW_ZEALAND_OPEN = False", "NEW_ZEALAND_OPEN = True"), spec.origin, "exec"), regions.__dict__)
+from mapcreator.service import api, refusals, routing
+
+def region(*points):
+    try:
+        return regions.same_region(list(points)).key
+    except regions.OutOfArea as e:
+        return str(e)
+
+here, hobart, perth = (168.95, -44.98), (147.3, -42.8), (115.9, -31.95)
+print(json.dumps({"names": routing.supported_regions(), "page": [r.key for r in api.REGIONS], "nz": region(here, here),
+                  "tas": region(hobart), "wa": region(perth), "both": region(here, hobart), "sea": region((160.0, -40.0)),
+                  "fix": refusals.TEXT["out_of_area"][1]}))
+"""
+
+
+def test_one_line_opens_it():
+    ran = subprocess.run([sys.executable, "-c", OPENED], capture_output=True, text=True, check=True)
+    got = json.loads(ran.stdout)
+    assert got["names"] == "Tasmania, Australia, New Zealand" and got["page"] == ["tas", "au55", "nz"]
+    assert (got["nz"], got["tas"], got["wa"]) == ("nz", "tas", "au50")
+    assert "same region" in got["both"] and got["sea"].endswith("Australia and New Zealand") and "New Zealand" in got["fix"]
 
 
 def test_a_road_cannot_cross_the_tasman():
