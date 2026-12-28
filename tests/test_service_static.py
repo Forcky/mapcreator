@@ -241,7 +241,7 @@ def test_spectators_are_offered_on_a_race_track_but_not_another_circuit():
 
 def test_lighter_trees_are_offered_for_any_track_once_the_builder_can_build_them():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "el.lighterChoice.hidden = beamng || !state.config.lighter_trees;" in script
+    assert "el.lighterChoice.hidden = !state.config.lighter_trees;" in script
     assert "if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;" in script
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert '<fieldset id="lighter-choice" hidden>' in html and 'id="lighter-toggle"' in html

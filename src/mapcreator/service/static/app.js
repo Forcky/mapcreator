@@ -774,7 +774,7 @@
     el.seasonChoice.hidden = !beamng;
     el.layoutsChoice.hidden = beamng;
     el.signalsChoice.hidden = beamng || Boolean(state.race);
-    el.lighterChoice.hidden = beamng || !state.config.lighter_trees;
+    el.lighterChoice.hidden = !state.config.lighter_trees;
   }
 
   // Whether what's drawn is a circuit: a race track, or points joined round a loop.
