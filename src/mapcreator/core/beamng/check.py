@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import dds, formats, street_names, timed_runs, traffic_lights
+from mapcreator.core.beamng import dds, formats, street_names, timed_runs, traffic_lights, water
 
 SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
@@ -123,6 +123,7 @@ def problems(root: Path) -> list[str]:
     starts = {s["objectname"] for s in info["spawnPoints"]} | {info["defaultSpawnPointName"]}
     found += [f"info.json starts at {n}, which isn't there" for n in sorted(starts - set(names))]
 
+    found += water.problems(everything)
     lights = root / traffic_lights.FILE
     used |= {traffic_lights.FILE, traffic_lights.DEFINITIONS_FILE, street_names.FILE}
     found += traffic_lights.problems(json.loads(lights.read_text(encoding="utf-8")) if lights.exists() else {}, everything)

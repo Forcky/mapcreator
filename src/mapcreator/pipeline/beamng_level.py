@@ -29,7 +29,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import damp, far_ground, grass, grassfx, section, signals, sprites, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, from_ac, ground, persistent_id, plants, street_names, timed_runs, traffic_lights
+from mapcreator.core.beamng import check, dds, formats, from_ac, ground, persistent_id, plants, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -295,6 +295,7 @@ class Land:
     over: dict[str, np.ndarray]  # by mesh, which triangles of the track's own ground lie over the terrain
     ends: np.ndarray  # the corners where they end (`ground.corners`)
     covered: np.ndarray  # the squares they touch
+    water: np.ndarray  # the height of its ponds, rivers and lakes, NaN where there's none
 
 
 def _own(m) -> bool:
@@ -326,6 +327,71 @@ def _laid_over(grid: ground.Grid, own: list, laid: np.ndarray) -> dict[str, np.n
     return out
 
 
+SEA_M, SEA_M2 = 1.5, 20_000.0  # level water this low over the sea, and this large, is the sea (as `core.water` has it)
+SEA_NEAR_M = 0.3  # other water this little higher or lower than the sea is part of it
+SEA_CLEAR_M, SEA_SHARE = 0.2, 0.02  # the sea has no end: only where the road is this far over it, and this little dry ground isn't
+HELD = 0.8  # a pond of which the game's own water holds less than this is drawn as the ordinary track's
+
+
+def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
+    """The game's own water for the track's, and the names of the track's meshes it stands in for."""
+    grid = land.grid
+    meshes = [(m.name, _corners([m])) for m in scene.meshes if m.name.startswith("WATER") and len(m.triangles)]
+    own, laid = (_corners(m for m in scene.meshes if which(m)) for which in (_own, _laid))
+    level_at = {n: float(t[..., 2].mean()) for n, t in meshes if np.ptp(t[..., 2]) < water.FLAT_M}
+    sizes = {n: float(np.abs(np.linalg.det(t[:, 1:, :2] - t[:, :1, :2])).sum() / 2) for n, t in meshes}
+    out, done = [], set()
+
+    # Each water of the terrain's as one, with the whole of its lake.
+    names, _ = ndimage.label(np.isfinite(land.water), np.ones((3, 3)))
+    found, seen = ndimage.find_objects(names), set()
+
+    def look(tri: np.ndarray, top: float) -> tuple[ground.Grid, np.ndarray, np.ndarray]:
+        """A level water and the ground round it, on a grid of its own."""
+        if grid.cell > 1:  # its shore is in the track's own ground, where that lies over the terrain
+            near = water.around(tri)
+            lo, hi = (near.x0, near.y0), (near.x0 + near.side, near.y0 + near.side)
+            some = own[((own[..., :2].max(axis=1) >= lo) & (own[..., :2].min(axis=1) <= hi)).all(axis=1)]
+            mine, surface = ground.rasterise(near, some)[0], ground.rasterise(near, tri)[0]
+            return near, surface, np.where(np.isfinite(mine), mine, grid.height(land.z, np.stack(near.points(), axis=-1)))
+        mine = names * np.isfinite(ground.rasterise(grid, tri)[0])
+        k = int(np.bincount(mine[mine > 0]).argmax()) if mine.any() else 0
+        if not k or k in seen:
+            return grid, np.full((1, 1), np.nan), np.zeros((1, 1))
+        seen.add(k)
+        rows, cols = found[k - 1]
+        size = max(rows.stop - rows.start, cols.stop - cols.start) + 12
+        r, c = (max(0, min(s.start - 6, grid.size - size)) for s in (rows, cols))
+        cut = slice(r, r + size), slice(c, c + size)
+        surface = np.where((names[cut] == k) & (np.abs(land.water[cut] - top) < water.FLAT_M), land.water[cut], np.nan)
+        return ground.Grid(grid.x0 + c * grid.cell, grid.y0 + r * grid.cell, grid.cell, len(surface)), surface, land.z[cut]
+
+    seas = [n for n, z in level_at.items() if z + scene.frame.h0 <= SEA_M and sizes[n] >= SEA_M2]
+    if seas:
+        top = level_at[max(seas, key=sizes.get)]
+        # Everywhere lower than this comes under water: never the road, and hardly any of the track's own dry ground.
+        wet = np.isfinite(ground.rasterise(grid, np.concatenate([t for _, t in meshes]))[0])
+        dry = np.isfinite(ground.rasterise(grid, own)[0]) & ~wet
+        if laid[..., 2].min() > top + SEA_CLEAR_M and (land.top[dry] < top).sum() <= SEA_SHARE * dry.sum():
+            out.append(water.sea("sea", top))
+            done = {n for n, z in level_at.items() if abs(z - top) <= SEA_NEAR_M}
+    for n, tri in meshes:
+        name = n.lower()
+        if n in done or not grid.inside(tri).all():  # past the terrain there's only the track's own ground, with its own water
+            continue
+        if n in level_at:
+            near, surface, round_it = look(tri, level_at[n])
+            blocks, lines, held = water.ponds(near, surface, round_it)
+            if held >= HELD or near is grid:  # the second: with one already seen to
+                out += [water.block(f"{name}_{k}", b) for k, b in enumerate(blocks)]
+                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, water.POND)]
+                done.add(n)
+        elif lines := water.ribbons(tri):
+            out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_{k}", water.widened(line), water.RIVER)]
+            done.add(n)
+    return out, done
+
+
 def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> Land:
     """The terrain block, its files and materials. `dem` is read for a level with a height every metre: past the track's own
     ground a coarser one has the far ground's heights."""
@@ -334,7 +400,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     over = [m for m in scene.meshes if _laid(m)]
     laid_on = _corners(over)
     laid, _ = ground.rasterise(grid, laid_on)
-    water, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.name.startswith("WATER")))
+    ponds, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.name.startswith("WATER")))
     holes = ground.squares(grid, _corners(m for m in over if m.name.startswith(LID)))
     mine = _laid_over(grid, own, laid_on)
     covered, ends = np.zeros_like(holes), np.zeros(0, complex)
@@ -348,7 +414,10 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         except Exception as e:  # noqa: BLE001 - land past the track's own, which the far ground has too, more coarsely
             log.warning("no height data past the track's own ground (%s: %s); the far ground's instead", type(e).__name__, e)
             data = ground.joined(built, beyond(), grid.cell)
-        top = z = ground.heights(grid, data, built, laid, water)
+        level_ones = _corners(m for m in scene.meshes if m.name.startswith("WATER") and np.ptp(m.positions[:, 1]) < water.FLAT_M)
+        ponds = ground.whole_lakes(grid, ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds,
+                                   np.isfinite(ground.rasterise(grid, level_ones)[0]))
+        top = z = ground.heights(grid, data, built, laid, ponds)
         z = ground.sunk(grid, z, laid_on, np.full(len(laid_on), ground.UNDER_M[0] / 2), holes)
     else:
         flat = ground.under_decks(laid, built)
@@ -397,7 +466,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
              "maxHeight": span, "screenError": 16, "castShadows": True}
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
-    return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered)
+    return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds)
 
 
 TERRAIN_PX = 1024
@@ -880,6 +949,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
     log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
     land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far)
+    waters, as_water = _waters(scene, land)
+    log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
 
     with tempfile.TemporaryDirectory() as scratch:
         added, ways = beamng_track.read(work, frame, {m.name for s in (scene, far) for m in s.meshes}, Path(scratch))
@@ -891,7 +962,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         extras = [s for s in (farms.scene(sec, Path(scratch), stats), farms.car_parks(Path(scratch), stats),
                               farms.sports_grounds(Path(scratch), stats)) if s is not None]
         lamps = beamng_track.lamps(added)
-        solid, small, marks, wide, water = [], [], [], [], []
+        solid, small, marks, wide, ponds = [], [], [], [], []
         damp_doc, meshes = track_stage._damp(work), scene.meshes
         if damp_doc is not None:  # the stretches that are damp, as the ordinary track's damp layout has them
             meshes, made = damp.split_road(meshes, damp_doc, c["s"], c["xy"], frame)
@@ -901,7 +972,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                 if not m.renderable or not m.visible or not len(m.triangles) or m.material in LENSES:
                     continue
                 if m.name.startswith("WATER"):
-                    water.append(_part(m, _mesh_material(level, s, s.materials[m.material])))
+                    if m.name not in as_water:
+                        ponds.append(_part(m, _mesh_material(level, s, s.materials[m.material])))
                 elif m.name.startswith(WIDE) and not m.name.startswith(LID):
                     part = _part(m, f"{name}_{m.material}")
                     left, use = ground.beyond(grid, land.z, part), land.over.get(m.name)
@@ -926,7 +998,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("sky_and_sun", _sky(lat, lon))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
                   + _statics(level, "small", small, felt=False, px=SMALL_PX))
-    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", water, felt=False, px=1, tile_m=2_000.0))
+    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
+    level.objects("water", waters)
     level.objects("roads", roads)
     level.objects("street_lights", _street_lights(level, lamps))
     level.objects("traffic_lights", _traffic_lights(level, beamng_track.junctions(work, scene, route)))
@@ -935,7 +1008,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
          "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
         for n, _, at, d in spawns])
-    groups = ("terrain", "sky_and_sun", "built", "far", "roads", "street_lights", "traffic_lights", "vegetation", "PlayerDropPoints")
+    groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "vegetation", "PlayerDropPoints")
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))

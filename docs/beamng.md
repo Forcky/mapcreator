@@ -42,7 +42,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
 | Street names | The game's small map says which street you're on. |
-| Water | The track's ponds as a shiny surface. It has no depth yet: a car doesn't float or get wet. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars and the invisible walls.
@@ -102,7 +102,7 @@ smaller size. The ground's pictures stay PNGs: the game puts all of a level's to
 
 - **The game's terms** let players make levels and share them free of charge. They don't allow the game's own files to be
   passed on. A level from here has none: every shape and texture is ours. It only names things the game has, such as its
-  ground models (`ASPHALT`, `GRASS`) and the picture its clouds are drawn with.
+  ground models (`ASPHALT`, `GRASS`) and the pictures its clouds and its water are drawn with.
 - **The name** is used to say which game a level is for. We don't use its logo, and `ATTRIBUTION.txt` says we have nothing to
   do with its maker.
 - **OpenStreetMap:** `centreline.geojson` and `side_roads.geojson` go with every level under the ODbL.
@@ -144,6 +144,12 @@ how the game's own levels do it.
   `customFields`' `names`, `types` and `values` †.
 - **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and
   drops. Wood is black †. One `ForestWindEmitter` makes the wind.
+- **Water** (`core/beamng/water.py`) is a `WaterBlock` (a box whose `position` is the middle of its top †), a `River` (a ribbon
+  through `nodes` of eight numbers: a place on its surface, a width, a depth and a way up) or a `WaterPlane` (the sea, without an
+  end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand
+  over lower land, as below a dam's wall, the pond is a level river with its own outline. The sea is a plane only where the road
+  is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
+  pictures are the game's own, by name, from folders any level may use †.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 
@@ -156,6 +162,6 @@ how the game's own levels do it.
   most 7% of that.
 
 Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, damp road,
-clouds and rain, trees moving, traffic lights, speed limits and street names.
+clouds and rain, trees moving, traffic lights, speed limits, street names, and water.
 
-Still to do: water has no depth, and a tuft here and there grows at a paved edge.
+Still to do: a tuft here and there grows at a paved edge.
