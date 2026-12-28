@@ -34,7 +34,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
-| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their leaves move in a light breeze, most at a branch's end. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. Their leaves move in a light breeze, most at a branch's end. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
