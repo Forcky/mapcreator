@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import logging
+import math
 import shutil
 import tempfile
 import time
@@ -49,6 +50,8 @@ WIDE = (OWN, *FAR)  # ground the terrain takes the place of, but for what's outs
 NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGSI", "POWER_WIRES", "LANDMARK_FAR", "TRAMWIRE",
             "RAILWIRE", "STREET_ITEMS", "PIT_BOARDS", "BRAKEBOARD", "MARSHAL", "SPORTS_SHEET", "FARM", "STAGEBOARD", "SPECTATORS",
             "KS_START_LIGHT")
+# What stops a car at those of them that would: the ordinary track's invisible boxes and posts. `1WALL_SIGN` is signals too.
+POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SPORTS", "1WALL_PLAYGROUND", "1WALL_PARKED", "1WALL_MARSHAL")
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -280,16 +283,22 @@ def _tiles(parts: list[formats.Part], tile_m: float) -> dict[tuple[int, int], li
     return out
 
 
-def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, px: int, tile_m: float = TILE_M) -> list[dict]:
-    """Shapes for `parts`, one a square of the map, and the objects that stand them there."""
-    out = []
-    for (i, j), mine in sorted(_tiles(parts, tile_m).items()):
+def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, px: int, tile_m: float = TILE_M,
+             posts: list[formats.Part] = ()) -> list[dict]:
+    """Shapes for `parts`, one a square of the map, and the objects that stand them there. `posts`: what a car feels of them
+    instead, in the shape of the square they're in, or of the nearest that has one."""
+    out, tiles, stops = [], _tiles(parts, tile_m), {}
+    for key, mine in _tiles(posts, tile_m).items():
+        if tiles:
+            stops.setdefault(min(tiles, key=lambda k: (math.dist(k, key), k)), []).extend(mine)
+    for (i, j), mine in sorted(tiles.items()):
         at = np.array([(i + 0.5) * tile_m, (j + 0.5) * tile_m, 0.0])
-        name = f"{kind}_{i}_{j}".replace("-", "m")
-        for p in mine:
+        name, stop = f"{kind}_{i}_{j}".replace("-", "m"), stops.get((i, j))
+        for p in (*mine, *(stop or ())):
             p.pos = p.pos - at
-        level.put(f"art/shapes/world/{name}.dae", formats.dae([(px, mine)]))
-        collision = "Visible Mesh Final" if felt else "None"
+        level.put(f"art/shapes/world/{name}.dae", formats.dae(
+            [(px, mine)], collision=replace(_joined(stop), material=mine[0].material) if stop else None))
+        collision = "Visible Mesh Final" if felt else "Collision Mesh" if stop else "None"
         out.append({"class": "TSStatic", "name": name, "position": formats.rounded(at), "rotationMatrix": formats.turned(0),
                     "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), "collisionType": collision,
                     "decalType": "None", "useInstanceRenderData": False})
@@ -1192,6 +1201,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                               farms.sports_grounds(Path(scratch), stats)) if s is not None]
         lamps = beamng_track.lamps(added)
         solid, small, marks, wide, ponds = [], [], [], [], []
+        posts = [_part(m, "") for x in (scene, far, *extras) for m in x.meshes if m.name.startswith(POSTS) and len(m.triangles)]
         damp_doc, meshes = track_stage._damp(work), scene.meshes
         if damp_doc is not None:  # the stretches that are damp, as the ordinary track's damp layout has them
             meshes, made = damp.split_road(meshes, damp_doc, c["s"], c["xy"], frame)
@@ -1227,7 +1237,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("terrain", [land.block])
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
-                  + _statics(level, "small", small, felt=False, px=SMALL_PX))
+                  + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
     level.objects("water", waters)
     level.objects("roads", roads)
