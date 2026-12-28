@@ -40,6 +40,9 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
 | Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
+| Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
+| Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
+| Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
 | Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
@@ -167,6 +170,12 @@ how the game's own levels do it.
   notes in `rally/notebooks/structured.notebook.json` †. The race has exactly two places to stand, `SS_start_line` and
   `SS_stop_control`, and its last gate is the finish †. A note's six `items` are what's said, in order: a warning, two things before
   the bend, the bend, two things after it †.
+- **Speed cameras** (`core/beamng/freeroam.py`) are a `BeamNGTrigger` across the road 27 m before the camera, with a
+  `speedTrapType` of "speed", its limit in metres a second as text and the name of a `SpotLight` that flashes †. It counts only cars that
+  drive along its own +y †, so a camera has one for each way. It goes off over 1.1 times the limit †.
+- **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
+  `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †.
+- **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
   computer's cars without a way †. `raceFile`, `lapCount`, the three `racerCount`s and the five goals have to be there †.
@@ -198,6 +207,7 @@ how the game's own levels do it.
   most 7% of that.
 
 Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages,
-races, damp road, clouds and rain, trees moving, traffic lights, speed limits, street names, and water.
+races, damp road, clouds and rain, trees moving, traffic lights, speed limits, street names, water, speed cameras, petrol
+stations and parked cars.
 
 Still to do: a tuft here and there grows at a paved edge.

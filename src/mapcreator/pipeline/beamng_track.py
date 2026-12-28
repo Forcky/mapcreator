@@ -19,7 +19,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from mapcreator.core import ai_line, damp, kn5, signals, street_lights
+from mapcreator.core import ai_line, canopies, damp, kn5, signals, street_lights
 from mapcreator.core.beamng import from_ac, traffic_lights
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import track_stage
@@ -118,6 +118,30 @@ def lamps(scene: Scene) -> list[Lamp]:
             along = np.linalg.eigh(flat.T @ flat)[1][:, -1]  # the way it's longest
             c, s = along
             out.append(Lamp(kind, at, float(np.degrees(np.arctan2(s, c))), (mine - at) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])))
+    return out
+
+
+def pumps(scenes: list[Scene]) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Every petrol pump: where it stands, at the height of its island, and the way that runs. A pump is drawn as a box, and its
+    two long sides alone have a pump's part of the picture (`canopies.PATCHES`)."""
+    boxes = [box for name, box in canopies.PATCHES.items() if name.startswith("pump_")]
+    low, high = min(b[1] for b in boxes), max(b[3] for b in boxes)
+    sides = []
+    for m in (m for s in scenes for m in s.meshes if m.material == canopies.MATERIAL):
+        uv, tri = np.asarray(m.uvs, float), np.asarray(m.triangles)
+        v = uv[tri][..., 1]
+        sides.append(from_ac(np.asarray(m.positions, float))[tri[(v > low - 1e-4).all(axis=1) & (v < high + 1e-4).all(axis=1)]])
+    tri = np.concatenate([np.zeros((0, 3, 3)), *sides])
+    if not len(tri):
+        return []
+    near = cKDTree(tri.mean(axis=1)).query_pairs(canopies.PUMP[0], output_type="ndarray")
+    count, which = connected_components(coo_matrix((np.ones(len(near)), near.T), shape=(len(tri),) * 2), directed=False)
+    out = []
+    for k in range(count):
+        corners = np.unique(tri[which == k].reshape(-1, 3).round(2), axis=0)
+        middle = (corners.min(axis=0) + corners.max(axis=0)) / 2
+        along = np.linalg.eigh(np.cov((corners - middle)[:, :2].T))[1][:, -1]
+        out.append((np.array([*middle[:2], corners[:, 2].min()]), along))
     return out
 
 

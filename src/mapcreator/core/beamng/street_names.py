@@ -39,8 +39,8 @@ def _shapes(street: Street) -> list[np.ndarray]:
     return out
 
 
-def sites(level: str, streets: Sequence[Street]) -> dict:
-    """`city.sites.json` for `streets`, the ones that matter most first."""
+def sites(level: str, streets: Sequence[Street], bays: Sequence[dict] = ()) -> dict:
+    """`city.sites.json` for `streets`, the ones that matter most first, and `bays` for parked cars (`freeroam.bays`)."""
     zones = []
     for street in streets:
         for corners in _shapes(street):
@@ -51,4 +51,4 @@ def sites(level: str, streets: Sequence[Street]) -> dict:
                     "top": {"active": False, "pos": [0, 0, 10], "normal": [0, 0, 1]},
                     "bot": {"active": False, "pos": [0, 0, -10], "normal": [0, 0, -1]},
                     "customFields": {"names": ["priority"], "types": {"priority": "number"}, "values": {"priority": street.rank}, "tags": []}})
-    return {"name": "city", "description": "", "dir": f"/levels/{level}/", "filename": FILE, "locations": [], "parkingSpots": [], "zones": zones}
+    return {"name": "city", "description": "", "dir": f"/levels/{level}/", "filename": FILE, "locations": [], "parkingSpots": list(bays), "zones": zones}
