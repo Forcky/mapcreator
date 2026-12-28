@@ -1,6 +1,7 @@
 """A finished track as a BeamNG.drive level (`docs/beamng.md`): the files it's written in, and that they agree."""
 
 import dataclasses
+import io
 import json
 import shutil
 import struct
@@ -14,8 +15,8 @@ from PIL import Image
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import grass, grassfx, street_lights, treefx
-from mapcreator.core.beamng import check, formats, from_ac, ground, plants
+from mapcreator.core import grass, grassfx, street_lights, textures, treefx
+from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants
 from mapcreator.core.scene import Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
@@ -471,6 +472,57 @@ def test_lenses_side_by_side_are_a_light_each():
     assert np.allclose(sorted(p[0] for _, p in got), [0.2, 5.2, 50.2], atol=0.01) and np.allclose([p[2] for _, p in got], 6.5)
 
 
+def opened(data):
+    im = Image.open(io.BytesIO(data))
+    im.load()
+    return im
+
+
+@pytest.mark.parametrize("kind, mode, dxgi, block, most", [("color", "RGB", 99, 16, 3.0), ("normal", "RGB", 83, 16, 2.0), ("data", "L", 80, 8, 3.0)])
+def test_a_picture_is_coded_as_the_game_would(kind, mode, dxgi, block, most):
+    im = textures.LIBRARY["asphalt"]().resize((256, 64)).convert(mode)
+    data = dds.dds([im], kind)
+    head = struct.unpack("<4s7I", data[:32])
+    assert head[0] == b"DDS " and head[3:5] == (64, 256) and head[7] == 9  # 256 px down to 1
+    assert data[84:88] == b"DX10" and struct.unpack("<5I", data[128:148]) == (dxgi, 3, 0, 1, 0)
+    blocks = sum(-(-max(1, 256 >> k) // 4) * -(-max(1, 64 >> k) // 4) for k in range(9))
+    assert len(data) == 148 + blocks * block
+    got, want = np.asarray(opened(data).convert(mode), float), np.asarray(im, float)
+    if kind == "normal":  # x and y alone: the game works out z
+        got, want = got[..., :2], want[..., :2]
+    assert np.sqrt(((got - want) ** 2).mean()) < most
+
+
+def test_colours_come_back_as_they_were():
+    """Paint beside asphalt, a slow fade and plain colours: what a block of BC7 holds without a visible loss."""
+    a = np.zeros((64, 64, 3), np.uint8)
+    a[:32] = (90, 88, 85)
+    a[:32, 30:41] = (225, 225, 218)
+    a[32:, :, 0] = np.arange(64) * 4
+    a[32:, :, 1:] = 120
+    a[48:, 32:] = (255, 0, 0)
+    got = np.asarray(opened(dds.dds([Image.fromarray(a)], "color")).convert("RGB"), int)
+    assert np.abs(got - a).max() <= 3
+    steps = np.tile(np.linspace(0, 255, 8).round().astype(np.uint8), (32, 4))
+    got = np.asarray(opened(dds.dds([Image.fromarray(steps)], "data")), int)
+    assert np.abs(got - steps).max() <= 8  # half of one of its eight steps
+    assert got.min() == 0 and got.max() == 255
+
+
+def test_a_cut_out_keeps_its_colour_at_every_size(tmp_path):
+    """A leaf's clear pixels are black in the picture. Made smaller with them, its edges would go dark."""
+    a = np.zeros((64, 64, 4), np.uint8)
+    a[:, ::4] = (60, 120, 50, 255)
+    level = beamng_level.Level("x", tmp_path)
+    colour, opacity = level.cut_out("leaf", Image.fromarray(a, "RGBA"))
+    assert (colour, opacity) == ("/levels/x/art/textures/leaf.color.png", "/levels/x/art/textures/leaf_o.data.png")
+    assert level.files == {"art/textures/leaf.color.dds", "art/textures/leaf_o.data.dds"}
+    data = (tmp_path / "art/textures/leaf.color.dds").read_bytes()
+    last = np.frombuffer(data[-16:], "<u8")  # its smallest size, one pixel: both ends of its block are that colour
+    ends = [int(last[0]) >> (7 + 14 * k) & 127 for k in range(3)]
+    assert np.allclose(np.array(ends) * 2 + 1, (60, 120, 50), atol=4)
+
+
 def test_it_s_morning_as_the_game_counts_time_today(level):
     day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
@@ -479,15 +531,16 @@ def test_it_s_morning_as_the_game_counts_time_today(level):
 def test_the_check_finds_what_s_wrong(level, tmp_path):
     root = tmp_path / "the_block"
     shutil.copytree(level[0] / "levels" / "the_block", root)
-    (root / "art/shapes/world/spare.color.png").write_bytes(b"")
+    (root / "art/shapes/world/spare.color.dds").write_bytes(b"")
     (root / "art/terrains/white.data.png").unlink()
     Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
+    (root / "art/road/side_road.color.dds").write_bytes(b"")
     path = root / "main/MissionGroup/roads/items.level.json"
     road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone"}
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
-    for words in ("nothing uses art/shapes/world/spare.color.png", "white.data.png, which isn't there", "ground's texture set says",
+    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
                   "two objects are called theTerrain", "has no material gone", "two materials are called the_block_texture_set"):
         assert words in found

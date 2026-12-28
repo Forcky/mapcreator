@@ -11,6 +11,7 @@ import logging
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -24,8 +25,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import far_ground, grass, grassfx, section, textures, treefx
-from mapcreator.core.beamng import formats, from_ac, ground, persistent_id, plants
+from mapcreator.core import far_ground, grass, grassfx, section, sprites, textures, treefx
+from mapcreator.core.beamng import dds, formats, from_ac, ground, persistent_id, plants
 from mapcreator.core.scene import Material, Scene
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -96,12 +97,30 @@ class Level:
         self.files.add(local)
 
     def picture(self, name: str, im: Image.Image, folder: str = "art/textures", kind: str = "color") -> str:
-        """A picture's path in the level, written the first time it's asked for. `kind`: "color", "normal" or "data"."""
-        local = f"{folder}/{name}.{kind}.png"
+        """What a material calls a picture in the level: `name.kind.png`. It's written the first time it's asked for, as the
+        `.dds` the game would make of that (`core.beamng.dds`), or every player would wait for theirs to. `kind`: "color",
+        "normal" or "data"."""
+        return self._picture(f"{folder}/{name}.{kind}", lambda: [formats.power_of_two(im)], kind)
+
+    def ground_picture(self, name: str, im: Image.Image, kind: str = "color") -> str:
+        """The same for one of the ground's, which stays a PNG: the game puts all of a level's together itself."""
+        local = f"art/terrains/{name}.{kind}.png"
         if local not in self.files:
-            im = formats.power_of_two(im.convert("L" if kind == "data" else "RGB"))
-            self.put(local, formats.png(im))
+            self.put(local, formats.png(im.convert("L" if kind == "data" else "RGB")))
         return self.path(local)
+
+    def cut_out(self, name: str, im: Image.Image, folder: str = "art/textures", uprights: tuple[float, float] | None = None,
+                opacity: str = "") -> tuple[str, str]:
+        """The two pictures of a cut-out, its colour and its opacity (called `opacity`, or by its own name). Its clear pixels
+        take its own colour at every size, and `uprights` stand at every size too, as on an ordinary track."""
+        sizes = lru_cache(lambda: list(textures.sizes(formats.power_of_two(im.convert("RGBA")), sprites.solid_fill, uprights)))
+        return (self._picture(f"{folder}/{name}.color", sizes, "color"),
+                self._picture(f"{folder}/{opacity or f'{name}_o'}.data", lambda: [s.getchannel("A") for s in sizes()], "data"))
+
+    def _picture(self, local: str, sizes: Callable[[], list[Image.Image]], kind: str) -> str:
+        if f"{local}.dds" not in self.files:
+            self.put(f"{local}.dds", dds.dds(sizes(), kind))
+        return self.path(f"{local}.png")
 
     def material(self, folder: str, made: dict) -> str:
         self.materials.setdefault(folder, {})[made["name"]] = made
@@ -147,9 +166,9 @@ def _mesh_material(level: Level, scene: Scene, mat: Material) -> str:
         return name
     im = _picture_of(scene, mat.texture)
     cut = mat.kind != "opaque"
-    opacity = level.picture(f"{mat.texture}_o", im.convert("RGBA").getchannel("A"), kind="data") if cut else ""
+    colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, im), "")
     return level.material("art/shapes/world", formats.material(
-        name, level.picture(mat.texture, im), opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
+        name, colour, opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
         metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend",
         both_sides=cut or mat.name.startswith(BOTH_SIDES), ground=_first(GROUND_MODELS, mat.name, "")))
 
@@ -374,14 +393,14 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
         n = n / np.linalg.norm(n, axis=-1, keepdims=True)
         return Image.fromarray(np.round((n * 0.5 + 0.5) * 255).astype(np.uint8))
 
-    shared = {"grey_macro": level.picture("grey_macro", grey(301, 2.0, 22), folder),
-              "grey_detail": level.picture("grey_detail", grey(302, 1.0, 26), folder),
-              "normal": level.picture("flat", Image.new("RGB", (px, px), (128, 128, 255)), folder, "normal"),
-              "normal_macro": level.picture("macro", slopes(303, 2.2, 1.5), folder, "normal"),
-              "normal_detail": level.picture("detail", slopes(304, 1.4, 0.5), folder, "normal"),
-              "rough": level.picture("rough", Image.new("L", (px, px), 235), folder, "data"),
-              "white": level.picture("white", Image.new("L", (px, px), 255), folder, "data"),
-              "half": level.picture("half", Image.new("L", (px, px), 128), folder, "data")}
+    shared = {"grey_macro": level.ground_picture("grey_macro", grey(301, 2.0, 22)),
+              "grey_detail": level.ground_picture("grey_detail", grey(302, 1.0, 26)),
+              "normal": level.ground_picture("flat", Image.new("RGB", (px, px), (128, 128, 255)), "normal"),
+              "normal_macro": level.ground_picture("macro", slopes(303, 2.2, 1.5), "normal"),
+              "normal_detail": level.ground_picture("detail", slopes(304, 1.4, 0.5), "normal"),
+              "rough": level.ground_picture("rough", Image.new("L", (px, px), 235), "data"),
+              "white": level.ground_picture("white", Image.new("L", (px, px), 255), "data"),
+              "half": level.ground_picture("half", Image.new("L", (px, px), 128), "data")}
     for name in names:
         source = "terrain" if name == UNDER else name
         ground_class = grass.BY_MATERIAL[source]
@@ -389,7 +408,7 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
         im = _picture_of(scene, texture).convert("RGB").resize((px, px), Image.Resampling.LANCZOS)
         level.material(folder, formats.terrain_material(
             _layer(level, name), _first(GROUND_MODELS, source, "GRASS"),
-            shared | {"colour": level.picture(texture, im, folder)}, ground_class.tile_m))
+            shared | {"colour": level.ground_picture(texture, im)}, ground_class.tile_m))
     level.material(folder, {"name": f"{level.name}_texture_set", "class": "TerrainMaterialTextureSet",
                             "persistentId": persistent_id("texture set", level.name), "baseTexSize": [px, px],
                             "macroTexSize": [px, px], "detailTexSize": [px, px]})
@@ -427,9 +446,9 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
         for m in {m for lod in model.lods for m in lod} - set(materials):
             im, cut = plants.PICTURES[m](), m in plants.CUT_OUT
             folder = "art/shapes/trees"
-            opacity = level.picture(f"{m}_o", im.convert("RGBA").getchannel("A"), folder, "data") if cut else ""
+            colour, opacity = level.cut_out(m, im, folder) if cut else (level.picture(m, im, folder), "")
             materials[m] = level.material(folder, formats.material(
-                f"{level.name}_{m}", level.picture(m, im, folder), opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
+                f"{level.name}_{m}", colour, opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
                 roughness=0.85, ground="" if cut else "WOOD", leaf=cut))
         name = f"{level.name}_{kind}"
         level.put(f"art/shapes/trees/{kind}.dae", plants.shape(model, materials))
@@ -458,9 +477,9 @@ def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> li
             continue
         texture = scene.materials[name].texture if name in scene.materials else ground_class.texture
         im = plants.tinted(atlas, textures.mean_colour(_picture_of(scene, texture).convert("RGB")))
+        colour, opacity = level.cut_out(f"grass_{name}", im, folder, opacity="grass_o")
         material = level.material(folder, formats.material(
-            f"{level.name}_grass_{name}", level.picture(f"grass_{name}", im, folder),
-            opacity=level.picture("grass_o", im.getchannel("A"), folder, "data"), alpha_ref=100, both_sides=True, roughness=0.95,
+            f"{level.name}_grass_{name}", colour, opacity=opacity, alpha_ref=100, both_sides=True, roughness=0.95,
             leaf=True))
         out.append(plants.cover(f"cover_{name}", _layer(level, name), material, ground_class, look))
     return out
