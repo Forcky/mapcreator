@@ -268,6 +268,8 @@ class BendHint:
     car_kmh: float | None = None  # the car's speed there, over ai_kmh where a crest cut its braking (`arrival_speeds`)
     turning: bool = False  # the car has to brake for it while it turns (`entry_hints`): ai_kmh is then the car's
     # speed where it's furthest over, and road_kmh the corner speed there
+    wide_m: float = 0.0  # over 0, a crest throws the car this far wide (`crest_hints`): ai_kmh is then the car's
+    # speed over the crest, and road_kmh the speed the hint brings it down to there
 
     def sections(self, total: float | None = None) -> list[tuple[float, float, float]]:
         """(start, end, pace) in metres along the line: two steps in, the full pace, two steps out, within the
@@ -351,10 +353,11 @@ def bend_paces(line: AiLine, banking: np.ndarray | None = None) -> dict[str, np.
 
 def bend_hints(line: AiLine, banking: np.ndarray | None = None) -> list[BendHint]:
     """Every bend that needs a hint, in order along the line: those the AI would take faster than the road allows
-    (`grip_hints`), and those its cars still can't brake enough for while they turn, with those hints in place
-    (`entry_hints`)."""
+    (`grip_hints`), those its cars still can't brake enough for while they turn, with those hints in place
+    (`entry_hints`), and the crests that would still throw a turning car wide (`crest_hints`)."""
     found = grip_hints(line, banking)
-    return sorted(found + entry_hints(line, found, banking), key=lambda b: b.at)
+    found = found + entry_hints(line, found, banking)
+    return sorted(found + crest_hints(line, found, banking), key=lambda b: b.at)
 
 
 def grip_hints(line: AiLine, banking: np.ndarray | None = None) -> list[BendHint]:
@@ -508,6 +511,92 @@ def entry_hints(line: AiLine, others: Sequence[BendHint] = (), banking: np.ndarr
             if np.max((slowed / mean[lo:hi])[a - lo:b - lo + 1]) <= ENTRY_AIM:
                 break
         out.append(hint)
+    return out
+
+
+# Turning over a crest. The two rules above ask whether a bend is too tight for the car's speed, so neither sees a crest that
+# takes the weight off the tyres while the road still turns a little: at 150 km/h a crest of 180 m leaves none. The car then
+# goes straight on, however wide the bend. On Mount Crosby Road, Queensland (29 Dec 2026), the cars cross a 190 m crest
+# at 156 km/h as a 156 m bend opens out: 31 of 36 left the road there, and none of 17 once a hint had them at 140.
+# So the car's speed (`entry_speeds`) is followed along the line, and what its tyres are short of to hold the turn moves it
+# out: at CREST_SLIDE_M wide it gets a hint. In the 315 logged races the places that picks out had LOGGED.
+CREST_SLIDE_M = 0.5
+CREST_LOAD = 0.55  # only where the crest leaves the tyres less than this share of the car
+CREST_AIM_M = 0.02  # a hint brings the car's slide down to this...
+CREST_SPARE = 1.05  # ...for a car this much faster than reckoned, which is about as far as the reckoning is off
+CREST_LEAD_M = 100.0  # the hint starts this far before the car starts to slide, for it to be slower by then
+CREST_BACK = 0.05  # metres back in for each metre along, once the tyres hold again
+
+
+def crest_slides(radius: np.ndarray, crest: np.ndarray, turn: np.ndarray, car: np.ndarray,
+                 banked: np.ndarray | None = None) -> np.ndarray:
+    """How far wide of the line a car at these speeds (m/s) is carried, every PROFILE_M: where v^2 / R is more than its tyres
+    hold (ENTRY_TYRE_G on the weight a `crest` leaves them, and the banking into the bend), what's missing pushes it
+    out, and once they hold again they stop it, and it comes back in. From nothing again where the line turns the
+    other way."""
+    e = [0.0] * len(radius) if banked is None else banked.tolist()
+    out, wide, speed, was = np.zeros(len(radius)), 0.0, 0.0, 0.0
+    for i, (v, r, k, side) in enumerate(zip(car.tolist(), radius.tolist(), crest.tolist(), np.sign(turn).tolist())):
+        if side != was:
+            wide, speed, was = 0.0, 0.0, side
+        v = max(v, 1.0)
+        short = v * v / r - G * (ENTRY_TYRE_G * max(1.0 - v * v * k / G, 0.0) + e[i])
+        if short > 0 or speed > 0:
+            speed = max(speed + short * PROFILE_M / v, 0.0)
+            wide += speed * PROFILE_M / v
+        else:
+            wide = max(wide - CREST_BACK * PROFILE_M, 0.0)
+        out[i] = wide
+    return out
+
+
+def crest_hints(line: AiLine, others: Sequence[BendHint] = (), banking: np.ndarray | None = None) -> list[BendHint]:
+    """The crests that throw a turning car wide, with the `others` already hinted, each with its hint. Read from the line as
+    written to fast_lane.ai, as `bend_paces` is. One counts where the car is carried CREST_SLIDE_M wide
+    (`crest_slides`), the crest leaves its tyres CREST_LOAD of its weight or less on the way, and without the crest it
+    wouldn't be. The hint runs from CREST_LEAD_M before the slide to where it ends, at the highest pace that stops it,
+    never under the advisory speed's (`bend_paces`). A hint only slows the AI in a bend, so where the road before the
+    crest is straight, and no pace would halve the slide, there's none. `banking` as there, over ENTRY_BANKING."""
+    s = np.asarray(line.length, dtype=float)
+    if len(s) < 3 or s[-1] < ENTRY_MEAN_M:
+        return []
+    grid = np.arange(0.0, s[-1], PROFILE_M)
+    radius = np.maximum(np.interp(grid, s, line.extra[:, 4]), 1.0)
+    turn = np.sign(np.interp(grid, s, line.extra[:, 8]))
+    grade = np.interp(grid, s, line.extra[:, 17])
+    crest = np.maximum(-vertical_curvature(s, np.asarray(line.pos, dtype=float)[:, 1], grid), 0.0)
+    into = np.zeros(len(s)) if banking is None else -np.sign(line.extra[:, 8]) * banking
+    banked = np.maximum(np.interp(grid, s, into) - ENTRY_BANKING, 0.0)
+    given = _hint_paces(grid, others)
+    car = entry_speeds(radius, grade, crest, given, banked=banked)
+    wide = crest_slides(radius, crest, turn, car, banked)
+    level = crest_slides(radius, np.zeros(len(grid)), turn, car, banked)
+    load = 1.0 - car ** 2 * crest / G
+    least = math.floor(math.sqrt(BEND_ADVISORY_FRICTION / BEND_GRIP) * 100) / 100
+    out: list[BendHint] = []
+    away = np.r_[False, wide > 0, False].astype(np.int8)
+    for i0, i1 in zip(np.flatnonzero(np.diff(away) == 1), np.flatnonzero(np.diff(away) == -1)):
+        i = i0 + int(np.argmax(wide[i0:i1]))
+        top = i0 + int(np.argmin(load[i0:i + 1]))
+        if (wide[i] < CREST_SLIDE_M or load[top] > CREST_LOAD or level[i0:i + 1].max() >= CREST_SLIDE_M
+                or grid[i0] < BEND_EDGE_M or grid[i] > grid[-1] - BEND_EDGE_M):
+            continue
+        a, b = max(i0 - int(CREST_LEAD_M), 0), i
+        lo, hi = max(a - int(ENTRY_REACH_M), 0), min(b + int(ENTRY_PAST_M), len(grid))
+        tight = a + int(np.argmin(radius[a:b + 1]))
+        hint = BendHint(start=float(grid[a]), end=float(grid[b]), pace=1.0, at=float(grid[top]), radius_m=float(radius[tight]),
+                        crest_radius_m=float(1.0 / crest[top]), descent=max(-float(np.mean(grade[a:b + 1])), 0.0), banking=0.0,
+                        ai_kmh=float(car[top] * 3.6), road_kmh=float(car[top] * 3.6), wide_m=float(wide[i]))
+        for hundredths in range(95, round(least * 100) - 1, -1):
+            pace = np.minimum(given[lo:hi], _hint_paces(grid[lo:hi], [replace(hint, pace=hundredths / 100)]))
+            slowed = entry_speeds(radius[lo:hi], grade[lo:hi], crest[lo:hi], pace, float(car[lo]), banked[lo:hi])
+            left = crest_slides(radius[lo:hi], crest[lo:hi], turn[lo:hi], slowed * CREST_SPARE, banked[lo:hi])
+            left = left[a - lo:b - lo + 1].max()
+            hint = replace(hint, pace=hundredths / 100, road_kmh=float(slowed[top - lo] * 3.6))
+            if left <= CREST_AIM_M:
+                break
+        if left <= wide[i] / 2:
+            out.append(hint)
     return out
 
 
