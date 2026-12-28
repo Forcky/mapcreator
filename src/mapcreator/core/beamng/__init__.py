@@ -1,4 +1,4 @@
-"""BeamNG.drive's level format: a trial of a second game (`docs/beamng.md`).
+"""BeamNG.drive's level format, the second game (`docs/beamng.md`).
 
 Nothing here is used by an ordinary build. `pipeline.beamng_level` turns a finished track's work folder into a level.
 

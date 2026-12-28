@@ -1,8 +1,7 @@
-# BeamNG.drive: a trial
+# BeamNG.drive, the second game
 
-`scripts/beamng_level.py` turns a finished track into a level for a second game, BeamNG.drive. It's a trial of one road, to
-judge whether a second game is worth building for. No build runs it, the website doesn't offer it, and an ordinary track is
-the same to the byte with or without it.
+`scripts/beamng_level.py` turns a finished track into a level for BeamNG.drive. No build runs it yet and the website doesn't
+offer it yet. An Assetto Corsa track is the same to the byte with or without it.
 
 ```
 mapcreator build examples/grasstree_hill_south.json

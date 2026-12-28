@@ -1,4 +1,4 @@
-"""Make a BeamNG.drive level from a finished track's work folder: a trial (`docs/beamng.md`).
+"""Make a BeamNG.drive level from a finished track's work folder (`docs/beamng.md`).
 
     mapcreator build examples/grasstree_hill_south.json
     python scripts/beamng_level.py WORK_FOLDER OUT_FOLDER [--name LEVEL_NAME] [--preview PICTURE]

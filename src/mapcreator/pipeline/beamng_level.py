@@ -1,6 +1,6 @@
-"""A finished track's work folder made into a level for BeamNG.drive: a trial (`docs/beamng.md`).
+"""A finished track's work folder made into a level for BeamNG.drive (`docs/beamng.md`).
 
-No build runs this, and it changes nothing in the folder it reads: `scripts/beamng_level.py` calls it by hand. It reads what
+No build runs this yet, and it changes nothing in the folder it reads: `scripts/beamng_level.py` calls it by hand. It reads what
 the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has.
 """
 
