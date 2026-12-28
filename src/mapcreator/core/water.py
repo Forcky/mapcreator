@@ -10,6 +10,7 @@ textured like the land. Here:
   corridor's edge cuts across open water, for the same reason.
 - `lowered` wraps an elevation sampler so the terrain inside a body sits a little below its level, so the
   land never pokes through the surface. Near the shore the terrain keeps its own heights and meets the water.
+- `sloped` brings the land down to the water where the elevation model is too coarse to show its shore.
 - `mapped` takes rivers, lakes and dams from a survey's own map instead, where the region has one: narrow rivers, and
   those under trees, are in no 10 m satellite map. A lake lies level. A river's surface falls along it (`_river`): the
   elevation just inside its banks, smoothed along the river, never rising on the way down and kept under its banks.
@@ -37,6 +38,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
+from mapcreator import cpus
 from mapcreator.core import classmap, in_parts
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.unique_rows import unique_rows
@@ -90,6 +92,14 @@ TREE_ROAD_M = 25.0
 JOIN_M = 3.0  # a river's end this near a lake takes its level...
 JOIN_RAMP_M = 60.0
 JOIN_STEP_M = 1.0  # ...unless they differ by more, as at a dam
+
+# The land beside water on a coarse DEM (`sloped`).
+SLOPE_PER_M = 3.0  # it comes down to the water over this many metres for each it would stand over it at the shore...
+SLOPE_MAX_M = 80.0  # ...at most this far
+SLOPE_HOLD_M = 1.0  # from what holds its ground, the road's own first of all
+SLOPE_BANK_M = 0.6  # the bank left at the shore: without one, a narrow bar between two waters went under
+SLOPE_NEIGHBOURS = 40  # places along the shore a point's drop is weighed from
+SLOPE_NEAR_M = 2.0
 
 Sampler = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
@@ -636,6 +646,83 @@ def lowered(dem_sample: Sampler, water: list[WaterBody]) -> Sampler:
         return h
 
     return sample
+
+
+def sloped(dem_sample: Sampler, water: list[WaterBody], region, footprint, stays=(), coarse=None) -> Sampler:
+    """`dem_sample` with the land beside the water brought down to it, where the DEM is too coarse to show the shore. A
+    30 m cell takes in both a reservoir's narrow arm and the hillsides over it, so along the arm's shoreline the ground
+    stood up to 18 m over the water, as a cliff. That height is taken off at the shore, and less and less of it over
+    SLOPE_PER_M times as far (SLOPE_MAX_M at most), or as far as there is to ground that stays where it is: the roads'
+    own (`footprint`) and `stays` (houses, railways). A bank of SLOPE_BANK_M is left at the water. `region`: the terrain
+    corridor, whose edge cuts water where there's no shore. `coarse(x, y)`: which places have such heights; None: all."""
+    if not water:
+        return dem_sample
+    places, over, levels = [], [], []
+    every = shapely.union_all([b.polygon for b in water])
+    reach = every.buffer(SLOPE_MAX_M + SLOPE_HOLD_M, quad_segs=2)
+    shapely.prepare(reach)
+    stays = np.array([g for g in stays if g is not None], dtype=object)
+    hold = shapely.union_all([footprint.intersection(reach), *(stays[shapely.intersects(reach, stays)] if len(stays) else ())])
+    for g in (every, region, hold):
+        shapely.prepare(g)
+    for b in water:
+        at = shapely.get_coordinates(shapely.segmentize(b.polygon.buffer(OUTSIDE_M).boundary, SHORE_SAMPLE_M))
+        at = at[shapely.contains_xy(region, *at.T) & ~shapely.contains_xy(every, *at.T) & ~shapely.contains_xy(hold, *at.T)]
+        if not len(at):
+            continue
+        level = b.level_at(*at.T) + SLOPE_BANK_M
+        h = np.asarray(dem_sample(*at.T), float) - level
+        if coarse is not None:
+            h[~np.asarray(coarse(*at.T), bool)] = 0.0
+        known = np.isfinite(h)
+        places.append(at[known]), over.append(np.maximum(h[known], 0.0)), levels.append(level[known])
+    if not places or not max((o.max(initial=0.0) for o in over)) > 0.0:
+        return dem_sample
+    over, levels = np.concatenate(over), np.concatenate(levels)
+    tree = cKDTree(np.concatenate(places))
+    shore, held = _edges(every), _edges(hold)
+    n = min(SLOPE_NEIGHBOURS, len(over))
+
+    def sample(x, y):
+        h = np.array(dem_sample(x, y), dtype=float, copy=True)
+        flat = h.reshape(-1)
+        p = np.column_stack([np.broadcast_to(v, h.shape).ravel() for v in (x, y)]).astype(float)
+        near = np.flatnonzero(tree.query(p, distance_upper_bound=SLOPE_MAX_M + OUTSIDE_M + SHORE_SAMPLE_M,
+                                         workers=cpus.count())[0] < np.inf)
+        for some in np.array_split(near, len(near) // 100_000 + 1):
+            if not len(some):
+                continue
+            q = p[some]
+            d, k = tree.query(q, k=n, workers=cpus.count())
+            w = 1.0 / (d.reshape(len(q), n) + SLOPE_NEAR_M) ** 3
+            w /= w.sum(axis=1, keepdims=True)
+            drop, level = ((w * v[k.reshape(len(q), n)]).sum(axis=1) for v in (over, levels))
+            points = shapely.points(q)
+            out = np.where(shapely.contains_xy(every, *q.T), 0.0, _away(shore, points))
+            room = np.where(shapely.contains_xy(hold, *q.T), 0.0, np.maximum(_away(held, points) - SLOPE_HOLD_M, 0.0))
+            wide = np.minimum(np.minimum(drop * SLOPE_PER_M, SLOPE_MAX_M), out + room)
+            share = np.where(room > 0.0, 1.0 - np.clip(out / np.maximum(wide, 1e-9), 0.0, 1.0), 0.0)
+            flat[some] = np.fmin(flat[some], np.maximum(flat[some] - drop * share, level))
+        return h
+
+    return sample
+
+
+def _edges(shape) -> shapely.STRtree:
+    """The pieces of a shape's outline, each short enough for a tree of them to find the nearest soon."""
+    lines = shapely.get_parts(shapely.segmentize(shape.boundary, 50.0))
+    ends = [shapely.get_coordinates(g) for g in lines]
+    pairs = [np.stack([e[:-1], e[1:]], axis=1) for e in ends if len(e) > 1]
+    return shapely.STRtree(shapely.linestrings(np.concatenate(pairs)) if pairs else [])
+
+
+def _away(edges: shapely.STRtree, points: np.ndarray) -> np.ndarray:
+    """How far each point is from the nearest of `_edges`."""
+    out = np.full(len(points), np.inf)
+    if len(edges):
+        (i, _), d = edges.query_nearest(points, return_distance=True, all_matches=False)
+        out[i] = d
+    return out
 
 
 def _drawn(b: WaterBody, water: list[WaterBody], beside, under) -> list[shapely.Polygon]:

@@ -176,6 +176,33 @@ def _water(c, rb, dem, settings: Settings, region, extra=None, ground=None) -> t
     return water, water_core.banks(water, corridor, footprint)
 
 
+def _coarse_at(dem):
+    """Which places have heights too coarse to show a shore (`water.sloped`), as a function of points."""
+    if getattr(dem, "resolution_m", 2.0) > FINE_DEM_M:
+        return None
+    return lambda x, y: ~np.asarray(dem.lidar_mask(np.column_stack([x, y])), bool)
+
+
+def _stays(region, settings: Settings, work: WorkDir, c, dem) -> list | None:
+    """What keeps the ground under it where land is brought down to water on coarse heights (`water.sloped`): the houses
+    and railways the scenery stage and this one stand on the DEM's. None on a DEM that's fine throughout."""
+    if getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M:
+        if not hasattr(dem, "lidar_mask"):
+            return None
+        try:
+            dem.lidar_mask(c["xy"][:1])
+        except Exception as e:  # noqa: BLE001 - the shores then stay as the DEM has them
+            log.warning("shores left as they are: the LiDAR index is unavailable (%s: %s)", type(e).__name__, e)
+            return None
+    out = [railways.zone(route_stage.rail_lines(work), 0.0)]
+    if region.buildings is not None:
+        try:  # the scenery stage's own box, so one read serves both
+            out += list(region.buildings(reach.scenery_box(c["xy"]), settings))
+        except Exception as e:  # noqa: BLE001 - a shed by the water may then stand off the ground
+            log.warning("shores not kept off buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
+    return out
+
+
 def _combined_water(water: list[water_core.WaterBody], region) -> list[combined.Item]:
     """The water drawn, for the track's combined data (`core.combined`)."""
     from mapcreator.providers.esa.worldcover import LAND_COVER as WORLDCOVER
@@ -662,7 +689,7 @@ def _road_edges(road: dict) -> np.ndarray:
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
                      decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, verge_climb=None,
-                     walls=None, shoulder=None):
+                     walls=None, shoulder=None, stays=None):
     """The road's ribbon, the stubs (`stubs.build`) and roundabouts (`rb_core.build`), water, and the road, verge, stub,
     ring and terrain meshes for `plan` and `rings`. `crossing`: the roads crossing the route to draw
     (`core.crossing_roads`), kept off the ground the rest takes; what was drawn goes in `crossed["built"]`. `decks`
@@ -672,7 +699,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     `unpainted`: per side, the stations with no edge line (`race_track.edge_gaps`, `section.unmarked_street`), or None.
     `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None.
     `walls` (`retaining_walls.Walls`): the walls the ground stands up behind, or None; what was drawn goes in its
-    `records`. `shoulder`: the sealed shoulders' widths per side (`shoulders.widths`), or None."""
+    `records`. `shoulder`: the sealed shoulders' widths per side (`shoulders.widths`), or None. `stays`: what keeps the
+    ground under it beside water on coarse heights (`_stays`), or None where there are none."""
     ring_pts = rb_core.centres(rings) if rings else None
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
@@ -754,8 +782,11 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         bank_points = np.vstack([bank_points, rail_edges(*mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra), bank_points)])
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
-    # Inside water the terrain sits just under the surface, so the land never shows through it.
-    ground = water_core.lowered(dem.sample, water) if water else dem.sample
+    # Inside water the terrain sits just under the surface, so the land never shows through it. On coarse heights the land
+    # beside it comes down to it as well.
+    shores = water_core.sloped(dem.sample, water, *mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra), stays,
+                               _coarse_at(dem)) if water and stays is not None else dem.sample
+    ground = water_core.lowered(shores, water) if water else dem.sample
     if tunnels:  # over a tunnel's box, at least its crest (`core.tunnels`)
         ground = tunnels.covered(ground)
     if decks:  # batters on fills, the ground kept under open decks, and points under them for the terrain
@@ -1775,6 +1806,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
     dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec)
+    stays = _stays(region, settings, work, c, dem)
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem, race=race_track.venue(work) is not None)
@@ -1881,7 +1913,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                            ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
                                                            tunnels=tun, unpainted=unpainted,
                                                            verge_climb=race_track.VERGE_RISE if place is not None else None,
-                                                           walls=walls, shoulder=shoulder)
+                                                           walls=walls, shoulder=shoulder, stays=stays)
         closed = None
         if stubs_now or ramps_now:
             # Each stub closed off the stage, and police cars at some of the major closures (`core.stub_closures`),
@@ -1919,7 +1951,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                               region, rings=rings_now, crossing=crossing,
                                                               crossed=crossed, decks=decks, ramps=ramps_now,
                                                               ramp_out=ramp_state, kerb=kerb, tunnels=tun, walls=walls,
-                                                              shoulder=shoulder)
+                                                              shoulder=shoulder, stays=stays)
             closed = None
             every = stubs_now + rb_core.exit_stubs(rings_now) + ramps_now
             if every:
