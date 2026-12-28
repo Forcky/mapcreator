@@ -252,7 +252,7 @@ def test_beamng_is_offered_once_the_builder_can_build_it_and_hides_the_other_gam
     assert re.findall(r'name="game" value="([a-z_]+)"( checked)?', html) == [("assetto_corsa", " checked"), ("beamng", "")]
     sent = script[script.index("if (isBeamng()) {"):]
     sent = sent[:sent.index("\n    }\n")]
-    assert "job.beamng = true;" in sent and "delete job.signals;" in sent and "job.layouts = " in sent
+    assert "job.beamng = true;" in sent and 'job.signals = "cycling";' in sent and "job.layouts = " in sent
     # What's made for one game says nothing of the other's installer.
     assert "el.contentManagerLink.hidden = el.acInstall.hidden = el.acByHand.hidden = beamng;" in script
     steps = html[html.index('<div id="beamng-install" hidden>'):html.index('<div id="ac-install">')]

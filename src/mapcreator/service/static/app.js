@@ -1144,10 +1144,11 @@
     if (el.humps.checked && !el.humpsChoice.hidden) job.speed_humps = true;
     if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;
     if (isBeamng()) {
-      // A map is one place that's driven either way, and its traffic lights only flash: neither choice is on show.
+      // A map is one place that's driven either way, and its traffic lights always change, because the game's traffic obeys
+      // them: neither choice is on show.
       job.beamng = true;
       job.layouts = state.raceTrack || isClimb() ? "forward" : "both";
-      delete job.signals;
+      if (!state.race) job.signals = "cycling";
     }
     await send(job, el.submit, "Build my track");
   }
