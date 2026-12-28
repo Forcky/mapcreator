@@ -445,7 +445,7 @@ Vanilla AC ignores this folder. `ext_config.ini` holds:
 A CSP Lua app that shows the road's name and number, its speed limit and the distance left, and warns of fixed speed cameras. The player installs it once, in `assettocorsa/apps/lua/MapCreatorRoads/`, and opens it from the app bar.
 
 - **Why an app, not a script in the track.** A track's own script (`[SCRIPT_...]` in `ext_config.ini`) runs for everyone who drives it, so it couldn't be off unless a player wants it. The track carries only data, `road_guide.json`, which the game never opens and which isn't among the files a server compares.
-- **The app** needs `manifest.ini` and `<folder>.lua`. With `[CORE] LAZY=FULL` nothing of it runs until its window is open. It finds the car on the road's line from its position, and which way it goes from the way it faces, so one file does for both layouts. It reads the track's folder through `ac.getFolder` and `io.load`.
+- **The app** needs `manifest.ini` and `<folder>.lua`. With `[CORE] LAZY=FULL` nothing of it runs until one of its windows is open. It finds the car on the road's line from its position, and which way it goes from the way it faces, so one file does for both layouts. It reads the track's folder through `ac.getFolder` and `io.load`.
 - **The website serves it** as a zip from `apps/lua` down, made by `scripts/pack_app.py`: run that after any change to the app, and commit the zip (a test compares the two).
 - **`road_guide.json`** has everything in metres of stations along the road as built, whichever layout is driven:
 
@@ -457,11 +457,25 @@ A CSP Lua app that shows the road's name and number, its speed limit and the dis
   | `cameras` | at, km/h (0: not mapped) |
   | `line` | x, y, z in the game's axes, station: within 0.5 m of the road's middle |
   | `finish_m` | the finish gate's station for a run `forward` and `back`; on a circuit (`closed`), the line's |
+  | `start_m` | the start gate's, on a road with two ends |
+  | `splits_m` | the split times' stations, in the order each run passes them ("Split times" below) |
 
   With them go `version` (the app takes only 1), `length_m`, the licence and the credits. A race track has no such file.
 - **A camera counts as on the road** within 20 m of its middle, if no other road is nearer by 2 m or the nearer one has the same name (a divided road's other carriageway). Cameras within 60 m of each other are one, and each is warned of both ways: the map doesn't say reliably which way one looks.
 - **The warning** comes 12 seconds ahead, never under 200 m or over 500. The flash is for more than 3 km/h over the limit there, or over the camera's own where the road's isn't known.
 - **Seen in game** (28 Dec 2026, CSP 0.2.11): Content Manager installs the zip, and the names, limits, distance left, camera warning and flash work on both layouts of a road, its tick boxes too. School zones and circuits have only been run outside the game (`tests/test_road_guide.py`). The settings window opens on top of the app's own until it's moved.
+
+### Split times (`app/MapCreatorRoads`, `road_guide.splits`)
+
+The app's second window, "MapCreator Split Times", shows a driver's time at places along a road with two ends, against their best run on it. Driven in game on 29 Dec 2026 on Blackfish Road (3.5 km), both ways: three splits, and the finish as the game had it (4:07.75).
+
+- **Why an app:** the game gives a road with two ends no splits of its own. `AC_TIME` gates beside the `AC_AB` ones don't help: in game (29 Dec 2026), with `AC_TIME_1` and `AC_TIME_2` along the road, with or without `AC_TIME_0`, `currentSector` stayed 0, nothing showed on screen, and at most one sector time came, at the finish. So these tracks have none.
+- **Where:** at the quarters of the run from the start gate to the finish. A road over about 13 km has one about every 3 km, in 12 parts at most, and no part is under 300 m. They're even, so a run each way has them in much the same places. Nothing stands there.
+- **The clock** is the game's own lap clock (`lapTimeMs`), read as the car passes each place and worked out between two frames. At the finish the time is the game's (`previousLapTimeMs`), or the clock's as the car passes the gate if the game counts no lap within half a second. The clock runs on after a car goes back to the pits, and starts again only at the start gate, so a run is dropped when its car is behind that gate again, where every pit box is.
+- **The best run** is the fastest the game counts (`isLastLapValid`), each way and in each car, and never one its AI drove. It's kept in the app's own settings on the player's computer, with where its gates and splits were: if the road is built again with one of them over 5 m from there, it starts afresh. The window's settings have a button to forget it.
+- **In Rally Stage mode** the best run is kept apart from the others (`__CM_CUSTOM_MODE=rally` under `[RACE]` in `race.ini` tells the app). That mode spoils every lap for the game, cut or not, since it keeps its own time, so there the window takes every run and can't tell a cut. The mode's own time differs: it starts at "Go", about 7 s before the car passed the gate in our test, and adds penalties for a reset and for leaving the road.
+- **The table** has room for five places. It shows those passed with their times and how far ahead (green) or behind (red) of the best run each was, and those to come with the best run's times, in grey.
+- **A circuit** has none: the game times its three sectors itself.
 
 ### Grass FX (`core/grass.py`, `core/grassfx.py`)
 

@@ -1,8 +1,10 @@
 -- MapCreator Roads: a Custom Shaders Patch app that shows, on a track made with mapcreator, the road's name and number,
--- its speed limit, the distance left and the fixed speed cameras ahead.
+-- its speed limit, the distance left and the fixed speed cameras ahead, and, in a second window, the time at places along
+-- a road with two ends, against the driver's best run.
 --
--- Everything comes from one file in the track's folder, road_guide.json (docs/ac-format.md, "Road names on screen"). The app
--- only reads it and the car's place, heading and speed. It writes nothing but its own settings and never touches the car.
+-- Everything comes from one file in the track's folder, road_guide.json (docs/ac-format.md, "Road names on screen" and "Split
+-- times"). The app only reads it, the car's place, heading and speed, and the game's own lap clock. It writes nothing but its
+-- settings and each road's best run, and never touches the car.
 --
 -- Part of mapcreator (https://github.com/Forcky/mapcreator), Apache License 2.0.
 
@@ -16,6 +18,10 @@ local WINDOW = 12 -- segments either side of the last one to look in
 local JUMP_M = 100 -- a car that moves further than this between two frames was put there
 
 local WARN_S, WARN_LEAST_M, WARN_MOST_M = 12, 200, 500 -- how far ahead of a camera to say so
+local GRID_M = 300 -- a run starts from the grid behind the start gate, at most this far back
+local SETTLE_S = 0.5 -- how long past the finish to wait for the game's own time
+local SAME_M = 5 -- a gate or a split that has moved further than this isn't the same one
+
 local OVER_KMH = 3 -- how far over the limit counts as too fast at a camera
 local CAUGHT_S, FLASH_S = 5, 0.35
 
@@ -51,14 +57,17 @@ local guide = read()
 
 -- ---- where the car is ----
 
-local here = {
-  segment = nil, -- of the line, that it was last beside
-  at = nil, -- metres along the road
-  way = 1, -- 1 going as the line runs, -1 the other way
-  off = 0, -- metres from the line
-  wait = 0, -- until the next look along the whole line
-  car = nil,
-}
+local function tracker()
+  return {
+    segment = nil, -- of the line, that it was last beside
+    at = nil, -- metres along the road
+    way = 1, -- 1 going as the line runs, -1 the other way
+    off = 0, -- metres from the line
+    wait = 0, -- until the next look along the whole line
+    car = nil,
+  }
+end
+local here = tracker() -- the car on screen
 local caught = { left = 0, flash = 0, kmh = 0, limit = 0 }
 
 -- The nearest place on segments `first` to `last`: the segment, metres along the road, and how far off (squared). Past
@@ -137,35 +146,152 @@ local function pass_cameras(before, kmh)
   end
 end
 
-local function follow(car, index, dt)
+-- Finds a car on the road, from where the tracker `on` last had it, which it returns: nil where it hadn't.
+local function follow(on, car, index, dt)
   local segments = #guide.line - 1
-  if here.car ~= index then here.car, here.segment, here.at, here.wait = index, nil, nil, 0 end
+  if on.car ~= index then on.car, on.segment, on.at, on.wait = index, nil, nil, 0 end
   local segment, at, off = nil, nil, math.huge
-  if here.segment then
-    segment, at, off = nearest(car.position, here.segment - WINDOW, here.segment + WINDOW)
+  if on.segment then
+    segment, at, off = nearest(car.position, on.segment - WINDOW, on.segment + WINDOW)
   end
   if off <= NEAR_M * NEAR_M then
-    here.wait = 0
+    on.wait = 0
   else
-    here.wait = here.wait - dt
-    if here.wait <= 0 then
+    on.wait = on.wait - dt
+    if on.wait <= 0 then
       local s, a, o = nearest(car.position, 1, segments)
       if o < off then segment, at, off = s, a, o end
-      here.wait = off > NEAR_M * NEAR_M and LOOK_EVERY_S or 0
+      on.wait = off > NEAR_M * NEAR_M and LOOK_EVERY_S or 0
     end
   end
-  if not segment then return end
-  local before = here.at
-  here.segment, here.at, here.off = segment, at, math.sqrt(off)
+  if not segment then return nil end
+  local before = on.at
+  on.segment, on.at, on.off = segment, at, math.sqrt(off)
   -- Which way it goes is the way it faces, so a car that spins or backs up a little doesn't change it at once.
   local a, b = guide.line[segment], guide.line[segment + 1]
   local dx, dz = b[1] - a[1], b[3] - a[3]
   local long = math.sqrt(dx * dx + dz * dz)
   if long > 0 then
     local along = (car.look.x * dx + car.look.z * dz) / long
-    if not before or math.abs(along) > 0.5 then here.way = along < 0 and -1 or 1 end
+    if not before or math.abs(along) > 0.5 then on.way = along < 0 and -1 or 1 end
   end
-  if settings.cameras and before and here.off < LOST_M then pass_cameras(before, car.speedKmh) end
+  return before
+end
+
+-- ---- the times along a run ----
+
+-- Whether CSP's Rally Stage mode is running. It keeps its own time from its own "Go" and marks every lap as one that doesn't
+-- count, so runs in it have a best of their own, whatever the game says of them.
+local function rally_stage()
+  local ok, mode = pcall(function() return ac.INIConfig.raceConfig():get('RACE', '__CM_CUSTOM_MODE', '') end)
+  return ok and mode == 'rally'
+end
+
+-- The game's lap clock starts at a road's start gate and stops at its finish, but the game takes no time in between. So the
+-- app reads the clock as the car goes past each of the file's splits, and keeps the best run each way in each car.
+local run -- nil where the track has no splits
+do
+  local starts = guide and guide.start_m or {}
+  local key = starts.forward and 'forward' or 'back'
+  if starts.forward and starts.back and string.sub(ac.getTrackLayout() or '', 1, 7) == 'reverse' then key = 'back' end
+  if starts[key] then
+    run = {
+      way = key == 'forward' and 1 or -1,
+      start = starts[key],
+      marks = {}, -- the splits' stations as they come, then the finish's
+      times = {}, -- when the car went past each, in ms
+      best = nil, -- and those of the best run before this one
+      last = 0, -- the last one passed
+      on = false, -- between the start gate and the finish
+      gone = false, -- the car has left the start gate behind
+      wait = nil, -- past the finish by its place, for the game's own time
+      counts = true, -- not where the game says the run just finished doesn't, or drove it itself
+      saved = false, -- it's now the best
+      clock = 0, -- the game's, and its count of laps, a frame ago
+      laps = nil,
+      rally = rally_stage(),
+    }
+    run.key = 'best.' .. ac.getTrackID() .. '.' .. key .. (run.rally and '.rally.' or '.')
+    for i, m in ipairs(guide.splits_m[key]) do run.marks[i] = m end
+    run.marks[#run.marks + 1] = guide.finish_m[key]
+  end
+end
+local driver = tracker() -- the player's own car, whatever is on screen
+
+local function numbers(text)
+  local out = {}
+  for n in string.gmatch(text, '[^,]+') do out[#out + 1] = tonumber(n) end
+  return out
+end
+
+-- The best run kept for this road, way and car; nil where there's none, or the road has been built anew with its gates or
+-- splits somewhere else.
+local function kept()
+  local marks, times = string.match(ac.storage[run.key .. ac.getCarID(0)] or '', '^([^|]+)|([^|]+)$')
+  if not marks then return nil end
+  marks, times = numbers(marks), numbers(times)
+  if #marks ~= #run.marks + 1 or #times ~= #run.marks or math.abs(marks[1] - run.start) > SAME_M then return nil end
+  for i, m in ipairs(run.marks) do
+    if math.abs(marks[i + 1] - m) > SAME_M then return nil end
+  end
+  return times
+end
+
+local function keep()
+  ac.storage[run.key .. ac.getCarID(0)] = string.format('%.1f,%s|%s', run.start, table.concat(run.marks, ','),
+    table.concat(run.times, ','))
+end
+
+-- An empty table, for a run that starts now or one to come.
+local function clear(on)
+  run.on, run.gone, run.wait, run.times, run.last = on, false, nil, {}, 0
+  run.counts, run.saved, run.best = true, false, kept()
+end
+
+local function over(car)
+  run.on, run.wait = false, nil
+  for i = 1, #run.marks do
+    if not run.times[i] then return end
+  end
+  local n = #run.marks
+  run.counts = (car.isLastLapValid or run.rally) and not car.isAIControlled
+  run.saved = run.counts and not (run.best and run.best[n] <= run.times[n])
+  if run.saved then keep() end
+end
+
+local function time_run(dt)
+  local car = ac.getCar(0)
+  if not car or ac.getSim().isReplayActive then return end
+  local clock, laps, was = car.lapTimeMs, car.lapCount, run.clock
+  local before, n = follow(driver, car, 0, dt), #run.marks
+  if not run.laps then run.laps, run.best = laps, kept() end
+  local past = driver.at and (driver.at - run.start) * run.way or 0
+  -- Every pit box is behind the start gate, and the game's clock runs on in them: only the car's place tells it's back there.
+  if run.gone and past < 0 then clear(false) end
+  run.gone = run.gone or run.on and past > SAME_M
+  if run.on and before then
+    local moved = (driver.at - before) * run.way
+    for i, m in ipairs(run.marks) do
+      local d = (m - before) * run.way
+      if d > 0 and d <= moved and moved <= JUMP_M and not run.times[i] then
+        run.times[i] = was + math.max(clock - was, 0) * d / moved
+        run.last = i
+        if i == n then run.wait = SETTLE_S end
+      end
+    end
+  end
+  if laps > run.laps and run.on then -- the game has the car over the finish, and its own time for the run
+    if car.previousLapTimeMs > 0 then run.times[n], run.last = car.previousLapTimeMs, n end
+    over(car)
+  elseif run.wait then -- it's past the finish, and the game hasn't said so
+    run.wait = run.wait - dt
+    if run.wait <= 0 then over(car) end
+  elseif clock > 0 and (was == 0 or clock < was) then
+    if driver.at and past > -GRID_M and past < JUMP_M then clear(true) end
+  elseif clock < was then -- the session starts again
+    clear(false)
+  end
+  run.clock, run.laps = clock, laps
 end
 
 -- ---- what it shows ----
@@ -224,7 +350,8 @@ function script.windowMain(dt)
     local index = math.max(ac.getSim().focusedCar, 0)
     local car = ac.getCar(index)
     if car then
-      follow(car, index, dt)
+      local before = follow(here, car, index, dt)
+      if settings.cameras and before and here.off < LOST_M then pass_cameras(before, car.speedKmh) end
       caught.left, caught.flash = math.max(caught.left - dt, 0), math.max(caught.flash - dt, 0)
     end
     if car and here.off > LOST_M and caught.left <= 0 then
@@ -260,6 +387,84 @@ function script.windowMain(dt)
     end
   end
   if ui.popDWriteFont then ui.popDWriteFont() end
+end
+
+-- ---- the split times ----
+
+local TALL, ROWS = 214, 5 -- the window's height as designed, and how many of the times it has room for
+local SPLITS_WIDE = 300
+local FASTER, SLOWER = rgbm(0.25, 0.85, 0.4, 1), rgbm(1, 0.42, 0.36, 1)
+local DIM = rgbm(0.78, 0.81, 0.85, 0.6)
+
+-- Both in hundredths, cut off as the game's own are, so a time and a difference on the screen add up.
+local function hundredths(ms) return math.floor(ms / 10) end
+
+local function clock_words(ms)
+  local c = hundredths(ms)
+  return string.format('%d:%02d.%02d', math.floor(c / 6000), math.floor(c / 100) % 60, c % 100)
+end
+
+-- How far behind the best run (+) or ahead of it (-) the car was at mark `i`, and the colour for it; nil without a best run.
+local function difference(i)
+  if not run.best or not run.times[i] then return nil end
+  local c = hundredths(run.times[i]) - hundredths(run.best[i])
+  local a = math.abs(c)
+  local words = a < 6000 and string.format('%d.%02d', math.floor(a / 100), a % 100) or clock_words(a * 10)
+  return (c > 0 and '+' or c < 0 and '−' or '') .. words, c > 0 and SLOWER or FASTER
+end
+
+local function no_splits()
+  if guide and guide.closed then return 'A circuit: the game times its sectors' end
+  if guide then return 'Build this track again for split times' end
+  return 'This track has no split times'
+end
+
+function script.windowSplits(dt)
+  local size = ui.windowSize()
+  local k = math.min(size.x / SPLITS_WIDE, size.y / TALL)
+  local rows = run and math.min(ROWS, #run.marks) or 0
+  local w, h = size.x, (TALL - 28 * (ROWS - math.max(rows, 1))) * k -- no taller than what's in it
+  ui.drawRectFilled(vec2(0, 0), vec2(w, h), PANEL, 10 * k)
+  if ui.pushDWriteFont then ui.pushDWriteFont('Segoe UI;Weight=SemiBold') end
+  if not run then
+    text(no_splits(), 18 * k, 16 * k, 0, w - 32 * k, h, FAINT)
+  else
+    local n, x, wide = #run.marks, 16 * k, w - 32 * k
+    -- On top, the clock as it runs, or the run just finished; beside it, how the car stood at the last place it passed.
+    local total = run.times[n] or run.on and run.clock or 0
+    text(clock_words(total), 34 * k, x, 8 * k, wide * 0.55, 48 * k, WHITE)
+    local words, color = difference(run.last)
+    if not run.counts then
+      words, color = 'Not counted', FAINT
+    elseif not words then
+      words, color = run.saved and 'First run' or '', FAINT
+    end
+    text(words, 26 * k, x + wide * 0.55, 8 * k, wide * 0.45, 48 * k, color, ui.Alignment.End)
+    -- Below, the places one by one: those passed with their times, those to come with the best run's, in grey.
+    local first = math.max(math.min(run.last - ROWS + 2, n - ROWS + 1), 1)
+    for row = 0, rows - 1 do
+      local i, y, high = first + row, (62 + 28 * row) * k, 28 * k
+      local time = run.times[i] or run.best and run.best[i]
+      local here_now = run.times[i] and WHITE or DIM
+      local place = i == n and 'Finish' or string.format('%.1f km', math.abs(run.marks[i] - run.start) / 1000)
+      text(place, 17 * k, x, y, wide * 0.32, high, here_now)
+      if time then text(clock_words(time), 17 * k, x + wide * 0.32, y, wide * 0.36, high, here_now, ui.Alignment.End) end
+      local by, tint = difference(i)
+      if by then text(by, 17 * k, x + wide * 0.68, y, wide * 0.32, high, tint, ui.Alignment.End) end
+    end
+  end
+  if ui.popDWriteFont then ui.popDWriteFont() end
+end
+
+function script.update(dt)
+  if run then time_run(dt) end
+end
+
+function script.windowSplitsSettings(dt)
+  if run and ui.button('Forget my best run on this road in this car') then
+    ac.storage[run.key .. ac.getCarID(0)] = ''
+    run.best = nil
+  end
 end
 
 local function tick(label, key)

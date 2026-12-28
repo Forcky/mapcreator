@@ -11,6 +11,8 @@ compares its players' files: only the app does (`app/MapCreatorRoads`), which a 
   another road or nearest a road of the same name, which is this one's other carriageway. Each holds for the traffic both ways. The map gives 42 in 100 of Australia's a direction, but of 362 whose
   watched way is mapped as well (14 Dec 2026), 78 in 100 point along the traffic and 21 against it, so a direction doesn't
   say which way is watched. A warning too many was chosen over one missed.
+- **Split times** (`splits`) are places between a run's start gate and its finish, each way, where the app takes the time and
+  sets it against the driver's best run. Nothing stands there. The game has none of its own on a road with two ends.
 """
 
 from __future__ import annotations
@@ -37,6 +39,9 @@ SLACK_M = 2.0  # two roads this alike in how near they are to a camera are as ne
 SAME_M = 60.0  # cameras this near each other, at one intersection, are one
 STRAY_M = 0.5  # how far the line given may stray from the road's middle
 LONGEST_M = 200.0  # and how far apart its points may be: heights change between them
+SPLIT_EVERY_M = 3000.0  # about how far apart the split times are: some two minutes' driving on a hilly road
+SPLIT_PARTS = 4, 12  # the parts they cut a run into: quarters on all but a long road, and no more than a driver can follow
+SPLIT_LEAST_M = 300.0  # and no part shorter than this
 
 
 @dataclass(frozen=True)
@@ -140,14 +145,28 @@ def line(points: np.ndarray, s) -> list[list]:
     return [[*(round(float(v), 1) for v in points[i]), round(float(s[i]), 1)] for i in sorted(keep)]
 
 
-def document(plan: dict, points: np.ndarray, s, *, closed: bool, finish: dict[int, float]) -> dict:
+def splits(start: float, finish: float) -> list[float]:
+    """The stations of the split times on a run from the start gate to the finish, in the order they're driven: evenly
+    spaced, so a run each way has them in much the same places."""
+    long, (least, most) = abs(finish - start), SPLIT_PARTS
+    parts = min(max(round(long / SPLIT_EVERY_M), least), most, max(int(long / SPLIT_LEAST_M), 1))
+    return [start + (finish - start) * k / parts for k in range(1, parts)]
+
+
+def document(plan: dict, points: np.ndarray, s, *, closed: bool, finish: dict[int, float],
+             start: dict[int, float] | None = None) -> dict:
     """The file: the mesh stage's `plan` (`roads`, `limits`, `schools` and `cameras`, in metres of stations, and the `credits`)
     with the road's line to find a car on. `finish`: the station of the finish gate for a run going as the stations do (1) and
-    for the other way (-1), of those the track has; on a circuit (`closed`), of the line where a lap ends."""
+    for the other way (-1), of those the track has; on a circuit (`closed`), of the line where a lap ends. `start`: and of
+    the start gate, on a road with two ends, whose split times then go in."""
+    ways, start = ((1, "forward"), (-1, "back")), start or {}
     return {"version": FORMAT_VERSION, "license": combined.LICENCE,
             "license_url": "https://opendatacommons.org/licenses/odbl/1-0/", "credits": plan["credits"],
             "closed": closed, "length_m": round(float(s[-1]), 1),
-            "finish_m": {k: round(float(finish[d]), 1) for d, k in ((1, "forward"), (-1, "back")) if d in finish},
+            "finish_m": {k: round(float(finish[d]), 1) for d, k in ways if d in finish},
+            **({} if closed or not start else {
+                "start_m": {k: round(float(start[d]), 1) for d, k in ways if d in start},
+                "splits_m": {k: [round(m, 1) for m in splits(start[d], finish[d])] for d, k in ways if d in start}}),
             **{k: [[round(v, 1) if isinstance(v, float) else v for v in row] for row in plan[k]]
                for k in ("roads", "limits", "schools", "cameras")},
             "line": line(points, s)}
