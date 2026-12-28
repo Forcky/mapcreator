@@ -192,6 +192,44 @@ def test_an_open_stubs_mouth_keeps_its_points_where_the_triangles_lose_an_edge(m
     assert longest(kept) == pytest.approx(longest(whole)) and longest(kept) < 5
 
 
+def test_an_open_stub_eases_onto_a_steep_street():
+    # Hillborough Road at Cascade Road: 1 in 5 from the edge of a level road, 0.8 g at 44 km/h as it was first drawn.
+    grade = np.interp(np.arange(30), [0, 8, 20, 26], [0.02, 0.22, 0.22, 0.18])
+    z = 90 + np.concatenate([[0], np.cumsum(grade)])
+    e = stubs._eased(z)
+    assert np.abs(np.diff(z, 2)).max() > 0.024 and np.abs(np.diff(e, 2)).max() < 0.016
+    assert e[:2] == pytest.approx(z[:2]) and e[-1] - e[-2] == pytest.approx(z[-1] - z[-2])
+    assert abs(e[-1] - z[-1]) <= stubs.OPEN_SHIFT_M + 1e-6 and np.diff(e).max() <= np.diff(z).max() + 1e-9
+    gentle = 90 + 0.004 * np.arange(30.0) ** 2
+    assert stubs._eased(gentle) is gentle
+
+
+def test_an_open_stubs_mouth_doesn_t_double_back_along_the_road(monkeypatch):
+    """A wide corner's flare can leave the road's edge by millimetres in its first metre, inside the edge's last step."""
+    import tests.test_stubs as ts
+
+    def spiked(plan):
+        for st in plan:
+            points = st["flares"]["downstream"]["points"]
+            a, b = np.array(points[0]), np.array(points[1])
+            row = st["flares"]["downstream"]["mainline_row"]
+            back = np.array([c["xy"][row - 1][0] - c["xy"][row][0], c["xy"][row - 1][1] - c["xy"][row][1], 0.0])
+            points.insert(1, (a + 0.78 * back / np.hypot(*back[:2])).tolist())
+            assert np.hypot(*(a - b)[:2]) > 0.1
+        return plan
+
+    c, sec, plan, rb, _ = ts.built([ts.junction(300.0, 90.0, jid=0)], dem_h=ts.GROUND - 0.4)
+    legs = {}
+    for is_open in (False, True):
+        st = json.loads(json.dumps(plan))
+        st[0]["open"] = is_open
+        legs[is_open] = stubs._leg(spiked(st)[0], rb, ts.flat(ts.GROUND - 0.4), True, np.zeros((0, 2)))
+    closed, drawn = legs[False].flares["downstream"][2], legs[True].flares["downstream"][2]
+    assert len(closed) - len(drawn) == 1 and shapely.Polygon(legs[True].ring).is_valid
+    whole = stubs._triangulate(legs[True].ring, legs[True].inner, keep=True)
+    assert whole.max() == len(legs[True].ring) + len(legs[True].inner) - 1
+
+
 # -- finding the joints --------------------------------------------------------------------------------------------------
 
 def _junction(node, xy, towards, side="left"):

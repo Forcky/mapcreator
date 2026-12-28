@@ -57,6 +57,7 @@ import numpy as np
 import shapely
 from scipy.interpolate import RBFInterpolator
 from scipy.ndimage import uniform_filter1d
+from scipy.optimize import linprog
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator.core import centreline as cl
@@ -85,6 +86,10 @@ DEM_SMOOTH_M = 15.0
 MIN_RIBBON_M = 10.0  # a stub with less than this of its own ribbon past the throat is left out
 CLEAR_M = 0.5  # between a stub's verge and another part of the route's verge, or another stub's
 SHRINK = 0.5  # a stub overlapping another tries again with its flares' radii this much smaller (to the minimum)
+SPIKE_M = 0.01  # an open stub's flare has no point this near the road's edge past its first: its throat would double back
+OPEN_RIBBON_M = 15.0  # as MIN_RIBBON_M, for an open stub: a longer one is tried instead (`pipeline.joins.JOIN_M`)
+OPEN_BEND = 0.012  # a metre: an open stub's grade changes no faster where there's room, 0.2 g at 45 km/h, and there's
+OPEN_SHIFT_M = 0.3  # room for it with its end this much above or below the ground (`_eased`)
 OPEN_LEVEL = 0.8  # an open stub has only its own crown within this share of its length past its first full row
 THROAT_STEP_M = 1.0  # an open stub's throat has points inside it this far apart (`_through`),
 THROAT_BESIDE_M = 6  # takes its slope from this much of the road and the stub beside it,
@@ -375,7 +380,7 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
                         "tangent": tangent, "angle": math.degrees(alpha)}
         first = max(first, k_t2)
     first = max(first, int(min_first))
-    if n_rows - 1 - first < MIN_RIBBON_M:
+    if n_rows - 1 - first < (OPEN_RIBBON_M if j.get("open") else MIN_RIBBON_M):
         return None, "short"
 
     # Each flare is drawn in the mainline's own frame (station, offset beyond the centreline), where its edge is a
@@ -440,6 +445,10 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
         return main_h + wgt * (stub_h - main_h)
 
     z = height(rows_xy)
+    if j.get("open"):  # `height` reads `own`, so its whole surface follows
+        main_z, wgt = near.surface(rows_xy, side), _smoothstep(near.beyond(rows_xy, side) / blend)
+        own = np.where(wgt > 0.05, main_z + (_eased(z) - main_z) / np.maximum(wgt, 0.05), own)
+        z = height(rows_xy)
     z_left = height(rows_xy + w * rows_n)
     z_right = height(rows_xy - w * rows_n)
     if j.get("open"):
@@ -1096,6 +1105,31 @@ def ground_height(stub: dict, d: float, lateral: float, dem_sample=None) -> floa
 SKIRTS_APART_M = 0.1  # each of two roads' skirts stops this far short of half way between them
 
 
+def _eased(z: np.ndarray) -> np.ndarray:
+    """An open stub's heights every metre, with its grade changing as evenly as it can: a street that climbs at 1 in 5
+    from the edge of a level road is a sharp dip at 45 km/h. It leaves the road as the road slopes and ends as steep as
+    it did, up to OPEN_SHIFT_M higher or lower there, and is nowhere steeper than it was."""
+    n, bend = len(z), np.abs(np.diff(z, 2))
+    if n < 6 or bend.max() <= OPEN_BEND:
+        return z
+    # The least fastest change (`t`, not under OPEN_BEND) and, a little, the least distance from the heights it had (`e`).
+    eye, zero = np.eye(n), np.zeros
+    second, first = np.diff(eye, 2, axis=0), np.diff(eye, axis=0)
+    grade = np.diff(z)
+    steep = max(np.abs(grade).max(), 1e-6)
+    a_ub = np.vstack([np.hstack([second, zero((n - 2, n)), -np.ones((n - 2, 1))]),
+                      np.hstack([-second, zero((n - 2, n)), -np.ones((n - 2, 1))]),
+                      np.hstack([first, zero((n - 1, n + 1))]), np.hstack([-first, zero((n - 1, n + 1))]),
+                      np.hstack([eye, -eye, zero((n, 1))]), np.hstack([-eye, -eye, zero((n, 1))])])
+    b_ub = np.concatenate([zero(2 * (n - 2)), np.full(2 * (n - 1), steep), z, -z])
+    a_eq = np.hstack([np.vstack([eye[:2], first[-1:]]), zero((3, n + 1))])
+    bounds = [(None, None)] * (n - 1) + [(z[-1] - OPEN_SHIFT_M, z[-1] + OPEN_SHIFT_M)] + [(0, None)] * n \
+        + [(OPEN_BEND, None)]
+    got = linprog(np.concatenate([zero(n), np.full(n, 1e-4 / n), [1.0]]), a_ub, b_ub, a_eq,
+                  np.concatenate([z[:2], grade[-1:]]), bounds, method="highs")
+    return got.x[:n] if got.success else z
+
+
 def side_caps(xy: np.ndarray, nrm: np.ndarray, others: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray]:
     """How far from each centreline point its skirt may reach on each side so it stays nearer its own centreline than
     any of `others` (another road's centreline points): for a point q at distance D, off to the side by a, at most
@@ -1366,6 +1400,10 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray,
         col = rc.start if es > 0 else rc.stop - 1
         fxy[-1], fh[-1] = (sb.e[0, col], sb.n[0, col]), sb.h[0, col]
         fxy, fh = _dedupe(fxy, fh)
+        if st.get("open"):
+            off = shapely.distance(shapely.LineString(main_edge), shapely.points(fxy)) > SPIKE_M
+            off[[0, -1]] = True
+            fxy, fh = fxy[off], fh[off]
         flares[name] = (es, row, fxy, fh)
     across = [(sb.e[0, cc], sb.n[0, cc], sb.h[0, cc]) for cc in range(rc.start, rc.stop)]  # stub's left to right
     if flares["downstream"][0] < 0:
