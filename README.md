@@ -82,7 +82,7 @@ Each state and territory adds to that, or has something better:
 
 Where the table has nothing for a road, the build goes by OpenStreetMap or by a rule. Guard rails follow the ground's slope, lane widths the kind of road, and footpaths get a standard width. Paddock fences are made up only where there are land parcels to follow.
 
-**In New Zealand**, heights come from the national 1 m LiDAR model, or an 8 m model from contours where no survey has been flown. Each tree stands where the LiDAR has it. The road, buildings, speed limits and land cover come from OpenStreetMap, and a copy you run yourself can also read New Zealand's own building outlines, land parcels and speed limits. Signs and paint follow New Zealand's rules. [docs/new-zealand.md](docs/new-zealand.md) has what's still missing.
+**In New Zealand**, heights come from the national 1 m LiDAR model, or an 8 m model from contours where no survey has been flown. Each tree stands where the LiDAR has it. The road and most of what's mapped beside it come from OpenStreetMap. Buildings, farm fences, footpath widths and speed limits come from New Zealand's own records where a site keeps a copy of them, and otherwise OpenStreetMap stands in. Signs and paint follow New Zealand's rules. [docs/new-zealand.md](docs/new-zealand.md) has what's still missing.
 
 The help page [Data in each state](https://mapcreator.com.au/help/state-data) says what the site uses today. A copy you run yourself reads several of these from local files that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

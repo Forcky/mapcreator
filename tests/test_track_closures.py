@@ -74,6 +74,18 @@ def test_a_skipped_track_and_a_track_too_short_for_its_tape_get_nothing():
     assert p.meshes == [] and p.stats == {"tracks": 0, "left_out": 1, "vertices": 0}
 
 
+def test_a_track_a_shut_gate_closes_has_no_tape_or_sign_but_keeps_its_strip():
+    c, sec = road()
+    tracks = [side(300.0, 90.0, did=1), side(500.0, 90.0, did=2)]
+    p = stub_closures.place_tracks(tracks, c, sec, FRAME, flat_top, gated={1})
+    assert [r.get("left_out") for r in p.records] == ["shut_gate", None] and len(mouth_of(p)) == 2
+    assert p.stats["tracks"] == 1 and p.stats["left_out"] == 1
+    alone = stub_closures.place_tracks(tracks[1:], c, sec, FRAME, flat_top)
+    assert sum(len(m.positions) for m in tape_of(p)) == sum(len(m.positions) for m in tape_of(alone))
+    p = stub_closures.place_tracks(tracks[:1], c, sec, FRAME, flat_top, gated={1})
+    assert not tape_of(p) and len(mouth_of(p)) == 1 and set(p.materials) == {stub_closures.MOUTH_MATERIAL}
+
+
 def test_a_taped_track_s_first_metres_are_drawn_as_a_dirt_strip_over_the_ground():
     c, sec = road()
     p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, flat_top)

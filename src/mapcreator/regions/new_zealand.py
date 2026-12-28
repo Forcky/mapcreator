@@ -9,6 +9,8 @@
 - Buildings and land parcels are LINZ's, with OpenStreetMap's heights and levels for the buildings. Where LINZ's buildings
   can't be reached, OpenStreetMap's stand in for all of them: it holds about three in four.
 - Speed limits are the National Speed Limit Register's (`providers.nzta.speed_limits`), over OpenStreetMap's.
+- Those that come from ArcGIS Online (buildings, parcels, speed limits and Otago's land cover) are read from one local file
+  where there is one (`providers.nz_records`).
 - Everything else mapped is OpenStreetMap's, as on Australia's mainland.
 
 What was measured in Australian streets isn't made up here: driveways, fences between houses, letterboxes, solar panels,
