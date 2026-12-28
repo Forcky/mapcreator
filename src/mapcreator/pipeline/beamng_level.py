@@ -512,7 +512,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level, stats = Level(name), {}
     centre = work.arrays(profile_stage.STAGE, "centreline.npz")
     sec = work.arrays(section_stage.STAGE, "section.npz")
-    c = {k: centre[k] for k in ("s", "xy", "z")}
+    c = {k: centre[k] for k in ("s", "xy", "z", "heading")}
     scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
     look = track_stage._grass_look(work)
     track_stage._match_far_ground([scene, far], look)
@@ -596,7 +596,7 @@ def region_of(work: WorkDir) -> regions.Region:
 
 def _preview(work: WorkDir, picture: Path | None) -> bytes:
     """`picture`, or without one the ordinary track's own preview."""
-    path = picture or next((work.root / track_stage.STAGE).glob("*/ui/*/preview.png"))
+    path = picture or next((work.root / track_stage.STAGE).glob("*/ui/**/preview.png"))
     with Image.open(path) as im:
         return formats.png(im.convert("RGB"))
 
