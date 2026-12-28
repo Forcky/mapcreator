@@ -15,7 +15,7 @@ TOKEN = "w" * 40
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 IP = "203.0.113.7"
 MELBOURNE = {"lon": 144.96, "lat": -37.81}  # supported (national data) but a different region from Hobart
-AUCKLAND = {"lon": 174.76, "lat": -36.85}  # outside the supported area
+NOUMEA = {"lon": 166.45, "lat": -22.27}  # outside the supported area
 
 
 class FakeRouter:
@@ -114,7 +114,7 @@ def test_out_of_area_names_the_supported_regions(client):
     r = submit(client, {**job(), "waypoints": [{"lon": 147.0, "lat": -43.85}, {"lon": 147.0, "lat": -44.05}]})
     assert r.status_code == 422
     assert r.json()["detail"] == "Point 2 is outside the supported area. Supported regions: Tasmania, Australia, New Zealand."
-    far = submit(client, {**job(), "waypoints": [job()["waypoints"][0], AUCKLAND]})
+    far = submit(client, {**job(), "waypoints": [job()["waypoints"][0], NOUMEA]})
     assert far.status_code == 422 and "too far apart" in far.json()["detail"]
 
 

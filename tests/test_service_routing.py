@@ -16,6 +16,7 @@ from mapcreator.service.routing import (DevRouter, GraphHopperRouter, NoRoute, O
 HOBART = [Waypoint(lon=147.301, lat=-42.8001), Waypoint(lon=147.319, lat=-42.7999)]
 MELBOURNE = Waypoint(lon=144.96, lat=-37.81)
 AUCKLAND = Waypoint(lon=174.76, lat=-36.85)
+NOUMEA = Waypoint(lon=166.45, lat=-22.27)  # outside every region
 # Roads from (a fake) Overpass, whatever the local configuration says.
 OVERPASS = replace(config.load(), osm_index="")
 
@@ -31,6 +32,8 @@ def test_check_region_names_the_supported_regions():
     assert check_region(HOBART).key == "tas"
     assert check_region([MELBOURNE]).key == "au55"  # the national fallback
     with pytest.raises(OutOfArea, match="Point 2 .*Tasmania, Australia"):
+        check_region([HOBART[0], NOUMEA])
+    with pytest.raises(OutOfArea, match="same region"):
         check_region([HOBART[0], AUCKLAND])
     with pytest.raises(OutOfArea, match="same region"):
         check_region([HOBART[0], MELBOURNE])
@@ -224,7 +227,7 @@ def test_dev_router_failures_are_logged_too(caplog):
 
 def test_a_point_out_of_area_is_not_a_router_failure(caplog):
     with caplog.at_level("WARNING", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
-        _router(lambda req: httpx.Response(200)).preview([HOBART[0], AUCKLAND])
+        _router(lambda req: httpx.Response(200)).preview([HOBART[0], NOUMEA])
     assert _preview_warnings(caplog) == []
 
 
@@ -256,10 +259,10 @@ def test_a_refused_preview_is_logged_at_info_without_the_points(caplog, coords, 
 
 def test_a_point_out_of_area_is_logged_at_info_without_the_points(caplog):
     with caplog.at_level("DEBUG", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
-        _router(lambda req: httpx.Response(200)).preview([HOBART[0], AUCKLAND])
+        _router(lambda req: httpx.Response(200)).preview([HOBART[0], NOUMEA])
     [line] = _preview_info(caplog)
     assert re.fullmatch(r"route preview refused: out_of_area; 2 points, \d+\.\d km point to point", line)
-    assert not any(c in line for c in ("147.", "42.", "174.", "36."))
+    assert not any(c in line for c in ("147.", "42.", "166.", "22."))
     with caplog.at_level("DEBUG", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
         DevRouter(settings=OVERPASS, fetch=lambda q, s: straight_road()).preview([MELBOURNE, HOBART[0]])
     assert _preview_info(caplog)[-1].startswith("route preview refused: out_of_area; 2 points, ")
