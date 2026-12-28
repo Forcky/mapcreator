@@ -35,6 +35,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
+| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their leaves move in a light breeze, most at a branch's end. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
@@ -113,6 +114,15 @@ a long bend that slowly tightens is called from its start. One that turns less t
 115 m on Dyers Pass Road, 141 m on Macquarie Pass and 200 m on the south side of Grasstree Hill Road; the game's own stages have
 one for every 67 to 122 m.
 
+## Races against the computer
+
+`core/beamng/races.py` makes one of the game's own "AI race" missions for each way the road is driven: laps on a circuit, once from
+end to end on a road. The computer's cars are copies of the player's own, 3 of them unless the player picks another number. They start
+from the ordinary track's grid, with the player last, and there are stars for third, second and first.
+
+The game's cars have no racing line of ours. They follow the level's roads from gate to gate by the shortest way, so there's a
+gate about every 180 m (60 at most): between two gates that near, no side street is shorter than the road itself.
+
 ## Pictures
 
 A material names a picture `x.color.png`, and the file is `x.color.dds`. The game would make that from a PNG itself the first time
@@ -160,6 +170,9 @@ how the game's own levels do it.
   notes in `rally/notebooks/structured.notebook.json` †. The race has exactly two places to stand, `SS_start_line` and
   `SS_stop_control`, and its last gate is the finish †. A note's six `items` are what's said, in order: a warning, two things before
   the bend, the bend, two things after it †.
+- **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
+  `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
+  computer's cars without a way †. `raceFile`, `lapCount`, the three `racerCount`s and the five goals have to be there †.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
   one piece of road a car obeys the first listed †. A lamp is an object whose `signalInstance` is a light's name. The game sets
@@ -187,7 +200,7 @@ how the game's own levels do it.
 - 42 to 50 frames a second at 2560 × 1440 with a graphics card at the least the game asks for (6 GB). Ten times the grass cost at
   most 7% of that.
 
-Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages, damp road,
-clouds and rain, trees moving, traffic lights, speed limits, street names, and water.
+Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages,
+races, damp road, clouds and rain, trees moving, traffic lights, speed limits, street names, and water.
 
 Still to do: a tuft here and there grows at a paved edge.

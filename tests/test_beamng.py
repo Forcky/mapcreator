@@ -17,7 +17,7 @@ from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F
 
 from mapcreator import config
 from mapcreator.core import damp, far_ground, grass, grassfx, signals, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import check, dds, formats, from_ac, ground, plants, races, rally, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
@@ -735,6 +735,48 @@ def test_a_broken_timed_run_is_found(level, tmp_path):
     found = "\n".join(timed_runs.problems(folder, "another", [[9e4, 0, 0]]))
     for words in ("two things have the same number", "nothing has the number", "Start stands past", "has no thumbnail.jpg", "is for the level the_block",
                   "over 200 m from anywhere"):
+        assert words in found
+
+
+# -- races against the computer's cars ------------------------------------------------------------------------------------
+
+def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
+    folder = level[0] / "gameplay/missions/the_block"
+    assert level[1]["races"] == len(list((folder / "aiRace").iterdir()))
+    about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
+    told = about["missionTypeData"]
+    assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
+    grid = [p for p in race["startPositions"] if p["name"].startswith(races.GRID)]
+    assert [p["name"] for p in grid] == [f"{races.GRID} {k + 1}" for k in range(len(grid))] and len(grid) > told["maxRacerCount"] >= told["racerCount"] >= 1
+    (folder / "aiRace/forward" / told["raceFile"].split("/")[-1]).resolve(strict=True)
+    line, ahead = (np.array(race["pathnodes"][0][k][:2]) for k in ("pos", "normal"))
+    before = [(line - p["pos"][:2]) @ ahead for p in grid[:4]]
+    assert 0 < before[0] == min(before)  # the first is in front, and none past the line
+
+
+@pytest.mark.parametrize("back", (False, True))
+def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
+    route, level = straight(3000.0), beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    y, on = {"start": 2900.0, "finish": 100.0} if back else {"start": 100.0, "finish": 2900.0}, -1 if back else 1
+    face = np.array([0.0, on, 0.0])
+    grid = [(np.array([-2.0 * on, y["start"] - on * (5 + 8 * k), 0.0]), face) for k in range(12)]
+    way = beamng_track.Way("forward", {k: np.array([[-4.0, v, 0], [4, v, 0]]) for k, v in y.items()}, grid[0], None, seconds=100, grid=grid)
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._races(level, route, "A road", [way], picture.getvalue()) == 1
+    folder = tmp_path / "gameplay/missions/a_road"
+    road = np.column_stack([0 * route.s, route.s, route.z, 0 * route.s + 7])
+    assert races.problems(folder, "a_road", [road]) == []
+    path = folder / "aiRace/forward/race.race.json"
+    race, told = json.loads(path.read_text()), json.loads((path.parent / "info.json").read_text())["missionTypeData"]
+    at = np.array([n["pos"][1] for n in race["pathnodes"]])
+    assert at[[0, -1]] == pytest.approx(list(y.values())) and np.abs(np.diff(at)) == pytest.approx(races.GATE_EVERY_M, abs=20)
+    assert race["endNode"] == race["pathnodes"][-1]["oldId"] and told["lapCount"] == 1 and told["maxRacerCount"] == races.MOST_CARS
+    race["startPositions"] = [p for p in race["startPositions"] if p["name"] != f"{races.GRID} 3"][:-3]
+    race["startPositions"][-1]["pos"] = race["startPositions"][-2]["pos"]
+    path.write_text(json.dumps(race))
+    found = "\n".join(races.problems(folder, "another", [road[:200]]))
+    for words in ("another level", "places for 9 cars", "0.0 m from each other", "no road leads to Gate"):
         assert words in found
 
 

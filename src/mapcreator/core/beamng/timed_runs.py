@@ -59,8 +59,29 @@ def race(gates: Sequence[Gate], name: str, laps: int = 0, when: int = 0) -> dict
             "prefabs": {}, "forwardPrefabs": {}, "reversePrefabs": {}, "pacenotes": {}, "hideMission": False, "simplifyAiPath": False}
 
 
-def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: float, laps: int = 0, kind: str = KIND,
-         when: int = 0) -> dict:
+def mission(level: str, kind: str, folder: str, name: str, words: str, mark: Gate, data: dict, stars: dict[str, bool], when: int) -> dict:
+    """`info.json` of any mission of ours. `mark`: where it starts from on the map; `data`: what its own `kind` needs; `stars`: what
+    a player can earn, the easiest first."""
+    return {
+        "name": name, "description": words, "missionType": kind, "author": "mapcreator", "date": when, "devMission": False,
+        "grouping": {"id": "", "label": ""}, "retryBehaviour": "infiniteRetries",
+        "startCondition": {"type": "automatic"}, "visibleCondition": {"type": "always"},
+        "startTrigger": {"type": "coordinates", "level": level, "pos": formats.rounded(mark.wait), "rot": turn(mark.along), "radius": 4},
+        "additionalAttributes": {}, "customAdditionalAttributes": {},
+        "layers": [{"dir": f"/gameplay/missions/{level}/{kind}/{folder}/", "fixed": True, "isMissionFolderDir": True, "isMissionTypeDir": False},
+                   {"dir": f"/gameplay/missionTypes/{kind}/", "fixed": True, "isMissionFolderDir": False, "isMissionTypeDir": True}],
+        "careerSetup": {"defaultStarKeys": list(stars), "starsActive": stars,
+                        "showInFreeroam": True, "showInCareer": False, "skill": "(none)", "starRewards": {}, "starOutroTexts": {}},
+        "setupModules": {"environment": {"enabled": False}, "traffic": {"enabled": False},
+                         "vehicles": {"enabled": True, "includePlayerVehicle": True, "prioritizePlayerVehicle": True, "vehicles": {},
+                                      "playerVehicleDiffs": {}}},
+        "missionTypeData": data}
+
+
+STARS = {f"{medal}Time": True for medal, _ in reversed(MEDALS)}
+
+
+def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: float, laps: int = 0, when: int = 0) -> dict:
     """`info.json`. `seconds`: how long a fast driver takes over the run, or over one lap."""
     whole, each = seconds * max(laps, 1), {}
     for medal, over in MEDALS:
@@ -72,26 +93,32 @@ def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: f
            "allowRecover": True, "recoverLimit": -1, "recoverPenalty": 5, "allowFlip": True, "flipLimit": -1, "flipPenalty": 5,
            "mapPreviewMode": "navgraph", "startScreenText": words, **each, "justFinishPenalty": 30, "dynamicRewardsExponentForLaps": 1,
            **{f"lapTime{k}": round(seconds * MEDALS[1][1], 1) for k in range(1, 6)}}
-    here = f"/gameplay/missions/{level}/{kind}/{folder}/"
-    return {
-        "name": name, "description": words, "missionType": kind, "author": "mapcreator", "date": when, "devMission": False,
-        "grouping": {"id": "", "label": ""}, "retryBehaviour": "infiniteRetries",
-        "startCondition": {"type": "automatic"}, "visibleCondition": {"type": "always"},
-        "startTrigger": {"type": "coordinates", "level": level, "pos": formats.rounded(start.wait), "rot": turn(start.along), "radius": 4},
-        "additionalAttributes": {}, "customAdditionalAttributes": {},
-        "layers": [{"dir": here, "fixed": True, "isMissionFolderDir": True, "isMissionTypeDir": False},
-                   {"dir": f"/gameplay/missionTypes/{kind}/", "fixed": True, "isMissionFolderDir": False, "isMissionTypeDir": True}],
-        "careerSetup": {"defaultStarKeys": [f"{m}Time" for m, _ in reversed(MEDALS)], "starsActive": {f"{m}Time": True for m, _ in MEDALS},
-                        "showInFreeroam": True, "showInCareer": False, "skill": "(none)", "starRewards": {}, "starOutroTexts": {}},
-        "setupModules": {"environment": {"enabled": False}, "traffic": {"enabled": False},
-                         "vehicles": {"enabled": True, "includePlayerVehicle": True, "prioritizePlayerVehicle": True, "vehicles": {},
-                                      "playerVehicleDiffs": {}}},
-        "missionTypeData": run}
+    return mission(level, KIND, folder, name, words, start, run, STARS, when)
+
+
+def unlike(made: dict, name: str) -> list[str]:
+    """What's wrong within a `race.race.json`: numbers used twice or pointing nowhere, gates at the same place, or a place to stand
+    past its gate."""
+    found, items = [], [o for k in ("startPositions", "pathnodes", "segments") for o in made[k]]
+    numbers = {o["oldId"] for o in items}
+    if len(numbers) != len(items):
+        found.append(f"{name}: two things have the same number")
+    points = [made["startNode"], made["defaultStartPosition"], *([] if made["endNode"] == -1 else [made["endNode"]])]
+    points += [s[k] for s in made["segments"] for k in ("from", "to")] + [n["recovery"] for n in made["pathnodes"] if n["recovery"] != -1]
+    found += [f"{name}: nothing has the number {k}" for k in sorted(set(points) - numbers)]
+    node = {n["oldId"]: n for n in made["pathnodes"]}
+    pairs = [(node[s["from"]], node[s["to"]]) for s in made["segments"] if {s["from"], s["to"]} <= set(node)]
+    found += [f"{name}: {a['name']} and {b['name']} are at the same place" for a, b in pairs if np.hypot(*np.subtract(a["pos"], b["pos"])[:2]) < 10]
+    place = {p["oldId"]: p for p in made["startPositions"]}
+    for n in made["pathnodes"]:
+        if (p := place.get(n["recovery"])) and np.dot(np.subtract(n["pos"], p["pos"])[:2], n["normal"][:2]) < (0.5 if p["group"] == "start" else -10):
+            found.append(f"{name}: {p['name']} stands past {n['name']}")
+    return found
 
 
 def problems(folder: Path, level: str, starts: Sequence) -> list[str]:
-    """What's wrong with the timed runs of a level (`folder` holds one folder for each), in plain words: files missing, numbers
-    used twice or pointing nowhere, a place to stand past its gate, or a run that starts far from any of the level's `starts`."""
+    """What's wrong with the timed runs of a level (`folder` holds one folder for each), in plain words: files missing, a race that
+    doesn't hang together, or a run that starts far from any of the level's `starts`."""
     found = []
     for run in sorted(folder.glob(f"{KIND}/*")):
         found += [f"the timed run {run.name} has no {n}" for n in FILES if not (run / n).is_file()]
@@ -99,19 +126,7 @@ def problems(folder: Path, level: str, starts: Sequence) -> list[str]:
             continue
         about, made = (json.loads((run / n).read_text(encoding="utf-8")) for n in FILES[:2])
         name = about["name"]
-        items = [o for k in ("startPositions", "pathnodes", "segments") for o in made[k]]
-        numbers = {o["oldId"] for o in items}
-        if len(numbers) != len(items):
-            found.append(f"{name}: two things have the same number")
-        points = [made["startNode"], made["defaultStartPosition"], *([] if made["endNode"] == -1 else [made["endNode"]])]
-        points += [s[k] for s in made["segments"] for k in ("from", "to")] + [n["recovery"] for n in made["pathnodes"]]
-        found += [f"{name}: nothing has the number {k}" for k in sorted(set(points) - numbers)]
-        node = {n["oldId"]: n for n in made["pathnodes"]}
-        pairs = [(node[s["from"]], node[s["to"]]) for s in made["segments"] if {s["from"], s["to"]} <= set(node)]
-        found += [f"{name}: {a['name']} and {b['name']} are at the same place" for a, b in pairs if np.hypot(*np.subtract(a["pos"], b["pos"])[:2]) < 10]
-        for n, place in zip(made["pathnodes"], made["startPositions"]):
-            if np.dot(np.subtract(n["pos"], place["pos"])[:2], n["normal"][:2]) < (0.5 if place["group"] == "start" else -10):
-                found.append(f"{name}: {place['name']} stands past {n['name']}")
+        found += unlike(made, name)
         if about["startTrigger"]["level"] != level:
             found.append(f"{name} is for the level {about['startTrigger']['level']}")
         if min(np.linalg.norm(np.subtract(s, about["startTrigger"]["pos"])) for s in starts) > 200:

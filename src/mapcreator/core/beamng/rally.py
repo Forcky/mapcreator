@@ -256,14 +256,14 @@ def stage(way: Road, gates: Sequence[timed_runs.Gate], finish_m: float, level: s
                                                            "rot": timed_runs.turn(facing(stop_m))}]
     for node in race["pathnodes"]:
         node["recovery"] = -1
-    about = timed_runs.info(level, key, name, words, gates[0], seconds, kind=KIND, when=when)
+    medals = {f"{m}{k}": v for m, over in timed_runs.MEDALS for k, v in (("Time", round(seconds * over, 1)), ("TimeTotal", round(seconds * over, 1)),
+                                                                          ("TimePenalty", 0))}
+    data = {"baselineTime": round(seconds, 1), **medals, "justFinishPenalty": 30, "mapPreviewMode": "navgraph", "startScreenText": words,
+            "endScreenText": "", "outroTitleText": "missions.missions.rally.endScreen.stageTitle"}
     # Its mark on the map stands a little way down the road, clear of the timed run's.
-    about["startTrigger"] |= {"pos": formats.rounded(_points(way, [MARK_M])[0]), "rot": timed_runs.turn(facing(MARK_M))}
-    medals = {f"{m}{k}": about["missionTypeData"][f"{m}{k}"] for m, _ in timed_runs.MEDALS for k in ("Time", "TimeTotal", "TimePenalty")}
-    about["missionTypeData"] = {"baselineTime": round(seconds, 1), **medals, "justFinishPenalty": 30, "mapPreviewMode": "navgraph",
-                                "startScreenText": words, "endScreenText": "", "outroTitleText": "missions.missions.rally.endScreen.stageTitle"}
+    mark = timed_runs.Gate("Mark", *(_points(way, [MARK_M])[0], facing(MARK_M)), 0.0, _points(way, [MARK_M])[0])
     said = [*(n for n in notes(way, finish_m) if n.b < stop_m - SPACE_M), Note(stop_m - 4, stop_m + 4, {"2": {"type": "toStop"}})]
-    return {"info.json": about, "race.race.json": race, LINE_FILE: line(way, name, finish_m),
+    return {"info.json": timed_runs.mission(level, KIND, key, name, words, mark, data, timed_runs.STARS, when), "race.race.json": race, LINE_FILE: line(way, name, finish_m),
             NOTES_FILE: notebook(way, sorted(said, key=lambda n: n.a), when)}
 
 

@@ -8,8 +8,9 @@ wrote. What the mesh and scenery stages saved comes from their own scenes.
 from __future__ import annotations
 
 import io
+import itertools
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +41,7 @@ class Way:
     pits: tuple[np.ndarray, np.ndarray]  # the first pit box; on an ordinary road, only where another car waits
     title: str = ""  # the layout's name
     seconds: float = 0.0  # how long the ordinary track's fastest driver plans to take from its start to its end
+    grid: list[tuple[np.ndarray, np.ndarray]] = field(default_factory=list)  # where each car of a race stands and which way it faces
 
     @property
     def closed(self) -> bool:
@@ -77,7 +79,8 @@ def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[
             speed = np.maximum((line.extra[1:, 0] + line.extra[:-1, 0]) / 2, 1.0)
             title = json.loads((folder / "ui" / layout / "ui_track.json").read_text(encoding="utf-8"))["name"]
             ways.append(Way("reverse" if layout.endswith("reverse") else "forward", gates, at["AC_START_0"], at["AC_PIT_0"],
-                            title.replace(f", {damp.DAMP})", ")").replace(f" ({damp.DAMP})", ""), float((np.diff(line.length) / speed).sum())))
+                            title.replace(f", {damp.DAMP})", ")").replace(f" ({damp.DAMP})", ""), float((np.diff(line.length) / speed).sum()),
+                            [at[f"AC_START_{k}"] for k in itertools.takewhile(lambda k: f"AC_START_{k}" in at, itertools.count())]))
         if 0 < i < len(ways_in):
             continue
         for n in data["nodes"]:
