@@ -79,12 +79,13 @@ how the game's own levels do it.
 - **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †. `groundType` in a mesh's material says how it
   feels under a tyre †.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
+- **`region`** in `info.json` is one of the game's own (`asiaPacific`): it picks the cars for its traffic by it †.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 
 ## What the game showed
 
-- The four starts face along the road, on the left, with the car standing on it.
+- The starts face along the road, in the left lane, with the car standing on it.
 - The game's own driver took all 7.3 km without leaving the road or stopping, at 61 km/h on average.
 - Five of the game's traffic cars drove the route and its side road, and kept left.
 - 42 to 50 frames a second at 2560 × 1440 with a graphics card at the least the game asks for (6 GB). Ten times the grass cost at

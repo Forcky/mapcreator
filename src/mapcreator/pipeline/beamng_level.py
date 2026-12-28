@@ -65,7 +65,7 @@ SIDE_ROADS = {"motorway": (2, 7.4, 1.0), "trunk": (2, 7.0, 1.0), "primary": (2, 
               "tertiary": (2, 6.4, 0.9), "unclassified": (2, 6.0, 0.8), "residential": (2, 7.0, 0.8), "living_street": (1, 5.0, 0.5)}
 NODE_EVERY_M = 12.0
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
-STRAIGHT_NORTH = 0.97  # how near north or south the road heads where a player starts first
+WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
 
 
 @dataclass
@@ -460,9 +460,9 @@ def _roads(level: Level, settings: Settings, region, scene: Scene, c, sec, grid:
 
 # -- where a player starts, and the sky ----------------------------------------------------
 
-def _spawns(c, frame, title: str) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
-    """(object, its words, position, heading) of each place to start, the first the one a player gets unasked. That one is
-    where the road heads near north or south: turned the wrong way about, such a start still faces along the road."""
+def _spawns(c, half_left: np.ndarray, frame, title: str) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: in the lane's
+    middle, 60 m from the road's end. `half_left`: from the road's middle to its left edge."""
     s, xy, z = c["s"], c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0
     ahead = np.column_stack([np.gradient(xy[:, 0]), np.gradient(xy[:, 1])])
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
@@ -470,13 +470,11 @@ def _spawns(c, frame, title: str) -> list[tuple[str, str, np.ndarray, np.ndarray
     def at(i: int, back: bool = False) -> tuple[np.ndarray, np.ndarray]:
         d = -ahead[i] if back else ahead[i]
         left = np.array([-d[1], d[0]])
-        return np.array([*(xy[i] + 1.7 * left), z[i] + 0.3]), d
+        return np.array([*(xy[i] + 0.45 * min(half_left[i], WIDEST_HALF_M) * left), z[i] + 0.3]), d
 
-    straight = np.flatnonzero((np.abs(ahead[:, 1]) > STRAIGHT_NORTH) & (s > 60) & (s < s[-1] - 60))
-    first = int(straight[0]) if len(straight) else min(60, len(s) - 1)
-    start, end = min(60, len(s) - 1), max(len(s) - 61, 0)
-    return [("spawns_default", title, *at(first)), ("spawns_start", f"{title}: the start", *at(start)),
-            ("spawns_top", f"{title}: the highest point", *at(int(np.argmax(z)))), ("spawns_end", f"{title}: the end", *at(end, True))]
+    start, end = int(np.searchsorted(s, min(60, s[-1] / 2))), int(np.searchsorted(s, max(s[-1] - 60, s[-1] / 2)))
+    return [("spawns_default", title, *at(start)), ("spawns_top", f"{title}: the highest point", *at(int(np.argmax(z)))),
+            ("spawns_end", f"{title}: the end", *at(end, True))]
 
 
 def _sky(lat: float, lon: float) -> list[dict]:
@@ -547,7 +545,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     roads, side_roads = _roads(level, settings, region, scene, c, sec, grid, z)
     trees = _forest(level, work, scene, far, grid, z)
     cover = _grass(level, scene, look, names)
-    spawns = _spawns(c, frame, title)
+    spawns = _spawns(c, sec["half_left"], frame, title)
 
     level.objects("terrain", [block])
     level.objects("sky_and_sun", _sky(lat, lon))
@@ -572,7 +570,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
-        "country": "Australia", "region": title, "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
+        "country": "Australia", "region": "asiaPacific",  # the game picks its traffic's cars by the region
+        "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1)
     level.files["ATTRIBUTION.txt"] = _notes(work, title)
     level.files["side_roads.geojson"] = json.dumps(side_roads)

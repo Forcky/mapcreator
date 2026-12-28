@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 
 import numpy as np
 import pytest
+import shapely
 from PIL import Image
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
@@ -273,8 +274,10 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     info = json.loads((root / "info.json").read_text(encoding="utf-8"))
     assert info["defaultSpawnPointName"] in starts and {s["objectname"] for s in info["spawnPoints"]} == set(starts)
     assert info["roadRules"]["rightHandDrive"] is True  # cars keep left
+    assert info["region"] == "asiaPacific"  # one the game knows, or all its traffic is one kind of car
     for o in starts.values():
         near = np.hypot(*(line[:, :2] - o["position"][:2]).T)
+        assert 1 < shapely.LineString(line[:, :2]).distance(shapely.Point(o["position"][:2])) < 2  # in its lane
         assert near.min() < 6 and abs(line[near.argmin(), 2] - o["position"][2]) < 1.5
     assert sum(o["class"] == "DecalRoad" for o in objects) > 1
     geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
