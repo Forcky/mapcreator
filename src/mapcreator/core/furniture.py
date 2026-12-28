@@ -99,6 +99,7 @@ REFLECTOR_GAP_M = 0.002  # in front of the face, so it never fights it for depth
 
 MATERIAL = "furniture"
 REFLECTOR_MATERIAL = "furniture_reflector"
+YELLOW_REFLECTOR_MATERIAL = "furniture_reflector_yellow"
 RETRO_MATERIAL = "furniture_retro"
 # Every sign's face at night: these, the regulatory, parking and bus signs, the signals' boards and the street names.
 # Its ksDiffuse, and a little light of its own (`package.ext_config_ini(night_glow=)`). In game at 22:00 with CSP 0.2.11
@@ -116,7 +117,13 @@ SIGN_FACE_GLOW = "255, 255, 255, 0.0015"  # ksEmissive, times the face's own col
 # ksDiffuse at night of the guide posts' reflectors (by day the KN5's value, 0.6), tuned in game at 22:00 with CSP 0.2.11
 # (5 Nov 2026): small and one solid colour, at 12 one stands out in the beam at 25-80 m with a slight halo, as a real
 # one does; at 24 it blooms like a lamp; at 6 or less it reads as paint.
-NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, RETRO_MATERIAL: SIGN_FACE_NIGHT}
+# New Zealand's yellow one was plain white in the beam at 12 (28 Dec 2026) and at 7, 4 and 2, cream at 1.2 and pale amber
+# at 0.8, so two things that added white to it are gone: the specular (as `closures.KN5_PROPERTIES`), and the white posts
+# beside it on the atlas, which its small mips took in (`_marker_posts`). Its value is an estimate since.
+NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, YELLOW_REFLECTOR_MATERIAL: 1.2, RETRO_MATERIAL: SIGN_FACE_NIGHT}
+# KN5 values by day where they aren't the walls' (`track_stage.MATERIAL_PROPS`).
+KN5_PROPERTIES = {YELLOW_REFLECTOR_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0,
+                                              "ksSpecularEXP": 10.0}}
 CELL = 128
 COLS = 8
 
@@ -233,7 +240,10 @@ def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
         for a, b in zip(strips[::2], strips[1::2]):
             d.rectangle([x0 + a * (x1 - x0), y0 + 10, x0 + b * (x1 - x0) - 1, y0 + 40], fill=red)
     x0, y0, x1, y1 = cell("reflector_yellow", 7.75, 0, 0.25)
-    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 200, 20))
+    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 180, 0))
+    # Only its middle is drawn from: seen from 25 m the whole of it is two pixels wide, and a mip that small mixes in the
+    # white beside it (and above it, where the texture wraps).
+    cell("reflector_yellow", 7.75 + 12 / CELL, 48 / CELL, 8 / CELL, 32 / CELL)
 
 
 def speed_limits(run: np.ndarray, runs: list[dict]) -> np.ndarray:
@@ -579,7 +589,8 @@ class _Builder:
     def __init__(self, tex: Atlas):
         self.tex = tex
         # positions, normals, uvs, triangles
-        self.parts = {m: ([], [], [], []) for m in (MATERIAL, REFLECTOR_MATERIAL, RETRO_MATERIAL)}
+        self.parts = {m: ([], [], [], []) for m in (MATERIAL, REFLECTOR_MATERIAL, YELLOW_REFLECTOR_MATERIAL,
+                                                RETRO_MATERIAL)}
 
     def _quad(self, corners, normal, cell, material=MATERIAL, *, diamond=False):
         """A quad over an atlas cell; `diamond`: over the square that stands on its corner in the cell, its corners
@@ -623,7 +634,8 @@ class _Builder:
         for facing, (_, cell) in ((-1.0, front), (1.0, back)):
             c = np.array([e, n, 0.0]) + a * facing * (GUIDE_POST_D / 2 + REFLECTOR_GAP_M)
             sx = x * -facing  # bottom left first, seen from the side the face points to (as _box's faces)
-            self._quad([c + sx + lo, c - sx + lo, c - sx + hi, c + sx + hi], a * facing, cell, REFLECTOR_MATERIAL)
+            self._quad([c + sx + lo, c - sx + lo, c - sx + hi, c + sx + hi], a * facing, cell,
+                       YELLOW_REFLECTOR_MATERIAL if cell == "reflector_yellow" else REFLECTOR_MATERIAL)
 
     def sign(self, e, n, h, along, board, bottom, front, back, back_reflects=True):
         """A board on a post, its face towards the traffic coming along `along`, and the other face behind it.
