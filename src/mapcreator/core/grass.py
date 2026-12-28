@@ -67,8 +67,8 @@ A track has one of the looks in `LOOKS`, each with configurations of its own and
 - The temperate mainland's, with heath shrubs in place of buttongrass and saltbush in D in place of bracken, where
   regrowth takes sparse tussock (B at 0.6).
 - Those three again, with their verges, paddocks and loose roads' grass fading or straw, as the grass is there in
-  midsummer (`cured`; with a date in the game, as in that month: `core.grass_year`), and the mainland's once more for
-  the dry climates. Towns keep greener lawns, and a road mostly in town a greener verge (`in_town`).
+  midsummer (`cured`), and the mainland's once more for the dry climates. Towns keep greener lawns, and a road mostly
+  in town a greener verge (`in_town`).
 - The arid look, on red ground with a dry verge and red loose roads, with spinifex in C and saltbush in D, where
   wetland and regrowth take the base configuration and a cut batter is red rock (`ground_cut_red`).
 - The tropical savanna's, in the dry season, with tall straw grass in B, spinifex in C, wetland in D and a straw verge
@@ -294,9 +294,6 @@ class GroundMap:
         self._made_of, self._made = (), ()  # `_waters`, and the water they were made from
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
-        # The grass in each month, January first (GREEN, FADING or STRAW), where it follows the game's date
-        # (`core.grass_year`).
-        self.months: tuple[int, ...] | None = None
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
         self.yards = None  # petrol stations', car parks' and streets' ground, whose edge is a sharp line (`paved.Roofs`)
 
@@ -461,7 +458,6 @@ class Look:
     roads: str = ""  # which of `textures.DRY_LOOKS` the loose roads take, by the end of its name
     plants: str = ""  # whose atlas it draws (`grassfx.LAYOUTS`), where that isn't its own
     base: dict = field(default_factory=dict)  # what its base [GRASS_FX] has beside BASE
-    summer: int = 0  # of the looks that are green or made from one: how dry its grass is (GREEN to DRY, below)
 
     def config(self, c: GroundClass) -> tuple[str | None, float]:
         return self.configs.get(c.key, (c.config, c.weight))
@@ -475,10 +471,6 @@ class Look:
             return texture
         stem = re.sub("(_fade|_damp|_damp_ends)$", "", texture)
         return stem + self.roads + texture[len(stem):]
-
-    def usual_road(self, texture: str) -> str:
-        """The other way round: a road's usual texture, from its one in this look."""
-        return texture.replace(self.roads, "", 1) if texture.startswith(("gravel_road", "dirt_road")) else texture
 
 
 TASMANIA = Look("tasmania", GROUPS, CONFIGURATIONS, {}, {})
@@ -592,7 +584,6 @@ _FADED = {k: CONFIGURATIONS["B"][k] for k in ("MASK_MAIN_THRESHOLD", "MASK_RED_T
 
 def _faded_look(look: Look) -> Look:
     return replace(look, key=look.key + "_fading", plants=look.key, verge="verge_fading", roads="_fading", base=_FADED,
-                   summer=FADING,
                    textures={**look.textures, PASTURE: "ground_fading"},
                    configurations={**look.configurations, "A": {**look.configurations["A"], **_FADED}})
 
@@ -602,13 +593,12 @@ def _straw_look(look: Look) -> Look:
     if look.config(BY_KEY[ROUGH])[0] == "D":  # Tasmania's, beside the bracken
         configurations["D"] = {**configurations["D"], **_STRAW}
     return replace(look, key=look.key + "_straw", plants=look.key, verge="verge_savanna", roads="_dry", base=_STRAW,
-                   summer=STRAW,
                    textures={**look.textures, PASTURE: "ground_fading", PASTURE_DRY: "ground_straw",
                              ROUGH: "ground_rough_dry"}, configurations=configurations)
 
 
 TEMPERATE_DRY = replace(TEMPERATE, key="temperate_dry", plants="temperate", verge="verge_savanna", roads="_dry",
-                        summer=DRY, textures={PASTURE: "ground_fading"})
+                        textures={PASTURE: "ground_fading"})
 GREEN_LOOKS = (TASMANIA, TASMANIA_HEATH, TEMPERATE)
 _STRAW_LOOKS = (*map(_straw_look, GREEN_LOOKS), TEMPERATE_DRY)
 # A straw look on a road mostly in town: its verge is as green as the lawns behind it (`in_town`).
@@ -621,16 +611,6 @@ TOWN_SHARE = 0.4  # of the ground beside the road, for it to be mostly in town; 
 def cured(look: Look, state: int) -> Look:
     """One of GREEN_LOOKS with its grass GREEN (itself), FADING, STRAW or, on the mainland, DRY."""
     return LOOKS[look.key + _CURED[state if look is TEMPERATE else min(state, STRAW)]]
-
-
-def in_month(look: Look, state: int) -> Look | None:
-    """The look whose textures a track built in `look` takes while its grass is GREEN, FADING or STRAW; None for a look
-    whose grass is the same all year (the arid one and the savanna's)."""
-    green = LOOKS[look.plants or look.key]
-    if green not in GREEN_LOOKS:
-        return None
-    found = cured(green, DRY if state == STRAW and look.summer == DRY else state)
-    return LOOKS[found.key + "_town"] if look in _TOWN_LOOKS and state >= STRAW else found
 
 
 def in_town(look: Look, beside: Iterable[str]) -> Look:

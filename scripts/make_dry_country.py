@@ -24,10 +24,6 @@ write it: the mean year's rain in millimetres is under ten times 2 x the mean te
 over 70% of the rain falls in summer (October to March), nothing where over 70% falls in winter, and 14 otherwise. Both
 the steppe (BS) and the desert (BW) are dry. A sea cell takes the nearest land's value up to COAST_CELLS off, so that a
 coast road never falls off the map.
-
-**The year** is kept coarser: each month's mean over a block of YEAR_BLOCK cells a side is green, fading or straw by the
-same two limits, and the land's years are then told by the YEARS of them that stand for the rest best (`typical`): a cell's
-month is out by a fortieth of a step on average.
 """
 
 from __future__ import annotations
@@ -55,8 +51,6 @@ LAGS = (0.4, 0.4, 0.2)
 FIT = (-0.17, 0.35, 1.4, -2.7, 8.3)  # dry grass's value, how much greener it gets, the power, and the frost's two degrees C
 FADING_AT, STRAW_AT = -0.02, -0.08
 COAST_CELLS = 6
-YEAR_BLOCK = 2
-YEARS = 32  # a power of two: a cell's year is kept in log2 of it bits
 MODULE = Path(__file__).resolve().parents[1] / "src/mapcreator/providers/silo/dry_country.py"
 
 
@@ -122,54 +116,9 @@ def is_dry(months: np.ndarray, temp: np.ndarray) -> np.ndarray:
 
 def table(green: np.ndarray, dry: np.ndarray, land: np.ndarray) -> np.ndarray:
     """The table's values (module docstring) from the midsummer greenness."""
-    out = np.where(dry, 3, state(green))
+    out = np.where(dry, 3, np.where(green >= FADING_AT, 0, np.where(green >= STRAW_AT, 1, 2)))
     away, (r, c) = distance_transform_edt(~land, return_indices=True)
     return np.where(away <= COAST_CELLS, out[r, c], 0).astype(np.uint8)
-
-
-def state(green: np.ndarray) -> np.ndarray:
-    return np.where(green >= FADING_AT, 0, np.where(green >= STRAW_AT, 1, 2)).astype(np.uint8)
-
-
-def typical(years: np.ndarray, count: np.ndarray, keep: int) -> tuple[np.ndarray, np.ndarray]:
-    """The `keep` of the different `years` (n, 12) that stand for them all with the fewest steps' difference, each year
-    counted `count` times, greenest first, and which of them stands for each year: the best one more at a time, then
-    each group's own middle until nothing moves."""
-    apart = np.abs(years[:, None].astype(int) - years[None].astype(int)).sum(axis=2)
-    chosen = [int((apart * count).sum(axis=1).argmin())]
-    while len(chosen) < keep:
-        nearest = apart[chosen].min(axis=0)
-        chosen.append(int((np.maximum(nearest - apart, 0) * count).sum(axis=1).argmax()))
-    while True:
-        group = apart[chosen].argmin(axis=0)
-        middles = [int((apart[:, group == k] * count[group == k]).sum(axis=1).argmin()) for k in range(keep)]
-        if middles == chosen:
-            break
-        chosen = middles
-    chosen = sorted(chosen, key=lambda i: (years[i].sum(), bytes(years[i])))
-    return years[chosen], apart[chosen].argmin(axis=0)
-
-
-def year_table(green: np.ndarray, land: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The typical years (YEARS, 12), and which of them each block has."""
-    rows, cols = (n // YEAR_BLOCK for n in land.shape)
-    blocks = np.where(land, green, np.nan)[:, :rows * YEAR_BLOCK, :cols * YEAR_BLOCK].reshape(
-        12, rows, YEAR_BLOCK, cols, YEAR_BLOCK)
-    held = np.isfinite(blocks[0]).sum(axis=(1, 3))
-    mean = np.nansum(blocks, axis=(2, 4)) / np.maximum(held, 1)
-    different, which, count = np.unique(state(mean[:, held > 0]).T, axis=0, return_inverse=True, return_counts=True)
-    years, stands = typical(different, count, YEARS)
-    grid = np.zeros((rows, cols), np.uint8)
-    grid[held > 0] = stands[which.ravel()]
-    away, (r, c) = distance_transform_edt(held == 0, return_indices=True)
-    return years, np.where(away <= COAST_CELLS // YEAR_BLOCK, grid[r, c], 0).astype(np.uint8)
-
-
-def packed(grid: np.ndarray, bits: int) -> str:
-    """The grid as text, a plane for each of its `bits`, the lowest first."""
-    planes = np.concatenate([np.packbits(grid >> b & 1) for b in range(bits)])
-    text = base64.b85encode(zlib.compress(planes.tobytes(), 9)).decode()
-    return "\n".join(f'    "{line}"' for line in textwrap.wrap(text, 112, break_on_hyphens=False))
 
 
 def main(argv: list[str]) -> int:
@@ -184,17 +133,15 @@ def main(argv: list[str]) -> int:
     green = greenness(fell, evaporation, night).mean(axis=0)
     dry, land = is_dry(months, temp), np.isfinite(months[0]) & np.isfinite(temp) & np.isfinite(green[0])
     grid = table(green[:2].mean(axis=0), dry, land)
-    years, year = year_table(green, land)
+    bits = np.concatenate([np.packbits(grid & 1), np.packbits(grid >> 1)])  # the low bits, then the high ones
+    packed = base64.b85encode(zlib.compress(bits.tobytes(), 9)).decode()
     text = MODULE.read_text(encoding="utf-8")
-    head = text[:text.index("# -- the tables")]
-    listed = "\n".join("    " + " ".join(f'"{"".join(map(str, y))}",' for y in years[i:i + 7]) for i in range(0, YEARS, 7))
-    MODULE.write_text(head + "# -- the tables (`scripts/make_dry_country.py`)\n"
+    head = text[:text.index("# -- the table")]
+    lines = "\n".join(f'    "{line}"' for line in textwrap.wrap(packed, 112, break_on_hyphens=False))
+    MODULE.write_text(head + "# -- the table (`scripts/make_dry_country.py`)\n"
                       f"WEST, NORTH, CELL = {at.c:.3f}, {at.f:.3f}, {at.a:.2f}  # degrees\n"
-                      f"ROWS, COLS = {grid.shape[0]}, {grid.shape[1]}\n_TABLE = (\n{packed(grid, 2)}\n)\n"
-                      f"YEAR_BLOCK, YEAR_ROWS, YEAR_COLS = {YEAR_BLOCK}, {year.shape[0]}, {year.shape[1]}\n"
-                      f"_YEARS = (  # January to December: GREEN, FADING or STRAW\n{listed}\n)\n"
-                      f"_YEAR_TABLE = (\n{packed(year, int(np.log2(YEARS)))}\n)\n", encoding="utf-8")
-    print(f"{MODULE.stat().st_size:,} bytes; the land's shares, green to always straw:",
+                      f"ROWS, COLS = {grid.shape[0]}, {grid.shape[1]}\n_TABLE = (\n{lines}\n)\n", encoding="utf-8")
+    print(f"{len(packed):,} characters; the land's shares, green to always straw:",
           [f"{(grid[land] == k).mean():.0%}" for k in range(4)])
     np.savez(work / "dry_country.npz", rain=months, temp=temp, dry=dry, green=green)
     return 0
