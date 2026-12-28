@@ -38,14 +38,14 @@ from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, distance_signs, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, online, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines,
                              signals, signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
-                             school_zones, stub_closures, stubs, textures, town_names, tram_wires, treefx, validate)
+                             school_zones, snow, stub_closures, stubs, textures, town_names, tram_wires, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_EDGE_M, Layout, RaceGrid, RoadModel,
                                     gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
                                     logic_dummies, queue_m, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, name_from_id
 from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
-                                 section_stage)
+                                 section_stage, winter)
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.providers.venues import catalogue
@@ -323,9 +323,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     ext = track_dir / "extension"
     ext.mkdir()
+    snow_line = region.snow_line(c["xy"]) if region.snow_line is not None else None
     tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"]
                                + crowding + off_farm,
-                               scene=scene, ground=tree_ground, settings=settings, lighter=job.lighter_trees)
+                               scene=scene, ground=tree_ground, settings=settings, lighter=job.lighter_trees,
+                               snow_line=snow_line)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -518,6 +520,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The replay cameras of any other road (`core.road_cameras`); a race circuit's are its own (`core.race.cameras`).
     (out_root / CAMERAS).unlink(missing_ok=True)
     replay = _replay_cameras(work, logic, lines, scenes) if place is None or not job.circuit else {}
+    # Snow on the high ground in winter (`core.snow`), last: what reads the ground by its materials has.
+    snowed = winter.lay(snow_line, scenes, MATERIAL_PROPS)
+    snow_script = snowed.write(settings, ext) if snowed is not None else None
     tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
     # Tangents once: every layout has the same meshes, but for its stage boards, a race track's own things, and the road
@@ -708,6 +713,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                        for lay, road, *_, placed in logic for d in [placed[0 if job.circuit else 1]]})
     mixes = combined.gather([work.root / m.STAGE for m in (route_stage, section_stage, mesh_stage, scenery_stage)],
                             track_dir / combined.FILE)
+    snowy_trees = tree_list[3] if tree_list else []
+    if snowed is not None or snowy_trees:
+        attributions += [a for a in snow_line.credits if a not in attributions]
+        summary["snow_from_m"] = min(h for h in snow_line.heights if h is not None)
     osm_note = osm_roads.selection_note(route_stage.osm_selection(work, settings), build=buildinfo.version(),
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), guided=guided, mixes=mixes,
@@ -726,6 +735,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [TIMBER_LINE] * any(b.get("timber") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
+                       + [snow.NOTE] * bool(snowed is not None or snowy_trees)
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
                                                          / scenery_stage.LANDMARKS).exists()
@@ -740,7 +750,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
     # The terrain's materials: `terrain`, or with ground classes those of the classes present (`core.grass`).
-    ground = [c.material for c in grass.CLASSES if c.material in mat_index]
+    ground = snow.with_copies([c.material for c in grass.CLASSES if c.material in mat_index], mat_index)
+    verge = snow.with_copies(["grass"], mat_index) if "grass" in mat_index else []
     pack = any(m in mat_index for m in grass.PACK_MATERIALS)
     look = _grass_look(work)
     if pack:
@@ -764,7 +775,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         return [n for name in names for n in (name, name + rain.TUNNEL_SUFFIX) if n in mat_index]
 
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
-        grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
+        grass_materials=[n for n in [*verge, *ground] if grass.grows(snow.base(n), look)],
         road_materials=present("road", "road_plain", RACE_ROAD, "kerb", speed_humps.MATERIAL)
         + damp.materials(("road", "road_plain"), mat_index), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
@@ -772,8 +783,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         + damp.materials(("gravel", "gravel_narrow", "dirt", "dirt_narrow"), mat_index),
         grassy_gravel=present("gravel_narrow", "dirt_narrow")
         + damp.materials(("gravel_narrow", "dirt_narrow"), mat_index),
-        bare_ground=[n for n in ground if not grass.grows(n, look)],
-        grass_fx=grass.grass_fx(mat_index, look) if pack else None,
+        bare_ground=[n for n in ground if not grass.grows(snow.base(n), look)],
+        grass_fx=snow.grass_fx(grass.grass_fx(mat_index, look), mat_index) if pack else None,
         dirt_colours=(_tyre_dirt(settings, look.road("gravel_road" if has_gravel else "dirt_road"), look.verge)
                       if has_gravel or has_dirt else None),
         # The lakes' and the fords' water (`core.gates`), and the far ground's, take CSP's water shader; the ground shows
@@ -788,15 +799,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                          *railways.GRASS_FREE)
                     or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
-        tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),
-        tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
+        tree_seasons=treefx.seasons(tree_list[2], snowy_trees, snow.tree_lut(snow.tree_line(snow_line)[1]) if snowy_trees
+                                    else ()) if tree_list else ((), {}),
+        tree_surfaces=[*ground, *verge],
         retro_materials=retro_materials(mat_scenes, mats),
         night_glow={name: furniture.SIGN_FACE_GLOW for name in SIGN_FACES},
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
         scripts=[f for f, text in ((signals.SCRIPT_FILE, cycle), (marshal_flags.SCRIPT_FILE, flags),
-                                 (landmarks.SCRIPT_FILE, turning))
+                                 (landmarks.SCRIPT_FILE, turning), (snow.SCRIPT_FILE, snow_script))
                  if text is not None],
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
@@ -1326,8 +1338,10 @@ def _lighter_trees(work: WorkDir, frame, p: dict, model_height: np.ndarray) -> n
 
 
 def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), scene: Scene | None = None, ground=None,
-                   settings: Settings | None = None, lighter: bool = False) -> tuple[str, int, list[str]] | None:
-    """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models). `without`: AC
+                   settings: Settings | None = None, lighter: bool = False, snow_line: snow.Line | None = None,
+                   ) -> tuple[str, int, list[str], list[str]] | None:
+    """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models, those of them
+    that show snow in winter by `snow_line`, `snow.snowy_trees`). `without`: AC
     x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. The trees are
     stood on `ground` (`_tree_ground`), as their trunks' colliders are: the scenery stage, which places them on the height
     data, runs beside the mesh stage, which raises and cuts the ground along the road. With the mesh stage's `scene`, the
@@ -1359,12 +1373,15 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
         keep = _lighter_trees(work, scene.frame, p, np.array([drawn_once.tree(settings, name).box[0] for name in names]))
         p |= {key: p[key][keep] for key in ("pos", "model", "angle", "size", "width")}
         log.info("lighter trees: %d of %d", int(keep.sum()), len(keep))
+    snowy = []
+    if snow_line is not None and scene is not None:
+        snowy = snow.snowy_trees(snow_line, names, p["model"], np.asarray(p["pos"], float), scene.frame.h0)
     out = ext / "trees"
     out.mkdir()
     for name in names:
         shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
-    return "trees/trees.txt", int(len(p["model"])), names
+    return "trees/trees.txt", int(len(p["model"])), names, snowy
 
 
 def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:

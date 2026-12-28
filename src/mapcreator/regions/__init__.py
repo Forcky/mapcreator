@@ -185,6 +185,8 @@ class Region:
     # The vineyards, orchards and crops beside the road (`core.farm_rows.FarmMap`), by centreline, reach and settings;
     # the callable may return None (no mirror configured).
     farms: Callable[..., object] | None = None
+    # Where snow lies in winter (`core.snow.Line`), by centreline, or None: where it never lies, whatever the height.
+    snow_line: Callable[..., object] | None = None
     # Rivers, lakes and dams as surveyed (`core.water.Mapped`), by centreline, reach and settings, or None: narrow rivers are
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
@@ -1167,6 +1169,17 @@ def _tas_level_crossings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _snow_line(epsg: int) -> Callable:
+    """The snow line at the middle of a track (`providers.copernicus.snow_line`)."""
+
+    def line(centre_xy):
+        from mapcreator.providers.copernicus import snow_line
+
+        return snow_line.near(*_middle(centre_xy, epsg))
+
+    return line
+
+
 TASMANIA = Region(
     key="tas",
     name="Tasmania",
@@ -1217,6 +1230,7 @@ TASMANIA = Region(
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
     farms=_tas_farms,
+    snow_line=_snow_line(TASMANIA_EPSG),
     state="Tasmania",
 )
 
@@ -1922,6 +1936,7 @@ def australia(zone: int) -> Region:
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
+                  snow_line=_snow_line(epsg),
                   height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
                   # Sydney's accessible parking (`providers.councils.sydney_bays`) and Waverley's parking
