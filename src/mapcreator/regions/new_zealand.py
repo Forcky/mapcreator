@@ -170,6 +170,7 @@ NEW_ZEALAND = regions.Region(
     streets=regions._osm_streets(EPSG),
     paths=regions._osm_paths(EPSG),
     fences=regions._osm_fences(EPSG),
+    road_barriers=regions._osm_road_barriers(EPSG),
     power=regions._osm_power(EPSG), power_attribution=OSM_POWER,
     parcels=lambda bbox, settings: cadastre.lots(bbox, EPSG, settings),
     parcels_attribution=cadastre.ATTRIBUTION,

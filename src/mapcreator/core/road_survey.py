@@ -5,7 +5,9 @@ shoulders and lane widths, matched to the route's stations.
 database of its own, looked up by place, and each thing taken from it is one the build takes nothing else for from OSM
 (`docs/data-sources.md`, "A road survey beside OpenStreetMap"):
 
-- barriers and sealed shoulders: OSM's aren't read beside a public road, so every one is the survey's or a rule's;
+- barriers: a route takes them all from its road authorities or all from OSM (`Barrier.traced`), never some of each. OSM's
+  are read only where no authority's survey says a thing about the barriers beside the route;
+- sealed shoulders: OSM's aren't read, so every one is the survey's or a rule's;
 - the width of one lane: OSM has no tag the build reads for it (`section.LANE_WIDTH` is our own table). A road whose
   OSM `width` is tagged keeps it, and the number of lanes is always OSM's or the rule's, never the survey's;
 - nothing from a survey goes into `centreline.geojson`, which is OSM's derivative.
@@ -15,7 +17,8 @@ database of its own, looked up by place, and each thing taken from it is one the
 - `Stretch`: a length of road with what was coded for it: a barrier somewhere along it on this side or that, between
   these distances from the road's edge; a lane's width; a sealed shoulder's. Its line may be only its two ends (a
   survey every 100 m), with `length_m` along the road.
-- `Barrier`: one barrier's own line, where it really stands.
+- `Barrier`: one barrier's own line, where it really stands. OSM's have this form too, but were drawn by eye over an
+  aerial picture, beside a road drawn the same way, so how far each stands from the road is a guess (`beyond_edge`).
 
 **Measured and estimated.** A distance or width is a (least, most) pair: equal where it was measured, a band where it
 was coded. Any figure inside a band is ours, an estimate. Where a stretch's barrier starts and ends is an estimate too
@@ -54,6 +57,8 @@ MEASURED_NOTE = (
     "The lanes and the sealed shoulders are as wide as the road authority measured them, where it did, but the widest "
     "shoulders are drawn narrower than they are. How many lanes there are is OpenStreetMap's or an estimate.")
 MAPPED_NOTE = "The safety barriers a road authority has mapped stand where it maps them; their heights and shapes are typical ones."
+TRACED_NOTE = ("The safety barriers OpenStreetMap has beside the road stand where it maps them, at an estimated distance from the "
+               "road; their heights and shapes are typical ones. A real barrier it doesn't have may be missing.")
 
 # What a side's barrier can be. "none": surveyed, and none there. "end": a barrier starts or ends somewhere in the
 # stretch, with a hazard left open. The rest are kinds of barrier.
@@ -74,6 +79,9 @@ SAMPLE_M = 2.0  # a mapped barrier's line is read this often
 BARRIER_REACH_M = 15.0  # a mapped barrier further beyond the road's edge isn't this road's
 BARRIER_BEARING_DEG = 35.0
 BARRIER_GAP_M = 6.0  # samples of one line this close along the route are one barrier
+TRACED_REACH_M = 8.0  # one of OSM's: 98 in 100 of those beside Australia's highways are within 7.1 m (Dec 2026)
+TRACED_LEAST_M = 8.0  # less of one of OSM's than this beside the route is the end of a side road's
+MIDDLE_M = 1.0  # one this near the road's own line, over most of its length, may be down its middle
 JUMP = 1.0  # a barrier's distance from the road changes by less than this per metre along it: more is another barrier
 END_M = 50.0  # how far a barrier runs into a stretch it ends in, where the ground doesn't say: half of it
 FAR_M = 10.0  # a barrier coded as this far out or more isn't drawn: nothing says where it stands
@@ -122,21 +130,24 @@ class Stretch:
 
 @dataclass(frozen=True)
 class Barrier:
-    """One barrier where it really stands: `line` along it, `kind` one of KINDS."""
+    """One barrier where it really stands: `line` along it, `kind` one of KINDS. `traced`: OSM's, drawn by eye."""
     line: shapely.LineString
     kind: str = RAIL
     source: str = ""
+    traced: bool = False
 
 
 @dataclass
 class Survey:
     """The stretches and barriers near a route, in its CRS. `complete`: areas (`{source: polygon}`) where every barrier
     is mapped, so a road there with none beside it has none. `broken`: the sources whose lane widths come as many short
-    lines with gaps between them (`_hold_lanes`)."""
+    lines with gaps between them (`_hold_lanes`). `roads`: OSM's roads, any of which between the route and a `traced` barrier
+    has that barrier for its own."""
     stretches: list[Stretch] = field(default_factory=list)
     barriers: list[Barrier] = field(default_factory=list)
     complete: dict[str, shapely.Geometry] = field(default_factory=dict)
     broken: set[str] = field(default_factory=set)
+    roads: list[shapely.LineString] = field(default_factory=list)
 
     def __bool__(self) -> bool:
         return bool(self.stretches or self.barriers or self.complete)
@@ -145,14 +156,15 @@ class Survey:
         """Both, each stretch and barrier once (two boxes' reads overlap)."""
         return Survey(list(dict.fromkeys(self.stretches + other.stretches)),
                       list(dict.fromkeys(self.barriers + other.barriers)), {**self.complete, **other.complete},
-                      self.broken | other.broken)
+                      self.broken | other.broken, list(dict.fromkeys(self.roads + other.roads)))
 
 
 @dataclass
 class Along:
     """A survey along the route, per station. Per side ("L", "R"): `barrier` (CODES, UNKNOWN), `near`/`far` its band
-    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `shoulder` (least, most),
-    `kerb` 1 for a kerb and 0 for none. `lane`: (least, most). NaN where the survey has none. `sources`: those whose data the route's stations took."""
+    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `traced` whether that's
+    OSM's, `shoulder` (least, most), `kerb` 1 for a kerb and 0 for none. `lane`: (least, most). NaN where the survey has
+    none. `sources`: those whose data the route's stations took, but OSM's."""
     barrier: dict[str, np.ndarray]
     near: dict[str, np.ndarray]
     far: dict[str, np.ndarray]
@@ -162,6 +174,7 @@ class Along:
     sources: set[str] = field(default_factory=set)
     kerb: dict[str, np.ndarray] = field(default_factory=dict)
     held: bool = False  # whether a gap between lane widths was filled (`_hold_lanes`)
+    traced: dict[str, np.ndarray] = field(default_factory=dict)
 
     @classmethod
     def empty(cls, n: int) -> "Along":
@@ -170,7 +183,11 @@ class Along:
 
         return cls({k: np.full(n, UNKNOWN, np.int8) for k in "LR"}, {k: nan() for k in "LR"}, {k: nan() for k in "LR"},
                    {k: nan() for k in "LR"}, {k: (nan(), nan()) for k in "LR"}, (nan(), nan()),
-                   kerb={k: nan() for k in "LR"})
+                   kerb={k: nan() for k in "LR"}, traced={k: np.zeros(n, bool) for k in "LR"})
+
+    def knows_barriers(self) -> bool:
+        """Whether it says of any of the route, on either side, that a barrier is there or isn't."""
+        return any((self.barrier[k] != UNKNOWN).any() for k in "LR")
 
     def arrays(self) -> dict[str, np.ndarray]:
         """For an npz file (`from_arrays` reads it back)."""
@@ -179,7 +196,7 @@ class Along:
         for k in "LR":
             out |= {f"barrier_{k}": self.barrier[k], f"near_{k}": self.near[k], f"far_{k}": self.far[k],
                     f"mapped_{k}": self.mapped[k], f"shoulder_near_{k}": self.shoulder[k][0],
-                    f"shoulder_far_{k}": self.shoulder[k][1], f"kerb_{k}": self.kerb[k]}
+                    f"shoulder_far_{k}": self.shoulder[k][1], f"kerb_{k}": self.kerb[k], f"traced_{k}": self.traced[k]}
         return out
 
     @classmethod
@@ -188,7 +205,7 @@ class Along:
                    {k: a[f"far_{k}"] for k in "LR"}, {k: a[f"mapped_{k}"] for k in "LR"},
                    {k: (a[f"shoulder_near_{k}"], a[f"shoulder_far_{k}"]) for k in "LR"},
                    (a["lane_near"], a["lane_far"]), {str(v) for v in a["sources"]},
-                   {k: a[f"kerb_{k}"] for k in "LR"}, bool(a["held"]))
+                   {k: a[f"kerb_{k}"] for k in "LR"}, bool(a["held"]), {k: a[f"traced_{k}"] for k in "LR"})
 
 
 def _runs(mask) -> list[tuple[int, int]]:
@@ -379,7 +396,9 @@ def _one_way(at: np.ndarray) -> list[slice]:
 def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
     """The barriers mapped where they stand, over whatever a stretch says of the same stations. In place."""
     found = {k: np.zeros(len(s), bool) for k in "LR"}
+    roads = shapely.STRtree(survey.roads)
     for bar in survey.barriers:
+        reach, least = (TRACED_REACH_M, TRACED_LEAST_M) if bar.traced else (BARRIER_REACH_M, 0.0)
         n = max(int(np.ceil(bar.line.length / SAMPLE_M)), 1)
         pts = shapely.get_coordinates(shapely.line_interpolate_point(bar.line, np.linspace(0, 1, n + 1), normalized=True))
         d, at = tree.query(pts, distance_upper_bound=BARRIER_REACH_M + max(half["L"].max(), half["R"].max()))
@@ -400,10 +419,17 @@ def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
         # No barrier crosses the road. Where OSM's line is metres off, one may seem to run inside it, even over its middle:
         # what's inside stays on the side most of the barrier is on.
         on_left = off > 0
-        inside = np.abs(off) < np.where(on_left, half["L"][at], half["R"][at])
+        edge = np.where(on_left, half["L"][at], half["R"][at])
+        inside = np.abs(off) < edge
+        if bar.traced:
+            if np.median(np.abs(off[ok])) < MIDDLE_M:
+                continue  # which side it's on can't be told, or it parts the two ways of a road OSM has as one line
+            ok[ok] &= ~_past_a_road(roads, xy[at][ok], rel[ok], (edge / np.maximum(np.abs(off), 1e-9))[ok])
+            if not ok.any():
+                continue
         on_left = np.where(inside, np.median(off[ok]) > 0, on_left)
         for k, sign, here in (("L", 1.0, on_left), ("R", -1.0, ~on_left)):
-            mine = np.flatnonzero(ok & here & (sign * off - half[k][at] <= BARRIER_REACH_M))
+            mine = np.flatnonzero(ok & here & (sign * off - half[k][at] <= reach))
             if len(mine) < 2:
                 continue
             # Along the line in one go, as long as it keeps going the same way: one that doubles back on itself, round
@@ -414,14 +440,16 @@ def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
                     stations, dist = at[part][g], sign * off[part][g]
                     if stations[0] > stations[-1]:
                         stations, dist = stations[::-1], dist[::-1]
-                    if stations[0] == stations[-1]:
+                    if stations[0] == stations[-1] or s[stations[-1]] - s[stations[0]] < least:
                         continue
                     rows = np.arange(stations[0], stations[-1] + 1)
                     where = np.interp(rows, stations, dist)
                     better = ~found[k][rows] | (where < out.mapped[k][rows])
                     rows, where = rows[better], where[better]
                     out.mapped[k][rows], out.barrier[k][rows], found[k][rows] = where, CODES[bar.kind], True
-                    out.sources.add(bar.source)
+                    out.traced[k][rows] = bar.traced
+                    if not bar.traced:
+                        out.sources.add(bar.source)
     points = shapely.points(xy)
     for source, area in survey.complete.items():
         inside = shapely.contains(area, points)
@@ -430,6 +458,17 @@ def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
             out.barrier[k][bare] = CODES[NONE]
             if bare.any():
                 out.sources.add(source)
+
+
+def _past_a_road(roads: shapely.STRtree, at: np.ndarray, rel: np.ndarray, edge: np.ndarray) -> np.ndarray:
+    """Which points `rel` off the route's `at` have another road between them and the route's own edge, `edge` of the way
+    there: they're that road's, such as a rail beyond the other carriageway."""
+    out = np.zeros(len(at), bool)
+    way = np.flatnonzero(edge < 1.0)
+    if len(way) and len(roads.geometries):
+        links = shapely.linestrings(np.stack([at[way] + rel[way] * edge[way, None], at[way] + rel[way]], axis=1))
+        out[way[roads.query(links, predicate="intersects")[0]]] = True
+    return out
 
 
 def rails(s, along: Along, by_slope: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict]:
@@ -504,15 +543,17 @@ def notes(along: Along) -> list[str]:
     known = np.isfinite(lane)
     measured = known.any() and np.array_equal(lane[known], most[known])
     coded = (known.any() and not measured) or any(np.isfinite(along.near[k]).any() for k in "LR")
-    mapped = any(np.isfinite(along.mapped[k]).any() for k in "LR")
+    mapped = any((np.isfinite(along.mapped[k]) & ~along.traced[k]).any() for k in "LR")
+    traced = any(along.traced[k].any() for k in "LR")
     return ([ATTRIBUTION_NOTE] * bool(coded) + [MEASURED_NOTE] * bool(measured) + [HELD_NOTE] * along.held
-            + [MAPPED_NOTE] * bool(mapped))
+            + [MAPPED_NOTE] * bool(mapped) + [TRACED_NOTE] * bool(traced))
 
 
 def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     """How far beyond the road's edge each side's barrier stands, per station: a mapped one's own distance, a coded
     one's a figure inside its band (behind the sealed shoulder where the survey has one: an estimate), NaN where the
-    survey gives neither."""
+    survey gives neither. One of OSM's (`traced`) stands at least STANDARD_M out, its distance eased as a coded one's is, but
+    not over a cut between two barriers."""
     s = np.asarray(s, float)
     step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
     out = {}
@@ -521,12 +562,33 @@ def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.nd
         shoulder = np.nan_to_num((along.shoulder[k][0] + along.shoulder[k][1]) / 2, nan=0.0)
         guess = np.clip(np.maximum(STANDARD_M, shoulder + PAST_SHOULDER_M), near, np.minimum(far, MOST_M))
         guess = np.where(far <= 1.0, CLOSE_M, guess)
-        off = np.where(np.isfinite(along.mapped[k]), np.maximum(along.mapped[k] - half[k], 0.3), guess)
+        off = np.where(np.isfinite(along.mapped[k]),
+                       np.maximum(along.mapped[k] - half[k], np.where(along.traced[k], STANDARD_M, 0.3)), guess)
         size = max(int(round(EASE_M / step)), 1)
+        with np.errstate(invalid="ignore"):
+            cuts = np.flatnonzero(np.abs(np.diff(along.mapped[k])) > JUMP * np.diff(s)) + 1
+        for a, b in _runs(along.traced[k]):
+            for part in np.split(np.arange(a, b + 1), cuts[(cuts > a) & (cuts <= b)] - a):
+                off[part] = uniform_filter1d(off[part], size=size, mode="nearest")
         for a, b in _runs(np.isfinite(off)):
-            if not np.isfinite(along.mapped[k][a:b + 1]).all():
+            if not np.isfinite(along.mapped[k][a:b + 1]).all():  # part coded: OSM's are never beside coded ones
                 off[a:b + 1] = uniform_filter1d(off[a:b + 1], size=size, mode="nearest")
         out[k] = off
+    return out
+
+
+def flared(s, mask, beyond, mapped, least) -> np.ndarray:
+    """`beyond` filled in where a barrier (`mask`) runs on, by the ground's slope, past the end of one that's `mapped`: from
+    where that one stands in to `least`, by 1 m in FLARE_M, so the two are one line."""
+    s, out = np.asarray(s, float), np.array(beyond, float)
+    least = np.broadcast_to(np.asarray(least, float), out.shape)
+    for a, b in _runs(np.asarray(mask, bool) & np.isnan(out)):
+        rows = np.arange(a, b + 1)
+        for at in (a - 1, b + 1):
+            if 0 <= at < len(s) and mask[at] and mapped[at]:
+                off = beyond[at] - np.abs(s[rows] - s[at]) / FLARE_M
+                on = off > least[rows]
+                out[rows[on]] = np.fmax(out[rows[on]], off[on])
     return out
 
 

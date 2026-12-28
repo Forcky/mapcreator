@@ -45,7 +45,7 @@ from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.base import OSM, OSM_STREETS
+from mapcreator.providers.base import OSM, OSM_ROAD_BARRIERS, OSM_STREETS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "03_section"
@@ -122,9 +122,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     met = own_legs.met(c["s"], c["xy"], c["heading"], c["z"], _to_kerb(half), closed=job.circuit)
     kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None, met,
                        survey)
-    if survey_credits:  # beside the kerbs' (`_plan_kerbs` writes the file afresh)
+    traced = survey is not None and any(survey.traced[k].any() for k in "LR")
+    barrier_credits = [*survey_credits, *([OSM_ROAD_BARRIERS] if traced else [])]
+    if barrier_credits:  # beside the kerbs' (`_plan_kerbs` writes the file afresh)
         have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
-        work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in survey_credits])
+        work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in barrier_credits])
     if unsurveyed is None:  # the width without the councils' road widths, for centreline.geojson
         unsurveyed = kerb_plan.unsurveyed_width
     if beside:
@@ -363,30 +365,46 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
 def _road_survey(settings: Settings, region, work: WorkDir, c, half) -> tuple[survey_core.Along | None, list]:
     """The region's road authorities' surveys along the route (`core.road_survey`), and the credits of those used; saved
-    as road_survey.npz for the mesh stage. None on a race track, where no survey covers the road, and where one can't be
-    read: barriers then come from the ground's slope and widths from OSM, as without it."""
+    as road_survey.npz for the mesh stage. Where none of them says anything of its barriers, OSM's are in it
+    (`Along.traced`), so a track's barriers are never some an authority's and some OSM's. None on a race track, where there's
+    neither, and where they can't be read: barriers then come from the ground's slope and widths from OSM, as without."""
     import logging
 
     from mapcreator.core import speed_zones
 
+    log = logging.getLogger(__name__)
     path = work.stage(STAGE) / ROAD_SURVEY
     path.unlink(missing_ok=True)
-    source = getattr(region, "road_survey", None)
-    if source is None or race_track.venue(work) is not None:
+    if race_track.venue(work) is not None:
         return None, []
+
+    def read(source, but: str):
+        if source is None:
+            return None
+        try:
+            return source(speed_zones.boxes(c["xy"], pad=SURVEY_PAD_M), settings)
+        except Exception as e:  # noqa: BLE001 - the road is built as without it
+            log.warning("%s (%s: %s)", but, type(e).__name__, e)
+            return None
+
+    def along(got):
+        return survey_core.project(c["s"], c["xy"], c["heading"], half, half, got) if got else None
+
     try:
-        got = source(speed_zones.boxes(c["xy"], pad=SURVEY_PAD_M), settings)
-        if not got:
-            return None, []
-        along = survey_core.project(c["s"], c["xy"], c["heading"], half, half, got)
+        survey = read(getattr(region, "road_survey", None),
+                      "road survey unavailable; barriers and lane widths as on a road without one")
+        found = along(survey)
+        if found is None or not found.knows_barriers():
+            mapped = read(getattr(region, "road_barriers", None), "OSM's safety barriers unavailable")
+            if mapped:
+                found = along(survey.merged(mapped) if survey else mapped)
     except Exception as e:  # noqa: BLE001 - the road is built as without a survey
-        logging.getLogger(__name__).warning("road survey unavailable (%s: %s); barriers from the ground's slope, lane "
-                                            "widths from the road's class", type(e).__name__, e)
+        log.warning("road survey couldn't be matched to the route (%s: %s)", type(e).__name__, e)
         return None, []
-    if not along.sources:
+    if found is None or not (found.sources or any(found.traced[k].any() for k in "LR")):
         return None, []
-    np.savez_compressed(path, **along.arrays())
-    return along, [region.road_survey_attributions[k] for k in sorted(along.sources)]
+    np.savez_compressed(path, **found.arrays())
+    return found, [region.road_survey_attributions[k] for k in sorted(found.sources)]
 
 
 def road_survey(work: WorkDir) -> survey_core.Along | None:

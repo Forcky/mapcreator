@@ -175,6 +175,15 @@ OSM_BARRIERS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Guard rails, concrete and wire rope barriers from the local OSM index (`osm.road_barriers`), built into models: a Produced
+# Work too.
+OSM_ROAD_BARRIERS = Attribution(
+    dataset="Guard rails and other safety barriers",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Trees and rows of trees from the local OSM index (`osm.trees`).
 OSM_TREES = Attribution(
     dataset="Trees and rows of trees",
