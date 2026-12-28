@@ -18,8 +18,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from mapcreator.core import ai_line, damp, kn5, street_lights
-from mapcreator.core.beamng import from_ac
+from mapcreator.core import ai_line, damp, kn5, signals, street_lights
+from mapcreator.core.beamng import from_ac, traffic_lights
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -115,4 +115,51 @@ def lamps(scene: Scene) -> list[Lamp]:
             along = np.linalg.eigh(flat.T @ flat)[1][:, -1]  # the way it's longest
             c, s = along
             out.append(Lamp(kind, at, float(np.degrees(np.arctan2(s, c))), (mine - at) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])))
+    return out
+
+
+SIDE_STOP_M = 12.0  # from a junction's middle to the stop line of a side road that has none painted
+SIDE_LANE_M = 1.7  # from the middle of a two-way side road to the middle of its lane
+
+
+def junctions(work: WorkDir, scene: Scene, route) -> list[traffic_lights.Junction]:
+    """The junctions with traffic lights on a track built with cycling ones: each way in, with its stop line, and its lenses.
+    `route`: the road's middle and lanes (`beamng_level.Route`)."""
+    lenses = []  # each mesh's slot, group and colour, and its triangles' corners: where they are, then their place in its picture
+    for m in scene.meshes:
+        if parts := signals._lens_parts(m.name):
+            uv = np.asarray(m.uvs, float)
+            uv = (uv - uv.min(axis=0)) / np.maximum(np.ptp(uv, axis=0), 1e-9)
+            lenses.append((*parts, np.column_stack([from_ac(np.asarray(m.positions, float)), uv])[np.asarray(m.triangles)]))
+    if not lenses:
+        return []
+    sites = {s["id"]: s for s in work.read_json("01_route", "signals.json")["sites"]}
+    painted = {r["site"]: r for r in work.read_json("04_mesh", "signal_lines.json")["drawn"]}
+    out = []
+    for drawn in work.read_json("04_mesh", "signals.json")["drawn"]:
+        site = sites.get(drawn.get("site"))
+        if site is None or not drawn.get("vehicle_faces"):
+            continue
+        i = route.at_station(drawn["station_m"])
+        j = traffic_lights.Junction(len(out), np.array([*route.xy[i], route.z[i]]), drawn["cycle"]["slot"])
+        lines = painted.get(site["id"], {})
+        group_of = {id(leg): g for leg, g in zip(site["legs"], drawn["cycle"]["groups"], strict=True)}
+        for (kind, which), leg in signals.approaches(site):
+            if kind == "route":
+                back = which == "after"
+                stop = (lines.get(which) or {}).get("stop_m") or drawn["station_m"] + (SIDE_STOP_M if back else -SIDE_STOP_M)
+                place, along = route.in_lane(route.at_station(stop), back)
+            else:
+                out_from = np.array([np.cos(leg["heading"]), np.sin(leg["heading"])])
+                along, left = -out_from, np.array([out_from[1], -out_from[0]])
+                place = np.array([*(j.at[:2] + (leg.get("stop_m") or SIDE_STOP_M) * out_from
+                                    + (SIDE_LANE_M if leg.get("outbound") else 0.0) * left), j.at[2]])
+            j.ways_in.append(traffic_lights.WayIn(group_of[id(leg)], place, along))
+        out.append(j)
+    for slot, group, colour, tri in lenses:
+        mine = [j for j in out if j.slot == slot]
+        nearest = cKDTree([j.at[:2] for j in mine]).query(tri[..., :2].mean(axis=1))[1]
+        for k in np.unique(nearest):
+            seen = mine[k].lenses.get((group, colour))
+            mine[k].lenses[group, colour] = tri[nearest == k] if seen is None else np.concatenate([seen, tri[nearest == k]])
     return out

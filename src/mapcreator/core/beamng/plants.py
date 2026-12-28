@@ -13,6 +13,7 @@ from mapcreator.core.beamng import formats, from_ac
 # Below that the game draws its own picture of the tree, down to the last figure.
 DETAIL_PX, BILLBOARD_PX = (260, 120, 40), 6
 TRUNK_SIDES, TRUNK_HIGH_M = 8, 4.0
+LEAF_FLUTTER = 0.1  # of the most a leaf can tremble (`detailAmp`): the game's own trees have near none
 # Our pictures of the trees' materials, and how much of a leaf's edge is cut out (`sprites.SOLID_ALPHA`).
 PICTURES = {"bark": lambda: sprites.bark_atlas()[0], "leaves": sprites.leaf_sprays, "fronds": sprites.frond,
             "shrubs": sprites.shrub_sprays, "bush": sprites.bush_sprays, "street": street_models.atlas}
@@ -35,22 +36,37 @@ def trunk(model: treefx.TreeModel, material: str) -> formats.Part | None:
     return formats.Part(material, pos, np.vstack([out, out]), np.zeros((2 * n, 2)), np.vstack([side, cap]))
 
 
+def sway(pos: np.ndarray, reach: float, leaf: bool) -> np.ndarray:
+    """How the wind moves each point of a tree, as the colour the game reads it from: red is how much a leaf trembles, green
+    sets when, so that one side of the tree isn't in step with the next, and blue is how far its branch lifts and drops there,
+    none at the trunk and all of it at the end. Green and blue change smoothly over the tree, so leaves stay together. Wood is
+    black, as on the game's own trees: only the whole trunk's bend moves it."""
+    if not leaf:
+        return np.zeros((len(pos), 3))
+    out = np.hypot(pos[:, 0], pos[:, 1])
+    green = 0.5 + 0.5 * np.sin(2 * np.arctan2(pos[:, 1], pos[:, 0]) + 3 * pos[:, 2] / reach)
+    return np.column_stack([np.full(len(pos), LEAF_FLUTTER), green, np.clip((out - 0.1 * reach) / (0.9 * reach), 0, 1)])
+
+
 def shape(model: treefx.TreeModel, materials: dict[str, str]) -> str:
     """A tree's Collada file. `materials`: what each of the model's materials is called in the level."""
-    details = [(px, [formats.Part(materials[m], from_ac(g.pos), from_ac(g.nrm), g.uv, g.tri) for m, g in lod.items()
-                     if len(g.tri)])
-               for px, lod in zip(DETAIL_PX, treefx.written(model), strict=True)]
+    written = treefx.written(model)
+    reach = max(np.hypot(g.pos[:, 0], g.pos[:, 2]).max() for g in written[0].values() if len(g.pos))
+    details = [(px, [formats.Part(materials[m], from_ac(g.pos), from_ac(g.nrm), g.uv, g.tri,
+                                  sway(from_ac(g.pos), reach, m in CUT_OUT)) for m, g in lod.items() if len(g.tri)])
+               for px, lod in zip(DETAIL_PX, written, strict=True)]
     return formats.dae(details, trunk(model, materials["bark"] if "bark" in materials else next(iter(materials.values()))),
                        BILLBOARD_PX)
 
 
 def definition(name: str, shape_file: str, model: treefx.TreeModel) -> dict:
-    """What the forest knows of one kind of tree. It stands still: the game bends a tree by the colours painted on its
-    points, which ours don't have yet."""
+    """What the forest knows of one kind of tree. The wind moves it by the colours on its points (`sway`), about as much as the
+    game's own trees of its height: a tall one's trunk bends less for each metre than a bush."""
+    tall = min(model.box[0] / 20.0, 1.0)
     return {"name": name, "class": "TSForestItemData", "internalName": name, "shapeFile": shape_file,
             "collidable": model.name not in treefx.SHRUBS, "radius": round(max(treefx.trunk_radius(model), 0.1), 2),
-            "snapRotationToTerrain": False, "windScale": 0, "trunkBendScale": 0, "branchAmp": 0, "detailAmp": 0,
-            "detailFreq": 0}
+            "snapRotationToTerrain": False, "windScale": 0.3, "trunkBendScale": round(0.03 - 0.02 * tall, 3), "branchAmp": 0.05,
+            "detailAmp": 0.1, "detailFreq": 0.5, "mass": 10, "rigidity": 10, "tightnessCoefficient": 1, "dampingCoefficient": 0.2}
 
 
 # How tall each piece of the grass atlas stands (m), least and most: ours, for the plants they're drawn from.
