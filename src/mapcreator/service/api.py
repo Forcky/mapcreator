@@ -706,6 +706,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "spectators": store.builds("spectators"),
             "speed_humps": store.builds("speed_humps"),
             "lighter_trees": store.builds("lighter_trees"),
+            "beamng": store.builds("beamng"),
             "example_tracks": settings.example_tracks,  # whether tracks.html is there to link to
             # What can be reported on a finished track, or null where reports aren't taken.
             "report_kinds": [{"key": k, "what": what} for k, what in reports.KINDS.items()]
@@ -753,6 +754,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(503, "Speed humps can't be added right now. Untick them, or try again later.")
         if body.job.lighter_trees and not store.builds("lighter_trees"):
             raise HTTPException(503, "Lighter trees can't be built right now. Untick them, or try again later.")
+        if body.job.beamng and not store.builds("beamng"):
+            raise HTTPException(503, "Maps for BeamNG.drive can't be built right now. Please try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:

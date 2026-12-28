@@ -114,6 +114,9 @@ class Job(BaseModel):
     # Lighter trees, for VR and older PCs: fewer away from the road (`treefx.thinned`). Only the tree list differs: the road
     # and everything a car can hit are the same, so are lap times, and a server takes players with either.
     lighter_trees: bool = False
+    # A map for BeamNG.drive (`pipeline.beamng_level`) in place of the Assetto Corsa track. That track is built and checked
+    # first all the same: the map is made from it.
+    beamng: bool = False
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False

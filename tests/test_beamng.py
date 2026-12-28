@@ -19,6 +19,7 @@ from mapcreator.core.beamng import check, formats, from_ac, ground, plants
 from mapcreator.core.scene import Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
+from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
 ROUTE = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
@@ -377,6 +378,21 @@ def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coar
     assert roads and all(o["overObjects"] for o in roads)  # drawn on the ground laid over the terrain too
 
 
+def test_a_level_does_without_height_data_past_the_track_s_own_ground(level):
+    class Closed:
+        def load_corridor(self, *a):
+            raise OSError("not today")
+
+    work = level[2]
+    scene, far = Scene.load(work.root / "04_mesh"), Scene.load(work.root / "04b_scenery")
+    grid, before, _ = land_of(level[0] / "levels" / "the_block")
+    land = beamng_level._terrain(beamng_level.Level("other", level[0] / "other"), grid, Closed(), scene, far)
+    assert np.isfinite(land.z).all() and np.ptp(land.z) < 2 * np.ptp(before)
+    built_, _ = ground.rasterise(grid, beamng_level._corners(m for m in scene.meshes if beamng_level._own(m)))
+    near = np.isfinite(built_)
+    assert np.abs(land.z - before)[near].mean() < 0.5  # the same beside the road
+
+
 def test_marks_on_the_road_are_drawn_and_never_felt(level):
     root, scene = level[0] / "levels" / "the_block", Scene.load(level[2].root / "04_mesh")
     assert any(m.name.startswith(beamng_level.MARKS) for m in scene.meshes)
@@ -474,6 +490,25 @@ def test_lenses_side_by_side_are_a_light_each():
 def test_it_s_morning_as_the_game_counts_time_today(level):
     day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
+
+
+def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level, tmp_path, monkeypatch):
+    out, _, work = level
+    copy = WorkDir(tmp_path / "the_block")
+
+    def made(work, settings, to, name):
+        shutil.copytree(out / "levels" / name, to / "levels" / name)
+        shutil.copy(out / f"{name}.zip", to)
+        return {"zip_mb": 1.0}
+
+    monkeypatch.setattr(beamng_level, "build", made)
+    job = ROUTE.model_copy(update={"track_id": "the_block", "beamng": True})
+    got = beamng_level.run(job, None, copy)
+    assert (copy.root / got["zip"]).is_file() and got["zip_mb"] == 1.0
+    assert [p.name for p in (copy.root / beamng_level.STAGE).iterdir()] == ["the_block.zip"]
+    monkeypatch.setattr(check, "problems", lambda root: ["there's no road"])
+    with pytest.raises(ValueError, match="no road"):
+        beamng_level.run(job, None, copy)
 
 
 def test_the_check_finds_what_s_wrong(level, tmp_path):

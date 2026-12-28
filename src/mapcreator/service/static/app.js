@@ -58,6 +58,12 @@
     humpsChoice: $("humps-choice"),
     lighter: $("lighter-toggle"),
     lighterChoice: $("lighter-choice"),
+    gameChoice: $("game-choice"),
+    beamngHint: $("beamng-hint"),
+    layoutsChoice: $("layouts-choice"),
+    beamngInstall: $("beamng-install"),
+    acInstall: $("ac-install"),
+    acByHand: $("ac-by-hand"),
     spectators: $("spectators-toggle"),
     spectatorsChoice: $("spectators-choice"),
     forwardLabel: $("forward-label"),
@@ -430,7 +436,8 @@
     el.racePanel.hidden = !race;
     el.roadPanel.hidden = el.pointsPanel.hidden = el.mapTools.hidden = race;
     // What only a public road has. A race track is built as it is.
-    el.widthChoice.hidden = el.signalsChoice.hidden = race;
+    el.widthChoice.hidden = race;
+    showGameChoices();
     el.layoutsLegend.textContent = race ? "Direction" : "Layouts";
     el.map.classList.toggle("map-race", race);
     showTrack();
@@ -680,6 +687,20 @@
   // Whether a hillclimb is chosen from the list: it runs from bottom to top, and has no laps.
   function isClimb() {
     return Boolean(state.race && state.track && state.track.climb);
+  }
+
+  // Whether the map is for BeamNG.drive: only offered once the builder can make one.
+  function isBeamng() {
+    return !el.gameChoice.hidden && checkedValue("game") === "beamng";
+  }
+
+  // The choices that go with the game.
+  function showGameChoices() {
+    const beamng = isBeamng();
+    el.beamngHint.hidden = !beamng;
+    el.layoutsChoice.hidden = beamng;
+    el.signalsChoice.hidden = beamng || Boolean(state.race);
+    el.lighterChoice.hidden = beamng || !state.config.lighter_trees;
   }
 
   // Whether what's drawn is a circuit: a race track, or points joined round a loop.
@@ -1048,6 +1069,12 @@
     if (el.spectators.checked && !el.spectatorsChoice.hidden) job.spectators = true;
     if (el.humps.checked && !el.humpsChoice.hidden) job.speed_humps = true;
     if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;
+    if (isBeamng()) {
+      // A map is one place that's driven either way, and its traffic lights only flash: neither choice is on show.
+      job.beamng = true;
+      job.layouts = state.raceTrack || isClimb() ? "forward" : "both";
+      delete job.signals;
+    }
     await send(job, el.submit, "Build my track");
   }
 
@@ -1156,6 +1183,11 @@
     const url = job.status === "done" ? downloadUrl(job.download_url) : null;
     if (url) {
       el.downloadLink.href = url;
+      const beamng = Boolean(job.summary && job.summary.game === "beamng");
+      el.downloadLink.textContent = beamng ? "Download the map (.zip)" : "Download the track (.zip)";
+      el.downloadLink.classList.toggle("button-primary", beamng);
+      el.contentManagerLink.hidden = el.acInstall.hidden = el.acByHand.hidden = beamng;
+      el.beamngInstall.hidden = !beamng;
       el.contentManagerLink.href = contentManagerLink(url);
       el.roadsAppLink.href = contentManagerLink(new URL("vendor/roads-app/MapCreatorRoads.zip", window.location.href).href);
       el.download.hidden = false;
@@ -1248,7 +1280,8 @@
     const rows = [];
     if (typeof summary.title === "string") rows.push(["Road", summary.title]);
     if (typeof summary.length_m === "number") rows.push(["Length", formatKm(summary.length_m)]);
-    if (Array.isArray(summary.layouts)) {
+    if (summary.game === "beamng") rows.push(["Game", "BeamNG.drive"]);
+    else if (Array.isArray(summary.layouts)) {
       const names = summary.layouts.map((l) => l && l.name).filter((name) => typeof name === "string");
       if (names.length) rows.push(["Layouts", names.join("; ")]);
     }
@@ -1317,6 +1350,10 @@
     for (const radio of document.querySelectorAll('input[name="layouts"]')) {
       radio.addEventListener("change", () => { state.layoutsPicked = true; });
     }
+    for (const radio of document.querySelectorAll('input[name="game"]')) {
+      radio.checked = radio.value === "assetto_corsa"; // a reload can keep the last choice
+      radio.addEventListener("change", showGameChoices);
+    }
     for (const radio of document.querySelectorAll('input[name="mode"]')) {
       radio.checked = radio.value === "road"; // as with the boxes below: a reload can keep the last choice
       radio.addEventListener("change", () => pickMode(radio.value === "race"));
@@ -1368,7 +1405,8 @@
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
     el.trackOther.hidden = !state.config.raceways;
     el.examplesLink.hidden = !state.config.example_tracks;
-    el.lighterChoice.hidden = !state.config.lighter_trees;
+    el.gameChoice.hidden = !state.config.beamng;
+    showGameChoices();
     showSpectatorsChoice();
     if (state.config.circuits) {
       try {

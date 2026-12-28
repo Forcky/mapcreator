@@ -202,6 +202,19 @@ def test_lighter_trees_are_a_job_of_their_own_under_the_same_track_name(client):
     assert other["track_id"] != jobs[0]["track_id"]
 
 
+def test_a_map_for_beamng_is_a_job_of_its_own_and_waits_for_a_worker_that_makes_them(client):
+    assert client.get("/api/config").json()["beamng"] is False
+    refused = submit(client, job(beamng=True))
+    assert refused.status_code == 503 and "BeamNG.drive" in refused.json()["detail"]
+    client.post("/api/worker/claim", headers=AUTH, json={"builds": ["beamng"]})
+    assert client.get("/api/config").json()["beamng"] is True
+    track, level = submit(client, job()), submit(client, job(beamng=True))
+    assert track.status_code == level.status_code == 201 and track.json()["id"] != level.json()["id"]
+    jobs = [client.post("/api/worker/claim", headers=AUTH, json={"builds": ["beamng"]}).json()["job"] for _ in range(2)]
+    assert [j.get("beamng", False) for j in jobs] == [False, True]
+    assert jobs[0]["track_id"] != jobs[1]["track_id"]  # so neither download is taken for the other
+
+
 def test_a_road_built_by_older_code_is_built_again(client):
     first = submit(client, job(track_id="mine"))
     lease = claim(client)

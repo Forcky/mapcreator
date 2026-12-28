@@ -1,7 +1,8 @@
 """A finished track's work folder made into a level for BeamNG.drive (`docs/beamng.md`).
 
-No build runs this yet, and it changes nothing in the folder it reads: `scripts/beamng_level.py` calls it by hand. It reads what
-the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has.
+A build runs this last, where the job asks for a level (`Job.beamng`), and `scripts/beamng_level.py` calls it by hand. It reads
+what the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has, and it
+changes none of that.
 """
 
 from __future__ import annotations
@@ -25,14 +26,16 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import far_ground, grass, grassfx, section, textures, treefx
-from mapcreator.core.beamng import formats, from_ac, ground, persistent_id, plants
+from mapcreator.core.beamng import check, formats, from_ac, ground, persistent_id, plants
 from mapcreator.core.scene import Material, Scene
+from mapcreator.job import Job
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
 log = logging.getLogger(__name__)
 
+STAGE = "07_beamng"
 TILE_M = 500.0
 # What an ordinary track closes its side roads with, and its invisible walls: here a car can turn off and drive on.
 LEFT_OUT = ("1WALL", "CLOSURE", "POLICE", "TRACKTAPE", "TRACKMOUTH", "WATER")
@@ -295,13 +298,21 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     holes = ground.squares(grid, _corners(m for m in over if m.name.startswith(LID)))
     mine = _laid_over(grid, own, laid_on)
     covered, ends = np.zeros_like(holes), np.zeros(0, complex)
+
+    def beyond() -> np.ndarray:
+        return ground.rasterise(grid, _corners(m for m in far.meshes if m.name.startswith(FAR)))[0]
+
     if grid.cell == 1:
-        top = z = ground.heights(grid, _height_data(dem, scene.frame, grid), built, laid, water)
+        try:
+            data = _height_data(dem, scene.frame, grid)
+        except Exception as e:  # noqa: BLE001 - land past the track's own, which the far ground has too, more coarsely
+            log.warning("no height data past the track's own ground (%s: %s); the far ground's instead", type(e).__name__, e)
+            data = ground.joined(built, beyond(), grid.cell)
+        top = z = ground.heights(grid, data, built, laid, water)
         z = ground.sunk(grid, z, laid_on, np.full(len(laid_on), ground.UNDER_M[0] / 2), holes)
     else:
-        beyond, _ = ground.rasterise(grid, _corners(m for m in far.meshes if m.name.startswith(FAR)))
         flat = ground.under_decks(laid, built)
-        top = z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond, grid.cell)
+        top = z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond(), grid.cell)
         own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         covered = ground.squares(grid, own_on)
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
@@ -604,6 +615,16 @@ def _notes(work: WorkDir, title: str) -> str:
         "side_roads.geojson holds the roads round the route, from OpenStreetMap, as they're drawn here and as the game's traffic "
         "uses them. It's available under the Open Database License (ODbL) 1.0 too.",
         "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
+
+
+def run(job: Job, settings: Settings, work: WorkDir) -> dict:
+    """The build's last stage, for a job that asks for a level: the level as a zip, checked, without the same files unpacked."""
+    stats = build(work, settings, work.stage(STAGE), job.track_id)
+    root = work.root / STAGE / "levels" / job.track_id
+    if wrong := check.problems(root):
+        raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
+    shutil.rmtree(root.parent)
+    return stats | {"zip": f"{STAGE}/{job.track_id}.zip"}
 
 
 def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None) -> dict:
