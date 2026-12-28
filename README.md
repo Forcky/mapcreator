@@ -38,7 +38,7 @@ The original Assetto Corsa on PC, with [Custom Shaders Patch](https://acstuff.cl
 - **A circuit on public roads,** with a start/finish line and counted laps.
 - **A real race track or hillclimb.** The map page offers more than 80 by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. A bit over a third of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
 
-On the map page you can search for a road, suburb or town, and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
+On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
 
 The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.html) as well, rebuilt every week, and puts up a road of the week every Monday.
 
