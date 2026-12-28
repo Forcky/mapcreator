@@ -152,9 +152,11 @@ def fine_sources(cache_dir: Path, region_epsg: int, *, nsw_lidar: str = "", lida
 
 
 class NationalElevation:
-    """The finest DEM that covers the whole road, else DEM-S (see the module docstring)."""
+    """The finest DEM that covers the whole road, else DEM-S (see the module docstring). Another country gives its own
+    `fines` and `coarse`, and that one's credit, which stand in for them (`regions.new_zealand`)."""
 
     def __init__(self, cache_dir: Path, region_epsg: int, *, fines: list | None = None, fine=None, coarse=None,
+                 coarse_credit: Attribution | None = None,
                  nsw_lidar: str = "", lidar_surveys: str = ""):
         from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
         from mapcreator.providers.ga.dem_s import GaDemS
@@ -169,7 +171,7 @@ class NationalElevation:
         self.chosen = None
         self.coverage = 0.0  # the chosen source's, or the best any source reached
         self.resolution_m = getattr(self.coarse, "resolution_m", 30.0)
-        self.attributions = (DEM_S,)
+        self.attributions = (coarse_credit or DEM_S,)
 
     @property
     def use_fine(self) -> bool:
@@ -239,6 +241,20 @@ class NationalElevation:
             fine = np.where(hole, coarse, fine)
             fine[hole] += self._step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
         return fine
+
+    def lidar_mask(self, xy) -> np.ndarray:
+        """Which points the chosen source has data of its own at, not filled in from a coarser one."""
+        xy = np.asarray(xy, dtype=float)
+        if self.chosen is None:
+            return np.zeros(len(xy), dtype=bool)
+        if hasattr(self.chosen, "has"):  # a source that's filled in beyond its own data
+            return np.asarray(self.chosen.has(xy), dtype=bool)
+        return np.isfinite(self.chosen.sample(xy[:, 0], xy[:, 1]))
+
+    def sample_own(self, x, y) -> np.ndarray:
+        """Heights as `sample` gives them, but NaN in the chosen source's holes (`lidar_mask`): water, mostly."""
+        return np.where(self.lidar_mask(np.column_stack([np.ravel(x), np.ravel(y)])).reshape(np.shape(x)),
+                        self.sample(x, y), np.nan)
 
     def _step(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """How far the fine DEM stands above DEM-S round a hole in it, at points in the hole: what DEM-S is moved by

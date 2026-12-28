@@ -93,10 +93,11 @@ def test_the_models_are_light_and_the_other_models_unchanged(name):
     model = treefx.model(name)
     tris = model.triangles
     assert tris[0] <= 160 and tris == sorted(tris, reverse=True) and tris[-1] <= 30
-    tex = treefx.texture_files() | treefx.shrub_textures()
+    own = treefx.bush_textures() if name == treefx.MANUKA_SHRUB else treefx.shrub_textures()
+    tex = treefx.texture_files() | own
     with zipfile.ZipFile(io.BytesIO(treefx.model_bin(model, tex))) as z:
-        assert {n for n in z.namelist() if n.endswith(".dds")} == {"bark.dds", "bark_nm.dds", "shrubs.dds",
-                                                                   "leaves_nm.dds"}
+        bark = {"bark.dds", "bark_nm.dds"} if "bark" in model.lods[0] else set()
+        assert {n for n in z.namelist() if n.endswith(".dds")} == {*own, "leaves_nm.dds"} | bark
         ini = z.read("tree.ini").decode()
         assert [float(d) for d in re.findall(r"DISTANCE=(\S+)", ini)] == list(treefx.SHRUB_LOD_ENDS_M)
     other = treefx.model("tea_tree")
@@ -205,7 +206,35 @@ def test_bushes_stand_on_the_ground_as_built_and_no_tree_moves(tmp_path):
     assert len(track_stage._stand_bushes(WorkDir(tmp_path), p, Scene(LocalFrame(0.0, 0.0, 0.0)))["model"]) == 2
 
 
-@pytest.mark.parametrize("name", list(treefx.SHRUBS))
+def test_new_zealands_bush_is_leafy_below_its_base_too():
+    for lod in treefx.shrub_model(treefx.MANUKA_SHRUB).lods:
+        y = lod["bush"].pos[:, 1]
+        assert y.min() < -0.6 * y.max()
+
+
+def test_measured_bush_stands_out_over_the_hills_thickest_by_the_road_and_on_slopes():
+    near, far = shrubs.HILLS
+    line = shapely.LineString(ROAD)
+    region = line.buffer(far.reach[1]).difference(line.buffer(far.reach[0]))
+    cover = _cover(share=shrubs.MEASURED_COVER, height=1.5, model=shrubs.BUSH)
+    by_road = shrubs.place(line.buffer(near.reach[1]).difference(VERGE), cover, FLAT, FAR_TREE, ROAD, S,
+                           np.random.default_rng(1), near)
+    thin = _cover(share=0.1, height=1.5, model=shrubs.BUSH)  # well under the most in a kilometre
+    flat, steep = (shrubs.place(region, thin, z, FAR_TREE, ROAD, S, np.random.default_rng(1), far)
+                   for z in (FLAT, lambda x, y: 0.7 * np.asarray(y, float)))
+    d = [shapely.distance(shapely.points(p.xy), line) for p in (by_road, flat)]
+    assert (d[0] < 20).sum() / 12 > 1.1 * (d[0] > 35).sum() / 10 and 45 <= d[1].min() and d[1].max() <= 250
+    # Few on the ground below the road, where nobody sees them.
+    hill = shrubs.place(line.buffer(30).difference(VERGE), thin, lambda x, y: 0.4 * np.asarray(y, float), FAR_TREE, ROAD, S,
+                        np.random.default_rng(1), near)
+    side = hill.xy[:, 1] - ROAD[0, 1]
+    assert (side < -10).sum() < 0.5 * (side > 10).sum()
+    assert len(steep) > 1.7 * len(flat)
+    assert len(shrubs.place(region, cover, FLAT, FAR_TREE, ROAD, S, np.random.default_rng(1), far)) <= 2 * far.per_km
+    assert flat.radius.mean() == pytest.approx(1.5 * shrubs.BUSH_SPREAD * far.wider, rel=0.05)
+
+
+@pytest.mark.parametrize("name", [treefx.HEATH_SHRUB, treefx.GORSE_SHRUB])
 def test_a_bush_reaches_the_ground_below_it_on_a_slope(name):
     """The game stands its base on the ground under its middle, so its leaves go on down past it, all round."""
     model = treefx.shrub_model(name)

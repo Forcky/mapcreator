@@ -24,6 +24,8 @@ Regions are checked in order, best data first:
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
+- New Zealand (`regions.new_zealand`). A service without its maps can refuse it (`NEW_ZEALAND_OPEN`): `job_region` still
+  knows it then, and `region_for`, which the service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 """
@@ -40,6 +42,8 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
+from mapcreator.core.road_rules import AUSTRALIA as AUSTRALIAN_RULES
+from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 
@@ -131,6 +135,9 @@ class Region:
     # The places ahead on a numbered road (`providers.osm.ahead.along`: from where, which way, the road's number), or None:
     # what's on the green distance signs (`core.distance_signs`).
     places_ahead: Callable[[tuple, tuple, str, Settings], list] | None = None
+    # The fixed speed cameras beside a route, a line in the region's CRS (`core.road_guide.Camera`s), or None: what the
+    # on-screen app warns of.
+    speed_cameras: Callable[[object, Settings], list] | None = None
     # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
     # Wales' own sign. None: nowhere in the region.
     school_zone_end_signs: Callable[[tuple], bool] | None = None
@@ -178,6 +185,8 @@ class Region:
     # The vineyards, orchards and crops beside the road (`core.farm_rows.FarmMap`), by centreline, reach and settings;
     # the callable may return None (no mirror configured).
     farms: Callable[..., object] | None = None
+    # Where snow lies in winter (`core.snow.Line`), by centreline, or None: where it never lies, whatever the height.
+    snow_line: Callable[..., object] | None = None
     # Rivers, lakes and dams as surveyed (`core.water.Mapped`), by centreline, reach and settings, or None: narrow rivers are
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
@@ -203,6 +212,11 @@ class Region:
     # The sources among them that list the signs with towns' names too: no name is made up where one has any sign.
     posted_signs_with_names: frozenset[str] = frozenset()
     road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # The heights of the land past the track's own ground (settings, the region's CRS, how many of the model's cells to one:
+    # `scenery_stage.HORIZON_CELLS`; 0 as it is), and their credit; None: Geoscience Australia's DEM-S.
+    far_heights: Callable[[Settings, int, int], tuple] | None = None
+    # The country's own marker posts and speed signs (`core.furniture`), and whether Australia's signs stand.
+    rules: RoadRules = AUSTRALIAN_RULES
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -741,10 +755,12 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     return VegetationMap(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
 
 
-def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
-    from mapcreator.core import reach
+def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False):
+    from mapcreator.core import grass, reach
     from mapcreator.core.farm_rows import CEREAL, GREEN, STUBBLE
-    from mapcreator.core.grass import CROP, CROP_GREEN, WATER_CODES, GroundMap, tasveg_areas, with_crops
+    from mapcreator.core.grass import (CROP, CROP_GREEN, TOWN_CODES, WATER_CODES, GroundMap, dried, tasveg_areas,
+                                       with_crops)
+    from mapcreator.providers.silo import dry_country
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
     found = list(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
@@ -759,7 +775,13 @@ def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
         cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
         if len(cropped) > len(areas):
             areas, credits = cropped, (*credits, *farms.attributions)
+    summer, months = _grass_dryness(centre_xy, TASMANIA_EPSG, race)
+    if summer != grass.GREEN or any(months or ()):
+        credits = (*credits, dry_country.ATTRIBUTION)
+    if summer >= grass.STRAW:
+        areas = dried(areas, [c.polygon for c in found if c.code in TOWN_CODES])
     out = GroundMap(areas, attributions=credits)
+    out.look, out.months = grass.cured(grass.TASMANIA, summer), months
     out.water_areas = [c.polygon for c in found if c.code in WATER_CODES]
     return out
 
@@ -1105,6 +1127,25 @@ def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
     return places
 
 
+def _osm_speed_cameras(epsg: int) -> Callable[[object, Settings], list]:
+    """OSM's fixed speed cameras (`providers.osm.speed_cameras`) from the local index; none without one, or from one built
+    before they were indexed."""
+
+    def speed_cameras(route, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import speed_cameras as osm_cameras
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm_cameras.speed_cameras(settings.osm_index, route, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's speed cameras unavailable: %s", e)
+            return []
+
+    return speed_cameras
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -1134,6 +1175,17 @@ def _tas_level_crossings_attribution() -> Attribution:
     from mapcreator.providers.tas_list.level_crossings import ATTRIBUTION
 
     return ATTRIBUTION
+
+
+def _snow_line(epsg: int) -> Callable:
+    """The snow line at the middle of a track (`providers.copernicus.snow_line`)."""
+
+    def line(centre_xy):
+        from mapcreator.providers.copernicus import snow_line
+
+        return snow_line.near(*_middle(centre_xy, epsg))
+
+    return line
 
 
 TASMANIA = Region(
@@ -1178,6 +1230,7 @@ TASMANIA = Region(
     traced_lights=_osm_street_lights(TASMANIA_EPSG),
     places=_osm_places(TASMANIA_EPSG),
     places_ahead=_osm_places_ahead(TASMANIA_EPSG),
+    speed_cameras=_osm_speed_cameras(TASMANIA_EPSG),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -1185,6 +1238,7 @@ TASMANIA = Region(
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
     farms=_tas_farms,
+    snow_line=_snow_line(TASMANIA_EPSG),
     state="Tasmania",
 )
 
@@ -1334,6 +1388,25 @@ def _latitude(centre_xy, epsg: int) -> float:
     return _middle(centre_xy, epsg)[1]
 
 
+def _grass_dryness(centre_xy, epsg: int, race: bool) -> tuple[int, tuple[int, ...] | None]:
+    """How dry the grass along the road is in midsummer (`grass.GREEN` to DRY), and in each month (GREEN, FADING or
+    STRAW): the middle one of what's found at points spread along it. A race track's is watered: green, or straw all year
+    where the climate is dry, so it has no months."""
+    import numpy as np
+
+    from mapcreator.core import grass
+    from mapcreator.providers.silo import dry_country as dc
+
+    xy = np.asarray(centre_xy, dtype=float).reshape(-1, 2)
+    xy = xy[np.linspace(0, len(xy) - 1, 51).astype(int)]
+    lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(xy[:, 0], xy[:, 1])
+    middle = len(xy) // 2
+    found = sorted(dc.summer_grass(x, y) for x, y in zip(lon, lat))[middle]
+    if race:
+        return (found if found == grass.DRY else grass.GREEN), None
+    return found, tuple(int(k) for k in np.sort([dc.year_grass(x, y) for x, y in zip(lon, lat)], axis=0)[middle])
+
+
 def _mainland_vegetation(epsg: int) -> Callable:
     """Tree families from the local mirrors, each handing over to the next where the corridor leaves its state: NSW's
     SVTM in NSW (`svtm_source`), Queensland's REs in Queensland (`qld_re_source`), NVIS's subgroups elsewhere
@@ -1412,14 +1485,14 @@ def _mainland_grass(epsg: int) -> Callable:
     terrain stays one material. Without CLUM, or if WorldCover can't be read, the classes come from what's left,
     with a warning."""
 
-    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None):
+    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False):
         if not settings.nvis_source:
             return None
         import logging
 
         import numpy as np
 
-        from mapcreator.core import landcover, savanna
+        from mapcreator.core import grass as grass_core, landcover, savanna
         from mapcreator.providers.dcceew import nvis
         from mapcreator.providers.silo import dry_country
 
@@ -1464,15 +1537,20 @@ def _mainland_grass(epsg: int) -> Callable:
             cover, notes = None, notes + ["WorldCover unavailable"]
         lon, lat = _middle(centre_xy, epsg)
         savanna_cover = landcover.savanna_cover(around, lat)
-        dry_climate = dry_country.is_dry(lon, lat)
-        dry = savanna_cover is None and not landcover.is_arid(share) and dry_climate
-        temperate = not dry_climate and lat <= savanna.SAVANNA_SOUTH_LAT
-        if dry or temperate and share > 0:  # where the climate decided the look, or what the arid classes are drawn as
+        temperate = not dry_country.is_dry(lon, lat) and lat <= savanna.SAVANNA_SOUTH_LAT
+        arid = landcover.is_arid(share) and not temperate
+        summer, months = (_grass_dryness(centre_xy, epsg, race) if savanna_cover is None and not arid
+                          else (grass_core.GREEN, None))
+        # Where the climate decided the look, or what the arid classes are drawn as.
+        if summer != grass_core.GREEN or any(months or ()) or temperate and share > 0:
             credits.append(dry_country.ATTRIBUTION)
-        return landcover.RasterGroundMap(
+        out = landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=savanna_cover, dry=dry, temperate=temperate, attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, summer=summer, temperate=temperate, attributions=tuple(credits),
+            notes=tuple(notes))
+        out.months = months
+        return out
 
     return ground
 
@@ -1620,10 +1698,11 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
     return lines
 
 
-def _osm_waterways(epsg: int) -> Callable[..., list]:
+def _osm_waterways(epsg: int, australian: bool = True) -> Callable[..., list]:
     """Rivers, lakes and dams from the local OSM index (`providers.osm.waterways`), less those ESA WorldCover sees as
     dry; none without an index. Without WorldCover, only those tagged as dry are left out. Then the rivers Geoscience
-    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say."""
+    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say, unless
+    the region isn't `australian`."""
 
     def waterways(centre_xy, reach_m: float, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1633,7 +1712,7 @@ def _osm_waterways(epsg: int) -> Callable[..., list]:
         near = shapely.LineString(centre_xy).buffer(reach_m)
         found = osm_water.query(settings.osm_index, near.bounds, epsg)
         drawn = select(found, near, centre_xy, reach_m, settings)
-        return drawn + perennial(found, drawn, near, settings)
+        return drawn + perennial(found, drawn, near, settings) if australian else drawn
 
     def perennial(found, drawn, near, settings: Settings) -> list:
         from mapcreator.providers.ga import watercourses as ga
@@ -1775,7 +1854,7 @@ def _wa_bridges_attribution() -> Attribution:
 
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
-    Wales, and Victoria (gates and cattle grids)."""
+    Wales, and Victoria (no floodways)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
     from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
@@ -1871,6 +1950,7 @@ def australia(zone: int) -> Region:
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
                   places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),
+                  speed_cameras=_osm_speed_cameras(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else
@@ -1888,6 +1968,7 @@ def australia(zone: int) -> Region:
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
+                  snow_line=_snow_line(epsg),
                   height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
                   # Sydney's accessible parking (`providers.councils.sydney_bays`) and Waverley's parking
@@ -1932,9 +2013,15 @@ def australia(zone: int) -> Region:
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
-# What users are told is supported (names and extents for the map page): Tasmania with
-# detailed data, and the rest of Australia on the national fallback.
-REGIONS = (TASMANIA, australia(55))
+# Whether the hosted service offers New Zealand (`regions.new_zealand`). A job file can ask for a road there either way.
+# docs/new-zealand.md ("Hosting it") has what must be in place for this to be True.
+NEW_ZEALAND_OPEN = True
+
+
+def _new_zealand() -> Region:
+    from mapcreator.regions import new_zealand  # which is made from this module
+
+    return new_zealand.NEW_ZEALAND
 
 
 class OutOfArea(ValueError):
@@ -1947,24 +2034,37 @@ def region_for(lon: float, lat: float) -> Region:
     w, s, e, n = AUSTRALIA_BBOX
     if w <= lon <= e and s <= lat <= n:
         return australia(mga_zone(lon))
-    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: Australia")
+    if NEW_ZEALAND_OPEN and _new_zealand().contains(lon, lat):
+        return _new_zealand()
+    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: "
+                    f"{'Australia and New Zealand' if NEW_ZEALAND_OPEN else 'Australia'}")
 
 
 def same_region(points: list[tuple[float, float]]) -> Region:
-    """The region for a set of points. All must be in Tasmania, or all on the national fallback; there,
+    """The region for a set of points. All must be in Tasmania, all in New Zealand, or all on the national fallback; there,
     the MGA zone is the one for the points' mean longitude, so a route can cross a zone boundary."""
     if not points:
         raise OutOfArea("no points given")
     regions = [region_for(lon, lat) for lon, lat in points]
-    tas = [r is TASMANIA for r in regions]
-    if all(tas):
-        return TASMANIA
-    if any(tas):
+    alone = [r for r in regions if not r.key.startswith("au")]  # Tasmania's and New Zealand's
+    if alone and all(r is alone[0] for r in regions):
+        return alone[0]
+    if alone:
         raise OutOfArea("all waypoints must be in the same region")
     mean_lon = sum(lon for lon, _ in points) / len(points)
     return australia(mga_zone(mean_lon))
 
 
 def job_region(waypoints) -> Region:
-    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat)."""
-    return same_region([(w.lon, w.lat) for w in waypoints])
+    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). New Zealand
+    (`regions.new_zealand`) is always here: a job file can ask for a road there, and the service, which asks `region_for`
+    first, can refuse one (`NEW_ZEALAND_OPEN`)."""
+    points = [(w.lon, w.lat) for w in waypoints]
+    if points and all(_new_zealand().contains(*p) for p in points):
+        return _new_zealand()
+    return same_region(points)
+
+
+# What users are told is supported (names and extents for the map page): Tasmania with detailed data, the rest of Australia
+# on the national fallback, and New Zealand once it's open. Last, since New Zealand's module is made from this one.
+REGIONS = (TASMANIA, australia(55), *((_new_zealand(),) if NEW_ZEALAND_OPEN else ()))

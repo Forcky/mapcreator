@@ -12,7 +12,7 @@ Include:
 - how to reproduce it;
 - what someone could do with it.
 
-This is a personal project, so a reply may take a few days. Please give us a reasonable time to fix the problem before you publish it.
+A reply may take a few days. Please give us a reasonable time to fix the problem before you publish it.
 
 ## In scope
 

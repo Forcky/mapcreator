@@ -64,6 +64,7 @@ OTHER_PART_RATIO = 1.4
 LIMITS_AT_ONCE = 5000  # stations whose neighbours are looked at together
 # A corner of the terrain's re-triangulated patches (`_constrain`) this close to one of its points is that point.
 SAME_POINT_M = 1e-6
+PATCH_LEAST_M2 = 1e-6  # a smaller triangle of a piece takes no ground (`strip_patch`), nor is a smaller hole any
 # Where two pieces' outlines cross, each piece's edge is followed on to its next point within this (`_crossings`).
 CROSSING_REACH_M = 12.0
 # Where two pieces' outlines cross, the terrain's point stands this far inside both their edges, or takes the nearer
@@ -827,7 +828,8 @@ class Footprint:
       skirt are taken out (`ribbon_meshes(cut=)`).
     - `ribbons`: whole ribbons beside the road (the stubs). Their outlines bound the terrain, less their first row's
       road (which meets the flares), and their skirts join it as the road's does (`terrain_meshes(fold_skirt=True)`).
-    - `patches`: other pieces' outlines (n, 2): the throats and the flares' verges, which the terrain stays off.
+    - `patches`: other pieces' outlines (n, 2): the throats and the flares' verges, which the terrain stays off. Where
+      a piece folds over itself it's the area its triangles cover (`strip_patch`).
     - `edges`: the points (n, 2) and heights (n,) of their outlines that face the terrain: the flares' verges' outer
       edges. Only points on the outside of all the pieces together go into the terrain's triangulation: one shared
       by two pieces could join a triangle reaching across one of them, and leave a hole where it's dropped.
@@ -837,7 +839,7 @@ class Footprint:
 
     cut: dict[str, np.ndarray]
     ribbons: list[Ribbon]
-    patches: list[np.ndarray]
+    patches: list[np.ndarray | shapely.Geometry]
     edges: list[tuple[np.ndarray, np.ndarray]]
     # A roundabout's ring (`core.roundabouts`), by ribbon: its own verge and skirt quads cut for its exits (as `cut` is
     # for the road), and whether its last row's road meets a throat too, as its first does.
@@ -850,6 +852,20 @@ class Footprint:
     # ground's ends; of their vertices, those in columns c0 to c1 - 1 face no terrain (an abutment's face, among the
     # `patches` and `edges`, stands there instead), and the others do.
     spans: list[tuple[int, int, int, int]] | None = None
+
+
+def strip_patch(lines: list[np.ndarray]) -> np.ndarray | shapely.Geometry:
+    """The ground a strip of quads takes (`Footprint.patches`) between its first line of points and its last, those in
+    `lines` between them drawn too (each (rows, 2), row by row alike). That's the outline of the two. But round a corner
+    tighter than the strip is wide its outer line falls back past its inner one's end and the outline crosses itself: then
+    it's the area the strip's triangles cover, as an outline would leave part of it to the terrain, over the kerb."""
+    ring = np.vstack([lines[0], lines[-1][::-1]])
+    if shapely.Polygon(ring).is_valid:
+        return ring
+    corners = np.concatenate(np.stack(lines, axis=1))[_grid_triangles(len(lines[0]), len(lines))]
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    area = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) / 2
+    return shapely.union_all(shapely.polygons(corners[area > PATCH_LEAST_M2]))
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -981,13 +997,25 @@ def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray,
     for points, heights in fp.edges:
         for (x, y), h in zip(np.asarray(points, float).tolist(), np.asarray(heights, float).tolist()):
             add(x, y, h)
-    polygons += [shapely.Polygon(ring).buffer(0) for ring in fp.patches]
+    polygons += [p if isinstance(p, shapely.Geometry) else shapely.Polygon(p).buffer(0) for p in fp.patches]
     road = _covered(rb)
     if cut_rings:
         road = road.difference(shapely.unary_union(cut_rings))
     if fp.spans and not (own := under_own_decks(rb, fp.spans)).is_empty:  # the route passes under its own deck, there
         road = _areas(road.union(own))
-    return index, np.array(xy), np.array(hs), shapely.unary_union([road, *polygons])
+    return index, np.array(xy), np.array(hs), _no_hairs(shapely.unary_union([road, *polygons]))
+
+
+def _no_hairs(footprint: shapely.Geometry) -> shapely.Geometry:
+    """`footprint` without its holes smaller than PATCH_LEAST_M2: a hair between two pieces' edges on one line, where one
+    has a point more on it than the other, and rounding puts that a hair off the line. The terrain would fill it, with
+    a skirt of its own down over what's drawn there."""
+    out = []
+    for part in shapely.get_parts(footprint):
+        holes = shapely.get_rings(part)[1:]
+        real = shapely.area(shapely.polygons(holes)) >= PATCH_LEAST_M2
+        out.append(part if real.all() else shapely.polygons(shapely.get_exterior_ring(part), holes[real]))
+    return out[0] if len(out) == 1 else shapely.multipolygons(out)
 
 
 def terrain_region(rb: Ribbon, corridor_m: float, extra: Footprint | None = None):
@@ -1547,7 +1575,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
                    uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
                    points: np.ndarray | None = None, certain=None, edges: list[list] = (), laid=(),
-                   under=None) -> list[Mesh]:
+                   under=None, draped=()) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1570,6 +1598,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       station's paving): there it isn't smoothed into its neighbours, nor they into it, but on a cut batter.
     - `laid`, `under`: the materials of `ground` that people laid (asphalt, gravel), and a function like `ground` for the
       land without them: what a bank too steep for them has instead (`classmap.too_steep`).
+    - `draped`: the materials of `ground` whose texture lies on the face of a steep slope (`classmap.draped`).
     - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
@@ -1675,10 +1704,14 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         name = material[idx[0]]
         letter, tile, warp = classes[name]
         faces, at, height, normal, uvs = tri[idx], pts, hts, normals, None
-        if name == cut:  # along the road and up the face; whole repeats off each group's, to keep them small
+        if name == cut or name in draped:  # whole repeats off each group's, to keep them small
             used, local = np.unique(faces, return_inverse=True)
-            faces, uvs, added = classmap.unsmeared(local.reshape(-1, 3), pts[used], hts[used],
-                                                   classmap.road_uv(pts[used], hts[used], road, tile), tile)
+            local = local.reshape(-1, 3)
+            if name == cut:  # along the road and up the face
+                along = classmap.road_uv(pts[used], hts[used], road, tile)
+                faces, uvs, added = classmap.unsmeared(local, pts[used], hts[used], along, tile)
+            else:
+                faces, uvs, added = classmap.draped(local, pts[used], hts[used], tile)
             used = np.append(used, used[added])
             at, height, normal = pts[used], hts[used], normals[used]
         for first, mine in _class_groups(chunk[idx]):

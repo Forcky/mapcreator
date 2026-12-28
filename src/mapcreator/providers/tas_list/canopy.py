@@ -34,12 +34,15 @@ MIN_TREE_M = 4.0
 CROWN_WINDOW_PX = 4  # 8 m: one crown peak per window
 
 
-class TasCanopy(BlockRaster):
-    def __init__(self, source: str, cache_dir: Path):
-        super().__init__(source, cache_dir, region_epsg=EPSG, cache_name="tas_chm")
+class Crowns:
+    """Finds the crowns in a `BlockRaster` of heights above the ground."""
+
+    window_px = CROWN_WINDOW_PX
+    min_tree_m = MIN_TREE_M  # what stands lower isn't a tree
+    attributions = (ATTRIBUTION,)
 
     def crowns(self) -> tuple[np.ndarray, np.ndarray]:
-        """Crown centres (x, y in MGA55) and heights from every loaded tile: local maxima above 4 m.
+        """Crown centres (x, y in the raster's CRS) and heights from every loaded tile: local maxima above `min_tree_m`.
 
         Two things raw maxima get wrong, both measured on test roads (mapcreator#9):
         - Each tile is filtered with a border borrowed from its loaded neighbours. Filtered alone, a tile
@@ -50,9 +53,9 @@ class TasCanopy(BlockRaster):
         xs, ys, hs = [], [], []
         b = self.block
         for (bx, by) in self.blocks:
-            a = self._padded(bx, by, CROWN_WINDOW_PX)
-            peaks = (a == maximum_filter(a, size=CROWN_WINDOW_PX)) & (a > MIN_TREE_M)
-            p = CROWN_WINDOW_PX
+            p = self.window_px
+            a = self._padded(bx, by, p)
+            peaks = (a == maximum_filter(a, size=p)) & (a > self.min_tree_m)
             r, c = np.nonzero(peaks[p:p + b, p:p + b])  # this tile's own pixels only
             xs.append(self.x0 + (bx * b + c + 0.5) * self.res_x)
             ys.append(self.y0 + (by * b + r + 0.5) * self.res_y)
@@ -78,6 +81,11 @@ class TasCanopy(BlockRaster):
                 if rs < re and cs < ce:
                     out[rs:re, cs:ce] = np.nan_to_num(arr[rs - r0:re - r0, cs - c0:ce - c0], nan=0.0)
         return out
+
+
+class TasCanopy(Crowns, BlockRaster):
+    def __init__(self, source: str, cache_dir: Path):
+        super().__init__(source, cache_dir, region_epsg=EPSG, cache_name="tas_chm")
 
 
 def merge_touching(xy: np.ndarray, height: np.ndarray, pixel_m: float) -> tuple[np.ndarray, np.ndarray]:

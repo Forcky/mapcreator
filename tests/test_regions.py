@@ -27,7 +27,7 @@ def test_tasmania_has_its_own_region_and_the_mainland_falls_back_by_zone():
     assert region_for(*HOBART) is TASMANIA
     assert region_for(*PERTH) is australia(50) and australia(50).epsg == 28350
     with pytest.raises(OutOfArea):
-        region_for(174.78, -41.29)  # Wellington
+        region_for(166.45, -22.27)  # Nouméa
 
 
 def test_a_route_can_cross_a_zone_boundary_and_takes_the_zone_of_its_mean_longitude():
@@ -51,7 +51,9 @@ def test_every_stage_and_the_router_agree_on_the_region():
     with pytest.raises(OutOfArea, match="same region"):
         check_region(wps(HOBART, TORQUAY))
     with pytest.raises(OutOfArea, match="Point 2 is outside"):
-        check_region(wps(HOBART, (174.78, -41.29)))
+        check_region(wps(HOBART, (166.45, -22.27)))
+    with pytest.raises(OutOfArea, match="same region"):
+        check_region(wps(HOBART, (174.78, -41.29)))  # Wellington
 
 
 def test_the_national_fallback_stops_where_its_elevation_data_does():

@@ -19,7 +19,9 @@ from functools import partial
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import uniform_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
+
+from mapcreator.core import wear_pictures
 
 DDS_HEADER_FLAGS = 0x000A1007  # CAPS | HEIGHT | WIDTH | PIXELFORMAT | MIPMAPCOUNT | LINEARSIZE
 DDS_CAPS = 0x00401008  # TEXTURE | MIPMAP | COMPLEX
@@ -71,15 +73,26 @@ def asphalt(size: int = 512, seed: int = 1) -> Image.Image:
 PATCHES, PATCH_BETA = 4.0, 1.2
 
 
-def _grass_rgb(size: int | tuple[int, int], seed: int) -> np.ndarray:
+def _grass_rgb(size: int | tuple[int, int], seed: int, name: str = "grass") -> np.ndarray:
+    """The mown verge `grass`, green with a few dry patches; or `verge_fading`, part cured all over (`_faded`)."""
     patches = even_noise(size, PATCH_BETA, seed, PATCHES, tileable_noise(size, 1.6, seed))
     blades = tileable_noise(size, 0.4, seed + 1)
     v = 0.6 * patches + 0.4 * blades
     dry = even_noise(size, PATCH_BETA, seed + 2, PATCHES, tileable_noise(size, 2.0, seed + 2))[..., None]
     green = _mix(np.array([88.0, 118.0, 58.0]), v, np.array([0.5, 0.45, 0.5])).astype(float)
     straw = _mix(np.array([150.0, 140.0, 88.0]), v, np.array([0.35, 0.35, 0.4])).astype(float)
+    if name == "verge_fading":
+        return _faded(green, dry[..., 0])
     t = np.clip((dry - 0.55) * 3, 0, 1)
     return green * (1 - t) + straw * t
+
+
+def _faded(green: np.ndarray, dry: np.ndarray) -> np.ndarray:
+    """Green grass part cured, as in Canberra or Hobart in January (`grass.FADING`): straw through all of it, from a third
+    to nearly all by `dry`'s own patches, whose edges are soft. The green's light and dark stay."""
+    straw = green.mean(axis=2, keepdims=True) / 88.0 * np.array([166.0, 151.0, 104.0])
+    t = (0.32 + 0.6 * np.clip((_uniform(dry) - 0.2) * 1.5, 0, 1))[..., None]
+    return np.clip(green * (1 - t) + straw * t, 0, 255)
 
 
 def grass(size: int = 512, seed: int = 2) -> Image.Image:
@@ -98,6 +111,17 @@ def _ground_layers(size: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.nda
 
 def ground(size: int = 1024, seed: int = 3) -> Image.Image:
     dirt, veg, t = _ground_layers(size, seed)
+    return Image.fromarray((dirt * (1 - t) + veg * t).astype(np.uint8))
+
+
+def verge_fading(size: int = 512, seed: int = 2) -> Image.Image:
+    return Image.fromarray(_grass_rgb(size, seed, "verge_fading").astype(np.uint8))
+
+
+def ground_fading(size: int = 1024, seed: int = 3) -> Image.Image:
+    """`ground` with its vegetation part cured."""
+    dirt, veg, t = _ground_layers(size, seed)
+    veg = _faded(veg, even_noise(size, PATCH_BETA, seed + 40, PATCHES, tileable_noise(512, 1.6, seed + 40)))
     return Image.fromarray((dirt * (1 - t) + veg * t).astype(np.uint8))
 
 
@@ -166,6 +190,10 @@ GROUND_COVERS = {
     "ground_crop_green": ((78, 106, 52), (((104, 82, 60), 0.18, 0.7), ((98, 126, 66), 0.2, 0.9))),
     # The arid look's mown verge (`grass.ARID`): cured grass, thin enough that the red soil shows.
     "verge_arid": ((176, 148, 100), (((170, 106, 68), 0.35, 1.2), ((150, 142, 98), 0.1, 1.0))),
+    # Where the south's grass is straw in midsummer (`grass.STRAW`): its paddocks, with some brown soil and olive; and
+    # regrowth and weeds, straw with the shrubs' olive and soil.
+    "ground_straw": ((174, 156, 109), (((134, 110, 82), 0.12, 1.0), ((144, 138, 90), 0.18, 1.2))),
+    "ground_rough_dry": ((158, 142, 96), (((108, 110, 66), 0.25, 1.1), ((118, 90, 58), 0.12, 1.0))),
     # A city centre's ground (`core.paved`): worn concrete and asphalt, patched and stained. An estimate.
     "ground_paved": ((126, 125, 121), (((112, 112, 110), 0.35, 1.5), ((140, 138, 132), 0.15, 1.4),
                                        ((102, 100, 96), 0.04, 1.0))),
@@ -179,6 +207,13 @@ GROUND_COVERS = {
     "ground_court": ((72, 108, 88), (((66, 101, 82), 0.3, 1.6), ((80, 114, 94), 0.12, 1.3))),
     # Beaches and other mapped sand (`core.sand`): pale quartz sand, a little darker where it's damp or trodden.
     "ground_sand": ((206, 190, 156), (((192, 174, 138), 0.3, 1.4), ((216, 203, 174), 0.15, 1.2))),
+    # Native grassland and grassy woodland in the months when the grass there is green (`core.grass_year`): new green
+    # through last summer's straw, and through all but a quarter of the litter (at half of it, the slopes stayed brown in
+    # game beside a green verge).
+    "ground_tussock_green": ((112, 126, 66), (((140, 136, 84), 0.25, 1.0), ((94, 114, 66), 0.25, 1.1),
+                                               ((122, 108, 82), 0.05, 0.9))),
+    "ground_woodland_green": ((104, 120, 64), (((106, 92, 68), 0.28, 1.1), ((86, 110, 54), 0.25, 1.0),
+                                                ((136, 126, 110), 0.04, 0.6))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep
@@ -198,6 +233,43 @@ def ground_cover(name: str, size: int | tuple[int, int] = GROUND_COVER_PX, seed:
         t = np.clip((rank - (1 - share)) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]  # about `share` of the pixels
         rgb = rgb * (1 - t) + _mix(np.array(colour, dtype=float), grain, np.full(3, 0.35)) * t
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+
+
+# Bush growing back, from outside: its clumps' greens over their leaves' own (`sprites.bush_sprays`), as what they're
+# multiplied by. Dark: ground is lit more than Tree FX's leaves are, and lighter read as yellow moss beside the bushes.
+BUSH_TINTS = ((0.45, 0.51, 0.57), (0.4, 0.47, 0.5), (0.51, 0.54, 0.6), (0.37, 0.44, 0.49), (0.49, 0.53, 0.54))
+BUSH_CLUMPS, BUSH_CLUMP_M = 9000, (0.5, 1.1)  # how many in the picture, and how wide
+BUSH_LIGHT = (0.55, 1.4)  # from its hollows to its high crowns, in patches 1 to 6 m across: what shows from far off
+
+
+def ground_bush(size: int = GROUND_COVER_PX, seed: int = 283, across_m: float = 32.0) -> Image.Image:
+    """New Zealand's low bush between the bushes that stand on it (`core.shrubs`): the same leaves in clumps about a metre
+    across, in darker and lighter patches. Flat green reads as a paddock from the road, however dark, and crowns 2 m across,
+    each lit on top, as mossy boulders (Remutaka Hill, in game)."""
+    from mapcreator.core import sprites
+
+    rng, px = np.random.default_rng(seed), size / across_m
+    sheet, cell = sprites.bush_sprays(), sprites.SHRUB_CELL
+    small = 2 * int(BUSH_CLUMP_M[1] * px)
+    leaves = [np.asarray(sheet.crop((k * cell, 0, (k + 1) * cell, cell)).resize((small, small), Image.Resampling.BOX),
+                         dtype=np.float32) for k in range(2)]
+    patches = gaussian_filter(tileable_noise(size, 1.3, seed + 1), 0.4 * px, mode="wrap")
+    # No patch wider than about 6 m, or it shows in rows across a hill, once in every repeat.
+    patches = np.interp(_uniform(patches - uniform_filter(patches, int(6 * px), mode="wrap")), (0.0, 1.0), BUSH_LIGHT)
+    out = Image.new("RGB", (size, size), (18, 25, 16))
+    for wide in rng.uniform(*BUSH_CLUMP_M, BUSH_CLUMPS):
+        x, y = (int(v) for v in rng.integers(0, size, 2))
+        one = leaves[int(rng.random() < 0.2)].copy()
+        tint = np.array(BUSH_TINTS[int(rng.integers(len(BUSH_TINTS)))]) * rng.uniform(0.85, 1.12)
+        px_wide = max(int(wide * px), 4)
+        half = int(0.7 * px_wide)
+        one[..., :3] *= tint * patches[(y + half) % size, (x + half) % size]
+        stamp = Image.fromarray(np.clip(one, 0, 255).astype(np.uint8), "RGBA").resize((px_wide, px_wide), Image.Resampling.BOX)
+        stamp = stamp.rotate(float(rng.uniform(0, 360)), Image.Resampling.BILINEAR, expand=True)
+        for i in (x, x - size):
+            for j in (y, y - size):
+                out.paste(stamp, (i, j), stamp)
+    return out
 
 
 def _streaks(size: int, beta: float, stretch: float, seed: int) -> np.ndarray:
@@ -457,7 +529,7 @@ class LooseLook:
     dark_share: float = 0.035
     hole_quantile: float = 0.993
     hole_dark: float = 0.18
-    grass: str = "grass"  # what a single-lane road's strip and edges grow: `grass`, or a verge of GROUND_COVERS
+    grass: str = "grass"  # what a single-lane road's strip and edges grow: `grass`, `verge_fading` or one of GROUND_COVERS
 
 
 GRAVEL_LOOK = LooseLook(GRAVEL_GREY, GRAVEL_BROWN, STONE_LIGHT, STONE_DARK)
@@ -465,10 +537,12 @@ GRAVEL_LOOK = LooseLook(GRAVEL_GREY, GRAVEL_BROWN, STONE_LIGHT, STONE_DARK)
 # more potholes.
 DIRT_LOOK = LooseLook(DIRT_GREY, DIRT_BROWN, DIRT_STONE_LIGHT, DIRT_STONE_DARK, patchy=0.5, path_dark=0.11,
                       ridge_light=0.06, light_share=0.025, dark_share=0.03, hole_quantile=0.985, hole_dark=0.25)
-# Dry country's (`grass.Look.roads`), by the end of its texture's name. "_dry": the same road, its grass cured. "_red":
-# red ground's, in the arid and savanna looks, as an unsealed road there is made of the ground beside it. The red is
-# `ground_mulga`'s and `ground_hummock`'s, less strong; an estimate, to check in game.
+# Dry country's (`grass.Look.roads`), by the end of its texture's name. "_fading" and "_dry": the same road, its grass
+# part or all cured. "_red": red ground's, in the arid and savanna looks, as an unsealed road there is made of the
+# ground beside it. The red is `ground_mulga`'s and `ground_hummock`'s, less strong; an estimate, to check in game.
 DRY_LOOKS = {
+    "gravel_road_fading": replace(GRAVEL_LOOK, grass="verge_fading"),
+    "dirt_road_fading": replace(DIRT_LOOK, grass="verge_fading"),
     "gravel_road_dry": replace(GRAVEL_LOOK, grass="verge_savanna"),
     "dirt_road_dry": replace(DIRT_LOOK, grass="verge_savanna"),
     "gravel_road_red": replace(GRAVEL_LOOK, grey=np.array([170.0, 122.0, 88.0]), brown=np.array([162.0, 102.0, 68.0]),
@@ -647,7 +721,7 @@ def _loose_road(look: LooseLook, lanes: int, size: tuple[int, int], seed: int) -
         strip = np.maximum(_band(xr, 0.0, GRASS_STRIP_HALF_M, 0.06),
                            np.maximum(_band(xr, -width / 2, 0.12, 0.06), _band(xr, width / 2, 0.12, 0.06)))
         cover = (0.9 * strip * patchy)[..., None]
-        grown = (_grass_rgb(size, seed + 7) if look.grass == "grass" else
+        grown = (_grass_rgb(size, seed + 7, look.grass) if look.grass in ("grass", "verge_fading") else
                  np.asarray(ground_cover(look.grass, size, seed + 7), dtype=float))
         rgb = rgb * (1 - cover) + grown * cover
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
@@ -713,6 +787,18 @@ def water(size: int = 512, seed: int = 31) -> Image.Image:
     light = np.array([70, 112, 120], dtype=float)
     rgb = base + (light - base) * np.clip(ripple * 0.5 + 0.5, 0, 1)[..., None]
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+
+
+def ford_water(size: int = 256, seed: int = 33) -> Image.Image:
+    """The water in a ford (`gates.water_meshes`): a creek with the sky in it. Across (u) it repeats; down it (v) is how deep the
+    water is, from nothing at v = 0 to `gates.WATER_TEXTURE_DEPTH_M`, where little of the ground shows. Blended (RGBA).
+    The colours and how fast it hides the ground are estimates."""
+    ripple = np.repeat(tileable_noise(size, beta=1.6, seed=seed)[:1], size, axis=0)[..., None]
+    deep = ((np.arange(size) + 0.5) / size)[:, None, None]
+    rgb = np.array([92.0, 106.0, 112.0]) * (1 - deep) + np.array([46.0, 62.0, 66.0]) * deep + 34.0 * (ripple - 0.5)
+    # Quick to rise at the shore, so the water has an edge, then slow: the road shows through a hand's depth of it.
+    alpha = np.broadcast_to(0.68 * (1 - np.exp(-deep / 0.04)) + 0.2 * deep, (size, size, 1)) * 255
+    return Image.fromarray(np.clip(np.dstack([rgb, alpha]), 0, 255).astype(np.uint8), "RGBA")
 
 
 def kerb(size: int = 256, seed: int = 61) -> Image.Image:
@@ -917,13 +1003,15 @@ def timber_white(size: int = 256, seed: int = 681) -> Image.Image:
 
 
 LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_white": timber_white, "asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
-           "road_race": road_race, "gravel_road": gravel_road,
+           "road_race": road_race, "road_wear": wear_pictures.sheet, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
-           "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,
+           "track_mouth": track_mouth, "grass": grass, "ground": ground,
+           "verge_fading": verge_fading, "ground_fading": ground_fading, "steel": steel, "water": water,
+           "ford_water": ford_water,
            "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_flush": rail_flush,
            "rail_flush_old": partial(rail_flush, old=True),
            **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
-           "ground_cut": ground_cut, "tunnel_light": tunnel_light,
+           "ground_bush": ground_bush, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}

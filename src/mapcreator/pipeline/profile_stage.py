@@ -146,15 +146,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         prof = pf.smooth_profile(wrap.s, wrap.out(z_raw), fill, cutoff_m=cutoff)
     else:
         detail = wrap.out(fine) & ~strip.coarse
-        prof = pf.mixed_profile(wrap.s, strip.z, fill, detail)
+        ground = strip.z if job.circuit else pf.level_ends(wrap.s, strip.z, detail & ~fill)
+        prof = pf.mixed_profile(wrap.s, ground, fill, detail)
         # Ground no road could follow at its posted speed (half-built earthworks, ground older than the road), rebuilt.
         # A coarse DEM's profile is smoothed and capped too hard to hold any.
         speed = ai_line.speed_profile(wrap.s, wrap.out(line.curvature), prof.grade, wrap.out(_fit_speeds(run_idx, runs)))
+        # First the jolts that only the line has, where it keeps to the road's edge: the road beside it is even.
+        evened = pf.even_beside(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, ground, prof, speed,
+                                detail & ~fill, wrap.out(width))
+        if not np.array_equal(evened, ground, equal_nan=True):
+            prof = pf.mixed_profile(wrap.s, evened, fill, detail)
         # A motorway's smaller limit finds places at good bridges too: those keep at least their height.
         limits = _fit_limits(run_idx, runs)
-        prof, moved = pf.mend(wrap.s, prof, strip.z, speed, detail, wrap.out(limits),
+        prof, moved = pf.mend(wrap.s, prof, evened, speed, detail, wrap.out(limits),
                               hold=wrap.out(on_bridge & (limits < pf.MEND_G)))
-        mended = (np.abs(moved) > pf.MEND_MIN_M) | roof
+        mended = (np.abs(moved) > pf.MEND_MIN_M) | (np.abs(evened - strip.z) > pf.MEND_MIN_M) | roof
     if coarse:
         first = prof
         capped = pf.cap_grade(wrap.s, first.z)
@@ -214,7 +220,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary["dem_sources_m"] = along["share_m"]
         summary["dem_seams"] = len(along["seams"])
     work.write_json(STAGE, "stats.json", summary)
-    _plot(work, line, prof, summary)
+    _plot(work, line, prof, summary, getattr(region, "height_datum", "AHD").split(" ")[0])
     return summary
 
 
@@ -280,7 +286,7 @@ def _dem_age(work: WorkDir, line: cl.Centreline, route_xy: np.ndarray, z_raw: np
     return report.summary()
 
 
-def _plot(work: WorkDir, line: cl.Centreline, prof: pf.Profile, summary: dict) -> None:
+def _plot(work: WorkDir, line: cl.Centreline, prof: pf.Profile, summary: dict, datum: str) -> None:
     try:
         import matplotlib
 
@@ -295,7 +301,7 @@ def _plot(work: WorkDir, line: cl.Centreline, prof: pf.Profile, summary: dict) -
     if prof.filled.any():
         ax1.fill_between(km, prof.z.min(), prof.z.max(), where=prof.filled, color="C1", alpha=0.15,
                          label="bridged / no data")
-    ax1.set_ylabel("m AHD")
+    ax1.set_ylabel(f"m {datum}")
     ax1.legend(loc="upper left")
     ax1.set_title(
         f"{work.root.name}: {summary['length_m'] / 1000:.2f} km, +{summary['ascent_m']:.0f} m / "

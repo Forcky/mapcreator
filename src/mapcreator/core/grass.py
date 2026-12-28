@@ -20,6 +20,7 @@ drawn: Grass FX takes each blade's colour from the ground under it.
 | Sand, mud, rock, water | `terrain_bare` | none |
 | Beaches and other mapped sand, everywhere in Australia (not from the map: `core.sand`) | `terrain_sand` | none |
 | A cut batter above the road (not from the map) | `terrain_cut` | none |
+| Low bush in New Zealand (its height is measured: `GroundMap.growth`) | `terrain_bush` | none |
 | A city centre, everywhere in Australia (not from the map: `core.paved`) | `terrain_paved` | none |
 | Streets, driveways, tracks and car parks beside the road, likewise (`core.streets`) | `terrain_street`, `terrain_gravel` | none |
 
@@ -52,21 +53,27 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 | Red mallee scrub, and forest in the arid look | `terrain_scrub_red` | none |
 | Mulga: red-soil woodland with sparse tussock | `terrain_mulga` | B at 0.4 (arid) |
 | Red sand, rock, claypan; salt pans | `terrain_bare_red`; `terrain_salt` | none |
-| Cleared grazing land in the arid look | `terrain_pasture_dry` | base `[GRASS_FX]`, as pasture |
+| Paddocks where the grass is straw, and in the arid and savanna looks | `terrain_pasture_dry` | base `[GRASS_FX]`, as pasture |
 | Cropping (stubble; also Tasmania's stubble and cereals) | `terrain_crop` | none |
 | A leafy green crop (Tasmania's, by its land use map) | `terrain_crop_green` | none |
 | Heath (also Tasmania's, above) | `terrain_heath` | C (temperate, Tasmania's heath) |
 | Alpine herbfield, snow grass and heath, at or above 1,300 m | `terrain_alpine` | B at 0.6 (temperate) |
 | Tropical savanna: eucalypts over tall cured grass | `terrain_savanna` | B (savanna) |
 
-A track has one of six looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
-allows only four of each a track: Tasmania's, its heath growing buttongrass; Tasmania's heath, where heath outweighs
-moorland near a Tasmanian road, with the temperate look's heath shrubs in place of buttongrass; the temperate
-mainland's, with heath shrubs in place of buttongrass and saltbush in D in place of bracken, where regrowth takes
-sparse tussock (B at 0.6); the same with dry pasture and a cured verge where the climate is dry; and the arid look,
-on red ground with a dry verge and red loose roads, with spinifex in C and saltbush in D, where wetland and regrowth take
-the base configuration and a cut batter is red rock (`ground_cut_red`); and the tropical savanna's, in the dry season,
-with tall straw grass in B, spinifex in C, wetland in D and a straw verge (`core.savanna`).
+A track has one of the looks in `LOOKS`, each with configurations of its own and one of five atlases
+(`grassfx.LAYOUTS`), since CSP allows only four of each a track:
+
+- Tasmania's, its heath growing buttongrass; and Tasmania's heath, where heath outweighs moorland near a Tasmanian
+  road, with the temperate look's heath shrubs in place of buttongrass.
+- The temperate mainland's, with heath shrubs in place of buttongrass and saltbush in D in place of bracken, where
+  regrowth takes sparse tussock (B at 0.6).
+- Those three again, with their verges, paddocks and loose roads' grass fading or straw, as the grass is there in
+  midsummer (`cured`; with a date in the game, as in that month: `core.grass_year`), and the mainland's once more for
+  the dry climates. Towns keep greener lawns, and a road mostly in town a greener verge (`in_town`).
+- The arid look, on red ground with a dry verge and red loose roads, with spinifex in C and saltbush in D, where
+  wetland and regrowth take the base configuration and a cut batter is red rock (`ground_cut_red`).
+- The tropical savanna's, in the dry season, with tall straw grass in B, spinifex in C, wetland in D and a straw verge
+  (`core.savanna`).
 
 Grass FX keys (`grass_fx`) are only those CSP documents (cup.acstuff.club/docs/csp/tracks/grass-fx) or names in
 its changelogs, each as used in CSP's own shipped track configs (acc-extension-config, commit 433c553, 3 Nov
@@ -77,7 +84,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -98,6 +105,8 @@ PAVED = "paved"  # a city centre's forecourts, lanes and car parks, by how much 
 
 STREET, GRAVEL = "street", "gravel"  # the streets, driveways and car parks beside the road, whatever the map says
 OVAL, COURT = "oval", "court"  # and the sports grounds: mown green grass, and painted courts (`core.sports_grounds`)
+# Low bush growing back, from outside, where its height is measured (`GroundMap.growth`).
+BUSH = "bush"
 SAND = "sand"  # beaches, golf bunkers and other bare sand, where mapped (`core.sand`)
 
 
@@ -166,12 +175,14 @@ CLASSES = (
     GroundClass(OVAL, "terrain_oval", "ground_oval", "OV", "A"),
     GroundClass(COURT, "terrain_court", "ground_court", "CT", None),
     GroundClass(SAND, "terrain_sand", "ground_sand", "SD", None),
+    GroundClass(BUSH, "terrain_bush", "ground_bush", "BU", None, tile_m=32.0),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
 BY_MATERIAL = {c.material: c for c in CLASSES}
 CUT_MATERIAL = BY_KEY[CUT].material
 LAID = tuple(BY_KEY[k].material for k in (PAVED, STREET, GRAVEL))  # not on a bank (`classmap.too_steep`)
+DRAPED = (BY_KEY[BUSH].material,)  # its texture is the outside of what grows there, on a slope as on the level
 # What `mesh.terrain_meshes` needs for each material: its mesh-name letter, its texture's repeat in metres, and
 # whether that's warped.
 MESHES = {c.material: (c.letter, c.tile_m, c.warp) for c in CLASSES}
@@ -181,11 +192,17 @@ PACK_MATERIALS = tuple(c.material for c in CLASSES if c.material != "terrain")
 VERGE_MATERIALS = ("grass", "gravel_narrow", "dirt_narrow")
 CANOPY_FROM_M = scenery.NEAR_M  # 250 m: where made-up trees thin to their far bands
 CANOPY_BLEND_M = 60.0
+# Scrub whose height is measured (`GroundMap.growth`) is under bush where what grows there stands
+# this high within 7 m: grass and tussock stand lower. From BUSH_FROM_M out it's drawn as its own leaves (`BUSH`), under
+# the bushes that stand on it (`core.shrubs`).
+BUSH_M = 0.8
+BUSH_FROM_M, BUSH_BLEND_M = 14.0, 8.0
 # A triangle takes the class of a point up to this far from its centre near the road, moved in smooth waves of where
 # it is (`warped`), so a class's edge is ragged over about twice this. Further out it grows with the terrain's
 # lattice (4 m near the road, 32 m far out), up to five times as much.
 EDGE_DITHER_M = 6.0
 WATER_CODES = frozenset({"OAQ"})  # TASVEG's water, among the bare ground below
+TOWN_CODES = frozenset({"FUR"})  # TASVEG's urban areas, among the pasture below
 WATER_SHALLOWS_M = 12.0
 WATER_STRIP_M = 40.0  # how far beside the track's water the map's own gives way to the land's class
 
@@ -287,8 +304,13 @@ class GroundMap:
         self._made_of, self._made = (), ()  # `_waters`, and the water they were made from
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
+        # The grass in each month, January first (GREEN, FADING or STRAW), where it follows the game's date
+        # (`core.grass_year`).
+        self.months: tuple[int, ...] | None = None
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
         self.yards = None  # petrol stations', car parks' and streets' ground, whose edge is a sharp line (`paved.Roofs`)
+        # How high what grows round points stands (metres, NaN where nobody measured it), for a map that knows.
+        self.growth: Callable[[np.ndarray], np.ndarray] | None = None
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -346,13 +368,18 @@ class GroundMap:
     def materials(self, xy: np.ndarray, dist: np.ndarray, laid: bool = True) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
-        half CANOPY_BLEND_M in long waves), and a city centre, a petrol station, a car park and a street paved, or
-        gravel, a sports ground mown or painted, and a beach sand, whatever the map says. Over the terrain's triangles
-        `classmap.tidy` then clears what speckle is left and merges small regions. `laid` False: without what people laid."""
+        half CANOPY_BLEND_M in long waves), and scrub whose height is measured (`growth`) as bush from BUSH_FROM_M. A city
+        centre, a petrol station, a car park and a street are paved, or gravel, a sports ground mown or painted, and a
+        beach sand, whatever the map says. Over the terrain's triangles `classmap.tidy` then clears what speckle is left
+        and merges small regions. `laid` False: without what people laid."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
+        if self.growth is not None:
+            out = np.asarray(dist, dtype=float) + BUSH_BLEND_M / 2 * _canopy_wave(xy) > BUSH_FROM_M
+            scrub = keys == HEATH
+            keys[scrub] = np.where(out[scrub], BUSH, ROUGH)  # the bushes drawn one by one stand on rank grass
         if self.yards is not None:  # sand is land, too: a bank on a beach is sand
             bare = np.flatnonzero(keys == BARE)
             keys[bare[self.yards.by_sand(xy[bare])]] = SAND
@@ -449,6 +476,9 @@ class Look:
     textures: dict
     verge: str = "grass"  # the mown verge's texture
     roads: str = ""  # which of `textures.DRY_LOOKS` the loose roads take, by the end of its name
+    plants: str = ""  # whose atlas it draws (`grassfx.LAYOUTS`), where that isn't its own
+    base: dict = field(default_factory=dict)  # what its base [GRASS_FX] has beside BASE
+    summer: int = 0  # of the looks that are green or made from one: how dry its grass is (GREEN to DRY, below)
 
     def config(self, c: GroundClass) -> tuple[str | None, float]:
         return self.configs.get(c.key, (c.config, c.weight))
@@ -462,6 +492,10 @@ class Look:
             return texture
         stem = re.sub("(_fade|_damp|_damp_ends)$", "", texture)
         return stem + self.roads + texture[len(stem):]
+
+    def usual_road(self, texture: str) -> str:
+        """The other way round: a road's usual texture, from its one in this look."""
+        return texture.replace(self.roads, "", 1) if texture.startswith(("gravel_road", "dirt_road")) else texture
 
 
 TASMANIA = Look("tasmania", GROUPS, CONFIGURATIONS, {}, {})
@@ -503,10 +537,6 @@ TEMPERATE = Look("temperate", TEMPERATE_GROUPS, {
     # D: saltbush and bluebush, as the arid look's.
     "D": _saltbush(3),
 }, {ROUGH: ("B", 0.6)}, {})
-# The same in a dry climate (`providers.silo.dry_country`), where the region's bush doesn't make it arid (`landcover`):
-# the wheat belts, the Darling Downs' west and the Mitchell grass plains. Cleared land is dry pasture (`landcover.classify`)
-# and the verge is cured, as the savanna's is; everything else keeps the temperate look's.
-TEMPERATE_DRY = replace(TEMPERATE, key="temperate_dry", verge="verge_savanna", roads="_dry")
 
 # Arid: spinifex in group 1 and C, saltbush and bluebush in group 2 and D; tussock stands in for Mitchell grass.
 # Group 3 is unused. Wetland and regrowth (rare out there) take the base configuration, as pasture does. A cut
@@ -561,14 +591,87 @@ SAVANNA_LOOK = Look("savanna", (
 }, {WET: ("D", 1.0), ROUGH: ("B", 0.6), HEATH: ("C", 0.5), CHENOPOD: ("", 1.0), CHENOPOD_W: ("", 1.0)},
     {CUT: "ground_cut_red"}, verge="verge_savanna", roads="_red")
 
-LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, TEMPERATE_DRY, ARID, TASMANIA_HEATH, SAVANNA_LOOK)}
+# How dry the grass is in midsummer (`providers.silo.dry_country`, whose values these are), for the looks that are green:
+# Tasmania's two and the temperate mainland's (`cured`). The bush, heath, wetland and native tussock keep their own ground.
+# - Fading: verges and paddocks part green, part straw.
+# - Straw: the verge is cured, as the savanna's is, and so are paddocks, which are dry pasture (`landcover.classify`, and
+#   `dried` in Tasmania) rather than pasture. Pasture is then towns alone, whose watered lawns and gardens keep it
+#   part green, on the strips behind the kerbs too (`kerbs.GRASS_MATERIAL`).
+# - Dry all year, where the climate is dry but the region's bush doesn't make it arid (`landcover`): the wheat belts, the
+#   Darling Downs' west and the Mitchell grass plains. As straw, but the paddocks show the arid look's red-brown soil, and
+#   grow few blades. Mainland only.
+# The blades take the ground's colour, so each mask takes that ground in: native tussock's for the fading ground, whose
+# greens and straw are like its own, and the savanna's for straw. Both were set in game on their own ground.
+GREEN, FADING, STRAW, DRY = range(4)
+_CURED = ("", "_fading", "_straw", "_dry")  # ends a look's name
+_FADED = {k: CONFIGURATIONS["B"][k] for k in ("MASK_MAIN_THRESHOLD", "MASK_RED_THRESHOLD", "MASK_MAX_LUMINANCE")}
 
 
-def tasmania_look(shares: dict[str, float]) -> Look:
+def _faded_look(look: Look) -> Look:
+    return replace(look, key=look.key + "_fading", plants=look.key, verge="verge_fading", roads="_fading", base=_FADED,
+                   summer=FADING,
+                   textures={**look.textures, PASTURE: "ground_fading"},
+                   configurations={**look.configurations, "A": {**look.configurations["A"], **_FADED}})
+
+
+def _straw_look(look: Look) -> Look:
+    configurations = {**look.configurations, "A": {**look.configurations["A"], **_STRAW}}
+    if look.config(BY_KEY[ROUGH])[0] == "D":  # Tasmania's, beside the bracken
+        configurations["D"] = {**configurations["D"], **_STRAW}
+    return replace(look, key=look.key + "_straw", plants=look.key, verge="verge_savanna", roads="_dry", base=_STRAW,
+                   summer=STRAW,
+                   textures={**look.textures, PASTURE: "ground_fading", PASTURE_DRY: "ground_straw",
+                             ROUGH: "ground_rough_dry"}, configurations=configurations)
+
+
+TEMPERATE_DRY = replace(TEMPERATE, key="temperate_dry", plants="temperate", verge="verge_savanna", roads="_dry",
+                        summer=DRY, textures={PASTURE: "ground_fading"})
+GREEN_LOOKS = (TASMANIA, TASMANIA_HEATH, TEMPERATE)
+_STRAW_LOOKS = (*map(_straw_look, GREEN_LOOKS), TEMPERATE_DRY)
+# A straw look on a road mostly in town: its verge is as green as the lawns behind it (`in_town`).
+_TOWN_LOOKS = tuple(replace(look, key=look.key + "_town", verge="verge_fading", roads="_fading") for look in _STRAW_LOOKS)
+LOOKS = {look.key: look for look in (*GREEN_LOOKS, *map(_faded_look, GREEN_LOOKS), *_STRAW_LOOKS, *_TOWN_LOOKS, ARID,
+                                     SAVANNA_LOOK)}
+TOWN_SHARE = 0.4  # of the ground beside the road, for it to be mostly in town; the rest is often trees over houses
+
+
+def cured(look: Look, state: int) -> Look:
+    """One of GREEN_LOOKS with its grass GREEN (itself), FADING, STRAW or, on the mainland, DRY."""
+    return LOOKS[look.key + _CURED[state if look is TEMPERATE else min(state, STRAW)]]
+
+
+def in_month(look: Look, state: int) -> Look | None:
+    """The look whose textures a track built in `look` takes while its grass is GREEN, FADING or STRAW; None for a look
+    whose grass is the same all year (the arid one and the savanna's)."""
+    green = LOOKS[look.plants or look.key]
+    if green not in GREEN_LOOKS:
+        return None
+    found = cured(green, DRY if state == STRAW and look.summer == DRY else state)
+    return LOOKS[found.key + "_town"] if look in _TOWN_LOOKS and state >= STRAW else found
+
+
+def in_town(look: Look, beside: Iterable[str]) -> Look:
+    """`look`, or a straw look's town form where the road is mostly in town: the ground `beside` it (class keys at points
+    along both sides) is town for TOWN_SHARE and more of it than paddocks. In a straw look, pasture is town."""
+    beside = list(beside)
+    town = beside.count(PASTURE)
+    if look not in _STRAW_LOOKS or town < max(TOWN_SHARE * len(beside), beside.count(PASTURE_DRY), 1):
+        return look
+    return LOOKS[look.key + "_town"]
+
+
+def dried(areas: list[tuple[shapely.Geometry, str]], towns: Iterable[shapely.Geometry]) -> list:
+    """`areas` with their pasture as dry pasture, but for the `towns` among them."""
+    kept = {id(g) for g in towns}
+    return [(g, PASTURE_DRY if k == PASTURE and id(g) not in kept else k) for g, k in areas]
+
+
+def tasmania_look(shares: dict[str, float], look: Look = TASMANIA) -> Look:
     """A Tasmanian track's look from its ground's shares by material within 250 m of the road
-    (`mesh_stage._ground_shares`): Tasmania's heath where heath outweighs moorland, else Tasmania's."""
+    (`mesh_stage._ground_shares`): Tasmania's heath where heath outweighs moorland, else Tasmania's; its grass as dry as
+    in `look`, the map's."""
     heath, moor = shares.get(BY_KEY[HEATH].material, 0.0), shares.get(BY_KEY[MOOR].material, 0.0)
-    return TASMANIA_HEATH if heath > moor else TASMANIA
+    return LOOKS[(TASMANIA_HEATH if heath > moor else TASMANIA).key + look.key.removeprefix(TASMANIA.key)]
 
 
 def grows(material: str, look: Look = TASMANIA) -> bool:
@@ -583,7 +686,7 @@ def grass_fx(materials: Iterable[str], look: Look = TASMANIA) -> tuple[dict[str,
     adjustment per configuration and weight, naming the materials present that take it), in the track's `look`."""
     present = set(materials)
     keys = {"MASK_BLUR": MASK_BLUR, "TEXTURE": grassfx.FILE,
-            "TEXTURE_GRID": f"{grassfx.COLUMNS}, {grassfx.ROWS}", **BASE}
+            "TEXTURE_GRID": f"{grassfx.COLUMNS}, {grassfx.ROWS}", **BASE, **look.base}
     sections: list[tuple[str, dict[str, str]]] = []
     for g, pieces in enumerate(look.groups):
         if not pieces:

@@ -171,7 +171,7 @@ def cured(gmap) -> Callable[[np.ndarray], np.ndarray]:
     def there(xy: np.ndarray) -> np.ndarray:
         keys = gmap.classes(xy)
         dry, green = int((keys == grass.PASTURE_DRY).sum()), int((keys == grass.PASTURE).sum())
-        return np.full(len(xy), dry > green or (dry == green and gmap.look.verge != "grass"))
+        return np.full(len(xy), dry > green or (dry == green and gmap.look.verge not in ("grass", "verge_fading")))
 
     return there
 

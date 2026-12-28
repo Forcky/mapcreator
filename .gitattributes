@@ -3,3 +3,5 @@ src/mapcreator/service/static/vendor/** -text
 src/mapcreator/core/fonts/** -text
 # Container and proxy config is read on Linux, where a stray CR breaks line continuations and Squid.
 deploy/** text eol=lf
+# Written by scripts/make_place_names.py: 22 MB of names nobody reviews line by line.
+src/mapcreator/service/static/vendor/osm-names/*.json -diff linguist-generated

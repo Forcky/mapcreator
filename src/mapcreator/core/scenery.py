@@ -240,6 +240,17 @@ def keep_trees(trees: Trees, centre_xy: np.ndarray, length_m: float, rng: np.ran
     return trees.subset(keep)
 
 
+def without_far_saplings(trees: Trees, centre_xy: np.ndarray) -> Trees:
+    """Real crowns less those under CROWN_HEIGHT_M's least past NEAR_M: too small to see there, and as dear as any other.
+    Only a canopy model of small trees (`Crowns.min_tree_m`) has any."""
+    low = np.flatnonzero(trees.height < CROWN_HEIGHT_M[0])
+    if not len(low):
+        return trees
+    keep = np.ones(len(trees), dtype=bool)
+    keep[low] = cKDTree(centre_xy).query(trees.xy[low], workers=cpus.count())[0] <= NEAR_M
+    return trees.subset(keep)
+
+
 def band_share(d: np.ndarray) -> np.ndarray:
     """The share of made-up trees kept at each distance from the centreline (`TREE_BANDS`; none beyond them)."""
     share = np.zeros(np.shape(d))

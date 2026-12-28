@@ -1,15 +1,13 @@
-"""Victoria's gates and cattle grids on roads, from Vicmap Transport's road infrastructure points, asked for
+"""Victoria's gates, cattle grids and fords on roads, from Vicmap Transport's road infrastructure points, asked for
 along a route by the open WFS and cached (`providers.road_points`, `core.gates`).
 
 Two layers are read:
-- `tr_road_infrastructure`: `feature_type_code` says what a point is; only `gate` is read. A gate whose
+- `tr_road_infrastructure`: `feature_type_code` says what a point is; `gate` and `ford` are read. A gate whose
   `structure_type` is 3 is a cattle grid: the published description lists cattle grids in the layer but its codes
   aren't explained where the data is, so they were checked against OpenStreetMap. Of the points with a 3 that have one of
   its gates or grids within 12 m, 217 are its cattle grids and 53 its gates; with an 8, 20 and 176; with none, 9
   and 539 (27 Dec 2026). The layer runs over the New South Wales border, where nearly all its grids are: only 3 are inside
-  Victoria. No code says whether a gate is locked or gone.
-  Its fords (`ford`) are left out for now: some are on climbs and above steep banks, where a ford's water isn't drawn
-  right yet (`core.gates`), so a route has OpenStreetMap's there. There are no floodways.
+  Victoria. No code says whether a gate is locked or gone, and there are no floodways.
 - `tr_road`: the road lines through each point. They only say which road a point is on.
 
 Every one of a dozen points sampled of each kind lies on Vicmap's own road lines, where two of them meet. Against
@@ -43,7 +41,7 @@ BOX_M = 2000.0  # the route is asked for in boxes round lengths of it about this
 FETCH_WORKERS = 4
 
 ATTRIBUTION = Attribution(
-    dataset='"Vicmap Transport" (gates and cattle grids)',
+    dataset='"Vicmap Transport" (gates, cattle grids and fords)',
     holder="© Copyright State Government of Victoria",
     licence="CC BY 4.0",
     licence_url="https://creativecommons.org/licenses/by/4.0/",
@@ -78,9 +76,9 @@ def near(route: shapely.LineString, epsg: int, settings: Settings) -> list[dict]
 
 def _kind(properties: dict) -> str | None:
     kind = properties.get("feature_type_code")
-    if kind != "gate":
-        return None
-    return "cattle_grid" if str(properties.get("structure_type")) == GRID else "gate"
+    if kind == "gate" and str(properties.get("structure_type")) == GRID:
+        return "cattle_grid"
+    return kind if kind in ("gate", "ford") else None
 
 
 def _boxes(route: shapely.LineString) -> list[tuple]:
