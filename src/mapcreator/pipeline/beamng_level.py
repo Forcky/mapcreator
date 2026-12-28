@@ -95,7 +95,6 @@ POLE_OFF_M, POLE_M, POLE_COLOUR = 1.2, 3.4, (150, 154, 156)
 POLE = (((0, 0, 1.5), (0.14, 0.14, 3.2)), ((0, 0, 3.4), (0.42, 0.6, 0.6)))
 ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
-DATE = {"year": 2026, "month": 1, "day": 15}  # midsummer, as the grass and the trees are drawn
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
