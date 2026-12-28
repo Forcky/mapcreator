@@ -473,10 +473,12 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
                  "half_m": [round(w, 3)] * n_rows},
         "outline": r2(np.asarray(outline.exterior.coords)[:-1]),
     }
+    if j.get("open"):  # another road of a network carries on from its end (`pipeline.joins`)
+        record["open"] = True
     if j.get("paired_junction") is not None:  # two arms of one road drawn as one, down the middle (`_pair`)
         record["paired_with"] = j["paired_junction"]
         record["paired_share"] = j.get("paired_share", 0.5)
-    priority = (0 if j.get("closure") == "major" else 1, -(n_rows - 1), j["id"])
+    priority = (-1 if j.get("open") else 0 if j.get("closure") == "major" else 1, -(n_rows - 1), j["id"])
     return _Candidate(record, priority, throat.buffer(0), rows_xy[first:], rows_n[first:], w, first,
                       junction=j, scale=dict(scale), centre=rows_xy,
                       flare_points={name: f["points"] for name, f in flares.items()}), None
@@ -1246,7 +1248,8 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray,
     # A stub leaving a kerbed stretch (`core.kerbs`): its kerb runs on up its edges past the returns, then tapers off.
     kerb = path = None
     if st.get("kerb"):
-        kerb = {sd: kerbs_core.stub_weights(ribbon_rows - ribbon_rows[0], True, rising=sd in rising) for sd in "LR"}
+        kerb = {sd: kerbs_core.stub_weights(ribbon_rows - ribbon_rows[0], True, rising=sd in rising,
+                                             runs_on=bool(st.get("open"))) for sd in "LR"}
         path = {sd: kerbs_core.stub_ribbon(k) for sd, k in kerb.items()}
     sb = mesh.build_ribbon(xy[sel], z[sel], heading[sel], curv[sel], half[sel], half[sel],
                            (z[sel] - zl[sel]) / half[sel], (z[sel] - zr[sel]) / half[sel], dem_sample,

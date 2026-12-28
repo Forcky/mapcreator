@@ -367,6 +367,19 @@ The route stage finds the real side roads that meet the route; each gets its fir
   - Most of a small road's growth is the two textures: the closures' atlas (0.35 MB) and, with a car, the jurisdiction's (0.7 MB). The rest is geometry, about 550 vertices a closure and 560 a car.
   - With the stubs, Mount Dandenong Tourist Road comes to 431,150 → 510,779 mesh-stage vertices (+18%) and 30.6 → 36.5 MB, under the research's estimate (+22%, 5-7 MB).
 
+## Several joined roads in one track
+
+`docs/joined-roads.md` says how they're built. Not driven yet.
+
+- **To check in game** (`examples/networks/fern_tree.json`):
+  - **the four joints**, slowly and at speed, both ways: Strickland Avenue and Pillinger Drive off Huon Road, and Hillborough Road's two ends. No bump, no gap, no change of grip where one road takes over from the other, about 25 m from the junction;
+  - **off the layout's own road:** whether the game says "wrong way", counts a cut or sends the car back to the pits, and what the clock shows;
+  - **AI cars** start, keep to their road past every open side road, and finish;
+  - **the frame rate**, beside Huon Road's on its own.
+- The road's surface changes its look a little at a joint: the stub has a side road's worn look, and the wheel tracks start past it.
+- A footpath starts square where the joining road takes over, because side roads' stubs have none.
+- Where two roads run side by side at different heights, the ground between them can be steep along the line half way.
+
 ## Driveways' mouths
 
 Guard rails, guide posts, curve markers and signs keep out of the mouths of driveways, other service roads, tracks and private roads, and trees off their first 30 m (`docs/ac-format.md`, "Driveways' mouths"). No stub, no closure.

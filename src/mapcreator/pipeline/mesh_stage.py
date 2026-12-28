@@ -70,7 +70,7 @@ from mapcreator.core.centreline import normals
 from mapcreator.core.layout import layouts_for
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Signals
-from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
+from mapcreator.pipeline import joins, profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
 from mapcreator.providers.base import (OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_SAND, OSM_SPEED_CAMERAS, OSM_STREET_ITEMS,
@@ -189,16 +189,17 @@ def _combined_water(water: list[water_core.WaterBody], region) -> list[combined.
     return [combined.Item(w.polygon, credits(w), {"width": "estimated" if w.estimated else None}) for w in water]
 
 
-def _ground(region, c, settings: Settings, dem=None, race: bool = False):
+def _ground(region, c, settings: Settings, dem=None, race: bool = False, joined: joins.Joins | None = None):
     """The region's ground classes over the terrain corridor (`core.grass.GroundMap`), or None: without a map
     for the region, or if it can't be read (the ground is then one material, as before). `dem`: its heights, for
     the mainland's alpine rule, and whether it's fine enough for cut batters (`cut_batters`). `race`: whether it's a
-    race track, whose grass is watered."""
+    race track, whose grass is watered. `joined`: a network's grass is as dry on each of its roads as on them all."""
     if region.grass is None:
         return None, "none"
     try:
         gmap = region.grass(c["xy"], reach.GROUND_M, settings,
-                            elevation=dem.sample if dem is not None else None, **({"race": True} if race else {}))
+                            elevation=dem.sample if dem is not None else None, **({"race": True} if race else {}),
+                            **({"along": np.array(joined.along)} if joined is not None and joined.along else {}))
     except Exception as e:  # noqa: BLE001 - the ground's classes are scenery, not the road
         log.warning("ground classes unavailable (%s: %s); one terrain material", type(e).__name__, e)
         return None, "unavailable"
@@ -1747,7 +1748,9 @@ class _TopNear:
         return self.blocks[block]
 
 
-def frame_for(xy: np.ndarray, z: np.ndarray) -> LocalFrame:
+def frame_for(xy: np.ndarray, z: np.ndarray, joined: joins.Joins | None = None) -> LocalFrame:
+    if joined is not None and joined.frame is not None:  # the one the roads of a network share
+        return joined.frame
     lo, hi = xy.min(axis=0), xy.max(axis=0)
     return LocalFrame(e0=float(round((lo[0] + hi[0]) / 2)), n0=float(round((lo[1] + hi[1]) / 2)),
                       h0=float(math.floor(np.nanmin(z))))
@@ -1777,8 +1780,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
     dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec)
 
-    frame = frame_for(c["xy"], c["z"])
-    gmap, ground_note = _ground(region, c, settings, dem, race=race_track.venue(work) is not None)
+    joined = joins.load(work)
+    frame = frame_for(c["xy"], c["z"], joined)
+    gmap, ground_note = _ground(region, c, settings, dem, race=race_track.venue(work) is not None, joined=joined)
     sand, city, mapped, path_credits = [], None, [], []
     if race_track.venue(work) is None:
         sand = mapped_sand(region, settings, c["xy"], gmap.look if gmap is not None else None)
@@ -1889,7 +1893,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # standing on the ground just built.
             every = stubs_now + ramps_now
             top = stub_closures.TopSurface(ground_meshes, frame, stub_closures.areas(every))
-            closed = stub_closures.place(every, found + ramps_core.junctions_for(ramps_now), c, sec, frame, top,
+            closed = stub_closures.place(joins.closed(every), found + ramps_core.junctions_for(ramps_now), c, sec, frame, top,
                                          jurisdiction=jurisdiction, reverses=reverses)
         return rb, built, water, ground_meshes, closed
 
@@ -1925,7 +1929,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             every = stubs_now + rb_core.exit_stubs(rings_now) + ramps_now
             if every:
                 top = stub_closures.TopSurface(ground_meshes, frame, stub_closures.areas(every))
-                closed = stub_closures.place(every, found + rb_core.exit_junctions(rings_now)
+                closed = stub_closures.place(joins.closed(every), found + rb_core.exit_junctions(rings_now)
                                              + ramps_core.junctions_for(ramps_now), c, sec, frame, top,
                                              jurisdiction=jurisdiction, reverses=reverses,
                                              parents=rb_core.parents(rings_now), extra_road=rb_core.paved(rings_now))
@@ -2322,7 +2326,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
-        meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
+        walls_at = joined.joined_ends if joined is not None else (False, False)
+        meshes += [w for w, open_end in zip(roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame),
+                                            walls_at) if not open_end]
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
     # Then the railway lines themselves, and what stands at the level crossings (`core.railways`).
     has_rail = route_stage.rail_lines(work) is not None

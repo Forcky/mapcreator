@@ -67,7 +67,7 @@ from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_track, route_stage, section_stage
+from mapcreator.pipeline import drawn_once, joins, mesh_stage, profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
@@ -90,7 +90,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     c = work.arrays(profile_stage.STAGE, "centreline.npz")
     sec = work.arrays(section_stage.STAGE, "section.npz")
     # The mesh stage's frame, worked out the same way, so the two stages can run side by side (runner.py).
-    frame = mesh_stage.frame_for(c["xy"], c["z"])
+    frame = mesh_stage.frame_for(c["xy"], c["z"], joins.load(work))
     rng = np.random.default_rng(_seed(job))
     xy = c["xy"]
     centre = shapely.LineString(xy)

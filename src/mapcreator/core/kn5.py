@@ -150,7 +150,9 @@ def _prop_values(v) -> tuple[float, tuple, tuple, tuple]:
         return f, (f, f), (f, f, f), (f, f, f, f)
     v = tuple(float(x) for x in v)
     a, b, c, d = 0.0, (0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)
-    if len(v) == 2:
+    if len(v) == 10:  # all four, as `read` gives them
+        a, b, c, d = v[0], v[1:3], v[3:6], v[6:]
+    elif len(v) == 2:
         b = v
     elif len(v) == 3:
         c = v

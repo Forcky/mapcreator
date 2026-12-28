@@ -43,7 +43,7 @@ from mapcreator.core import stubs as stubs_core
 from mapcreator.core import tram_wires
 from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
-from mapcreator.pipeline import profile_stage, race_track, route_stage
+from mapcreator.pipeline import joins, profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.base import OSM, OSM_STREETS
 from mapcreator.regions import FINE_DEM_M, job_region
@@ -211,6 +211,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
     folding = crown if speed is None else wrap.back(sec.steady_crown(wrap.s, wrap.out(e), wrap.out(crown), speed))
     slope_l, slope_r = sec.half_slopes(e, folding, keep=kept, most=most)
+    joined = joins.load(work)
+    if joined is not None:
+        half_l, half_r, slope_l, slope_r = joined.across(c["s"], half_l, half_r, slope_l, slope_r)
+        kerb_plan = joined.kerbed(c["s"], kerb_plan)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -229,6 +233,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"bare": bare} if bare.any() else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
+    if joined is not None:
+        found = joined.shortened(found)
     rings = route_stage.roundabouts(work, job)
     section = {"half_left": half_l, "half_right": half_r, "slope_left": slope_l, "slope_right": slope_r,
                "style": style}

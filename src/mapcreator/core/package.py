@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -188,9 +188,11 @@ def turning(e: np.ndarray, n: np.ndarray) -> str:
     return "anticlockwise" if float(np.sum(e[:-1] * n[1:] - e[1:] * n[:-1])) > 0 else "clockwise"
 
 
-def map_files(xz: np.ndarray) -> tuple[Image.Image, str]:
-    """map.png and map.ini from the centreline in AC X/Z (north up, as the game draws it)."""
-    lo, hi = xz.min(axis=0), xz.max(axis=0)
+def map_files(xz: np.ndarray, others: Sequence[np.ndarray] = ()) -> tuple[Image.Image, str]:
+    """map.png and map.ini from the centreline in AC X/Z (north up, as the game draws it). `others`: more roads on the
+    track, drawn thinner (`core.network`)."""
+    every = np.vstack([xz, *others])
+    lo, hi = every.min(axis=0), every.max(axis=0)
     span = float(max(hi - lo))
     scale = max(1.0, span / (MAP_MAX - 2 * MAP_MARGIN))  # metres per pixel
     w = int(math.ceil((hi[0] - lo[0]) / scale)) + 2 * MAP_MARGIN
@@ -200,6 +202,10 @@ def map_files(xz: np.ndarray) -> tuple[Image.Image, str]:
     px = (xz + [x_off, z_off]) / scale
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
+    for other in others:
+        pts = _drawable((other + [x_off, z_off]) / scale)
+        draw.line(pts, fill=(0, 0, 0, 255), width=6, joint="curve")
+        draw.line(pts, fill=(170, 170, 170, 255), width=3, joint="curve")
     pts = _drawable(px)
     draw.line(pts, fill=(0, 0, 0, 255), width=9, joint="curve")
     draw.line(pts, fill=(255, 255, 255, 255), width=5, joint="curve")
