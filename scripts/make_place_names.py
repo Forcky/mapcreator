@@ -1,17 +1,21 @@
-"""Make the files the build page's search box reads: the name of every road, suburb and town in Australia, and where each
-one is. They're plain files on our own site, so nobody else sees what people look up.
+"""Make the files the build page's search box reads: the name of every road, suburb and town in Australia, or in Australia
+and New Zealand, and where each one is. They're plain files on our own site, so nobody else sees what people look up.
 
     osmium's Python package is needed: pip install -e ".[osm]"
     python scripts/make_place_names.py australia-latest.osm.pbf
 
-It takes about three minutes and 8 GB of memory, and writes `src/mapcreator/service/static/vendor/osm-names/`. Commit what
+With `new-zealand-latest.osm.pbf` after it, New Zealand's are in the same files. The hosted page doesn't offer the country
+yet (`regions.NEW_ZEALAND_OPEN`), so they aren't among those committed.
+
+It takes about three minutes and 8 GB of memory for Australia, and a minute more for New Zealand, and writes `src/mapcreator/service/static/vendor/osm-names/`. Commit what
 it writes. Run it again every few months: OpenStreetMap's names change slowly.
 
 **What's in them.** Roads a route may use (`overpass.DRIVABLE`, without ramps) and tracks, if they have a name and aren't
 marked private, under their other name (`alt_name`) as well: the Black Spur is one, and so is a highway where it runs along a
 town's main street. Pieces of one road are put together: they carry the same name and lie within a few hundred metres of each
 other, or a few kilometres on a main road, which often has another name through a town. Each road knows the suburbs it
-passes, from OpenStreetMap's boundaries (`admin_level=9`), so that 300 George Streets can be told apart. Places are the
+passes, from OpenStreetMap's boundaries (`admin_level=9`), so that 300 George Streets can be told apart. New Zealand's
+suburbs have none, so there a road passes the suburbs, towns and hamlets it's nearest to (`shares`). Places are the
 cities, towns, villages, suburbs, hamlets and named spots, and the suburbs that have a boundary alone.
 
 **How they're cut up.** By word, in order, like the volumes of an encyclopaedia: one file runs from "gem" to "gib", say,
@@ -34,7 +38,7 @@ import math
 import re
 import sys
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +48,7 @@ from scipy.sparse.csgraph import connected_components
 
 from mapcreator.providers.osm.overpass import DRIVABLE
 
-NOTICE = """The names of roads, suburbs and towns in Australia, and where they are, for the map page's search box.
+NOTICE = """The names of roads, suburbs and towns in {countries}, and where they are, for the map page's search box.
 Written by scripts/make_place_names.py from {source}: don't edit them by hand.
 
 Contains information from OpenStreetMap, (c) OpenStreetMap contributors (https://www.openstreetmap.org/copyright),
@@ -58,6 +62,7 @@ CLOSED = frozenset(("private", "no"))
 # without houses: The Sideling and Galston Gorge are two.
 PLACES = {"city": 60, "town": 25, "village": 12, "suburb": 12, "hamlet": 10, "locality": 10}
 SUBURB_LEVEL = "9"
+SEEDS = ("suburb", "town", "village", "hamlet")  # what New Zealand's land is shared out among; a city is its suburbs
 
 M_PER_DEG = 111_195.0
 SAMPLE_M = 100.0  # along each road, to tell which pieces lie near each other
@@ -222,6 +227,26 @@ def join_roads(roads: list[tuple[str, str, np.ndarray]], suburbs: list) -> list[
 
 # ----- places -----
 
+def shares(places: list[tuple[str, str, float, float]], land: list) -> list[tuple[str, object, str]]:
+    """A suburb for each of `SEEDS` among the places: the land that's nearest to it. `land`: the country's polygons."""
+    seeds = list({(lon, lat): (name, kind) for kind, name, lon, lat in places if kind in SEEDS and words(name)}.items())
+    if len(seeds) < 2:
+        return []
+    country = shapely.union_all(land)
+    squash = np.array([math.cos(math.radians(country.centroid.y)), 1.0])  # so that near is near both ways
+    at = shapely.points(np.array([p for p, _ in seeds]) * squash)
+    flat = shapely.transform(country, lambda c: c * squash)
+    cells = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(at), extend_to=flat))
+    shapely.prepare(flat)
+    out = []
+    for cell, seed in shapely.STRtree(at).query(cells, predicate="contains").T.tolist():
+        (_, (name, kind)), mine = seeds[seed], cells[cell]
+        mine = mine if shapely.contains_properly(flat, mine) else shapely.intersection(mine, flat)
+        if not mine.is_empty:
+            out.append((name, shapely.transform(mine, lambda c: c / squash), kind))
+    return out
+
+
 def nearest(towns: list[tuple[str, float, float]], lon: float, lat: float) -> tuple[int, float]:
     """The nearest of `towns` (name, lon, lat), as its number and how far away it is in metres."""
     if not towns:
@@ -326,21 +351,37 @@ def _polygon(lines: dict[int, np.ndarray], members: list[tuple[int, str]]):
     return shapely.simplify(outer if inner is None else shapely.difference(outer, inner), 2e-5)
 
 
-def _boundaries(path: str) -> tuple[list, list]:
+def _state(tags) -> str:
+    """The code of the state a boundary is of: New Zealand's regions are all NZ."""
+    code = tags.get("ISO3166-2", "")
+    return "NZ" if code.startswith("NZ-") else code.removeprefix("AU-") if code.startswith("AU-") else ""
+
+
+def _boundaries(path: str) -> tuple[list, list, list]:
+    """The suburbs that have a boundary, the states, and the places drawn as areas of their own (`boundary=place`)."""
     import osmium
 
     rels = []
     for o in osmium.FileProcessor(path, osmium.osm.RELATION).with_filter(osmium.filter.KeyFilter("boundary")):
         t = o.tags
-        state = t.get("ISO3166-2", "").removeprefix("AU-") if t.get("ISO3166-2", "").startswith("AU-") else ""
-        if t.get("boundary") == "administrative" and t.get("name") and (state or t.get("admin_level") == SUBURB_LEVEL):
+        state = _state(t)
+        suburb = t.get("boundary") == "administrative" and (state or t.get("admin_level") == SUBURB_LEVEL)
+        if t.get("name") and (suburb or t.get("boundary") == "place" and t.get("place") in PLACES):
+            if not suburb:
+                state = PLACE_AREA
             rels.append((state, t["name"], t.get("place", ""), [(m.ref, m.role) for m in o.members if m.type == "w"]))
     need = {i for *_, members in rels for i, _ in members}
     lines = {o.id: _coords(o) for o in osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY)
              .with_locations("flex_mem").with_filter(osmium.filter.IdFilter(need)) if o.is_way()}
     shapes = [(state, name, _polygon(lines, members), place) for state, name, place, members in rels]
-    return ([(name, shape, place) for state, name, shape, place in shapes if not state and shape is not None],
-            [(state, shape) for state, _, shape, _ in shapes if state and shape is not None])
+    shapes = [s for s in shapes if s[2] is not None]
+    middles = [(place, name, shapely.point_on_surface(shape)) for state, name, shape, place in shapes if state == PLACE_AREA]
+    return ([(name, shape, place) for state, name, shape, place in shapes if not state],
+            [(state, shape) for state, _, shape, _ in shapes if state and state != PLACE_AREA],
+            [(place, name, at.x, at.y) for place, name, at in middles])
+
+
+PLACE_AREA = "a place"  # in with the states' codes while the boundaries are read
 
 
 def _coords(way) -> np.ndarray:
@@ -372,8 +413,17 @@ def read(path: str) -> Extract:
     with concurrent.futures.ProcessPoolExecutor(2) as pool:
         areas = pool.submit(_boundaries, path)
         roads, places = pool.submit(_roads_and_places, path).result()
-        suburbs, states = areas.result()
+        suburbs, states, drawn = areas.result()
+    land = [shape for state, shape in states if state == "NZ"]
+    if land:  # New Zealand's: some places are only drawn as areas, and the suburbs have no boundaries
+        have = {name for _, name, _, _ in places}
+        places += [p for p in drawn if p[1] not in have]
+        suburbs += shares(places, land)
     return Extract(roads, places, suburbs, states)
+
+
+def together(extracts: list[Extract]) -> Extract:
+    return Extract(*(sum((getattr(e, f.name) for e in extracts), []) for f in fields(Extract)))
 
 
 def source(path: str) -> str:
@@ -419,12 +469,16 @@ def make(extract: Extract) -> dict[str, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("extract", help="OpenStreetMap's extract for Australia (.osm.pbf)")
+    ap.add_argument("extract", nargs="+", help="OpenStreetMap's extract for Australia (.osm.pbf), and New Zealand's if wanted")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--source", help="what to call the extract in LICENCE.txt, if not by its file's name and date")
     args = ap.parse_args()
-    files = make(read(args.extract))
-    files["LICENCE.txt"] = NOTICE.format(source=args.source or source(args.extract))
+    extract = together([read(path) for path in args.extract])
+    files = make(extract)
+    codes = {state for state, _ in extract.states}
+    countries = [name for name, here in (("Australia", codes - {"NZ"}), ("New Zealand", "NZ" in codes)) if here]
+    files["LICENCE.txt"] = NOTICE.format(source=args.source or " and ".join(map(source, args.extract)),
+                                         countries=" and ".join(countries))
     args.out.mkdir(parents=True, exist_ok=True)
     for old in args.out.glob("*.json"):
         old.unlink()

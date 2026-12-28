@@ -198,7 +198,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             vegetation_note = "unavailable"
 
     canopy = _canopy(region, settings, xy)
-    tree_credits = []  # what the made-up trees stand by
+    tree_credits = []  # what the trees that aren't mapped one by one stand by
     tree_region = centre.buffer(scenery.TREE_REACH_M).difference(road_clear)
     dropped = 0
     if canopy is not None:
@@ -207,7 +207,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         inside = shapely.contains_xy(tree_region, cxy[:, 0], cxy[:, 1]) if len(cxy) else np.zeros(0, bool)
         trees = scenery.Trees(cxy[inside], np.clip(ch[inside], *scenery.CROWN_HEIGHT_M))
         source = "canopy model"
-        attributions.extend(getattr(canopy, "attributions", None) or [_attr("mapcreator.providers.tas_list.canopy")])
+        tree_credits.extend(getattr(canopy, "attributions", None) or [_attr("mapcreator.providers.tas_list.canopy")])
+        attributions.extend(tree_credits)
     else:
         cover = worldcover.WorldCover(settings.cache_dir, region.epsg)
         cover.load_corridor(xy, scenery.TREE_REACH_M + 20)
@@ -529,9 +530,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         shown = np.where(gardens, species.DECIDUOUS, families)
     if vmap is not None:
         credits = vmap.attributions or (region.vegetation_attribution,)  # SVTM's map names NVIS too, if it used it
-        vegetation = {"source": " + ".join(a.dataset for a in credits)}
+        credits = tuple(a for a in credits if a is not None)  # none: New Zealand's trees, by height for want of a map
+        vegetation = {"source": " + ".join(a.dataset for a in credits) or "none"}
     elif vegetation_note:
-        vegetation = {"source": f"{region.vegetation_attribution.dataset} ({vegetation_note})"}
+        whose = getattr(region.vegetation_attribution, "dataset", "land cover")
+        vegetation = {"source": f"{whose} ({vegetation_note})"}
     else:
         vegetation = {"source": "none"}
     if vmap is not None:
@@ -568,11 +571,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         attributions.append(OSM_TREES)
         mapped_summary = {"trees": int((as_mapped & stand).sum()), "made_up_replaced": int(mapped_gone.sum()),
                           "by_family": species.counts(street_fam[as_mapped & stand])}
+    # A map of OpenStreetMap's that says what kind each tree is (New Zealand's) is in the trees' list with what places them.
+    kind_credits = [a for a in vmap.attributions if combined.share_alike(a)] if vmap is not None else []
+    if (as_mapped & stand).any() or kind_credits:
+        rest = ~as_mapped & ~council & ~trees.is_measured
+        how = "made up within the mapped tree cover" if canopy is None else "where the heights show a crown"
+        by_kind = [(rest & (families == f), [*tree_credits, *kind_credits], how, f) for f in np.unique(
+            families[rest].astype(str))] if kind_credits else [(rest, tree_credits, how, None)]
         combined.write(out, "trees", [
-            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), credits, {"placed": how}) for mine, credits, how in (
-                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row"), (council, council_credits, "as listed"),
-                (trees.is_measured, town_credits, "where the State has it"),
-                (~as_mapped & ~council & ~trees.is_measured, tree_credits, "made up within the mapped tree cover"))
+            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), theirs, {"placed": how, "kind": kind})
+            for mine, theirs, how, kind in (
+                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row", None),
+                (council, council_credits, "as listed", None),
+                (trees.is_measured, town_credits, "where the State has it", None), *by_kind)
             if (mine & stand).any()],
             region.to_lonlat())
     if keep_trees is not None:

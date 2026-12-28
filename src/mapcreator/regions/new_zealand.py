@@ -3,7 +3,9 @@
 - Heights: LINZ's national 1 m LiDAR where it holds the whole road, over its 8 m model from contours, which also draws the
   land seen from kilometres off (`providers.linz.heights`).
 - Trees one by one from the same LiDAR (`providers.linz.canopy`), or ESA WorldCover's where it has gaps. What kind each
-  is, and the ground's look, come from the Land Cover Database (`providers.landcare.lcdb`), which has only Otago here.
+  is, and the ground's look, come from the Land Cover Database (`providers.landcare.lcdb`) in Otago, all there's a copy
+  of, and elsewhere from OpenStreetMap's forest, scrub, swamps and towns (`providers.osm.land_cover`). One or the other
+  for a road, never both.
 - Buildings and land parcels are LINZ's, with OpenStreetMap's heights and levels for the buildings.
 - Speed limits are the National Speed Limit Register's (`providers.nzta.speed_limits`), over OpenStreetMap's.
 - Everything else mapped is OpenStreetMap's, as on Australia's mainland.
@@ -21,7 +23,7 @@ import numpy as np
 from mapcreator import regions
 from mapcreator.config import Settings
 from mapcreator.core.road_rules import NEW_ZEALAND as RULES
-from mapcreator.providers.base import OSM, OSM_LANDMARKS, OSM_POWER, OSM_WATER
+from mapcreator.providers.base import OSM, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER
 from mapcreator.providers.landcare import lcdb
 from mapcreator.providers.linz import buildings, cadastre, heights
 from mapcreator.providers.linz.sheets import EPSG
@@ -74,25 +76,63 @@ def _boxes(centre_xy, reach_m: float) -> list[tuple]:
     return speed_zones.boxes(np.asarray(centre_xy, float), pad=reach_m, length=5000.0)
 
 
-def _land_cover(centre_xy, settings: Settings) -> list:
-    """The land cover out to the ground's reach, for the trees and the ground alike: one set of questions a build."""
-    from mapcreator.core import reach
+CANOPY_KNOWN = 0.97  # of the road, as for the trees (`scenery_stage.CANOPY_KNOWN`)
+LCDB_HOLDS = 0.97  # of the road, for the Land Cover Database's copy to be used: one that runs out of Otago isn't
 
-    return lcdb.areas(_boxes(centre_xy, reach.GROUND_M), settings)
+
+def _land_cover(centre_xy, settings: Settings) -> tuple[list, object | None]:
+    """The land cover out to the ground's reach, for the trees and the ground alike (one set of questions a build), and
+    whose it is; ([], None) where neither map can be read."""
+    from mapcreator.core import reach
+    from mapcreator.core.lcdb import LcdbMap
+    from mapcreator.providers.osm import land_cover
+    from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+    boxes = _boxes(centre_xy, reach.GROUND_M)
+    try:
+        found = lcdb.areas(boxes, settings)
+        if found and (LcdbMap(found).at(centre_xy) >= 0).mean() >= LCDB_HOLDS:
+            return found, lcdb.ATTRIBUTION
+    except Exception as e:  # noqa: BLE001 - OpenStreetMap's stands in for it
+        log.warning("Land Cover Database unavailable (%s: %s); OSM's land cover instead", type(e).__name__, e)
+    if settings.osm_index:
+        try:
+            found = land_cover.areas(settings, boxes, EPSG)
+            return found, OSM_LAND_COVER if found else None
+        except INDEX_ERRORS as e:
+            log.warning("OSM land cover unavailable (%s); trees typed by height alone", e)
+    return [], None
 
 
 def _vegetation(centre_xy, reach_m: float, settings: Settings):
-    from mapcreator.core.lcdb import LcdbMap
+    from mapcreator.core.lcdb import PASTURE_CODE, LcdbMap
 
-    found = _land_cover(centre_xy, settings)
-    return LcdbMap(found, (lcdb.ATTRIBUTION,)) if found else None
+    found, credit = _land_cover(centre_xy, settings)
+    if credit is None:
+        return LcdbMap([])
+    return LcdbMap(found, (credit,), elsewhere=PASTURE_CODE if credit is OSM_LAND_COVER else -1)
 
 
 def _grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     from mapcreator.core.lcdb import ground_map
 
-    found = _land_cover(centre_xy, settings)
-    return ground_map(found, (lcdb.ATTRIBUTION,)) if found else None
+    found, credit = _land_cover(centre_xy, settings)
+    if credit is None:
+        return None
+    return ground_map(found, (credit,), elevation if credit is OSM_LAND_COVER else None, _grown(centre_xy, settings))
+
+
+def _grown(centre_xy, settings: Settings):
+    """How high what grows near the road stands, by the model that places the trees; None where that isn't used."""
+    from mapcreator.core import scenery
+
+    canopy, xy = _canopy(settings), np.asarray(centre_xy, float)
+    try:
+        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
+    except Exception as e:  # noqa: BLE001 - the ground's look, not the road
+        log.warning("canopy model unavailable (%s: %s); forest's ground is by the land cover alone", type(e).__name__, e)
+        return None
+    return canopy.sample if canopy.known(*xy.T).mean() >= CANOPY_KNOWN else None
 
 
 NEW_ZEALAND = regions.Region(
@@ -116,7 +156,7 @@ NEW_ZEALAND = regions.Region(
     traced_lights=regions._osm_street_lights(EPSG),
     speed_limits=lambda boxes, settings: speed_limits.areas(boxes, EPSG, settings),
     speed_limits_attributions={"": speed_limits.ATTRIBUTION},
-    vegetation=_vegetation, vegetation_attribution=lcdb.ATTRIBUTION,
+    vegetation=_vegetation,  # credits itself: which map it was, if any
     grass=_grass,
     waterways=regions._osm_waterways(EPSG, australian=False), waterways_attribution=OSM_WATER,
     landmarks=lambda bbox, settings: regions._osm_landmarks(bbox, settings, EPSG),
