@@ -291,6 +291,9 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
     """Shapes for `parts`, one a square of the map, and the objects that stand them there. `posts`: what a car feels of them
     instead, in the shape of the square they're in, or of the nearest that has one."""
     out, tiles, stops = [], _tiles(parts, tile_m), {}
+    if posts:
+        grey = Image.new("RGB", (16, 16), POLE_COLOUR)
+        metal = level.material("art/shapes/world", formats.material(f"{level.name}_posts", level.picture("posts", grey), ground="METAL"))
     for key, mine in _tiles(posts, tile_m).items():
         if tiles:
             stops.setdefault(min(tiles, key=lambda k: (math.dist(k, key), k)), []).extend(mine)
@@ -300,10 +303,10 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
         for p in (*mine, *(stop or ())):
             p.pos = p.pos - at
         level.put(f"art/shapes/world/{name}.dae", formats.dae(
-            [(px, mine)], collision=replace(_joined(stop), material=mine[0].material) if stop else None))
-        collision = "Visible Mesh Final" if felt else "Collision Mesh" if stop else "None"
+            [(px, mine)], collision=replace(_joined(stop), material=metal) if stop else None))
+        collision = {"collisionType": "Visible Mesh Final"} if felt else {} if stop else {"collisionType": "None"}
         out.append({"class": "TSStatic", "name": name, "position": formats.rounded(at), "rotationMatrix": formats.turned(0),
-                    "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), "collisionType": collision,
+                    "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), **collision,
                     "decalType": "None", "useInstanceRenderData": False})
     return out
 
@@ -930,13 +933,13 @@ def _speed_cameras(level: Level, work: WorkDir, route: Route) -> list[dict]:
     if not looks:
         return []
     folder, grey = "art/shapes/speed_camera", Image.new("RGB", (16, 16), POLE_COLOUR)
-    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, metallic=0.3))
+    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, metallic=0.3, ground="METAL"))
     level.put(f"{folder}/speed_camera.dae", formats.dae([(1, [formats.boxes(material, POLE)])]))
     seen = {station: (foot, i) for station, foot, i in poles}
     return freeroam.cameras(looks) + [
         {"class": "TSStatic", "name": f"speed_camera_pole_{k + 1}", "shapeName": level.path(f"{folder}/speed_camera.dae"),
          "position": formats.rounded(foot), "rotationMatrix": formats.turned(float(np.degrees(np.arctan2(route.ahead[i][1], route.ahead[i][0]))) - 90),
-         "scale": [1, 1, 1], "collisionType": "None", "decalType": "None"} for k, (foot, i) in enumerate(seen.values())]
+         "scale": [1, 1, 1], "collisionType": "Visible Mesh Final", "decalType": "None"} for k, (foot, i) in enumerate(seen.values())]
 
 
 def _petrol_stations(level: Level, scenes: list[Scene]) -> list[dict]:

@@ -465,7 +465,7 @@ def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
 
     made = beamng_level.Level("l", tmp_path / "levels" / "l")
     near, far = beamng_level._statics(made, "small", [box(10, 10), box(2010, 10)], felt=False, px=150, posts=[box(20, 20), box(700, 20)])
-    assert (near["collisionType"], far["collisionType"]) == ("Collision Mesh", "None")
+    assert "collisionType" not in near and far["collisionType"] == "None"  # the game feels a `Colmesh-1` unless it's told not to
     parts = formats.read_dae((made.root / "art/shapes/world/small_0_0.dae").read_text(encoding="utf-8"))
     assert sorted((parts["Colmesh-1"].pos + near["position"])[:, 0].round(3)) == [20, 20, 21, 700, 700, 701]
     assert beamng_level._statics(made, "none", [], felt=False, px=150, posts=[box(0, 0)]) == []
@@ -967,6 +967,9 @@ def test_a_bend_the_same_way_as_the_last_is_part_of_it():
     eased = rally.bends(driven([(200, 0), (32, 25), (25, 140), (45, 95), (200, 0)]))
     assert [rally.called(b.across) for b in eased] == [2, 5] and rally.called(rally.circle(*driven([(1, 0), (32, 25), (25, 140), (45, 95)]).at[[0, 51, -1]])) == 4
     assert len(rally.bends(driven([(200, 0), (40, 60), (25, 90), (40, 60), (200, 0)]))) == 1
+    # The same at 2,808 m, where the two turn a car right round: then it's one hairpin, whatever it does on the way.
+    (round_it,) = rally.bends(driven([(200, 0), (30, 50), (15, 110), (42, 25), (200, 0)]))
+    assert round_it.turn > rally.HAIRPIN_DEG and rally._describe(None, round_it) == {"descriptor": "openHairpin"}
 
 
 def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
