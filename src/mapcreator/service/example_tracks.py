@@ -114,6 +114,30 @@ EXAMPLES: tuple[Example, ...] = (
         points=((138.703877, -34.869464), (138.731248, -34.856497), (138.751733, -34.867612),
                 (138.779822, -34.864083), (138.799095, -34.848006), (138.81511, -34.840272)), options=ROAD),
     Example(
+        name="mundaring_weir", title="Mundaring Weir Road",
+        kind="Sealed road, Perth Hills, Western Australia",
+        text="From Mundaring Weir through jarrah forest and past the orchards of Piesse Brook to Kalamunda. It has a "
+             "layout for each direction.",
+        picture="Mundaring Weir Road below a wooded bank, with an orchard and a dam on the right.",
+        points=((116.163275, -31.954094), (116.154533, -31.968069), (116.129397, -31.973527),
+                (116.102785, -31.971888), (116.085976, -31.983335), (116.061583, -31.973803)), options=ROAD),
+    Example(
+        name="paddys_river", title="Paddys River Road",
+        kind="Sealed road, Cotter to Tidbinbilla, Australian Capital Territory",
+        text="Bends and crests through forest and open valleys west of Canberra. It has a layout for each direction.",
+        picture="Paddys River Road bending right and climbing past a stand of eucalypts, with an open valley on "
+                "the left.",
+        points=((148.939947, -35.324408), (148.933185, -35.348495), (148.951161, -35.366858),
+                (148.964648, -35.386809), (148.94718, -35.410213), (148.946086, -35.434902)), options=ROAD),
+    Example(
+        name="litchfield", title="Litchfield Park Road",
+        kind="Sealed road, Litchfield National Park, Northern Territory",
+        text="Up the range and across the plateau through tropical savanna: long sight lines, easy bends and one steep "
+             "climb. It has a layout for each direction.",
+        picture="Litchfield Park Road climbing through savanna, with a red and yellow cutting on the right.",
+        points=((130.845754, -13.101584), (130.822302, -13.121295), (130.798911, -13.135885),
+                (130.771361, -13.153624), (130.748361, -13.176211), (130.722366, -13.186891)), options=ROAD),
+    Example(
         name="grasstree_hill", title="Grasstree Hill Road", kind="Sealed road, Risdon Vale to Richmond, Tasmania",
         text="A flowing road over the hills north-east of Hobart, from Risdon Vale through bushland and out into the "
              "paddocks near Richmond. Part of it was a stage of the 2025 Targa Tasmania rally. This track covers the "
