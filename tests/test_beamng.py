@@ -16,6 +16,7 @@ from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F
 from mapcreator import config
 from mapcreator.core import grass, grassfx, treefx
 from mapcreator.core.beamng import check, formats, from_ac, ground, plants
+from mapcreator.core.scene import Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level
 from mapcreator.providers.osm import roads as osm_roads
@@ -107,11 +108,12 @@ def test_the_terrain_is_as_fine_as_the_road_s_span_lets_it_be():
     assert (short.cell, short.size) == (1.0, 1024)
     long = ground.fitting(np.array([[0.0, 0], [3900, 100]]))
     assert (long.cell, long.size) == (1.0, 4096)
-    longer = ground.fitting(np.array([[0.0, 0], [6000, 100]]))
-    assert (longer.cell, longer.size) == (2.0, 4096)
-    assert longer.inside(np.array([[0.0, 0], [6000, 100]])).all()
+    for span, cell in ((6000, 2), (9000, 4), (30_000, 8), (60_000, 16)):
+        longer = ground.fitting(np.array([[0.0, 0], [span, 100]]))
+        assert (longer.cell, longer.size) == (cell, 4096)
+        assert longer.inside(np.array([[0.0, 0], [span, 100]])).all()
     with pytest.raises(ValueError):
-        ground.fitting(np.array([[0.0, 0], [9000, 0]]))
+        ground.fitting(np.array([[0.0, 0], [66_000, 0]]))
 
 
 def test_the_highest_triangle_over_a_post_gives_its_height_and_its_kind():
@@ -152,6 +154,69 @@ def test_a_pond_has_a_bed_and_a_gap_in_the_data_is_filled():
     assert z[0, 0] == 5.0
     assert z[30, 40] == pytest.approx(5 - 0.25) and z[40, 40] == pytest.approx(5 - ground.WATER_BED[2])
     assert (z[np.isfinite(water)] < 5).all()
+
+
+def hills(grid, high=3.0, long=37.0):
+    x, y = grid.points()
+    return (high * np.sin(x / long) * np.cos(y / long)).astype(np.float32)
+
+
+def test_coarse_ground_goes_down_only_where_something_lies_too_low_over_it():
+    grid = ground.Grid(-512, -512, 8.0, 128)
+    z = hills(grid)
+    # A road over the hills, level across and following them along its middle every 5 m: in places under the ground.
+    y = np.arange(-300, 301, 5.0)
+    mid = 3 * np.sin(0 / 37) * np.cos(y / 37) + 0.05 * np.cos(y / 5)
+    left, right = np.column_stack([np.full(len(y), -4), y, mid]), np.column_stack([np.full(len(y), 4), y, mid])
+    road = np.concatenate([np.stack([left[:-1], right[:-1], right[1:]], 1), np.stack([left[:-1], right[1:], left[1:]], 1)])
+    none = np.zeros((128, 128), bool)
+    low = ground.sunk(grid, z, road, np.full(len(road), 0.15), none)
+    assert (low <= z).all() and (low < z - 0.05).any()
+    gap = ground.along_edges(road, 0.5)
+    gap = gap[:, 2] - grid.height(low, gap)
+    assert gap.min() > 0.14
+    assert np.array_equal(low[:, :60], z[:, :60])  # nothing lies there
+    holes = ground.squares(grid, road)
+    assert np.array_equal(ground.sunk(grid, z, road, np.full(len(road), 0.15), holes), z)  # no ground there to come through
+
+
+def test_a_triangle_smaller_than_a_square_is_found_and_so_is_the_inside_of_a_big_one():
+    grid = ground.Grid(0, 0, 10.0, 16)
+    small = np.array([[[33, 41, 0], [35, 41, 0], [35, 43, 0]]], float)
+    assert np.argwhere(ground.squares(grid, small)).tolist() == [[4, 3]]
+    big = np.array([[[1, 1, 0], [149, 1, 0], [1, 149, 0]]], float)
+    assert ground.squares(grid, big)[:7, :7].all()
+    assert not ground.squares(grid, np.zeros((0, 3, 3))).any()
+
+
+def test_ground_under_a_bridge_is_the_ground_and_not_its_deck():
+    built_, laid = np.zeros((4, 4), np.float32), np.full((4, 4), 0.1, np.float32)
+    laid[1], built_[3] = 6.0, np.nan
+    got = ground.under_decks(laid, built_)
+    assert np.isnan(got[1]).all() and np.isfinite(got[[0, 2, 3]]).all()
+
+
+def test_far_land_takes_over_from_the_track_s_own_without_a_step():
+    near, far = np.full((8, 200), np.nan, np.float32), np.full((8, 200), 10.0, np.float32)
+    near[:, :50] = 14.0
+    z = ground.joined(near, far, 8.0)
+    assert (z[:, :50] == 14).all() and (z[:, -100:] == 10).all()
+    assert np.abs(np.diff(z, axis=1)).max() < 0.2
+    assert np.array_equal(ground.joined(np.full_like(far, np.nan), far, 8.0), far)
+
+
+def test_ground_laid_over_the_terrain_goes_down_under_it_only_where_it_ends():
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    z = np.full((64, 64), -0.05, np.float32)
+    x = np.arange(-10.0, 11, 10)
+    pos = np.array([[a, b, 0] for b in x for a in x])
+    tri = np.array([t for i in (0, 1, 3, 4) for t in ([i, i + 1, i + 4], [i, i + 4, i + 3])])
+    part = formats.Part("m", pos, np.tile([0.0, 0, 1], (9, 1)), pos[:, :2], tri)
+    use = pos[tri].mean(axis=1)[:, 1] < 0  # its southern half
+    laid = ground.dipped(grid, z, part, use, ground.corners(pos[tri[~use]]))
+    assert len(laid.tri) == 4
+    end = laid.pos[:, 1] == 0
+    assert np.allclose(laid.pos[end, 2], -0.05 - ground.EDGE_UNDER_M) and (laid.pos[~end, 2] == 0).all()
 
 
 def test_heights_survive_being_stored():
@@ -221,18 +286,47 @@ def test_every_look_has_grass_to_grow():
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
+def a_level(work, out, cells=ground.CELLS_M):
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(ground, "CELLS_M", cells)
+        m.setattr(beamng_level, "region_of", lambda w: made_up_region(ROUTE.waypoints))
+        m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
+        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block")
+
+
 @pytest.fixture(scope="module")
 def level(built, tmp_path_factory):  # noqa: F811
     """The made-up block of `test_circuit`, as a level."""
     work, _ = built
     out = tmp_path_factory.mktemp("beamng")
     before = {p: p.stat().st_mtime_ns for p in work.root.rglob("*")}
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(beamng_level, "region_of", lambda w: made_up_region(ROUTE.waypoints))
-        m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
-        stats = beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block")
+    stats = a_level(work, out)
     assert {p: p.stat().st_mtime_ns for p in work.root.rglob("*")} == before  # it changes nothing it reads
     return out, stats, work
+
+
+@pytest.fixture(scope="module")
+def coarse(built, tmp_path_factory):  # noqa: F811
+    """The same with a height every 4 m, as a road that spans 10 km has."""
+    out = tmp_path_factory.mktemp("beamng_coarse")
+    return out, a_level(built[0], out, (4.0,)), built[0]
+
+
+def land_of(root):
+    """The terrain of a level: its grid, its heights and its layers."""
+    block = next(o for o in check.objects(root) if o["class"] == "TerrainBlock")
+    stored, layers, _ = formats.read_ter((root / "theTerrain.ter").read_bytes())
+    z = stored * (block["maxHeight"] / formats.HEIGHT_STEPS) + block["position"][2]
+    return ground.Grid(*block["position"][:2], block["squareSize"], len(stored)), z, layers
+
+
+def shapes(root, kind):
+    """The parts of a level's shapes of one kind, where they stand."""
+    for o in check.objects(root):
+        if o["class"] == "TSStatic" and o["name"].startswith(kind):
+            for p in formats.read_dae((root / o["shapeName"].removeprefix("/levels/the_block/")).read_text(encoding="utf-8")).values():
+                p.pos = p.pos + o["position"]
+                yield o, p
 
 
 def test_a_level_s_files_agree_with_each_other(level):
@@ -248,24 +342,58 @@ def test_a_level_s_files_agree_with_each_other(level):
 
 def test_the_ground_never_comes_through_the_road(level):
     root = level[0] / "levels" / "the_block"
-    block = next(o for o in check.objects(root) if o["class"] == "TerrainBlock")
-    stored, *_ = formats.read_ter((root / "theTerrain.ter").read_bytes())
-    z = stored * (block["maxHeight"] / formats.HEIGHT_STEPS) + block["position"][2]
-    grid = ground.Grid(*block["position"][:2], block["squareSize"], len(stored))
+    grid, z, _ = land_of(root)
     seen, verges = 0, set()
-    for o in check.objects(root):
-        if o["class"] == "TSStatic" and o["name"].startswith("built"):
-            assert o["collisionType"] == "Visible Mesh Final"
-            for p in formats.read_dae((root / o["shapeName"].removeprefix("/levels/the_block/")).read_text(encoding="utf-8")).values():
-                if p.material.startswith("the_block_grass"):
-                    verges.add(p.material)
-                if p.material == "the_block_road":
-                    pos = p.pos + o["position"]
-                    middle = pos[p.tri].mean(axis=1)
-                    seen += len(middle)
-                    assert (middle[:, 2] - grid.height(z, middle)).min() > 0
+    for o, p in shapes(root, "built"):
+        assert o["collisionType"] == "Visible Mesh Final"
+        if p.material.startswith("the_block_grass"):
+            verges.add(p.material)
+        if p.material == "the_block_road":
+            middle = p.pos[p.tri].mean(axis=1)
+            seen += len(middle)
+            assert (middle[:, 2] - grid.height(z, middle)).min() > 0
     assert seen > 1000
     assert any("_by_terrain" in v for v in verges)  # its grass is coloured for the ground beside it
+
+
+def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coarse):
+    out, stats, _ = coarse
+    root = out / "levels" / "the_block"
+    assert check.problems(root) == [] and stats["terrain"] == [1024, 4.0]
+    grid, z, _ = land_of(root)
+    over = {"the_block_road": 0, "the_block_terrain": 0}
+    for o, p in shapes(root, "built"):
+        if p.material in over:
+            assert o["collisionType"] == "Visible Mesh Final"
+            points = ground.along_edges(p.pos[p.tri], 1.0)
+            above = points[:, 2] - grid.height(z, points)
+            over[p.material] += len(points)
+            if p.material == "the_block_road":
+                assert above.min() > 0
+            else:  # its own edge goes down under the terrain; all the rest of it lies over
+                assert (above > 0).mean() > 0.8 and above.min() > -2
+    assert min(over.values()) > 1000
+    roads = [o for o in check.objects(root) if o["class"] == "DecalRoad" and o["name"].startswith("road_")]
+    assert roads and all(o["overObjects"] for o in roads)  # drawn on the ground laid over the terrain too
+
+
+def test_marks_on_the_road_are_drawn_and_never_felt(level):
+    root, scene = level[0] / "levels" / "the_block", Scene.load(level[2].root / "04_mesh")
+    assert any(m.name.startswith(beamng_level.MARKS) for m in scene.meshes)
+    marks = [o for o in check.objects(root) if o["class"] == "TSStatic" and o["name"].startswith("marks")]
+    assert marks and all(o["collisionType"] == "None" for o in marks)
+
+
+def test_what_s_laid_on_the_ground_is_known_by_its_name():
+    class Named:
+        renderable = True
+
+        def __init__(self, name):
+            self.name = name
+
+    laid = ("1ROAD_001", "1GRASS_V001L", "1PITLANE_P0", "1SAND_P0", "KERB_000", "PATCH_0", "1GRASS_TUNNEL0")
+    assert all(beamng_level._laid(Named(n)) for n in laid)
+    assert not any(beamng_level._laid(Named(n)) for n in ("1GRASS_T0P", "1WALL_RAIL_L0", "FURNITURE_0", "WATER_000", "BRIDGE_0"))
 
 
 def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
@@ -274,6 +402,7 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     route = next(o for o in objects if o["name"] == "route")
     line = np.array(route["nodes"])
     assert route["drivability"] == 1 and route["lanesLeft"] == route["lanesRight"] == 1
+    assert route["looped"] is True and np.hypot(*(line[0] - line[-1])[:2]) > 3  # round the block, no place in it twice
     starts = {o["name"]: o for o in objects if o["class"] == "SpawnSphere"}
     info = json.loads((root / "info.json").read_text(encoding="utf-8"))
     assert info["defaultSpawnPointName"] in starts and {s["objectname"] for s in info["spawnPoints"]} == set(starts)

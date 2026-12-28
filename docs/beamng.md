@@ -21,11 +21,12 @@ and the trees are the ones the Assetto Corsa track has.
 
 | Part | In the level |
 |---|---|
-| Ground | One terrain with a height every metre. Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
+| Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. They don't sway yet. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
+| Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
 | Traffic | The route and the side roads carry lanes, for the game's own traffic. Cars keep left. |
 | Water | The track's ponds as a shiny surface. It has no depth yet: a car doesn't float or get wet. |
@@ -36,11 +37,31 @@ boards.
 
 ## Size
 
-The terrain is a square with a power of two posts a side. With a post every metre the largest is 4096 m across, so a road
-fits when it spans under about 4 km from corner to corner of the map. A longer one gets a post every second metre
-(`ground.fitting`), which is coarser beside the road; the road itself is a mesh and stays as fine.
+A road of any length and shape fits, up to about 65 km from one side of its map to the other. The game's terrain is a square
+with a power of two posts a side, and its largest with everything working has 4096. So the longer the road, the further
+apart the posts (`ground.fitting`):
 
-The road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
+| The road spans up to | Metres between posts | The track's own ground lies over the terrain |
+|---|---|---|
+| 4 km | 1 | nowhere: the terrain has its shape |
+| 8 km | 2 | within 30 m of the road |
+| 16 km | 4 | within 70 m |
+| 32 km | 8 | within 160 m |
+| 65 km | 16 | everywhere it reaches, some 300 m |
+
+Posts more than a metre apart are too coarse for the cuttings, banks and ditches beside a road. There the ground meshes of the
+Assetto Corsa track are laid over the terrain, as shapes a car feels, as far out as they're the finer of the two
+(`ground.OWN_GROUND_M`). The terrain goes down by just as much as it takes for them to lie 5 cm over it everywhere
+(`ground.sunk`), so the grass that grows on it stands through them. Where they end, their edge goes down under the terrain.
+Past them its heights come from the track's far ground, so a long road needs no height data that the track didn't read already.
+
+| Made on 4 processors | Road | Time | Memory | Download |
+|---|---|---|---|---|
+| Central Hobart | 2.3 km | 37 s | 1.1 GB | 45 MB |
+| Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
+| Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
+
+With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
 their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
 otherwise a bank that rises straight from the verge comes up through it in a jagged line. Measured on Grasstree Hill Road at
 480,000 points, the ground comes through the road nowhere, and through the verges at one point in 10,000. In the game, the first
