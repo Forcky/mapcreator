@@ -16,8 +16,8 @@ from scipy import ndimage
 from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
-from mapcreator.core import buildings, canopies, damp, far_ground, grass, grassfx, signals, street_lights, textures, treefx
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core import buildings, canopies, damp, far_ground, grass, grassfx, signals, snow, street_lights, textures, treefx
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
@@ -310,14 +310,76 @@ def test_every_look_has_grass_to_grow():
     assert all(beamng_level.grass_atlas(look) in grassfx.LAYOUTS for look in grass.LOOKS.values())
 
 
+# -- seasons -----------------------------------------------------------------------------------------------------------------
+
+LINE = snow.Line((None,) * 4 + (1900, 1500, 1400, 1400, 1500, 1800, None, None), 140.0)
+
+
+def test_snow_lies_as_high_as_in_the_season_s_month():
+    summer, autumn, winter, spring = (seasons.look(s, LINE, 1000.0, 1600.0, 2200.0) for s in seasons.Season)
+    assert not summer.snow and not summer.snowfall and summer.snowy_trees_m is None
+    assert [*winter.snow.values()] == [snow.PATCHY, snow.BROKEN, snow.FULL] and [*winter.snow] == sorted(winter.snow)
+    assert min(winter.snow) < 1400 < min(spring.snow) < 1800 < min(autumn.snow) + 250  # patches start below where half is white
+    assert winter.snowfall and not autumn.snowfall
+    assert not seasons.look(seasons.Season.WINTER, None, 1000.0, 1600.0, 2200.0).snow  # a place without a snow line
+    assert not seasons.look(seasons.Season.WINTER, LINE, 0.0, 300.0, 400.0).snow  # and one under it
+    x, y = np.arange(0, 400, 2.0), np.arange(0, 300, 2.0)
+    for z, state in ((-400.0, snow.BARE), (1100.0, snow.FULL)):
+        assert (seasons.states(winter, x, y, np.full((150, 200), z), np.zeros((150, 200))) == state).all()
+    assert not seasons.states(winter, x, y, np.full((150, 200), 1100.0), np.full((150, 200), 1.5)).any()  # none on a cliff
+
+
+def test_the_snow_on_a_mesh_is_the_terrain_s_beside_it():
+    look = seasons.look(seasons.Season.WINTER, LINE, 1000.0, 1600.0, 2200.0)
+    x, y = np.meshgrid(np.arange(0, 1500, 25.0), np.arange(0, 1500, 25.0))
+    n = x.shape[0]
+    a = (np.arange(n - 1) * n + np.arange(n - 1)[:, None]).ravel()
+    slope = formats.Part("m", np.column_stack([x.ravel(), y.ravel(), x.ravel() * 0.5]), np.tile([0.0, 0, 1], (n * n, 1)),
+                         np.column_stack([x.ravel(), y.ravel()]), np.vstack([np.column_stack([a, a + 1, a + n + 1]), np.column_stack([a, a + n + 1, a + n])]))
+    for far in (False, True):
+        pieces = seasons.lying(look, slope, "terrain", far=far)
+        assert {s for _, s in pieces} == {snow.BARE, snow.PATCHY, snow.BROKEN, snow.FULL}
+        area = [np.linalg.norm(np.cross(*(p.pos[p.tri[:, k]] - p.pos[p.tri[:, 0]] for k in (1, 2))), axis=1).sum() / 2 for p, _ in pieces]
+        assert sum(area) == pytest.approx(1475**2 * np.hypot(1, 0.5), rel=1e-4)
+        assert all((np.cross(p.pos[p.tri[:, 1]] - p.pos[p.tri[:, 0]], p.pos[p.tri[:, 2]] - p.pos[p.tri[:, 0]])[:, 2] > 0).all() for p, _ in pieces)
+    middle = {s: p.pos[p.tri].mean(axis=1) for p, s in seasons.lying(look, slope, "terrain")}
+    for s, at in middle.items():
+        there = [seasons.states(look, q[:1], q[1:2], np.array([[q[2]]]), np.zeros((1, 1)))[0, 0] for q in at[::40]]
+        assert set(there) == {s}
+    assert [s for _, s in seasons.lying(look, slope, "road")] == [snow.BARE]  # the road is cleared
+    assert {s for _, s in seasons.lying(look, slope, "roof_red")} == {snow.BARE, snow.FULL}  # and a roof has all or none
+
+
+def test_only_the_trees_that_turn_do_and_only_high_ones_are_snowy():
+    at = np.array([[0.0, 0, 0], [0, 0, 1500]])
+    looks = {s: seasons.look(s, LINE, 1000.0, 1600.0, 2600.0) for s in seasons.Season}
+    assert {s: [*looks[s].leaves("deciduous", at)] for s in looks} == {
+        "summer": ["", ""], "autumn": ["turned"] * 2, "winter": ["bare"] * 2, "spring": ["", ""]}
+    assert [*looks["winter"].leaves("euc_tall", at)] == ["", "snowy"] and [*looks["summer"].leaves("euc_tall", at)] == ["", ""]
+
+
+@pytest.mark.parametrize("name", ["leaves", "street"])
+def test_leaves_turn_go_or_take_snow(name):
+    green = plants.PICTURES[name]()
+    was = np.asarray(green, float)
+    solid = was[..., 3] > 200
+    turned, bare, snowy = (np.asarray(seasons.leaves(name, green, how), float) for how in (seasons.TURNED, seasons.BARE, seasons.SNOWY))
+    assert turned.shape == bare.shape == snowy.shape == was.shape
+    assert (was[solid].mean(axis=0)[1] > was[solid].mean(axis=0)[0]) and turned[solid].mean(axis=0)[0] > 1.2 * turned[solid].mean(axis=0)[1]
+    assert (turned[..., 3] == was[..., 3]).all() and snowy[solid][:, :3].mean() > was[solid][:, :3].mean() + 20
+    for (x0, y0, x1, y1), _ in seasons._cells(name):  # every spray has twigs, and far less of them than of leaves
+        assert 0.01 < (bare[y0:y1, x0:x1, 3] > 127).mean() < 0.25
+
+
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M):
+def a_level(work, out, cells=ground.CELLS_M, season=seasons.Season.SUMMER, snow_line=None):
     with pytest.MonkeyPatch.context() as m:
+        region = made_up_region(ROUTE.waypoints)
         m.setattr(ground, "CELLS_M", cells)
-        m.setattr(beamng_level, "region_of", lambda w: made_up_region(ROUTE.waypoints))
+        m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
-        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block")
+        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", season=season)
 
 
 @pytest.fixture(scope="module")
@@ -1076,6 +1138,36 @@ def test_it_s_a_summer_morning_however_the_level_is_started(level):
     info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
     assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
+
+
+@pytest.fixture(scope="module")
+def winter(built, tmp_path_factory):  # noqa: F811
+    """The same in a winter whose snow line runs through the block."""
+    out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
+    line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line)
+
+
+def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, winter):
+    out, stats = winter
+    root = out / "levels" / "the_block"
+    assert check.problems(root) == []
+    _, layers, names = formats.read_ter((root / "theTerrain.ter").read_bytes())
+    snowy = {n for n in names if snow.base(n) != n}
+    share = np.isin(layers, [names.index(n) for n in snowy]).mean()
+    assert snowy and 0.1 < share
+    grounds = {m["internalName"]: m for m in check.materials(root) if m["class"] == "TerrainMaterial"}
+    assert all((grounds[n]["groundmodelName"] == "SNOW") == n.endswith("_snow3") for n in snowy)
+    used = {p.material for _, p in shapes(root, "built")}
+    assert any("grass_by" in m and "_snow" in m for m in used) and not any(m.startswith("the_block_road") and "_snow" in m for m in used)
+    objects = check.objects(root)
+    assert not any(t["layer"].endswith("_snow3") for o in objects if o["class"] == "GroundCover" for t in o["Types"])
+    day, info = next(o for o in objects if o["class"] == "TimeOfDay"), json.loads((root / "info.json").read_text())
+    assert (day["month"], info["defaultDate"]["month"]) == (7, 7) and info["title"].endswith(" in winter")
+    summer = level[0] / "levels" / "the_block"
+    assert not any("snow" in str(p.name) for p in summer.rglob("*"))
+    for name in ("shapes", "roads", "timed_runs"):
+        assert (stats[name] >= level[1][name]) if name == "shapes" else stats[name] == level[1][name]
 
 
 def test_the_check_finds_what_s_wrong(level, tmp_path):
