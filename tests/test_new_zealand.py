@@ -1,6 +1,7 @@
 """New Zealand as a trial region: LINZ's heights and canopy, the speed limit register, land cover and road rules."""
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -8,13 +9,16 @@ import rasterio
 import shapely
 from rasterio.transform import from_origin
 
-from mapcreator import regions
+from mapcreator import config, regions
 from mapcreator.core import furniture, lcdb, police_car, species, speed_zones, treefx
 from mapcreator.core import grass as ground_classes
 from mapcreator.core.road_rules import AUSTRALIA, NEW_ZEALAND
 from mapcreator.job import Job
+from mapcreator.providers.base import OSM_LAND_COVER
+from mapcreator.providers.landcare import lcdb as lcdb_source
 from mapcreator.providers.linz import canopy, heights, sheets
 from mapcreator.providers.nzta import speed_limits
+from mapcreator.providers.osm import features, index, land_cover
 from mapcreator.providers.speed_zones import Area, SpeedZones
 from mapcreator.regions.new_zealand import NEW_ZEALAND as REGION
 from mapcreator.service import routing
@@ -59,7 +63,7 @@ def test_australian_regions_are_as_they_were():
 
 def test_its_sources_are_credited_and_may_be_shared():
     credits = [*REGION.attributions, REGION.buildings_attribution, REGION.parcels_attribution,
-               REGION.vegetation_attribution, *REGION.speed_limits_attributions.values(), *canopy.Canopy.attributions,
+               lcdb_source.ATTRIBUTION, OSM_LAND_COVER, *REGION.speed_limits_attributions.values(), *canopy.Canopy.attributions,
                heights.CONTOURS]
     assert all(a.licence == "CC BY 4.0" or a.dataset.startswith("OpenStreetMap") or "ODbL" in a.licence for a in credits)
     assert all(a.redistributable for a in credits)
@@ -256,6 +260,94 @@ def test_every_class_has_a_ground():
     g = lcdb.ground_map([(shapely.box(0, 0, 100, 100), 43), (shapely.box(100, 0, 200, 100), 21)])
     assert list(g.classes(np.array([(50.0, 50.0), (150.0, 50.0)]))) == ["tussock", "bare"]
     assert g.look is ground_classes.TEMPERATE and len(g.water_areas) == 1
+
+
+def test_osm_s_land_cover_comes_in_the_same_classes():
+    said = [({"natural": "wood"}, 69), ({"natural": "wood", "leaf_type": "needleleaved"}, 71), ({"landuse": "forest"}, 71),
+            ({"landuse": "forest", "leaf_type": "needleleaved"}, 71), ({"landuse": "forest", "leaf_type": "broadleaved"}, 69),
+            ({"landuse": "forest", "leaf_cycle": "deciduous"}, 68), ({"natural": "scrub"}, 52), ({"natural": "heath"}, 56),
+            ({"natural": "wetland", "wetland": "swamp"}, 45), ({"natural": "wetland", "wetland": "mangrove"}, 70),
+            ({"natural": "shingle"}, 16), ({"landuse": "residential"}, 1), ({"landuse": "industrial"}, 1)]
+    assert [land_cover.land_class(tags) for tags, _ in said] == [code for _, code in said]
+    assert {code for _, code in said} <= set(lcdb.GROUND_OF)
+
+
+AT = {"wellington": (175.2, -41.1), "hobart": (147.3, -42.8)}
+
+
+def mapped(tmp_path, *things):
+    """An index of squares about a kilometre wide: (place, size against it, tags)."""
+    nodes, ways = [], []
+    for n, (place, size, tags) in enumerate(things):
+        x, y = AT[place]
+        for i, (a, b) in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
+            nodes.append(f'<node id="{n * 10 + i + 1}" lon="{x + a * 0.012 * size}" lat="{y + b * 0.009 * size}"/>')
+        refs = "".join(f'<nd ref="{n * 10 + i + 1}"/>' for i in (0, 1, 2, 3, 0))
+        ways.append(f'<way id="{n + 1}">{refs}{"".join(f"<tag k={k!r} v={v!r}/>" for k, v in tags.items())}</way>')
+    src = tmp_path / "x.osm"
+    src.write_text(f'<osm version="0.6">{"".join(nodes + ways)}</osm>', encoding="utf-8")
+    index.build_index(src, tmp_path / "x.sqlite", reader="xml")
+    return tmp_path / "x.sqlite"
+
+
+def test_the_index_keeps_new_zealand_s_land_cover_and_not_australia_s(tmp_path):
+    built = mapped(tmp_path, ("hobart", 1, {"natural": "wood"}), ("wellington", 1, {"natural": "wood"}),
+                   ("wellington", 0.5, {"natural": "scrub", "name": "x"}), ("wellington", 0.2, {"landuse": "residential"}))
+    everywhere = {28355: (520_000, 5_250_000, 530_000, 5_270_000), 2193: (1_760_000, 5_440_000, 1_800_000, 5_460_000)}
+    assert features.query(built, "land_cover", everywhere[28355], 28355) == []
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(built))
+    got = land_cover.areas(settings, [everywhere[2193]], 2193)
+    assert [code for _, code in got] == [52, 69, 1]  # the smaller first, and a town after them
+    x, y = got[0][0].centroid.coords[0]
+    cut = land_cover.areas(settings, [(x, y, x + 5000, y + 5000)], 2193)
+    assert 0 < cut[0][0].area < got[0][0].area / 3
+    assert land_cover.areas(settings, [], 2193) == []
+
+
+def test_an_extract_without_new_zealand_is_not_searched_for_its_land_cover(tmp_path):
+    osmium = pytest.importorskip("osmium")
+    for name, box, wanted in (("au", (112.0, -44.0, 154.0, -9.0), False), ("nz", (166.0, -48.0, 179.0, -34.0), True),
+                              ("both", (112.0, -48.0, 179.0, -9.0), True), ("unsaid", None, True)):
+        header = osmium.io.Header()
+        if box:
+            header.add_box(osmium.osm.Box(*box))
+        with osmium.SimpleWriter(str(tmp_path / f"{name}.osm.pbf"), header=header) as out:
+            out.add_node(osmium.osm.mutable.Node(id=1, location=(150.0, -40.0)))
+        kinds = features._reached(tmp_path / f"{name}.osm.pbf")
+        assert ("land_cover" in kinds) is wanted and set(features.KINDS) - set(kinds) <= {"land_cover"}
+
+
+def test_one_map_or_the_other_says_what_covers_the_land(monkeypatch, tmp_path):
+    road = np.column_stack([np.linspace(0.0, 1000.0, 101), np.zeros(101)])
+    beech, pines = (shapely.box(-50, -50, 1050, 50), 69), (shapely.box(300, -50, 400, 50), 71)
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index="x")
+
+    def ask(lcdb_has, osm_has):
+        def answer(what):
+            def areas(*a, **kw):
+                if isinstance(what, Exception):
+                    raise what
+                return what
+            return areas
+        monkeypatch.setattr(lcdb_source, "areas", answer(lcdb_has))
+        monkeypatch.setattr(land_cover, "areas", answer(osm_has))
+        trees = REGION.vegetation(road, 310.0, settings)
+        ground = REGION.grass(road, 700.0, settings, elevation=lambda x, y: np.where(x < 500, 200.0, 900.0))
+        return trees, ground
+
+    trees, ground = ask([beech], [pines])
+    assert trees.attributions == ground.attributions == (lcdb_source.ATTRIBUTION,)
+    # The copy of one region's runs out halfway along the road: the whole road is OpenStreetMap's.
+    trees, ground = ask([(shapely.box(-50, -50, 500, 50), 69)], [pines])
+    assert trees.attributions == ground.attributions == (OSM_LAND_COVER,)
+    at = np.array([(350.0, 0.0), (100.0, 0.0), (900.0, 0.0)])
+    assert list(trees.at(at)) == [71, 40, 40]
+    assert list(ground.classes(at)) == [ground_classes.FOREST, ground_classes.PASTURE, ground_classes.TUSSOCK]
+    assert ask(OSError("down"), [pines])[0].attributions == (OSM_LAND_COVER,)
+    # With neither, trees still have kinds, none a gum, and nobody is credited.
+    trees, ground = ask([], index.IndexUnavailable("old"))
+    assert ground is None and trees.attributions == () and len(trees) == 0
+    assert set(trees.families(at, np.array([5.0, 20.0, 50.0]))) == {species.TEA_TREE, species.RAINFOREST, species.CONIFER}
 
 
 # -- posts and signs ---------------------------------------------------------------------------------------------------

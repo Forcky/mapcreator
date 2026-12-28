@@ -292,6 +292,7 @@ A trial that a job file can build and the service doesn't offer (`docs/new-zeala
 | Buildings (in use) | LINZ, NZ Building Outlines (ArcGIS Online, `services.arcgis.com/xdsHIIxuCWByZiCB`) | CC BY 4.0 (the item's `licenseInfo`) | No heights: OSM's are joined, and both ship in `combined_data.geojson` |
 | Land parcels (in use) | LINZ, NZ Primary Parcels (the same host) | CC BY 4.0 (the item's `licenseInfo`) | Roads, railways and water are left out by `parcel_intent` |
 | Land cover (in use, in Otago) | Manaaki Whenua Landcare Research, Land Cover Database version 5.0, as Otago Regional Council publishes it (ArcGIS Online, `services6.arcgis.com/ALxeDxaeNjQo1Mf0`) | CC BY 4.0 (the layer's item; the owner's record of version 6.0, [doi:10.26060/WM99-RY32](https://doi.org/10.26060/WM99-RY32), says the same) | 33 classes from 1 ha up. The whole country is on the owner's LRIS portal (`lris.scinfo.org.nz`; whether a download needs an account wasn't checked); the other public copies found name no licence |
+| Land cover (in use, outside Otago) | OSM (`natural=wood`, `scrub`, `heath` and `wetland`, `landuse=forest`, `residential`, `commercial`, `retail` and `industrial` areas) | ODbL | From the local OSM index: its "land_cover" features, kept for New Zealand only (none from an index built before they were added). Most came into OSM from LINZ's Topo50. It says what kind each tree is and what the ground looks like, in the LCDB's classes (`providers/osm/land_cover.py`), and never beside the LCDB on one road. The trees stand where LINZ's heights show them, so the track ships them by kind as the `trees` list of `combined_data.geojson` |
 | Rivers (not usable) | NIWA's river network | CC BY-NC | NonCommercial. OSM's are used |
 | Road widths (not used) | NZTA's "Carriageway" layer | Not settled: its item only points to "Legal Constraints" | They'd also sit beside OSM's `width` for the same road, which needs a decision of its own |
 | Roads, and everything else mapped | OpenStreetMap (Geofabrik's New Zealand extract) | ODbL | An index of its own, built as Australia's is |
@@ -342,7 +343,7 @@ ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.
   | `parking` | a council's kerb restrictions and driveways with OSM's | section stage |
   | `road_widths` | OSM's lanes and tagged widths with a road authority's lane width | section stage |
   | `level_crossings` | OSM's crossings with a state's record of what controls them | route stage |
-  | `trees` | OSM's trees and rows of trees, the ones made up within the mapped tree cover, a State's own (Victoria's towns) and a council's street trees | scenery stage |
+  | `trees` | OSM's trees and rows of trees, the ones made up within the mapped tree cover, a State's own (Victoria's towns) and a council's street trees; in New Zealand outside Otago every tree by its kind, which is OSM's, at the place LINZ's heights show it | scenery stage |
   | `fences` | OSM's fences, walls and hedges with the paddock fences along a state's land parcels | mesh stage |
   | `gates_and_fords` | a state's, picked over OSM's for having more on the route | route stage |
   | `bridges` | the route's bridges, OSM's, with the timber ones a road authority's register names | mesh stage |

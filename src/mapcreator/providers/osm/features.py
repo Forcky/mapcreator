@@ -34,10 +34,17 @@ class Kind:
     wants: tuple[tuple[str, str], ...]  # (key, value): an object with any of them is one
     shapes: frozenset[str]  # which of POINT (nodes), LINE (ways) and AREA (closed ways and multipolygons) to take
     tags: tuple[str, ...]  # the tags kept
+    # Only what's in this box (west, south, east, north) is one: for what another map says better everywhere else.
+    within: tuple[float, float, float, float] | None = None
     # A closed way is an area where the kind takes areas (unless `area=no`), else a line.
 
     def matches(self, tags) -> bool:
         return any(tags.get(k) == v for k, v in self.wants)
+
+    def holds(self, bounds: tuple[float, float, float, float]) -> bool:
+        """Whether something with these bounds (lon/lat) is in the kind's box."""
+        b = self.within
+        return b is None or not (bounds[2] < b[0] or bounds[0] > b[2] or bounds[3] < b[1] or bounds[1] > b[3])
 
 
 # What says a thing isn't in the open air on the ground, or isn't there.
@@ -130,6 +137,12 @@ KINDS: dict[str, Kind] = {
     # and beaches, sand, dunes and bare rock.
     "bare_ground": Kind((("natural", "beach"), ("natural", "sand"), ("natural", "dune"), ("natural", "shingle"),
                          ("natural", "scree"), ("natural", "bare_rock")), frozenset({AREA}), ("natural", "surface")),
+    # What covers the land in New Zealand (`osm.land_cover`): forest, scrub, swamps and towns, most of them brought into
+    # OSM from its national map. Australia's come from maps of vegetation, and its index leaves these out.
+    "land_cover": Kind((("natural", "wood"), ("landuse", "forest"), ("natural", "scrub"), ("natural", "heath"),
+                        ("natural", "wetland"), ("landuse", "residential"), ("landuse", "commercial"),
+                        ("landuse", "retail"), ("landuse", "industrial")), frozenset({AREA}),
+                       ("natural", "landuse", "leaf_type", "leaf_cycle", "wetland"), within=(166.0, -47.6, 179.0, -34.0)),
 }
 
 SCHEMA = """
@@ -164,6 +177,18 @@ class _Found:
     shape: shapely.Geometry  # lon/lat
 
 
+def _reached(src: Path) -> dict[str, Kind]:
+    """The kinds an extract can have, by the box its header gives (Geofabrik's do); all of them where it gives none."""
+    import osmium
+
+    with osmium.io.Reader(str(src), osmium.osm.NOTHING) as reader:
+        box = reader.header().box()
+    if not box.valid():
+        return KINDS
+    bounds = (box.bottom_left.lon, box.bottom_left.lat, box.top_right.lon, box.top_right.lat)
+    return {name: kind for name, kind in KINDS.items() if kind.holds(bounds)}
+
+
 def _way_shape(kind: Kind, closed: bool, tags) -> str | None:
     """What a way is taken as."""
     if AREA in kind.shapes and closed and tags.get("area") != "no":
@@ -180,14 +205,16 @@ def from_osmium(src: Path, locations: str) -> Iterator[_Found]:
     import osmium.geom
 
     wkb = osmium.geom.WKBFactory()
-    every = [w for kind in KINDS.values() for w in kind.wants]
-    areas = [w for kind in KINDS.values() if AREA in kind.shapes for w in kind.wants]
-    points = [w for kind in KINDS.values() if POINT in kind.shapes for w in kind.wants]
+    kinds = _reached(src)
+    every = [w for kind in kinds.values() for w in kind.wants]
+    areas = [w for kind in kinds.values() if AREA in kind.shapes for w in kind.wants]
+    points = [w for kind in kinds.values() if POINT in kind.shapes for w in kind.wants]
     if points:
         for n in (osmium.FileProcessor(str(src), osmium.osm.NODE).with_filter(osmium.filter.TagFilter(*points))):
             if n.location.valid():
-                for name, kind in KINDS.items():
-                    if POINT in kind.shapes and kind.matches(n.tags):
+                at = (n.location.lon, n.location.lat)
+                for name, kind in kinds.items():
+                    if POINT in kind.shapes and kind.matches(n.tags) and kind.holds(at + at):
                         yield _found(name, "node", n.id, n.tags, shapely.Point(n.location.lon, n.location.lat))
     fp = (osmium.FileProcessor(str(src))
           .with_locations(locations)
@@ -196,7 +223,7 @@ def from_osmium(src: Path, locations: str) -> Iterator[_Found]:
           .with_filter(osmium.filter.TagFilter(*every)))
     for o in fp:
         shape = AREA if o.is_area() else LINE
-        for name, kind in KINDS.items():
+        for name, kind in kinds.items():
             if not kind.matches(o.tags):
                 continue
             if shape == AREA and AREA not in kind.shapes:
@@ -206,6 +233,8 @@ def from_osmium(src: Path, locations: str) -> Iterator[_Found]:
             try:
                 g = shapely.from_wkb(wkb.create_multipolygon(o) if shape == AREA else wkb.create_linestring(o))
             except Exception:  # noqa: BLE001 - a node outside the extract, or an outline that isn't one: leave it out
+                continue
+            if not kind.holds(g.bounds):
                 continue
             if shape == AREA:
                 yield _found(name, "way" if o.from_way() else "relation", o.orig_id(), o.tags, g)
@@ -238,7 +267,7 @@ def from_xml(f) -> Iterator[_Found]:
                 continue
             nodes[i] = tuple(round(float(el.get(k)) * 10_000_000) / 10_000_000 for k in ("lon", "lat"))  # OSM's grid
             for name, kind in mine:
-                if POINT in kind.shapes:
+                if POINT in kind.shapes and kind.holds(nodes[i] * 2):
                     yield _found(name, "node", i, tags, shapely.Point(nodes[i]))
         elif el.tag == "way":
             refs = [int(nd.get("ref")) for nd in el.iter("nd")]
@@ -248,7 +277,7 @@ def from_xml(f) -> Iterator[_Found]:
                 continue
             for name, kind in mine:
                 shape = _way_shape(kind, line.is_closed and len(refs) > 3, tags)
-                if shape is not None:
+                if shape is not None and kind.holds(line.bounds):
                     yield _found(name, "way", i, tags, shapely.Polygon(line) if shape == AREA else line)
         elif mine and tags.get("type") == "multipolygon":
             members = [(m.get("role") or "outer", ways.get(int(m.get("ref")))) for m in el.iter("member")
@@ -259,14 +288,15 @@ def from_xml(f) -> Iterator[_Found]:
                 [line for role, line in members if role == wanted]))) for wanted in ("outer", "inner"))
             shape = outer.difference(inner)
             for name, kind in mine:
-                if AREA in kind.shapes and not shape.is_empty:
+                if AREA in kind.shapes and not shape.is_empty and kind.holds(shape.bounds):
                     yield _found(name, "relation", i, tags, shape)
 
 
 def _rules() -> str:
     """The kinds and their rules, as an index records them."""
     return json.dumps({name: {"wants": ["=".join(w) for w in k.wants], "shapes": sorted(k.shapes),
-                              "tags": list(k.tags)} for name, k in KINDS.items()}, separators=(",", ":"))
+                              "tags": list(k.tags)} | ({"within": list(k.within)} if k.within else {})
+                       for name, k in KINDS.items()}, separators=(",", ":"))
 
 
 def store(con: sqlite3.Connection, found: Iterator[_Found]) -> dict[str, int]:
