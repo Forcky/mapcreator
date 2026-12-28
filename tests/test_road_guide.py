@@ -111,7 +111,7 @@ def plan(**kw):
 def guide(closed=False, **kw):
     """The file for a road east, as the game has it (x east, z south)."""
     points = np.column_stack([S, np.full(len(S), 10.0), np.zeros(len(S))])
-    return rg.document(plan(**kw), points, S, closed=closed, finish={1: 1750.0, -1: 250.0})
+    return rg.document(plan(**kw), points, S, closed=closed, finish={1: 1750.0, -1: 250.0}, start={1: 50.0, -1: 1950.0})
 
 
 def test_the_file_has_its_licence_and_credits_and_reads_back(tmp_path):
@@ -120,6 +120,22 @@ def test_the_file_has_its_licence_and_credits_and_reads_back(tmp_path):
     assert doc["version"] == rg.FORMAT_VERSION and doc["license"] == "ODbL-1.0" and "©" in doc["credits"][0]
     assert doc["finish_m"] == {"forward": 1750.0, "back": 250.0} and doc["length_m"] == 2000.0
     assert doc["cameras"] == [[1000.0, 0]] and not doc["closed"]
+    assert doc["start_m"] == {"forward": 50.0, "back": 1950.0}
+    assert doc["splits_m"] == {"forward": [475.0, 900.0, 1325.0], "back": [1525.0, 1100.0, 675.0]}
+
+
+@pytest.mark.parametrize("long, parts", [(290, 1), (640, 2), (1000, 3), (4000, 4), (12_000, 4), (21_000, 7), (62_000, 12)])
+def test_a_run_is_split_in_quarters_and_a_long_one_every_few_kilometres(long, parts):
+    there, back = rg.splits(100.0, 100.0 + long), rg.splits(100.0 + long, 100.0)
+    assert len(there) == parts - 1 and np.allclose(there, back[::-1])
+    assert np.allclose(np.diff([100.0, *there, 100.0 + long]), long / parts)
+
+
+def test_a_circuit_and_a_track_with_one_way_have_only_their_own_splits():
+    points = np.column_stack([S, S * 0, S * 0])
+    assert not {"start_m", "splits_m"} & set(rg.document(plan(), points, S, closed=True, finish={1: 50.0}, start={1: 50.0}))
+    one = rg.document(plan(), points, S, closed=False, finish={-1: 250.0}, start={-1: 1950.0})
+    assert list(one["start_m"]) == list(one["splits_m"]) == ["back"]
 
 
 # ---- the cameras, from the index ----
@@ -197,8 +213,9 @@ def test_the_zip_on_the_site_is_the_app_as_it_is_here():
         held = {n: z.read(n) for n in z.namelist()}
     assert held == pack.files()
     folder = "apps/lua/MapCreatorRoads/"
-    assert {n.removeprefix(folder) for n in held} == {"manifest.ini", "MapCreatorRoads.lua", "icon.png"}
-    assert "ICON = icon.png" in held[folder + "manifest.ini"].decode()
+    assert {n.removeprefix(folder) for n in held} == {"manifest.ini", "MapCreatorRoads.lua", "icon.png", "splits.png"}
+    manifest = held[folder + "manifest.ini"].decode()
+    assert "ICON = icon.png" in manifest and "ICON = splits.png" in manifest
 
 
 def test_the_page_links_the_app():
@@ -210,13 +227,15 @@ def test_the_page_links_the_app():
 # ---- the app ----
 
 class App:
-    """The app's Lua, with the game's calls stood in for: `words` is what its window said on the last frame."""
+    """The app's Lua, with the game's calls stood in for: `words` is what its window said on the last frame. `held`: what it
+    has stored by name, which outlives a session; `layout`: the one loaded; `mode`: CSP's own mode that's running."""
 
-    def __init__(self, doc=None, size=(420, 110), **settings):
+    def __init__(self, doc=None, size=(420, 110), *, layout="forward", held=None, mode="", **settings):
         lua = self.lua = lupa.LuaRuntime()
         g, table = lua.globals(), lua.table_from
         self.car, self.words, self.flashes, self.settings = None, [], 0, settings
-        self.sim = types.SimpleNamespace(focusedCar=0)
+        self.sim = types.SimpleNamespace(focusedCar=0, isReplayActive=False)
+        self.held, self.click = {} if held is None else held, None
 
         def to_lua(v):
             if isinstance(v, dict):
@@ -241,12 +260,17 @@ class App:
         text = None if doc is None else json.dumps(doc)
         g.io = table({"load": lambda path, *_: text if path == "tracks/this/road_guide.json" else None})
         g.JSON = table({"parse": lambda t: to_lua(json.loads(t))})
+        stored = lua.eval("function(call, get, set) return setmetatable({}, {__call = function(_, t) return call(t) end,"
+                          " __index = function(_, k) return get(k) end, __newindex = function(_, k, v) set(k, v) end}) end")
         g.ac = table({"FolderID": table({"ContentTracks": 1}), "getFolder": lambda i: "tracks", "getTrackID": lambda: "this",
-                      "storage": storage, "getSim": lambda: self.sim, "getCar": lambda i: self.car})
+                      "storage": stored(storage, self.held.get, self.held.__setitem__), "getTrackLayout": lambda: layout,
+                      "getCarID": lambda i: "a_car", "getSim": lambda: self.sim, "getCar": lambda i: self.car})
+        race = table({"get": lambda ini, section, key, default: mode if (section, key) == ("RACE", "__CM_CUSTOM_MODE") else default})
+        g.ac.INIConfig = table({"raceConfig": lambda: race})
         g.ui = table({"windowSize": lambda: g.vec2(*size), "Alignment": table({"Start": 0, "Center": 1, "End": 2}),
                       "drawRectFilled": rect, "drawCircleFilled": lambda *a: None, "setCursor": lambda p: None,
                       "dwriteTextAligned": said, "pushDWriteFont": lambda n: None, "popDWriteFont": lambda: None,
-                      "checkbox": lambda label, on: label == self.click})
+                      "checkbox": lambda label, on: label == self.click, "button": lambda label: label == self.click})
         g.script = table({})
         lua.execute((ROOT / "app" / "MapCreatorRoads" / "MapCreatorRoads.lua").read_text(encoding="utf-8"))
         self.script = g.script
@@ -374,3 +398,191 @@ def test_a_track_without_the_file_says_so():
 def test_the_window_can_be_any_size():
     for size in ((210, 55), (900, 110), (420, 400)):
         assert App(guide(), size).at(100)[1] == "Hill Road"
+
+
+# ---- its split times ----
+
+MS = 4  # the game's clock runs in whole ms, and what's shown is cut off at the hundredth: this keeps clear of the next one
+
+
+class Runs(App):
+    """The app with a driver on runs along the road, and the game's lap clock."""
+
+    def __init__(self, doc=None, *, layout="forward", held=None, size=(300, 214), **kw):
+        super().__init__(guide() if doc is None else doc, size, layout=layout, held=held, **kw)
+        self.clock, self.laps, self.last, self.valid, self.ai = 0.0, 0, 0, True, False
+
+    def frame(self, x, way, dt):
+        v = types.SimpleNamespace
+        self.car = v(position=v(x=x, y=10.0, z=0.0), look=v(x=float(way), y=0.0, z=0.0), speedKmh=0.0, lapTimeMs=int(self.clock),
+                     lapCount=self.laps, previousLapTimeMs=self.last, isLastLapValid=self.valid, isAIControlled=self.ai)
+        self.script.update(dt)
+
+    def shows(self):
+        self.words = []
+        self.script.windowSplits(0.0)
+        return self.words
+
+    def go(self, *legs, gates=(50.0, 1750.0), until=None, dt=0.016):
+        """One run from 8 m behind the start gate, at the speeds of `legs`, (to which station, m/s), past the finish. The
+        game's clock starts at the one gate and goes back to 0 at the other. A car that was put back at the start before it
+        got there has the clock of that run running on, as the game does, until it's past the start gate again."""
+        start, finish = gates
+        way = 1 if finish > start else -1
+        x, t = start - 8.0 * way, None
+        for to, v in legs:
+            while (to - x) * way > 0:
+                before, x = x, x + way * v * dt
+                if (before - start) * way < 0 <= (x - start) * way:
+                    t = (x - start) * way / v
+                elif t is not None:
+                    t += dt
+                    if (before - finish) * way < 0 <= (x - finish) * way:
+                        self.last, self.laps, t = round((t - (x - finish) * way / v) * 1000) + MS, self.laps + 1, None
+                        self.clock = 0.0
+                if t is not None:
+                    self.clock = t * 1000 + MS
+                elif self.clock:
+                    self.clock += dt * 1000
+                self.frame(x, way, dt)
+                if until is not None and (x - until) * way >= 0:
+                    return self.shows()
+        return self.shows()
+
+
+def test_the_time_at_each_split_is_the_road_so_far_at_the_speed_driven():
+    app = Runs()
+    said = app.go((2000, 25.0), until=950.0)
+    # 425 m to each at 25 m/s: 17 s; the clock on top runs on.
+    assert said[1] == "" and said[2:8] == ["0.4 km", "0:17.00", "0.8 km", "0:34.00", "1.3 km", "Finish"]
+    said = app.go((1900, 25.0))
+    assert said[0] == "1:08.00" and said[-2:] == ["Finish", "1:08.00"]
+
+
+def test_a_second_run_is_set_against_the_best_of_the_ones_before():
+    held = {}
+    assert Runs(held=held).go((1900, 25.0))[:2] == ["1:08.00", "First run"]
+    app = Runs(held=held)  # another day
+    # 17 s for the first 425 m on the best run; at 34 m/s, 12.5 s, and then 21.25 s a split.
+    said = app.go((475, 34.0), (1900, 20.0), until=950.0)
+    assert said[1] == "−0.25"  # as it stood at the second
+    assert said[2:] == ["0.4 km", "0:12.50", "−4.50", "0.8 km", "0:33.75", "−0.25", "1.3 km", "0:51.00", "Finish", "1:08.00"]
+    said = app.go((475, 34.0), (1900, 20.0))
+    assert said[:2] == ["1:16.25", "+8.25"] and said[-3:] == ["Finish", "1:16.25", "+8.25"]
+    assert Runs(held=held).go((1900, 50.0))[:2] == ["0:34.00", "−34.00"]  # the slower run didn't take the best one's place
+    assert Runs(held=held).go((1900, 25.0))[1] == "+34.00"  # and the faster one did
+
+
+def test_each_way_has_its_own_best_run():
+    held = {}
+    Runs(held=held).go((1900, 25.0))
+    back = Runs(held=held, layout="reverse")
+    assert back.go((100, 25.0), gates=(1950.0, 250.0))[:2] == ["1:08.00", "First run"]
+    assert back.go((100, 20.0), gates=(1950.0, 250.0))[1] == "+17.00"
+    assert len(held) == 2
+
+
+def test_a_run_the_game_doesn_t_count_or_drives_itself_is_never_the_best():
+    held = {}
+    for name in ("valid", "ai"):
+        app = Runs(held=held)
+        setattr(app, name, name == "ai")
+        assert app.go((1900, 25.0))[:2] == ["1:08.00", "Not counted"]
+        app.valid, app.ai = True, False
+        assert app.go((1900, 25.0), until=60.0)[1] == ""  # the next run isn't told so
+    assert held == {}
+
+
+@pytest.mark.parametrize("clock", ["runs on", "goes back"])
+@pytest.mark.parametrize("far", [70.0, 1000.0])
+def test_going_back_to_the_pits_clears_the_run_whether_or_not_the_game_s_clock_goes_back(clock, far):
+    app = Runs()
+    app.go((1900, 25.0))
+    app.go((1900, 30.0), until=far)
+    assert app.shows()[0] != "0:00.00"
+    app.clock = 0.0 if clock == "goes back" else app.clock + 16
+    app.frame(42.0, 1, 0.016)  # put back on the grid
+    empty = ["0:00.00", "", "0.4 km", "0:17.00", "0.8 km", "0:34.00", "1.3 km", "0:51.00", "Finish", "1:08.00"]
+    assert app.shows() == empty
+    app.clock += 5000 if app.clock else 0
+    app.frame(42.0, 1, 0.016)  # and waits there
+    assert app.shows() == empty
+    assert app.go((1900, 25.0))[:2] == ["1:08.00", "0.00"]
+
+
+def test_a_finished_run_stays_on_screen_until_the_car_is_back_at_the_start():
+    app = Runs()
+    app.go((1900, 25.0))
+    for x in (1950.0, 1700.0, 900.0):  # it turns round and drives back
+        app.frame(x, -1, 0.016)
+        assert app.shows()[:2] == ["1:08.00", "First run"]
+    app.frame(42.0, 1, 0.016)
+    assert app.shows()[:2] == ["0:00.00", ""]
+
+
+def test_a_race_s_clock_runs_from_the_lights_with_the_car_still_on_the_grid():
+    app = Runs()
+    app.frame(0.0, 1, 0.016)
+    for i in range(100):
+        app.clock = 16.0 * (i + 1)
+        app.frame(i * 0.45, 1, 0.016)  # 45 m to the start gate at 50 m
+    assert app.shows()[0] == "0:01.60"
+
+
+def test_rally_stage_mode_has_a_best_run_of_its_own_though_it_marks_every_lap_as_spoiled():
+    held = {}
+    Runs(held=held).go((1900, 30.0))
+    app = Runs(held=held, mode="rally")
+    app.valid = False
+    assert app.go((1900, 25.0))[:2] == ["1:08.00", "First run"]
+    assert app.go((1900, 34.0))[:2] == ["0:50.00", "−18.00"]
+    app.ai = True
+    assert app.go((1900, 50.0))[:2] == ["0:34.00", "Not counted"]
+    assert len(held) == 2
+    app = Runs(held=held, mode="drift")  # any other mode goes by what the game says
+    app.valid = False
+    assert app.go((1900, 25.0))[:2] == ["1:08.00", "Not counted"]
+
+
+def test_a_long_road_shows_the_places_round_the_car():
+    s = np.arange(0.0, 30_001.0, 1.0)
+    doc = rg.document(plan(), np.column_stack([s, s * 0 + 10, s * 0]), s, closed=False, finish={1: 29_750.0}, start={1: 50.0})
+    app = Runs(doc)
+    assert len(doc["splits_m"]["forward"]) == 9
+    said = app.go((30_000, 100.0), gates=(50.0, 29_750.0), until=15_000.0, dt=0.05)
+    assert [w for w in said if w.endswith("km")] == ["5.9 km", "8.9 km", "11.9 km", "14.8 km", "17.8 km"]
+    app = Runs(doc)
+    said = app.go((30_000, 100.0), gates=(50.0, 29_750.0), dt=0.05)
+    assert [w for w in said if w.endswith("km")] == ["17.8 km", "20.8 km", "23.8 km", "26.7 km"] and said[-2] == "Finish"
+
+
+def test_a_replay_takes_no_times():
+    app = Runs()
+    app.go((1900, 25.0), until=1000.0)
+    app.sim.isReplayActive = True
+    before = app.shows()
+    app.go((1900, 40.0))
+    assert app.shows() == before
+
+
+def test_the_best_run_can_be_forgotten_and_goes_when_the_road_is_built_with_other_gates():
+    held = {}
+    Runs(held=held).go((1900, 25.0))
+    moved = guide()
+    moved["start_m"]["forward"] = 150.0
+    assert Runs(moved, held=held).go((1900, 25.0), gates=(150.0, 1750.0))[1] == "First run"
+    app = Runs(held=held)
+    app.click = "Forget my best run on this road in this car"
+    app.script.windowSplitsSettings(0.05)
+    assert app.go((1900, 30.0))[1] == "First run"
+
+
+def test_a_track_without_splits_says_why():
+    old = {k: v for k, v in guide().items() if k not in ("start_m", "splits_m")}
+    assert Runs(old).shows() == ["Build this track again for split times"]
+    assert Runs(ring()[0]).shows() == ["A circuit: the game times its sectors"]
+    app = App()
+    app.words = []
+    app.script.update(0.05)
+    app.script.windowSplits(0.05)
+    assert app.words == ["This track has no split times"]
