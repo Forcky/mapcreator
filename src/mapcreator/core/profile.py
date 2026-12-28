@@ -870,6 +870,99 @@ def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.
     return np.array([j for j, _ in way], int), np.array([strips[j][m] for j, m in way]).reshape(-1, 3)
 
 
+# ----- what the line has and the road doesn't -----------------------------------------------------------------
+
+# A line can keep to its road's edge without running up a bank: too level across for `road_strip_heights`, but it dips
+# wherever the edge has slumped. On the Remutaka Hill State Highway 2's line runs 5 m outside the road's middle and
+# fell 1.3 m in 30 m where the road falls 0.4 m: 0.2 g at 100 km/h, and three times that at the speed AI cars reach.
+JOLT_G = 0.15  # a place pulling more than this at its road's own speed (`mend_speed`) is looked at...
+JOLT_SHARE = 0.5  # ...and takes the road's shape beside the line if that pulls no more than this share of it
+JOLT_REACH_M = 6  # how far beside: the line is on the road's edge, not on something else
+JOLT_PAD_M = 50.0  # how far either side of the place
+JOLT_EVEN_G = 0.03  # a strip further from the line must be better than a nearer one by this
+ROAD_END_M = 15.0  # `level_ends`: a pit or a bank this near the route's own end...
+ROAD_END_BREAK = 0.25  # ...where the grade changes by this within...
+ROAD_END_SPAN_M = 4.0
+ROAD_END_TREND_M = 20.0  # from the road's grade over this
+
+
+def even_beside(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sample, ground: np.ndarray, prof: Profile,
+                speed: np.ndarray, where: np.ndarray, width: np.ndarray) -> np.ndarray:
+    """`ground` with the jolts only the line has taken out: `ground` itself where there are none.
+
+    Where `prof` pulls more than JOLT_G at `speed` (m/s, per station) within `where`, the road is looked for beside the
+    line: a strip as wide as the road (`strip_half`), a fixed distance from the line within JOLT_REACH_M, that lies as
+    level and as flat across as a road does at every OFF_ROAD_STEP_M for JOLT_PAD_M either side. If the road's profile
+    there pulls JOLT_SHARE of the jolt or less, the stretch takes its shape, let into the line's own profile at both
+    ends. A real dip or crest is in every strip, so it stays."""
+    n = len(s)
+    out = np.asarray(ground, dtype=float).copy()
+    step = float(s[1] - s[0]) if n > 1 else 1.0
+    pull = np.abs(vertical_g(s, prof.z, speed)) if n > 1 else np.zeros(n)
+    bad = (pull > JOLT_G) & where
+    if not bad.any():
+        return out
+    near = distance_transform_edt(~bad) * step <= JOLT_PAD_M
+    margin = int(round(DEFAULT_CUTOFF_M / step))
+    for a, b in _runs(near):
+        if a == 0 or b == n or not where[a:b].all():
+            continue
+        idx = np.unique(np.r_[np.arange(a, b, max(int(round(OFF_ROAD_STEP_M / step)), 1)), b - 1])
+        half = int(strip_half(np.asarray(width)[idx]).max())
+        offsets = np.arange(-JOLT_REACH_M - half, JOLT_REACH_M + half + 1, dtype=float)
+        left = np.column_stack([-np.sin(heading[idx]), np.cos(heading[idx])])
+        pts = xy[idx, None, :] + left[:, None, :] * offsets[None, :, None]
+        h = np.asarray(sample(pts[..., 0].ravel(), pts[..., 1].ravel()), dtype=float).reshape(len(idx), len(offsets))
+        x = np.arange(2 * half + 1) - half
+        windows = np.lib.stride_tricks.sliding_window_view(h, len(x), axis=1)
+        slope = np.column_stack([_slopes(x, windows[:, k]) for k in range(windows.shape[1])])
+        mean = windows.mean(axis=2)
+        rms = np.sqrt(np.mean((windows - mean[..., None] - slope[..., None] * x) ** 2, axis=2))
+        road = ((np.abs(slope) < STRIP_MAX_FALL) & (rms < STRIP_MAX_RMS_M)).all(axis=0)  # False at a gap (NaN)
+        at = offsets[half: len(offsets) - half]
+        lo, hi = max(a - margin, 0), min(b + margin, n)
+        best, most = None, JOLT_SHARE * float(pull[a:b].max())
+        for k in np.argsort(np.abs(at), kind="stable"):
+            if at[k] == 0 or not road[k]:
+                continue
+            z = prof.z[lo:hi].copy()
+            way = np.interp(s[a:b], s[idx], mean[:, k])
+            z[a - lo:b - lo] = way + np.interp(s[a:b], [s[a], s[b - 1]], [prof.z[a] - way[0], prof.z[b - 1] - way[-1]])
+            smooth = smooth_profile(s[lo:hi], z, np.zeros(hi - lo, dtype=bool)).z
+            pulls = float(np.abs(vertical_g(s[lo:hi], smooth, speed[lo:hi])).max())
+            if pulls <= most:
+                best, most = z[a - lo:b - lo], pulls - JOLT_EVEN_G
+        if best is not None:
+            out[a:b] = best
+    return out
+
+
+def level_ends(s: np.ndarray, ground: np.ndarray, where: np.ndarray) -> np.ndarray:
+    """`ground` with the road's own grade carried on to the route's ends, where the last ROAD_END_M hold a pit or a bank.
+
+    A gully with a culvert in it is a notch in a bare-earth DEM. Along the road `narrow_dips` bridges one, since the
+    ground comes back up; a route that ends over it ran down into it, at 15% on the Remutaka Hill. No road's grade
+    changes by ROAD_END_BREAK within ROAD_END_SPAN_M. Only for a route with ends, and an end within `where`."""
+    out = np.asarray(ground, dtype=float).copy()
+    n = len(s)
+    if n < 3:
+        return out
+    step = float(s[1] - s[0])
+    span, reach, trend = (max(int(round(m / step)), 1) for m in (ROAD_END_SPAN_M, ROAD_END_M, ROAD_END_TREND_M))
+    if n < reach + trend + 1:
+        return out
+    for way in (slice(None), slice(None, None, -1)):  # the route's end, then its start
+        z, ok = out[way], where[way]  # views: writing to z writes to `out`
+        for i in range(n - reach, n - span):
+            if not ok[i:].all() or not np.isfinite(z[i - trend:]).all():
+                continue
+            grade = np.polyfit(np.arange(-trend, 1) * step, z[i - trend:i + 1], 1)[0]
+            if abs((z[i + span] - z[i]) / (span * step) - grade) > ROAD_END_BREAK:
+                z[i + 1:] = z[i] + grade * step * np.arange(1, n - i)
+                break
+    return out
+
+
 def _slopes(x: np.ndarray, h: np.ndarray) -> np.ndarray:
     """Least-squares slope of each row of h against x (NaN rows give NaN)."""
     xc = x - x.mean()
