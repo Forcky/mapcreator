@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/Forcky/mapcreator/actions/workflows/tests.yml/badge.svg)](https://github.com/Forcky/mapcreator/actions/workflows/tests.yml)
 
-**Pick a real road in Australia and drive it in [Assetto Corsa](https://www.assettocorsa.it/).**
+**Pick a real road in Australia or New Zealand and drive it in [Assetto Corsa](https://www.assettocorsa.it/).**
 
 Click a start and a finish on the map, and MapCreator builds that stretch of road as a track: its bends, hills and camber, with the signs, fences, trees and buildings beside it. Most builds take a few minutes, and then you install the track and drive. It builds real race tracks and hillclimbs too, and circuits on public roads with counted laps.
 
@@ -58,9 +58,9 @@ Where no data says exactly where something stands (farm fences, the fences, driv
 
 ## How close it is to the real road
 
-You can build a road anywhere in Australia. How close it comes to the real thing depends on the open data there.
+You can build a road anywhere in Australia, and on New Zealand's three main islands. How close it comes to the real thing depends on the open data there.
 
-These are used across the country:
+These are used across Australia:
 
 - **The road** and its surface, junctions and bridges come from OpenStreetMap.
 - **Heights** come from Geoscience Australia: its 5 m LiDAR model where that covers the whole road, or its 30 m model where nothing finer does.
@@ -81,6 +81,8 @@ Each state and territory adds to that, or has something better:
 | **Western Australia** | | Speed limits, road signs, timber bridges, level crossings; lane widths, sealed shoulders and kerbs on State roads | City of Perth (kerbs, parking, street trees, street lights) |
 
 Where the table has nothing for a road, the build goes by OpenStreetMap or by a rule. Guard rails follow the ground's slope, lane widths the kind of road, and footpaths get a standard width. Paddock fences are made up only where there are land parcels to follow.
+
+**In New Zealand**, heights come from the national 1 m LiDAR model, or an 8 m model from contours where no survey has been flown. Each tree stands where the LiDAR has it. The road, buildings, speed limits and land cover come from OpenStreetMap, and a copy you run yourself can also read New Zealand's own building outlines, land parcels and speed limits. Signs and paint follow New Zealand's rules. [docs/new-zealand.md](docs/new-zealand.md) has what's still missing.
 
 The help page [Data in each state](https://mapcreator.com.au/help/state-data) says what the site uses today. A copy you run yourself reads several of these from local files that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

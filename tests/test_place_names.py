@@ -168,7 +168,7 @@ def test_the_files_are_whole_and_small_enough_for_a_phone(index):
     assert first == sorted(set(first)) and all(re.fullmatch(r"[a-z0-9]+", w) for w in first)
     assert {p.name for p in NAMES.iterdir()} == {f"{i:03}.json" for i in range(len(first))} | {"index.json", "LICENCE.txt"}
     assert (NAMES / "index.json").stat().st_size < 400_000
-    roads = 0
+    roads = new_zealand = 0
     for i, word in enumerate(first):
         path = NAMES / f"{i:03}.json"
         assert path.stat().st_size < 150_000, path.name
@@ -178,10 +178,14 @@ def test_the_files_are_whole_and_small_enough_for_a_phone(index):
             # Something in the name belongs in this file, or nobody would find it.
             assert any(bisect.bisect_right(first, w) - 1 == i for w in make_place_names.words(name)), (path.name, name)
             for lon, lat, reach, *suburbs in found:
-                assert 112 < lon / 1e4 < 155 and -45 < lat / 1e4 < -9 and reach > 0, name
+                x, y = lon / 1e4, lat / 1e4
+                assert 112 < x < 155 and -45 < y < -9 or 166 < x < 179 and -48 < y < -34, name  # Australia, New Zealand
+                assert reach > 0, name
+                new_zealand += x > 160
                 assert suburbs and max(suburbs) < len(index["suburbs"]), name
         assert all(0 <= p[1] < len(make_place_names.PLACES) and len(p) == 7 for p in data["places"])
     assert roads > 400_000
+    assert new_zealand > 60_000
 
 
 def test_the_files_go_into_the_package_with_their_licence():

@@ -2,8 +2,6 @@
 
 import json
 import sqlite3
-import subprocess
-import sys
 from dataclasses import replace
 
 import numpy as np
@@ -25,7 +23,7 @@ from mapcreator.providers.osm import features, index, land_cover
 from mapcreator.providers.speed_zones import Area, SpeedZones
 from mapcreator.regions import new_zealand
 from mapcreator.regions.new_zealand import NEW_ZEALAND as REGION
-from mapcreator.service import routing
+from mapcreator.service import refusals, routing
 from tests.test_furniture import build, road
 
 CROWN_RANGE = [(168.8300, -44.9850), (168.9050, -44.9600)]
@@ -45,44 +43,13 @@ def test_a_job_file_can_ask_for_new_zealand():
     assert REGION.epsg == 2193 and REGION.country == "New Zealand"
 
 
-def test_the_service_does_not_offer_it():
-    for lon, lat in CROWN_RANGE:
-        with pytest.raises(regions.OutOfArea):
-            regions.region_for(lon, lat)
-    with pytest.raises(Exception, match="(?i)australia"):
-        routing.check_region([At(*p) for p in CROWN_RANGE])
-    assert not regions.NEW_ZEALAND_OPEN and all(r.country == "Australia" for r in regions.REGIONS)
-
-
-OPENED = """
-import importlib.util, json, sys
-spec = importlib.util.find_spec("mapcreator.regions")
-source = open(spec.origin, encoding="utf-8").read()
-assert source.count("\\nNEW_ZEALAND_OPEN = False\\n") == 1
-regions = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = regions
-exec(compile(source.replace("NEW_ZEALAND_OPEN = False", "NEW_ZEALAND_OPEN = True"), spec.origin, "exec"), regions.__dict__)
-from mapcreator.service import api, refusals, routing
-
-def region(*points):
-    try:
-        return regions.same_region(list(points)).key
-    except regions.OutOfArea as e:
-        return str(e)
-
-here, hobart, perth = (168.95, -44.98), (147.3, -42.8), (115.9, -31.95)
-print(json.dumps({"names": routing.supported_regions(), "page": [r.key for r in api.REGIONS], "nz": region(here, here),
-                  "tas": region(hobart), "wa": region(perth), "both": region(here, hobart), "sea": region((160.0, -40.0)),
-                  "fix": refusals.TEXT["out_of_area"][1]}))
-"""
-
-
-def test_one_line_opens_it():
-    ran = subprocess.run([sys.executable, "-c", OPENED], capture_output=True, text=True, check=True)
-    got = json.loads(ran.stdout)
-    assert got["names"] == "Tasmania, Australia, New Zealand" and got["page"] == ["tas", "au55", "nz"]
-    assert (got["nz"], got["tas"], got["wa"]) == ("nz", "tas", "au50")
-    assert "same region" in got["both"] and got["sea"].endswith("Australia and New Zealand") and "New Zealand" in got["fix"]
+def test_the_service_offers_it():
+    assert regions.NEW_ZEALAND_OPEN and [r.key for r in regions.REGIONS] == ["tas", "au55", "nz"]
+    assert routing.check_region([At(*p) for p in CROWN_RANGE]) is REGION
+    assert regions.region_for(147.3, -42.8) is regions.TASMANIA and regions.region_for(115.9, -31.95).key == "au50"
+    with pytest.raises(regions.OutOfArea, match="Australia and New Zealand"):
+        regions.region_for(160.0, -40.0)
+    assert "New Zealand" in refusals.TEXT["out_of_area"][1]
 
 
 def test_a_road_cannot_cross_the_tasman():

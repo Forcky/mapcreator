@@ -1,5 +1,5 @@
-The names of roads, suburbs and towns in Australia, and where they are, for the map page's search box.
-Written by scripts/make_place_names.py from OpenStreetMap's planet file of 14 December 2026: don't edit them by hand.
+The names of roads, suburbs and towns in Australia and New Zealand, and where they are, for the map page's search box.
+Written by scripts/make_place_names.py from australia-latest.osm.pbf and nz.osm.pbf: don't edit them by hand.
 
 Contains information from OpenStreetMap, (c) OpenStreetMap contributors (https://www.openstreetmap.org/copyright),
 made available here under the Open Database Licence (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/

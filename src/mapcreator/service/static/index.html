@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Build an Assetto Corsa track from a real road: mapcreator app</title>
-  <meta name="description" content="Click a start and a finish on a map of Australia and get a drivable Assetto Corsa track of that road, built from open data. Free, with no account.">
+  <meta name="description" content="Click a start and a finish on a map of Australia or New Zealand and get a drivable Assetto Corsa track of that road, built from open data. Free, no account.">
   <meta property="og:title" content="Build an Assetto Corsa track from a real road">
-  <meta property="og:description" content="Click a start and a finish on a map of Australia and get a drivable Assetto Corsa track of that road, built from open data.">
+  <meta property="og:description" content="Click a start and a finish on a map of Australia or New Zealand and get a drivable Assetto Corsa track of that road, built from open data.">
   <meta property="og:type" content="website">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
@@ -21,7 +21,7 @@
 
   <header class="site-header">
     <h1>mapcreator</h1>
-    <p>Pick a real road or race track in Australia and get a drivable Assetto Corsa track of it, built from open data. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a>.</p>
+    <p>Pick a real road in Australia or New Zealand, or an Australian race track, and get a drivable Assetto Corsa track of it, built from open data. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a>.</p>
   </header>
 
   <main class="layout">
@@ -30,7 +30,7 @@
       <p id="map-error" class="map-error" role="alert" hidden></p>
       <p id="report-prompt" class="map-prompt" hidden>Click the spot where something's wrong</p>
       <noscript>
-        <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real Australian road into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its junctions, signs, fences, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
+        <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real road in Australia or New Zealand into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its junctions, signs, fences, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
       </noscript>
     </section>
 
@@ -215,6 +215,7 @@
       Topographic Basemap from <a href="https://www.thelist.tas.gov.au/" rel="noopener">theLIST</a> © State of Tasmania, <a href="https://creativecommons.org/licenses/by/3.0/au/" rel="noopener">CC BY 3.0 AU</a>.
       Elevation in Tasmania: Tasmania 2 m DEM © State of Tasmania, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Trees, vegetation, buildings, water and TasNetworks power lines there from theLIST © State of Tasmania, CC BY 3.0 AU.
       Elevation and trees elsewhere from Geoscience Australia © Commonwealth of Australia, Vicmap © The State of Victoria, ESA WorldCover, and Meta and WRI's canopy maps (source imagery © 2016 Maxar), CC BY 4.0.
+      New Zealand's elevation and trees from Land Information New Zealand, CC BY 4.0.
       Vegetation maps, land parcels, speed limits and council data come from more sources: <a href="about.html">the full list</a>.
     </p>
     <p>Not affiliated with or endorsed by Kunos Simulazioni. Assetto Corsa is a trademark of its owner. <a href="about.html">About, data sources and privacy</a>.</p>

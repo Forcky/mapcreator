@@ -96,7 +96,7 @@ src/mapcreator/
                venues/: facts about particular race tracks, a module each
                parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
-               new_zealand: a trial, for job files only (`docs/new-zealand.md`)
+               new_zealand: `docs/new-zealand.md`
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
   cli/         `mapcreator build job.json` and per-stage commands
   service/     the hosted service: web API + job queue (api, db), route previews (routing), settings,
