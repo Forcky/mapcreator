@@ -214,7 +214,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary["dem_sources_m"] = along["share_m"]
         summary["dem_seams"] = len(along["seams"])
     work.write_json(STAGE, "stats.json", summary)
-    _plot(work, line, prof, summary)
+    _plot(work, line, prof, summary, getattr(region, "height_datum", "AHD").split(" ")[0])
     return summary
 
 
@@ -280,7 +280,7 @@ def _dem_age(work: WorkDir, line: cl.Centreline, route_xy: np.ndarray, z_raw: np
     return report.summary()
 
 
-def _plot(work: WorkDir, line: cl.Centreline, prof: pf.Profile, summary: dict) -> None:
+def _plot(work: WorkDir, line: cl.Centreline, prof: pf.Profile, summary: dict, datum: str) -> None:
     try:
         import matplotlib
 
@@ -295,7 +295,7 @@ def _plot(work: WorkDir, line: cl.Centreline, prof: pf.Profile, summary: dict) -
     if prof.filled.any():
         ax1.fill_between(km, prof.z.min(), prof.z.max(), where=prof.filled, color="C1", alpha=0.15,
                          label="bridged / no data")
-    ax1.set_ylabel("m AHD")
+    ax1.set_ylabel(f"m {datum}")
     ax1.legend(loc="upper left")
     ax1.set_title(
         f"{work.root.name}: {summary['length_m'] / 1000:.2f} km, +{summary['ascent_m']:.0f} m / "

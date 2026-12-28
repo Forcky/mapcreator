@@ -649,6 +649,7 @@ def merge(meshes: list[Mesh]) -> list[Mesh]:
 # -- which jurisdiction ------------------------------------------------------------------------------------------
 
 JURISDICTIONS = ("tas", "nsw", "vic", "qld", "sa", "wa", "nt", "act")
+AUSTRALIA = "Australia"  # `regions.Region.country`
 DEFAULT_JURISDICTION = "tas"  # with no state and no points: the service's first state
 STATE_NAMES = {"tasmania": "tas", "new south wales": "nsw", "victoria": "vic", "queensland": "qld",
                "south australia": "sa", "western australia": "wa", "northern territory": "nt",
@@ -715,7 +716,10 @@ def jurisdiction_for(region=None, lonlat=()) -> str:
     `region` is the track's `regions.Region` (anything with a `.state`), `lonlat` the route's points (WGS84). A region
     that names its state decides (Tasmania does). Otherwise the points do: the jurisdiction holding most of them, so a
     route across a border takes the state of most of its length, and a car near the coarse border line matches the
-    rest of the track. Ties go to the first of them along the route. With neither, `DEFAULT_JURISDICTION`."""
+    rest of the track. Ties go to the first of them along the route. With neither, `DEFAULT_JURISDICTION`. "" in
+    another country (the region's `country`), whose police have no car here."""
+    if getattr(region, "country", AUSTRALIA) != AUSTRALIA:
+        return ""
     state = str(getattr(region, "state", "") or "").strip().lower()
     if state in JURISDICTIONS:
         return state
@@ -731,8 +735,10 @@ def jurisdiction_for(region=None, lonlat=()) -> str:
 
 
 def state_name(region=None, lonlat=()) -> str:
-    """The full name of the state or territory `jurisdiction_for` finds: "New South Wales"."""
+    """The full name of the state or territory `jurisdiction_for` finds: "New South Wales"; another country's name."""
     code = jurisdiction_for(region, lonlat)
+    if not code:
+        return region.country
     return next(name for name, c in STATE_NAMES.items() if c == code).title()
 
 

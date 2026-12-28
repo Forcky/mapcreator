@@ -513,6 +513,8 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
             candidates.append((rec, st, kit.slots[0], origin, centre_lat, record, k))
 
     # Police cars: the biggest side roads first, spaced out, within the cap; each where it clears the road.
+    if not jurisdiction:  # a country whose police have no car here
+        candidates = []
     car = police_car.police_car(jurisdiction) if candidates else None
     cars, chosen = [], []
     for rec, st, slot, origin, centre_lat, record, k in sorted(candidates, key=lambda cand: _car_rank(cand[0])):
