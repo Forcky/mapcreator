@@ -40,7 +40,7 @@ EPSG = 2193
 FORMAT_VERSION = 1
 LICENCE = "CC BY 4.0"
 SQUARE_M = 1000.0  # the smallest squares' side
-UNIT_M = 0.01  # what a corner is rounded to
+UNITS = 100  # a metre: what a corner is rounded to
 LEVELS = 12  # squares up to 2,048 km: the whole country
 
 
@@ -87,9 +87,9 @@ def square(bounds) -> tuple[int, int, int]:
 
 def pack(features: list[dict]) -> bytes:
     """Features (Esri JSON, each with rings) as one block: a line of JSON with their fields, how many rings each has and
-    how many corners each ring has, then every corner's step from the one before in UNIT_M, the low bytes first. The
+    how many corners each ring has, then every corner's step from the one before in UNITS, the low bytes first. The
     last corner of a ring, its first again, is left out."""
-    rings = [np.round(np.asarray(r, float)[:-1, :2] / UNIT_M).astype(np.int64) for f in features
+    rings = [np.round(np.asarray(r, float)[:-1, :2] * UNITS).astype(np.int64) for f in features
              for r in f["geometry"]["rings"]]
     fields = list(features[0]["attributes"]) if features else []
     head = {"fields": fields, "rows": [[f["attributes"].get(k) for k in fields] for f in features],
@@ -105,7 +105,8 @@ def unpack(data: bytes) -> list[dict]:
     head, planes = zlib.decompress(data).split(b"\n", 1)
     head = json.loads(head)
     steps = np.frombuffer(np.frombuffer(planes, np.uint8).reshape(4, -1).T.tobytes(), "<i4").reshape(2, -1).T
-    corners = np.cumsum(steps, axis=0, dtype=np.int64) * UNIT_M
+    # Divided, so each is the very number the service's own text reads as.
+    corners = np.cumsum(steps, axis=0, dtype=np.int64) / UNITS
     ends = np.cumsum([0, *head["corners"]])
     rings = [np.vstack([corners[a:b], corners[a:a + 1]]) for a, b in zip(ends[:-1], ends[1:])]
     out, at = [], 0

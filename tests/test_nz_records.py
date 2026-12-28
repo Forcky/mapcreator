@@ -41,15 +41,16 @@ def write(path, **layers):
 
 
 def plain(features):
-    return [{"attributes": f["attributes"], "geometry": {"rings": [np.round(np.asarray(r), 2).tolist() for r in
-                                                                  f["geometry"]["rings"]]}} for f in features]
+    return [{"attributes": f["attributes"], "geometry": {"rings": [np.asarray(r).tolist() for r in f["geometry"]["rings"]]}}
+            for f in features]
 
 
 # -- the file ----------------------------------------------------------------------------------------------------------
 
 def test_a_feature_comes_back_as_it_went_in():
     hole = [[E + 2, N + 2], [E + 4, N + 2], [E + 4, N + 4], [E + 2, N + 4], [E + 2, N + 2]]
-    some = [feature(1, ring(E, N, 9.37, 11.02), hole, use_="School"),
+    far = [[1250000.07, 5009999.29], [1250003.14, 5010011.83], [1250020.99, 5010000.58], [1250000.07, 5009999.29]]
+    some = [feature(1, ring(E, N, 9.37, 11.02), hole, use_="School"), feature(3, far, use_="Hut"),
             feature(7, ring(E - 812.55, N + 3.01, 4), ring(E + 60.5, N, 5), use_=None),
             feature(9, ring(-0.01, -5.5, 2), use_="Hāwera’s hall")]
     assert plain(nz_records.unpack(nz_records.pack(some))) == plain(some)
