@@ -430,3 +430,91 @@ def test_the_low_side_of_many_places_at_once_is_numpy_s_quantile_to_the_last_bit
     found = water._quantiles(of, h, 61, share)
     want = [np.quantile(h[of == k], share) if (of == k).any() else np.nan for k in range(61)]
     assert np.array_equal(found, want, equal_nan=True) and np.isnan(found[[7, 60]]).all()
+
+
+ARM = shapely.box(E0 - 200, N0 + 40, E0 + 400, N0 + 70)  # a reservoir's arm, 32 m from the road's own ground
+ROAD = shapely.LineString([(E0 - 400, N0), (E0 + 800, N0)]).buffer(8, cap_style="flat")
+
+
+def hillside(x, y):
+    """What a 30 m DEM has beside that arm, whose water is at 5 m: nothing of the valley it lies in."""
+    return np.full(np.broadcast(x, y).shape, 20.0)
+
+
+def down_to_the_arm(dem=hillside, bodies=None, **kw):
+    return water.sloped(dem, bodies or [water.WaterBody(ARM, 5.0)], region(), ROAD, **kw)
+
+
+def test_on_a_coarse_dem_the_land_slopes_down_to_the_water():
+    y = N0 + 70 + np.arange(0.5, 60.0, 0.5)
+    h = down_to_the_arm()(np.full_like(y, E0 + 100), y)
+    assert h[0] < 5.0 + water.SLOPE_BANK_M + 0.5  # it was 15 m up at the shore
+    assert (np.diff(h) >= 0).all() and np.diff(h).max() <= 0.5 / water.SLOPE_PER_M + 0.01
+    assert h[-1] == 20.0 and h.min() >= 5.0
+
+
+def test_the_road_and_the_houses_keep_their_ground_beside_water_on_a_coarse_dem():
+    house = shapely.box(E0 + 100, N0 + 80, E0 + 110, N0 + 90)
+    ground = down_to_the_arm(stays=[house, None])
+    x, y = np.meshgrid(np.arange(E0 - 150, E0 + 350, 7.0), np.arange(N0 - 8, N0 + 8.1, 2.0))
+    assert (ground(x, y) == 20.0).all()
+    assert (ground(*np.array(house.buffer(0.5).exterior.coords).T) == 20.0).all()
+    # Between the road and the water it falls all the way, with no step at either.
+    y = np.arange(N0 + 8, N0 + 40, 0.5)
+    h = ground(np.full_like(y, E0 + 100), y)
+    assert h[0] == 20.0 and h[-1] < 7.0 and np.abs(np.diff(h)).max() < 0.5
+
+
+def test_a_dem_that_shows_the_shore_is_left_as_it_is():
+    x, y = np.meshgrid(np.arange(E0 - 250, E0 + 450, 9.0), np.arange(N0 - 50, N0 + 150, 9.0))
+    fine = down_to_the_arm(coarse=lambda x, y: np.zeros(np.shape(x), bool))
+    assert (fine(x, y) == hillside(x, y)).all()
+    # Where only the west is coarse, only the west's shore comes down.
+    mixed = down_to_the_arm(coarse=lambda x, y: np.asarray(x) < E0)
+    at = np.array([E0 - 100, E0 + 200])
+    assert mixed(at, np.full(2, N0 + 71)).tolist() == pytest.approx([5.0 + water.SLOPE_BANK_M, 20.0], abs=0.5)
+
+
+def test_land_lower_than_the_water_s_bank_is_not_raised():
+    def low(x, y):
+        return np.where(np.asarray(x) < E0, 20.0, 5.2)
+
+    x, y = np.meshgrid(np.arange(E0 - 190, E0 + 390, 6.0), np.arange(N0 + 71, N0 + 140, 6.0))
+    h, was = down_to_the_arm(low)(x, y), low(x, y)
+    assert (h <= was).all() and (h[was < 6] == 5.2).all()
+
+
+def test_a_bar_between_two_waters_on_a_coarse_dem_stays_above_both():
+    lagoon = shapely.box(E0 - 200, N0 + 80, E0 + 400, N0 + 150)  # 10 m past the arm
+    ground = down_to_the_arm(bodies=[water.WaterBody(ARM, 5.0), water.WaterBody(lagoon, 5.4)])
+    h = ground(np.full(5, E0 + 100), N0 + np.linspace(70.5, 79.5, 5))
+    assert h.min() > 5.4 + 0.2 and h[2] > 5.4 + 1.0
+
+
+def test_dry_land_and_a_shore_that_s_right_change_nothing():
+    assert water.sloped(hillside, [], region(), ROAD) is hillside
+    assert down_to_the_arm(bank := lambda x, y: np.full(np.shape(x), 5.3)) is bank
+
+
+def test_only_coarse_heights_have_their_shores_sloped(monkeypatch):
+    from types import SimpleNamespace
+
+    from mapcreator.pipeline import mesh_stage
+
+    monkeypatch.setattr(mesh_stage.route_stage, "rail_lines", lambda work: [])
+    house, c = shapely.box(E0, N0, E0 + 10, N0 + 10), {"xy": np.array([[E0, N0], [E0 + 100, N0]])}
+    place = SimpleNamespace(buildings=lambda box, settings: [house])
+
+    def down(xy):
+        raise OSError("the index is down")
+
+    fine = SimpleNamespace(resolution_m=5.0)
+    coarse = SimpleNamespace(resolution_m=30.0)
+    mixed = SimpleNamespace(resolution_m=2.0, lidar_mask=lambda xy: np.asarray(xy)[:, 0] > E0 + 50)
+    unknown = SimpleNamespace(resolution_m=2.0, lidar_mask=down)
+    assert mesh_stage._stays(place, None, None, c, fine) is None
+    assert mesh_stage._stays(place, None, None, c, unknown) is None
+    for dem in (coarse, mixed):
+        assert house in mesh_stage._stays(place, None, None, c, dem)
+    assert mesh_stage._coarse_at(coarse) is None  # everywhere
+    assert mesh_stage._coarse_at(mixed)(np.array([E0, E0 + 90]), np.array([N0, N0])).tolist() == [True, False]

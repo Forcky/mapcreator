@@ -773,7 +773,8 @@ def _yard_fences(work: WorkDir, settings: Settings, region, c, half_l, half_r) -
         return None
     open_ground = [sports_grounds.to_the_fence(p) or p.shape
                    for p in sports_grounds.settled(read("sports grounds", "sports_grounds", near.bounds), c["xy"])]
-    open_ground += [p.shape for p in read("car parks", "car_parks", near.bounds)]
+    open_ground += [p.shape for what, get in (("car parks", "car_parks"), ("playgrounds", "playgrounds"))
+                    for p in read(what, get, near.bounds) if p.shape.area > 0]
     lines, stats = yards_core.plan(
         c["s"], c["xy"], c["heading"], half_l, half_r, footprints, read("streets", "streets", near.bounds),
         [f.line for f in read("fences", "fences", near.bounds)], [d.shape for d in house_drives(work)], open_ground)

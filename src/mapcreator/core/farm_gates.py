@@ -14,9 +14,10 @@ of a driveway, a service road, a track or a private road that has no name, and i
 than the way's width explains. The fence is run on to the gate's posts. There's none where the map has a gate or a cattle
 grid further along the same way, nor where the way is wider than two leaves.
 
-**Shut or open:** a track's is shut, since it's a paddock's, unless the ROAD CLOSED sign that closes the track off the
-stage (`stub_closures.place_tracks`) would stand in it. A driveway's or a service road's stands open, swung in off
-the road along the way's own edge. Which side it hangs on is drawn by the way's own junction, so every build has it alike.
+**Shut or open:** a track's is shut, since it's a paddock's, and closes the track off the stage by itself: there's no tape
+or ROAD CLOSED sign at it as well (`stub_closures.place_tracks`). A driveway's or a service road's stands open, swung in
+off the road along the way's own edge. Which side it hangs on is drawn by the way's own junction, so every build has it
+alike.
 
 **The gate:** galvanised pipe, 1.17 m high, in the lengths Australian makers sell (Cyclone's 5 Bar and N-Sure field
 gates: https://cycloneproducts.com.au/products/field-gates/5-bar), on two round timber posts. Councils' drawings of rural
@@ -49,7 +50,6 @@ MAX_SLOPE = 0.35  # along a gate; steeper, and it has none
 SPARE_M = 1.0  # a gap this much wider than the way explains is still its gateway
 MIN_SIN = 0.5  # a way nearer along the fence than 30 degrees has none
 CLEAR_M = 2.5  # a mapped gate from the road's edge
-SIGN_M = 1.2  # a shut one keeps this far from the track's ROAD CLOSED sign
 SAME_M = 8.0  # a mapped gate this near the fence is the fence's own
 ON_WAY_M = 1.0  # a mapped gate this near a way's line is on it
 KINDS = ("gate", "swing_gate")  # OSM's `barrier`; the rest (bollards, booms, chains) aren't farm gates
@@ -69,6 +69,7 @@ class Gate:
     open: bool
     left: bool  # an open single leaf hangs on `a`
     node: int | None = None  # the mapped gate's OSM node; None for one that's an estimate
+    way: int | None = None  # the way's id among the driveways
 
     @property
     def width_m(self) -> float:
@@ -109,19 +110,12 @@ def _hung(d: dict) -> bool:
     return bool(gates._seed(f"farm:{d.get('node')}:{d.get('way_id')}") & 1)
 
 
-def _shut(d: dict, along: float, signs: dict[int, float] | None) -> bool:
-    """Whether the gate `along` metres out on a way stands shut. `signs`: how far out each track's closure sign is."""
-    return d["kind"] == "track" and abs((signs or {}).get(d.get("id"), -math.inf) - along) >= SIGN_M
+def shut_ways(records: list[dict]) -> set[int]:
+    """The ways a shut gate closes, by driveway id (`build`'s records)."""
+    return {r["driveway"] for r in records if not r["open"] and r.get("driveway") is not None}
 
 
-def closure_signs(closures: list[dict]) -> dict[int, float]:
-    """How far out along its track each ROAD CLOSED sign stands, by driveway (track_closures.json's records)."""
-    return {r["driveway"]: r["edge_m"] + r["elements"]["sign"]["d_m"] for r in closures
-            if "sign" in r.get("elements", ())}
-
-
-def mapped(drives: list[dict], c, sec, blocked: np.ndarray | None = None,
-           signs: dict[int, float] | None = None) -> list[Gate]:
+def mapped(drives: list[dict], c, sec, blocked: np.ndarray | None = None) -> list[Gate]:
     """The gates mapped on the tracks leaving the route (`on_ways`), square to them. Only a track's first: what's behind
     it is out of sight or another paddock's."""
     out = []
@@ -141,12 +135,11 @@ def mapped(drives: list[dict], c, sec, blocked: np.ndarray | None = None,
         if edge.min() < CLEAR_M or (blocked is not None and np.asarray(blocked, bool)[at].any()):
             continue
         out.append(Gate(ends[0], ends[1], u, float(c["s"][at[0]]), "L" if d["side"] == "left" else "R", d["kind"],
-                        not _shut(d, first["at_m"], signs), _hung(d), first["node"]))
+                        False, _hung(d), first["node"], d.get("id")))
     return out
 
 
-def in_fences(plan: fences.Plan, drives: list[dict], c,
-              signs: dict[int, float] | None = None) -> tuple[fences.Plan, list[Gate]]:
+def in_fences(plan: fences.Plan, drives: list[dict], c) -> tuple[fences.Plan, list[Gate]]:
     """The gates in the paddock fences' own gaps at `drives`, and the plan with its fences run on to their posts."""
     runs = [replace(r) for r in plan.runs]
     ends = [(k, e) for k in range(len(runs)) for e in (0, -1)]
@@ -193,8 +186,8 @@ def in_fences(plan: fences.Plan, drives: list[dict], c,
             continue
         posts = at[i] + np.array([[mid - width / 2], [mid + width / 2]]) * u
         near_s = c["s"][int(np.argmin(np.hypot(*(np.asarray(c["xy"], float) - x).T)))]
-        out.append(Gate(posts[0], posts[1], way, float(near_s), side, d["kind"], not _shut(d, along, signs), _hung(d),
-                        next((g["node"] for g in on), None)))
+        out.append(Gate(posts[0], posts[1], way, float(near_s), side, d["kind"], d["kind"] != "track", _hung(d),
+                        next((g["node"] for g in on), None), d.get("id")))
         for n, post in ((i, posts[0]), (j, posts[1])):
             taken.add(n)
             k, e = ends[n]
@@ -254,7 +247,7 @@ def build(planned: list[Gate], ground: Sampler) -> tuple[list[tuple[float, list]
             continue
         pieces.append((g.s, fences._uprights(posts, h, POST_TOP_M, POST_R, 6, "timber", True)
                        + [q for x in leaves for q in x]))
-        records.append({"side": g.side, "at_m": round(g.s, 1), "kind": g.kind, "open": is_open, "leaves": len(hinges),
-                        "width_m": round(g.width_m, 2), "posts": np.round(posts, 2).tolist(),
+        records.append({"side": g.side, "at_m": round(g.s, 1), "kind": g.kind, "driveway": g.way, "open": is_open,
+                        "leaves": len(hinges), "width_m": round(g.width_m, 2), "posts": np.round(posts, 2).tolist(),
                         **({"node": g.node} if g.node is not None else {"estimate": True})})
     return pieces, records

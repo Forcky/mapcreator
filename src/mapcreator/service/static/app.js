@@ -19,6 +19,7 @@
   const JOB_HASH = /^#job=([A-Za-z0-9_-]{16,64})$/;
   const TRACK_HASH = /^#track=([a-z0-9-]{1,40})$/; // a race track by name, for links to it
   const RACE_HASH = "#race-tracks"; // the list of them
+  const TWISTY_HASH = "#twisty-roads"; // the map of them
   // A road's points, for sending to someone: each one's latitude and longitude, all in a row. Only digits, dots, commas
   // and minus signs, so that no chat app cuts the link short.
   const ROUTE_HASH = /^#(road|circuit)=([-0-9.,]{1,900})$/;
@@ -73,6 +74,15 @@
     roadPanel: $("road-panel"),
     racePanel: $("race-panel"),
     pointsPanel: $("points-panel"),
+    twistyOpen: $("twisty-open"),
+    twistyClose: $("twisty-close"),
+    twistyCard: $("twisty-card"),
+    twistyName: $("twisty-name"),
+    twistyPlace: $("twisty-place"),
+    twistyAbout: $("twisty-about"),
+    twistyBuild: $("twisty-build"),
+    twistyChange: $("twisty-change"),
+    drawHelp: $("draw-help"),
     placeFinder: $("place-finder"),
     placeSearch: $("place-search"),
     placeStatus: $("place-status"),
@@ -136,6 +146,8 @@
     tracks: [], // the race tracks offered by name, as /api/race-tracks lists them
     race: false, // choosing a race track by name, rather than drawing a road; the road's points are kept meanwhile
     track: null, // the race track chosen
+    looking: false, // at the map of twisty roads; the road's points are kept meanwhile, too
+    twisty: null, // the road chosen from it
     placeTimer: null,
     placeSeq: 0,
     placeMarker: null, // the name on the map of the road or place found by it
@@ -160,6 +172,7 @@
     fallbackId: "track_" + randomSuffix(6),
   };
   const report = window.faultReport({ api, state, mapElement: el.map }); // faults on a finished track (report.js)
+  const twisty = window.twistyRoads({ state, listItem, choose: chooseTwisty }); // the map of twisty roads (twisty.js)
 
   // ----- talking to the API -----
 
@@ -228,7 +241,8 @@
   }
 
   function trackId() {
-    const chosen = state.race && state.track ? slugify(state.track.name) : "";
+    const chosen = state.race && state.track ? slugify(state.track.name)
+      : !state.race && state.twisty ? slugify(state.twisty.name) : "";
     return slugify(el.trackName.value) || chosen || state.fallbackId;
   }
 
@@ -240,8 +254,12 @@
     return (metres / 1000).toLocaleString("en-AU", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " km";
   }
 
+  function checkedInput(name) {
+    return el.form.querySelector(`input[name="${name}"]:checked`);
+  }
+
   function checkedValue(name) {
-    const input = el.form.querySelector(`input[name="${name}"]:checked`);
+    const input = checkedInput(name);
     return input ? input.value : undefined;
   }
 
@@ -302,12 +320,14 @@
       addLayers(map);
       state.mapReady = true;
       drawRoute();
+      twisty.draw();
     });
     map.on("click", (event) => {
       // Clicks on (or the end of a drag of) a marker are not new points.
       const target = event.originalEvent && event.originalEvent.target;
       if (target instanceof Element && target.closest(".maplibregl-marker")) return;
       if (report.click(event.lngLat)) return;
+      if (twisty.click(event)) return;
       if (state.race) {
         const near = trackNear(event.lngLat);
         if (near) chooseTrack(near);
@@ -429,12 +449,15 @@
     el.trackNone.hidden = found.length > 0;
   }
 
-  // Switch between drawing a road and choosing a race track. The road's points stay, out of sight, for the way back.
-  function setMode(race) {
+  // Switch between drawing a road, choosing a race track, and looking at the map of twisty roads. The road's points
+  // stay, out of sight, for the way back.
+  function setMode(race, looking = false) {
     state.race = race;
+    state.looking = looking;
+    if (!looking) twisty.close();
     document.querySelector(`input[name="mode"][value="${race ? "race" : "road"}"]`).checked = true;
     el.racePanel.hidden = !race;
-    el.roadPanel.hidden = el.pointsPanel.hidden = el.mapTools.hidden = race;
+    el.roadPanel.hidden = el.pointsPanel.hidden = el.mapTools.hidden = race || looking;
     // What only a public road has. A race track is built as it is.
     el.widthChoice.hidden = race;
     showGameChoices();
@@ -461,7 +484,7 @@
     const track = state.track;
     el.trackPicker.hidden = Boolean(track);
     el.trackCard.hidden = !track;
-    el.form.hidden = state.race && !track; // nothing to choose about a race track until there is one
+    el.form.hidden = state.looking || (state.race && !track); // nothing to choose about a road until there is one
     if (!track) return;
     el.trackTitle.textContent = track.name;
     el.trackPlace.textContent = `${track.place}, ${track.state}`;
@@ -511,11 +534,54 @@
     el.knownTrackButton.onclick = () => chooseTrack(track);
   }
 
-  // The page as its address says: someone's route, a race track, the list of them, or none of these.
+  // ----- twisty roads (twisty.js) -----
+
+  // `again` is for another one, after a first was chosen.
+  function showTwisty(again) {
+    setMode(false, true);
+    setHash(TWISTY_HASH);
+    twisty.open(again);
+    twisty.focus();
+  }
+
+  function chooseTwisty(road) {
+    setRoute(road.points.map(([lng, lat]) => ({ lng, lat })), false);
+    showTwistyCard(road);
+    fitMap(road.line);
+    setHash(routeHash());
+    el.twistyName.focus();
+    el.map.scrollIntoView({ block: "nearest", behavior: "smooth" }); // on a phone the list is far below it
+  }
+
+  // There has to be a map to choose from, and the service says which countries' roads can be built.
+  function offersTwisty() {
+    return Boolean(state.map && state.config.regions);
+  }
+
+  // What was chosen, above the form; or the way to choose one.
+  function showTwistyCard(road) {
+    state.twisty = road;
+    el.twistyCard.hidden = !road;
+    el.twistyOpen.hidden = Boolean(road) || !offersTwisty();
+    el.drawHelp.hidden = Boolean(road); // there's a road already, and Build is nearer without it
+    updateTrackId();
+    if (!road) return;
+    el.twistyName.textContent = road.name;
+    el.twistyPlace.textContent = road.where;
+    el.twistyAbout.textContent = `${twistyFile.formatKm(road.km)} with ${road.bends} bends` +
+      `${road.wholeKm - road.km >= 1 ? `, part of a ${twistyFile.formatKm(road.wholeKm)} road` : ""}. ` +
+      "Build it as it is, or drag its points on the map to change it. Each click on the map adds a point.";
+  }
+
+  // The page as its address says: someone's route, a race track, the list of them, twisty roads, or none of these.
   function openAddress() {
     const hash = window.location.hash.replace(/%2C/gi, ","); // as some apps write a comma
     if (/^#(road|circuit)=/.test(hash)) {
       openRoute(ROUTE_HASH.exec(hash));
+      return;
+    }
+    if (hash === TWISTY_HASH) {
+      if (offersTwisty()) showTwisty(false);
       return;
     }
     if (!state.tracks.length) return;
@@ -549,6 +615,13 @@
       showError("That link doesn't hold a route this page can read. Ask for it to be copied again.");
       return;
     }
+    setRoute(points, circuit);
+    showTwistyCard(null);
+    fitMap(points.map((p) => [p.lng, p.lat]));
+  }
+
+  // Draw these points, in place of any there are.
+  function setRoute(points, circuit) {
     clearError();
     state.points.forEach((p) => p.marker && p.marker.remove());
     state.points = [];
@@ -557,7 +630,6 @@
     points.forEach(placePoint);
     setMode(false); // finds the route, too
     renderPoints();
-    fitMap(points.map((p) => [p.lng, p.lat]));
   }
 
   function fitMap(coordinates) {
@@ -710,6 +782,7 @@
 
   // Whether there's enough to make a road of.
   function isDrawn() {
+    if (state.looking) return false;
     return state.race ? Boolean(state.track) : state.points.length >= minPoints();
   }
 
@@ -786,6 +859,7 @@
   function clearPoints() {
     state.points.forEach((p) => p.marker && p.marker.remove());
     state.points = [];
+    showTwistyCard(null);
     renderPoints();
     schedulePreview();
     el.addCentre.focus();
@@ -944,7 +1018,7 @@
       setRaceTrack(null);
       drawRoute();
       const n = state.points.length;
-      el.routeInfo.textContent = n === 0 || state.race ? ""
+      el.routeInfo.textContent = n === 0 || state.race || state.looking ? ""
         : !el.circuit.checked ? "Now add a finish point."
           : n === 1 ? "Now add two more points round the loop." : "Now add another point round the loop.";
       updateSubmit();
@@ -1383,6 +1457,17 @@
     });
     el.shareCopy.addEventListener("click", copyLink);
     el.trackByHand.addEventListener("click", trackByHand);
+    el.twistyOpen.addEventListener("click", () => showTwisty(false));
+    el.twistyChange.addEventListener("click", () => showTwisty(true));
+    el.twistyBuild.addEventListener("click", () => {
+      el.form.scrollIntoView({ block: "start", behavior: "smooth" });
+      checkedInput("width").focus({ preventScroll: true });
+    });
+    el.twistyClose.addEventListener("click", () => {
+      setMode(false);
+      setHash(state.twisty ? routeHash() : "");
+      (el.twistyCard.hidden ? el.twistyOpen : el.twistyChange).focus();
+    });
     el.trackName.addEventListener("input", updateTrackId);
     el.form.addEventListener("submit", submitJob);
     el.overrideButton.addEventListener("click", buildAnyway);
@@ -1396,12 +1481,14 @@
     updateSubmit();
     state.map = initMap();
     el.placeFinder.hidden = !state.map || typeof placeNames === "undefined";
+    if (state.map) twisty.offer();
 
     try {
       Object.assign(state.config, await api("/api/config"));
     } catch (err) {
       showError(err.message);
     }
+    el.twistyOpen.hidden = !offersTwisty();
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
     el.trackOther.hidden = !state.config.raceways;
     el.examplesLink.hidden = !state.config.example_tracks;

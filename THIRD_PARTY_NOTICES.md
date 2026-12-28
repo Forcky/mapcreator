@@ -28,6 +28,16 @@ To update: download the same three files for the new version, delete the `source
 
 To update: run that script on a newer extract (its docstring says how) and commit what it writes.
 
+### The twisty roads of Australia and New Zealand, from OpenStreetMap
+
+- Where: `src/mapcreator/service/static/vendor/osm-twisty/` (the map page's map of twisty roads)
+- Source: OpenStreetMap, as in the planet file of 14 December 2026, https://planet.openstreetmap.org/
+- © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+- Licence: Open Database Licence (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/, with a notice in `LICENCE.txt` beside the file. The licence of this repository's code doesn't cover it.
+- Change: sealed public roads picked out, scored by how far they turn, cut into stretches and simplified, by `scripts/make_twisty_roads.py`
+
+To update: run that script on newer extracts (its docstring says how) and commit what it writes.
+
 ### Overpass font (SemiBold), release 3.0.5
 
 - Where: `src/mapcreator/core/fonts/Overpass-SemiBold.ttf`, with its licence `OFL.txt` beside it (`core/lettering.py` loads it)

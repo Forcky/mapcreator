@@ -3,7 +3,7 @@
 The register is the law's own record: a limit holds because it's in it. NZTA publishes it every night on its open data
 site as areas, each round the road or the town it holds for, under CC BY 4.0 (the item's own licence, read 27 Dec 2026).
 It keeps the limits of the past and those to come, and those that hold for some hours or months only, so `areas` takes
-the permanent ones in force today. They come from the local file where there is one (`providers.nz_records`), which has
+the permanent ones in force today. They come from a local file (`providers.nz_records`), which has
 those to come as well, so a new limit starts on its day.
 
 Some nights' publication is short. That of 28 December 2026 had lost the open road's 100 km/h in 50 of 67 districts, and

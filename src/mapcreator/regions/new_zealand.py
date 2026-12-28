@@ -9,8 +9,8 @@
 - Buildings and land parcels are LINZ's, with OpenStreetMap's heights and levels for the buildings. Where LINZ's buildings
   can't be reached, OpenStreetMap's stand in for all of them: it holds about three in four.
 - Speed limits are the National Speed Limit Register's (`providers.nzta.speed_limits`), over OpenStreetMap's.
-- Those that come from ArcGIS Online (buildings, parcels, speed limits and Otago's land cover) are read from one local file
-  where there is one (`providers.nz_records`).
+- LINZ's buildings and parcels, the speed limits and Otago's land cover are read from one local file (`nz_records` in the
+  settings, `providers.nz_records`). Without one no build asks for them, and OpenStreetMap stands in.
 - Everything else mapped is OpenStreetMap's, as on Australia's mainland.
 
 What was measured in Australian streets isn't made up here: driveways, fences between houses, letterboxes, solar panels,
@@ -60,22 +60,28 @@ def _canopy(settings: Settings):
     return Canopy(settings.cache_dir, ground=ground, user_agent=settings.user_agent)
 
 
+def _osm_buildings(bbox: tuple, settings: Settings) -> list:
+    from mapcreator.core import measured_buildings
+    from mapcreator.providers.osm import index
+
+    return [replace(b, source=OSM_ALONE) for b in
+            measured_buildings.combine([], index.building_records(settings.osm_index, bbox, EPSG))]
+
+
 def _building_records(bbox: tuple, settings: Settings) -> list:
     """LINZ's outlines, each with the levels, height and roof shape of the OSM building over it, never OSM's outline; or
-    OSM's buildings alone where LINZ's can't be read. One or the other for a box, never both."""
+    OSM's buildings alone where LINZ's aren't kept or can't be read. One or the other for a box, never both."""
     from mapcreator.core import buildings as bc
 
+    if not settings.nz_records:
+        return _osm_buildings(bbox, settings) if settings.osm_index else []
     try:
         out = buildings.records(bbox, EPSG, settings)
     except Exception as e:  # noqa: BLE001 - OpenStreetMap's stand in for them
         if not settings.osm_index:
             raise
-        from mapcreator.core import measured_buildings
-        from mapcreator.providers.osm import index
-
         log.warning("LINZ's buildings unavailable (%s: %s); OSM's instead", type(e).__name__, e)
-        return [replace(b, source=OSM_ALONE) for b in
-                measured_buildings.combine([], index.building_records(settings.osm_index, bbox, EPSG))]
+        return _osm_buildings(bbox, settings)
     if settings.osm_index and out:
         from mapcreator.providers.osm import index
 
@@ -90,6 +96,14 @@ def _footprints(bbox: tuple, settings: Settings) -> list:
     from mapcreator.core.buildings import Footprints
 
     return Footprints(_building_records(bbox, settings))
+
+
+def _parcels(bbox: tuple, settings: Settings) -> list | None:
+    return cadastre.lots(bbox, EPSG, settings) if settings.nz_records else None
+
+
+def _speed_limits(boxes: list[tuple], settings: Settings):
+    return speed_limits.areas(boxes, EPSG, settings) if settings.nz_records else None
 
 
 def _boxes(centre_xy, reach_m: float) -> list[tuple]:
@@ -112,7 +126,7 @@ def _land_cover(centre_xy, settings: Settings) -> tuple[list, object | None]:
 
     boxes = _boxes(centre_xy, reach.GROUND_M)
     try:
-        found = lcdb.areas(boxes, settings)
+        found = lcdb.areas(boxes, settings) if settings.nz_records else []
         if found and (LcdbMap(found).at(centre_xy) >= 0).mean() >= LCDB_HOLDS:
             return found, lcdb.ATTRIBUTION
     except Exception as e:  # noqa: BLE001 - OpenStreetMap's stands in for it
@@ -167,16 +181,18 @@ NEW_ZEALAND = regions.Region(
     petrol_stations=regions._osm_petrol_stations(EPSG),
     car_parks=regions._osm_car_parks(EPSG),
     sports_grounds=regions._osm_sports_grounds(EPSG),
+    playgrounds=regions._osm_playgrounds(EPSG),
     sand=regions._osm_sand(EPSG),
     street_items=regions._osm_street_items(EPSG),
+    platforms=regions._osm_platforms(EPSG, rail_rise_m=0.68),  # KiwiRail's, but for Auckland's 0.75 m
     streets=regions._osm_streets(EPSG),
     paths=regions._osm_paths(EPSG),
     fences=regions._osm_fences(EPSG),
     power=regions._osm_power(EPSG), power_attribution=OSM_POWER,
-    parcels=lambda bbox, settings: cadastre.lots(bbox, EPSG, settings),
+    parcels=_parcels,
     parcels_attribution=cadastre.ATTRIBUTION,
     traced_lights=regions._osm_street_lights(EPSG),
-    speed_limits=lambda boxes, settings: speed_limits.areas(boxes, EPSG, settings),
+    speed_limits=_speed_limits,
     speed_limits_attributions={"": speed_limits.ATTRIBUTION},
     vegetation=_vegetation,  # credits itself: which map it was, if any
     grass=_grass,

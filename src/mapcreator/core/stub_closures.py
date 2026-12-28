@@ -45,7 +45,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -806,13 +806,14 @@ def sight_blocked(lines: shapely.Geometry, xy: np.ndarray, height: np.ndarray) -
 
 
 def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopSurface, *,
-                 skip: Callable[[dict], bool] | None = None) -> Placement:
+                 skip: Callable[[dict], bool] | None = None, gated: Collection[int] = ()) -> Placement:
     """Tape and a ROAD CLOSED sign across each side track's mouth (driveways.json, kind `track`): the closure kit's
     limited level, as a stage closes the forestry tracks off it (the forestry tracks research's phase 3, Q10). A track
     has no stub, so the kit stands across its mapped line and width on the ground as built, its tape TAPE_CLEAR_M
     from the road's edge as a side road's is. Each taped track's first metres are drawn as a dirt strip over the
     ground (`mouth_mesh`), so the tape stands across a track. `skip(record)` leaves one out (a track off a bridge,
-    say)."""
+    say). `gated`: the ids of those a shut farm gate closes (`farm_gates.shut_ways`), which get the strip alone: with
+    tape and a sign as well they were closed twice."""
     tree = cKDTree(np.asarray(c["xy"], float))
     z = np.asarray(c["z"], float)
     closure_meshes, records, mouths = [], [], []
@@ -856,6 +857,14 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
                             "side": rec.get("side"), "left_out": "too_short" if foot is None else "batter",
                             **({"batter_m": round(foot, 1)} if foot is not None else {})})
             continue
+        mouth = mouth_mesh(f"{MOUTH_PREFIX}_{len(mouths):03d}", along, edge, length, half, road, top, frame,
+                           float(z[int(tree.query(line[0])[1])]))
+        if mouth is not None:
+            mouths.append(mouth)
+        if rec["id"] in gated:
+            records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"],
+                            "side": rec.get("side"), "left_out": "shut_gate"})
+            continue
         spans = {name: st.span(origin + zz) for name, zz in lines.items()}
 
         def centre_of(zz, st=st, spans=spans, lines=lines, origin=origin):
@@ -875,10 +884,6 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
                                seed=seed_for(rec))
         placed = closures.place(kit, centre_of, frame, index=k)
         closure_meshes += placed.meshes + placed.colliders
-        mouth = mouth_mesh(f"{MOUTH_PREFIX}_{len(mouths):03d}", along, edge, length, half, road, top, frame,
-                           float(z[int(tree.query(line[0])[1])]))
-        if mouth is not None:
-            mouths.append(mouth)
         records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"], "side": rec.get("side"),
                         "level": "limited", "edge_m": round(edge, 1), "origin_m": round(origin, 1),
                         **({"batter_m": round(foot, 1)} if foot is not None else {}),
