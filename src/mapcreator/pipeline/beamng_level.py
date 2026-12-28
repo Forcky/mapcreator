@@ -356,11 +356,12 @@ def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
             return near, surface, np.where(np.isfinite(mine), mine, grid.height(land.z, np.stack(near.points(), axis=-1)))
         mine = names * np.isfinite(ground.rasterise(grid, tri)[0])
         k = int(np.bincount(mine[mine > 0]).argmax()) if mine.any() else 0
-        if not k or k in seen:
+        this = k, round(top / water.FLAT_M)  # two at different heights may touch
+        if not k or this in seen:
             return grid, np.full((1, 1), np.nan), np.zeros((1, 1))
-        seen.add(k)
+        seen.add(this)
         rows, cols = found[k - 1]
-        size = max(rows.stop - rows.start, cols.stop - cols.start) + 12
+        size = min(max(rows.stop - rows.start, cols.stop - cols.start) + 12, grid.size)
         r, c = (max(0, min(s.start - 6, grid.size - size)) for s in (rows, cols))
         cut = slice(r, r + size), slice(c, c + size)
         surface = np.where((names[cut] == k) & (np.abs(land.water[cut] - top) < water.FLAT_M), land.water[cut], np.nan)
