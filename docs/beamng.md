@@ -141,8 +141,8 @@ the ordinary track follows by the game's date:
 | Winter | 15 July | The same trees stand bare. Snow lies on ground, roofs and hills as high as it does there in July (`core/snow.py`), in patches at first and whole further up, and on the leaves of the trees above it. |
 | Spring | 15 October | Leaves are back, grass is green, and the highest ground still has snow. |
 
-The road is drawn cleared, and grips as it does in summer. Ground wholly under snow is the game's `SNOW`, which has about half the
-grip of grass. Among snow the game's rain slider brings snow instead of rain. How the snow lies and how the leaves turn are
+The road is drawn cleared, and grips as it does in summer. Ground that's mostly or wholly under snow is the game's `SNOW`, which
+has about half the grip of grass. Among snow the game's rain slider brings snow instead of rain. How the snow lies and how the leaves turn are
 estimates, as they are on the ordinary track.
 
 ## Pictures
