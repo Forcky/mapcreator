@@ -293,6 +293,8 @@ class Land:
     ends: np.ndarray  # the corners where they end (`ground.corners`)
     covered: np.ndarray  # the squares they touch
     water: np.ndarray  # the height of its ponds, rivers and lakes, NaN where there's none
+    sea: float | None = None  # how high the sea stands (`_sea`)
+    of_sea: frozenset[str] = frozenset()  # the names of the track's meshes that are part of it
 
 
 def _own(m) -> bool:
@@ -326,61 +328,88 @@ def _laid_over(grid: ground.Grid, own: list, laid: np.ndarray) -> dict[str, np.n
 
 SEA_M, SEA_M2 = 1.5, 20_000.0  # level water this low over the sea, and this large, is the sea (as `core.water` has it)
 SEA_NEAR_M = 0.3  # other water this little higher or lower than the sea is part of it
+SEA_FAR_M, SEA_OVER_M = 1.5, 0.15  # the far country's sea is this near it, and lies this far under
 SEA_CLEAR_M, SEA_SHARE = 0.2, 0.02  # the sea has no end: only where the road is this far over it, and this little dry ground isn't
 HELD = 0.8  # a pond of which the game's own water holds less than this is drawn as the ordinary track's
+
+
+def _ponds(scene: Scene) -> list:
+    return [m for m in scene.meshes if m.name.startswith("WATER") and len(m.triangles)]
+
+
+def _level(m) -> bool:
+    return np.ptp(m.positions[:, 1]) < water.FLAT_M
+
+
+def _sea(scene: Scene, far: Scene, laid: np.ndarray, built: np.ndarray, ponds: np.ndarray) -> tuple[float | None, set[str]]:
+    """How high the sea stands, and the names of the track's meshes that are part of it; none where the game's own, which has no
+    end, would come over what isn't the sea."""
+    heights = {m.name: float(m.positions[:, 1].mean()) for m in _ponds(scene) if _level(m)}
+    tri = {m.name: _corners([m]) for m in _ponds(scene) if heights.get(m.name, np.inf) + scene.frame.h0 <= SEA_M}
+    sizes = {n: float(np.abs(np.linalg.det(t[:, 1:, :2] - t[:, :1, :2])).sum() / 2) for n, t in tri.items()}
+    seas = [n for n, area in sizes.items() if area >= SEA_M2]
+    if not seas:
+        return None, set()
+    top = heights[max(seas, key=sizes.get)]
+    mine = {n for n, z in heights.items() if abs(z - top) <= SEA_NEAR_M}
+    # The far country has the sea's surface too, as its own data has it: under this one.
+    past = _corners(m for m in far.meshes if m.name.startswith(FAR) and m.material == far_ground.WATER)[..., 2].ravel()
+    past = past[np.abs(past - top) < SEA_FAR_M]
+    if len(past):
+        top = max(top, float(np.median(past)) + SEA_OVER_M)
+    # Everywhere lower than this comes under water: never the road, and hardly any of the track's own dry ground.
+    dry = np.isfinite(built) & ~np.isfinite(ponds)
+    if len(laid) and laid[..., 2].min() <= top + SEA_CLEAR_M or (built[dry] < top).sum() > SEA_SHARE * dry.sum():
+        return None, set()
+    return top, mine
 
 
 def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
     """The game's own water for the track's, and the names of the track's meshes it stands in for."""
     grid = land.grid
-    meshes = [(m.name, _corners([m])) for m in scene.meshes if m.name.startswith("WATER") and len(m.triangles)]
-    own, laid = (_corners(m for m in scene.meshes if which(m)) for which in (_own, _laid))
-    level_at = {n: float(t[..., 2].mean()) for n, t in meshes if np.ptp(t[..., 2]) < water.FLAT_M}
-    sizes = {n: float(np.abs(np.linalg.det(t[:, 1:, :2] - t[:, :1, :2])).sum() / 2) for n, t in meshes}
-    out, done = [], set()
+    own = _corners(m for m in scene.meshes if _own(m))
+    out, done = [] if land.sea is None else [water.sea("sea", land.sea)], set(land.of_sea)
 
     # Each water of the terrain's as one, with the whole of its lake.
     names, _ = ndimage.label(np.isfinite(land.water), np.ones((3, 3)))
     found, seen = ndimage.find_objects(names), set()
 
-    def look(tri: np.ndarray, top: float) -> tuple[ground.Grid, np.ndarray, np.ndarray]:
-        """A level water and the ground round it, on a grid of its own."""
-        if grid.cell > 1:  # its shore is in the track's own ground, where that lies over the terrain
-            near = water.around(tri)
-            lo, hi = (near.x0, near.y0), (near.x0 + near.side, near.y0 + near.side)
-            some = own[((own[..., :2].max(axis=1) >= lo) & (own[..., :2].min(axis=1) <= hi)).all(axis=1)]
-            mine, surface = ground.rasterise(near, some)[0], ground.rasterise(near, tri)[0]
-            return near, surface, np.where(np.isfinite(mine), mine, grid.height(land.z, np.stack(near.points(), axis=-1)))
+    def look(tri: np.ndarray, top: float) -> tuple[ground.Grid, np.ndarray, np.ndarray] | None:
+        """A level water and the ground round it, on a grid of its own; nothing for one seen already."""
         mine = names * np.isfinite(ground.rasterise(grid, tri)[0])
         k = int(np.bincount(mine[mine > 0]).argmax()) if mine.any() else 0
         this = k, round(top / water.FLAT_M)  # two at different heights may touch
-        if not k or this in seen:
-            return grid, np.full((1, 1), np.nan), np.zeros((1, 1))
-        seen.add(this)
-        rows, cols = found[k - 1]
-        size = min(max(rows.stop - rows.start, cols.stop - cols.start) + 12, grid.size)
-        r, c = (max(0, min(s.start - 6, grid.size - size)) for s in (rows, cols))
-        cut = slice(r, r + size), slice(c, c + size)
-        surface = np.where((names[cut] == k) & (np.abs(land.water[cut] - top) < water.FLAT_M), land.water[cut], np.nan)
-        return ground.Grid(grid.x0 + c * grid.cell, grid.y0 + r * grid.cell, grid.cell, len(surface)), surface, land.z[cut]
+        if this in seen:
+            return None
+        corners = tri.reshape(-1, 3)
+        if k:
+            seen.add(this)
+            rows, cols = found[k - 1]
+            corners = np.vstack([corners, [[grid.x0 + c * grid.cell, grid.y0 + r * grid.cell, top] for r, c in
+                                           ((rows.start, cols.start), (rows.stop, cols.stop))]])
+        near = water.around(corners)
+        xy = np.stack(near.points(), axis=-1)
+        surface, round_it = ground.rasterise(near, tri)[0], grid.height(land.z, xy)
+        if k:
+            i, j = (np.round((xy[..., a] - o) / grid.cell).astype(int).clip(0, grid.size - 1) for a, o in ((1, grid.y0), (0, grid.x0)))
+            surface = np.where((names[i, j] == k) & (np.abs(land.water[i, j] - top) < water.FLAT_M), top, surface)
+        if grid.cell > 1:  # its shore is in the track's own ground, where that lies over the terrain
+            lo, hi = (near.x0, near.y0), (near.x0 + near.side, near.y0 + near.side)
+            some = own[((own[..., :2].max(axis=1) >= lo) & (own[..., :2].min(axis=1) <= hi)).all(axis=1)]
+            mine = ground.rasterise(near, some)[0]
+            round_it = np.where(np.isfinite(mine), mine, round_it)
+        return near, surface, round_it
 
-    seas = [n for n, z in level_at.items() if z + scene.frame.h0 <= SEA_M and sizes[n] >= SEA_M2]
-    if seas:
-        top = level_at[max(seas, key=sizes.get)]
-        # Everywhere lower than this comes under water: never the road, and hardly any of the track's own dry ground.
-        wet = np.isfinite(ground.rasterise(grid, np.concatenate([t for _, t in meshes]))[0])
-        dry = np.isfinite(ground.rasterise(grid, own)[0]) & ~wet
-        if laid[..., 2].min() > top + SEA_CLEAR_M and (land.top[dry] < top).sum() <= SEA_SHARE * dry.sum():
-            out.append(water.sea("sea", top))
-            done = {n for n, z in level_at.items() if abs(z - top) <= SEA_NEAR_M}
+    level_at = {m.name: float(m.positions[:, 1].mean()) for m in _ponds(scene) if _level(m)}
+    meshes = [(m.name, _corners([m])) for m in _ponds(scene)]
     for n, tri in meshes:
         name = n.lower()
         if n in done or not grid.inside(tri).all():  # past the terrain there's only the track's own ground, with its own water
             continue
         if n in level_at:
-            near, surface, round_it = look(tri, level_at[n])
-            blocks, lines, held = water.ponds(near, surface, round_it)
-            if held >= HELD or near is grid:  # the second: with one already seen to
+            seen_to = look(tri, level_at[n])
+            blocks, lines, held = ([], [], 1.0) if seen_to is None else water.ponds(*seen_to)
+            if held >= HELD:
                 out += [water.block(f"{name}_{k}", b) for k, b in enumerate(blocks)]
                 out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, water.POND)]
                 done.add(n)
@@ -398,7 +427,11 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     over = [m for m in scene.meshes if _laid(m)]
     laid_on = _corners(over)
     laid, _ = ground.rasterise(grid, laid_on)
-    ponds, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.name.startswith("WATER")))
+    ponds, _ = ground.rasterise(grid, _corners(_ponds(scene)))
+    sea, of_sea = _sea(scene, far, laid_on, built, ponds)
+    level_ones = np.isfinite(ground.rasterise(grid, _corners(m for m in _ponds(scene) if _level(m)))[0])
+    in_sea = np.isfinite(ground.rasterise(grid, _corners(m for m in _ponds(scene) if m.name in of_sea))[0])
+    ponds, off = np.where(in_sea, sea or 0.0, ponds), np.where(in_sea, SEA_FAR_M, ground.LAKE_OFF_M)
     holes = ground.squares(grid, _corners(m for m in over if m.name.startswith(LID)))
     mine = _laid_over(grid, own, laid_on)
     covered, ends = np.zeros_like(holes), np.zeros(0, complex)
@@ -412,14 +445,14 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         except Exception as e:  # noqa: BLE001 - land past the track's own, which the far ground has too, more coarsely
             log.warning("no height data past the track's own ground (%s: %s); the far ground's instead", type(e).__name__, e)
             data = ground.joined(built, beyond(), grid.cell)
-        level_ones = _corners(m for m in scene.meshes if m.name.startswith("WATER") and np.ptp(m.positions[:, 1]) < water.FLAT_M)
-        ponds = ground.whole_lakes(grid, ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds,
-                                   np.isfinite(ground.rasterise(grid, level_ones)[0]))
+        ponds = ground.whole_lakes(grid, ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds, level_ones, off)
         top = z = ground.heights(grid, data, built, laid, ponds)
         z = ground.sunk(grid, z, laid_on, np.full(len(laid_on), ground.UNDER_M[0] / 2), holes)
     else:
         flat = ground.under_decks(laid, built)
-        top = z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond(), grid.cell)
+        z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond(), grid.cell)
+        ponds = ground.whole_lakes(grid, z, ponds, level_ones, off)
+        top = z = ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(built) & ~np.isfinite(laid))
         own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         covered = ground.squares(grid, own_on)
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
@@ -464,7 +497,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
              "maxHeight": span, "screenError": 16, "castShadows": True}
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
-    return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds)
+    return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea))
 
 
 TERRAIN_PX = 1024
