@@ -15,14 +15,16 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy.interpolate import CubicSpline
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from mapcreator.core import ai_line, canopies, damp, kn5, signals, street_lights
 from mapcreator.core.beamng import from_ac, traffic_lights
+from mapcreator.core.race import layouts as race_layouts
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
-from mapcreator.pipeline import track_stage
+from mapcreator.pipeline import mesh_stage, race_track, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 
 ADDED = ("STAGEBOARD", "STARTLINE", "SPECTATORS", "MARSHAL", "STARTLIGHT", "KS_START_LIGHT", "RACEPAINT", "RUBBER", "BRAKEBOARD",
@@ -35,13 +37,14 @@ OTHER_ROADS = ("_shared", "_road_dry", "_road_damp", "_dry")  # how the names of
 @dataclass
 class Way:
     """One way the road is driven, as a layout of the ordinary track."""
-    key: str  # "forward" or "reverse"
+    key: str  # "forward" or "reverse", or the name in the files of a race track's second layout and those after it
     gates: dict[str, np.ndarray]  # each gate's two ends, left and right (level axes)
     start: tuple[np.ndarray, np.ndarray]  # where a car waits for the start, in its lane or its grid box, and which way it faces
     pits: tuple[np.ndarray, np.ndarray]  # the first pit box; on an ordinary road, only where another car waits
     title: str = ""  # the layout's name
     seconds: float = 0.0  # how long the ordinary track's fastest driver plans to take from its start to its end
     grid: list[tuple[np.ndarray, np.ndarray]] = field(default_factory=list)  # where each car of a race stands and which way it faces
+    road: np.ndarray | None = None  # of such a layout, its own road the way it's driven, a row a metre: x, y, z and its width each side
 
     @property
     def closed(self) -> bool:
@@ -60,12 +63,39 @@ def _folder(work: WorkDir) -> Path:
     return next(p.parent for p in sorted((work.root / track_stage.STAGE).glob("*/ATTRIBUTION.txt")))
 
 
+def _layouts(work: WorkDir) -> list[str]:
+    """A race track's layouts by their names in the files, the main one first. Only where it has several."""
+    path = work.root / mesh_stage.STAGE / race_track.RECORDS
+    return [r["layout"] for r in json.loads(path.read_text(encoding="utf-8"))["records"].get("layouts", [])] if path.exists() else []
+
+
+def _own_road(line: ai_line.AiLine) -> np.ndarray:
+    """The road a layout's fastest line runs on (`Way.road`): the line knows how far off each edge is."""
+    ahead, left, right = from_ac(line.extra[:, 13:16]), line.extra[:, 5], line.extra[:, 6]
+    ahead = ahead[:, :2] / np.linalg.norm(ahead[:, :2], axis=1, keepdims=True)
+    at = from_ac(line.pos)
+    at[:, :2] += np.column_stack([-ahead[:, 1], ahead[:, 0]]) * ((left - right) / 2)[:, None]
+    rows = np.column_stack([at, (left + right) / 2, (left + right) / 2])
+    rows = np.concatenate([rows, rows[:1]])  # a lap ends where it began
+    s = np.concatenate([[0], np.hypot(*np.diff(rows[:, :2], axis=0).T).cumsum()])
+    return CubicSpline(s, rows, bc_type="periodic")(np.linspace(0, s[-1], round(s[-1]) + 1))
+
+
 def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[Scene, list[Way]]:
-    """What the track stage added, its pictures in the folder `out`, and each way the road is driven, forward first. Not the
-    meshes in `known`, and where the two ways have boards of their own, only the first's."""
-    folder = _folder(work)
+    """What the track stage added, its pictures in the folder `out`, and each way the road is driven: the main layout forward,
+    then the other way round, then a race track's other layouts. Not the meshes in `known`, and where the ways have boards of
+    their own, only the first's."""
+    folder, several = _folder(work), _layouts(work)
+    backwards = ("_reverse", race_layouts.REVERSE)
+
+    def which(path: Path) -> tuple[str, bool, int]:
+        """A KN5's layout by its name in the files, if that's driven the other way round, and its place among them."""
+        layout = path.stem.removeprefix(folder.name).strip("_")
+        way = next((f"_{layout}".removesuffix(b) for b in backwards if f"_{layout}".endswith(b)), f"_{layout}")[1:]
+        return layout, way != layout, several.index(way) if way in several else 0
+
     ways_in = sorted((p for p in folder.glob("*.kn5") if not p.stem.endswith(OTHER_ROADS)),
-                     key=lambda p: (p.stem.endswith("_reverse"), p.stem))
+                     key=lambda p: (which(p)[2], which(p)[1], p.stem))
     scene, ways = Scene(frame), []
     for i, path in enumerate([*ways_in, *folder.glob("*_shared.kn5")]):
         data = kn5.read(path)
@@ -74,13 +104,14 @@ def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[
               if n["class"] == 1 and n["name"].startswith("AC_")}
         gates = {which: np.array([at[f"{name}_L"][0], at[f"{name}_R"][0]]) for which, name in GATES.items() if f"{name}_L" in at}
         if gates:
-            layout = path.stem.removeprefix(folder.name).strip("_")
+            layout, back, place = which(path)
             line = ai_line.read(folder / layout / "ai" / "fast_lane.ai")
             speed = np.maximum((line.extra[1:, 0] + line.extra[:-1, 0]) / 2, 1.0)
             title = json.loads((folder / "ui" / layout / "ui_track.json").read_text(encoding="utf-8"))["name"]
-            ways.append(Way("reverse" if layout.endswith("reverse") else "forward", gates, at["AC_START_0"], at["AC_PIT_0"],
+            ways.append(Way(layout if place else "reverse" if back else "forward", gates, at["AC_START_0"], at["AC_PIT_0"],
                             title.replace(f", {damp.DAMP})", ")").replace(f" ({damp.DAMP})", ""), float((np.diff(line.length) / speed).sum()),
-                            [at[f"AC_START_{k}"] for k in itertools.takewhile(lambda k: f"AC_START_{k}" in at, itertools.count())]))
+                            [at[f"AC_START_{k}"] for k in itertools.takewhile(lambda k: f"AC_START_{k}" in at, itertools.count())],
+                            _own_road(line) if place else None))
         if 0 < i < len(ways_in):
             continue
         for n in data["nodes"]:

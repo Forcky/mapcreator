@@ -68,6 +68,7 @@ OUTAGE_S = 2 * 3600.0
 HOLE_RINGS_M = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0)
 HOLE_WAYS = 8
 HOLE_REACH_M = 640.0
+HOLE_MAP_M = 16.0  # how far apart `sample_map` works that out
 
 
 def wcs_fetch(bbox: tuple[float, float, float, float], size: int, *, user_agent: str = "mapcreator") -> np.ndarray:
@@ -232,6 +233,14 @@ class NationalElevation:
         return tiles
 
     def sample(self, x, y) -> np.ndarray:
+        return self._sample(x, y, self._step)
+
+    def sample_map(self, x, y) -> np.ndarray:
+        """`sample` for the millions of points of a whole map: in the chosen source's holes, how far DEM-S is moved (`_step`)
+        is worked out every `HOLE_MAP_M` and is straight between. A river through a city took minutes a point at a time."""
+        return self._sample(x, y, self._step_between)
+
+    def _sample(self, x, y, step) -> np.ndarray:
         coarse = self.coarse.sample(x, y)
         if self.chosen is None:
             return coarse
@@ -239,7 +248,7 @@ class NationalElevation:
         hole = ~np.isfinite(fine)
         if hole.any():
             fine = np.where(hole, coarse, fine)
-            fine[hole] += self._step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
+            fine[hole] += step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
         return fine
 
     def lidar_mask(self, xy) -> np.ndarray:
@@ -255,6 +264,18 @@ class NationalElevation:
         """Heights as `sample` gives them, but NaN in the chosen source's holes (`lidar_mask`): water, mostly."""
         return np.where(self.lidar_mask(np.column_stack([np.ravel(x), np.ravel(y)])).reshape(np.shape(x)),
                         self.sample(x, y), np.nan)
+
+    def _step_between(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """`_step`, from the four corners of the square of HOLE_MAP_M that each point is in."""
+        at = np.stack([x, y]) / HOLE_MAP_M
+        low = np.floor(at).astype(np.int64)
+        (px, py), wide = at - low, int(np.ptp(low[0])) + 2
+        west, south = low.min(axis=1)
+        corners = [(low[1] + dy - south) * wide + low[0] + dx - west for dy in (0, 1) for dx in (0, 1)]
+        used, back = np.unique(np.concatenate(corners), return_inverse=True)
+        step = self._step((used % wide + west) * HOLE_MAP_M, (used // wide + south) * HOLE_MAP_M)
+        sw, se, nw, ne = step[back].reshape(4, -1)
+        return (sw * (1 - px) + se * px) * (1 - py) + (nw * (1 - px) + ne * px) * py
 
     def _step(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """How far the fine DEM stands above DEM-S round a hole in it, at points in the hole: what DEM-S is moved by

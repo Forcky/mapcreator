@@ -34,7 +34,7 @@ from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, police_car, section, signals, snow, sprites, street_lights, textures, treefx
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
-from mapcreator.core.scene import Material, Scene
+from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -43,6 +43,7 @@ from mapcreator.providers.osm import roads as osm_roads
 log = logging.getLogger(__name__)
 
 STAGE = "07_beamng"
+TERRAIN = "theTerrain.ter"
 TILE_M = 500.0
 # What an ordinary track closes its side roads with, and its invisible walls: here a car can turn off and drive on.
 LEFT_OUT = ("1WALL", "CLOSURE", "POLICE", "TRACKTAPE", "TRACKMOUTH", "WATER")
@@ -59,7 +60,11 @@ POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SP
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
 SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
-UNDER = "under_road"  # the terrain material under the road and all that's paved: out of sight, and no grass grows through it
+# The terrain's materials that are out of sight, where no grass grows: under the road and all that's paved, and under a side
+# road, sealed or not. That's only drawn on the ground, and it's the ground a car feels there.
+UNDER, UNDER_SEAL, UNDER_GRAVEL = "under_road", "under_side_road", "under_side_road_gravel"
+FEELS = {UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL"}
+SOFT_MODELS = ("GRASS", "DIRT", "SAND", "SNOW")  # what such a road is painted over: the rest is paved
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal", "ASPHALT"), ("paddock_concrete", "CONCRETE"),
                  ("paddock_gravel", "GRAVEL"), ("paddock_dirt", "DIRT"), ("gravel_trap", "GRAVEL"), ("ripple", "RUMBLE_STRIP"),
@@ -319,15 +324,18 @@ def _corners(meshes) -> np.ndarray:
 
 
 def _height_data(dem, frame, grid: ground.Grid) -> np.ndarray:
-    """The height data at every post (level z)."""
+    """The height data at every post (level z). Data coarser than the posts is read twice in each of its own cells, and is straight
+    between."""
     across = np.arange(grid.x0, grid.x0 + grid.side + 1, 250.0) + frame.e0
     for y in np.arange(grid.y0, grid.y0 + grid.side + 1, 500.0) + frame.n0:
         dem.load_corridor(np.column_stack([across, np.full(len(across), y)]), 300.0)
-    z = np.empty((grid.size, grid.size), np.float32)
-    for at in range(0, grid.size, 256):
-        x, y = grid.points(slice(at, at + 256))
-        z[at:at + 256] = dem.sample(x + frame.e0, y + frame.n0) - frame.h0
-    return z
+    skip = max(int(getattr(dem, "resolution_m", 0.0) / 2 / grid.cell), 1)
+    read = ground.Grid(grid.x0, grid.y0, grid.cell * skip, (grid.size - 1) // skip + 2) if skip > 1 else grid
+    z, sample = np.empty((read.size, read.size), np.float32), getattr(dem, "sample_map", dem.sample)
+    for at in range(0, read.size, 256):
+        x, y = read.points(slice(at, at + 256))
+        z[at:at + 256] = sample(x + frame.e0, y + frame.n0) - frame.h0
+    return ground.between(z, skip, grid.size) if skip > 1 else z
 
 
 @dataclass
@@ -508,7 +516,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
         z = ground.sunk(grid, z, np.concatenate([laid_on, own_on]),
                         np.repeat([ground.UNDER_M[1], ground.CLEAR_M], [len(laid_on), len(own_on)]), holes)
-    hard = _corners(m for m in over if m.material not in SOFT)
+    hard = _corners([m for m in over if m.material not in SOFT] + [m for m in scene.meshes if m.name.startswith("RAILWAY")])
 
     # What it's covered in: our ground's classes, and past them the far ground's.
     like = {far_ground.OPEN: far.materials[far_ground.OPEN].texture if far_ground.OPEN in far.materials else "",
@@ -529,10 +537,12 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         near = ndimage.distance_transform_edt(layers == 255, return_distances=False, return_indices=True)
         layers = layers[tuple(near)]
     beside = layers.copy()
-    names.append(UNDER)
+    names += [UNDER, *FEELS]
     _snow_on(level.look, grid, z, layers, names)
     if grid.cell == 1:
-        hard = ndimage.binary_dilation(np.isfinite(ground.rasterise(grid, hard)[0]), np.ones((3, 3), bool)) & np.isfinite(laid)
+        # Every square with its middle under it, and the ones beside those as far as something's laid there.
+        middles = np.isfinite(ground.rasterise(replace(grid, x0=grid.x0 + grid.cell / 2, y0=grid.y0 + grid.cell / 2), hard)[0])
+        hard = middles | ndimage.binary_dilation(np.isfinite(ground.rasterise(grid, hard)[0]), np.ones((3, 3), bool)) & np.isfinite(laid)
     else:
         hard = ground.squares(grid, hard)
     layers[hard] = names.index(UNDER)
@@ -540,11 +550,11 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
 
     stored, low, span = ground.stored(z)
     called = [_layer(level, n) for n in names]
-    level.put("theTerrain.ter", formats.ter(stored, layers, called))
-    level.put("theTerrain.terrain.json", json.dumps(formats.ter_json(level.name, "theTerrain.ter", grid.size, called), indent=1))
+    level.put(TERRAIN, formats.ter(stored, layers, called))
+    level.put("theTerrain.terrain.json", json.dumps(formats.ter_json(level.name, TERRAIN, grid.size, called), indent=1))
     _terrain_materials(level, scene, names)
     block = {"class": "TerrainBlock", "name": "theTerrain", "position": formats.rounded([grid.x0, grid.y0, low]),
-             "terrainFile": level.path("theTerrain.ter"), "materialTextureSet": f"{level.name}_texture_set", "squareSize": grid.cell,
+             "terrainFile": level.path(TERRAIN), "materialTextureSet": f"{level.name}_texture_set", "squareSize": grid.cell,
              "maxHeight": span, "screenError": 16, "castShadows": True}
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
@@ -581,6 +591,33 @@ def _layer(level: Level, name: str) -> str:
     return f"{level.name}_ground_{name.removeprefix('terrain_')}"
 
 
+def _source(layer: str) -> tuple[str, int]:
+    """Which of our ground's materials a layer of the terrain looks like, and the state of the snow on it."""
+    plain = snow.base(layer)
+    return "terrain" if plain in (UNDER, *FEELS) else plain, int(layer.rpartition(snow.SUFFIX)[2]) if plain != layer else snow.BARE
+
+
+def _feels(layer: str) -> str:
+    """The game's ground model for a layer of the terrain."""
+    return FEELS.get(layer) or _ground_model(*_source(layer), "GRASS")
+
+
+def _under_side_roads(level: Level, land: Land, roads: list[dict]) -> None:
+    """Sealed or gravel ground under each side road, so that a car feels one there and no grass comes up through it: in the
+    terrain's squares with their middle in it, where they aren't paved already."""
+    stored, layers, called = formats.read_ter((level.root / TERRAIN).read_bytes())
+    names, grid = land.names, land.grid
+    soft = np.array([_feels(n) in SOFT_MODELS for n in names] + [False] * (256 - len(names)))
+    layers = layers.copy()
+    for road in roads:
+        if road["name"].startswith("road_"):
+            nodes = np.array(road["nodes"])
+            i, j = ground.along_line(grid, nodes[:, :2], max(float(nodes[0, 3]), grid.cell) / 2)
+            on = soft[layers[i, j]]
+            layers[i[on], j[on]] = names.index(UNDER_GRAVEL if road["material"].endswith("gravel") else UNDER_SEAL)
+    level.put(TERRAIN, formats.ter(stored, layers, called))
+
+
 def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
     folder, px = "art/terrains", TERRAIN_PX
 
@@ -607,14 +644,14 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
               "white": level.ground_picture("white", Image.new("L", (px, px), 255), "data"),
               "half": level.ground_picture("half", Image.new("L", (px, px), 128), "data")}
     for name in names:
-        source, state = "terrain" if name == UNDER else snow.base(name), int(name.rpartition(snow.SUFFIX)[2]) if snow.base(name) != name else snow.BARE
+        source, state = _source(name)
         ground_class = grass.BY_MATERIAL[source]
         texture = scene.materials[source].texture if source in scene.materials else ground_class.texture
         im = _picture_of(scene, texture).convert("RGB")
         if state:
             im = seasons.snowed(im, source, state)
         level.material(folder, formats.terrain_material(
-            _layer(level, name), _ground_model(source, state, "GRASS"),
+            _layer(level, name), _feels(name),
             shared | {"colour": level.ground_picture(f"{texture}{_snowy(state)}", im.resize((px, px), Image.Resampling.LANCZOS))},
             ground_class.tile_m))
     level.material(folder, {"name": f"{level.name}_texture_set", "class": "TerrainMaterialTextureSet",
@@ -862,6 +899,14 @@ class Route:
         ahead = np.column_stack([np.gradient(self.xy[:, 0]), np.gradient(self.xy[:, 1])])
         self.ahead = ahead / np.linalg.norm(ahead, axis=1, keepdims=True)
 
+    def of(self, way: beamng_track.Way) -> Route:
+        """The road a way is driven on: this one, or a race track's other layout's own."""
+        if way.road is None:
+            return self
+        xy, no = way.road[:, :2], np.zeros(len(way.road), bool)
+        return Route({"s": np.concatenate([[0], np.hypot(*np.diff(xy, axis=0).T).cumsum()]), "xy": xy, "z": way.road[:, 2], "bridge": no,
+                      "tunnel": no}, {"half_left": way.road[:, 3], "half_right": way.road[:, 4]}, LocalFrame(0, 0, 0))
+
     def nearest(self, at) -> int:
         return int(np.hypot(*(self.xy - at[:2]).T).argmin())
 
@@ -888,7 +933,7 @@ class Route:
 def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
     """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: where the
     ordinary track's car waits for the start, each way it's driven, then the `pits` of a race track, and the road's highest
-    point."""
+    point. A race track's other layouts go by their own names."""
     def start(way: beamng_track.Way) -> tuple[np.ndarray, np.ndarray]:
         # A lap of streets starts in the middle of the road, where the traffic would meet it: here it's in its lane.
         i = route.nearest(way.start[0])
@@ -896,18 +941,27 @@ def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool) 
         return route.in_lane(i, route.backwards(way)) if middle and not pits else way.start
 
     out = [("spawns_default", title, *start(ways[0]))]
-    out += [("spawns_end", f"{title}: {'the other way round' if way.closed else 'from the other end'}", *start(way)) for way in ways[1:2]]
+    for way in ways[1:]:
+        if way.key == "reverse":
+            out.append(("spawns_end", f"{title}: {'the other way round' if way.closed else 'from the other end'}", *start(way)))
+        else:
+            out.append((f"spawns_{way.key}", way.title, *start(way)))
     out += [("spawns_pits", f"{title}: the pits", *ways[0].pits)] if pits else []
     return [*out, ("spawns_top", f"{title}: the highest point", *route.in_lane(int(np.argmax(route.z)), False))]
 
 
 def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
     """The gates of a timed run, in the order they're driven: a lap's line and its two sectors, or a road's start, a split time
-    every few kilometres, and its finish."""
+    every few kilometres, and its finish. A race track's other layout has one more on its own road, where that's furthest from the
+    main one's (`route`): its run can't be driven round the main one."""
+    main, route = route, route.of(way)
     back = route.backwards(way)
     ends = {k: route.nearest(np.mean(v, axis=0)) for k, v in way.gates.items()}
     if way.closed:
         order = [("Start and finish", ends["line"]), *((f"Split {k}", ends[f"sector_{k}"]) for k in (1, 2) if f"sector_{k}" in ends)]
+        if way.road is not None:
+            order.append(("Its own road", int(cKDTree(main.xy).query(route.xy)[0].argmax())))
+            order.sort(key=lambda gate: (gate[1] - ends["line"]) % len(route.s))
     else:
         a, b = route.s[ends["start"]], route.s[ends["finish"]]
         splits = min(MOST_SPLITS, max(1, round(abs(b - a) / SPLIT_EVERY_M) - 1))
@@ -981,10 +1035,11 @@ def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.
     """A run against the clock for each way the road is driven. Returns how many."""
     pictures, when = _pictures(picture), int(time.time())
     for way in ways:
+        road = route.of(way)
         gates, laps = _gates(route, way), 0
         name = way.title or title
-        length = float(route.s[-1]) if way.closed else float(abs(route.s[route.nearest(gates[-1].at)] - route.s[route.nearest(gates[0].at)]))
-        splits = len(gates) - (1 if way.closed else 2)
+        length = float(road.s[-1]) if way.closed else float(abs(road.s[road.nearest(gates[-1].at)] - road.s[road.nearest(gates[0].at)]))
+        splits = sum(g.name.startswith("Split") for g in gates)
         times = f"{splits} split time{'s' * (splits != 1)}"
         if way.closed:
             laps = 3 if length < 4000 else 2
@@ -1054,9 +1109,10 @@ def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
 
 
 def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
-    """A race against the computer's cars for each way the road is driven, from the ordinary track's grid. Returns how many."""
+    """A race against the computer's cars for each way the road is driven, from the ordinary track's grid. Returns how many. A race
+    track's other layouts have none: the game's cars drive on the roads its small map knows, and that's the main layout alone."""
     made, pictures, when = 0, _pictures(picture), int(time.time())
-    for way in (w for w in ways if len(w.grid) > 1):
+    for way in (w for w in ways if len(w.grid) > 1 and w.road is None):
         back = route.backwards(way)
         onward, whole = -1 if back else 1, float(route.s[-1])
         start = float(route.s[route.nearest(way.gates["line" if way.closed else "start"].mean(axis=0))])
@@ -1250,6 +1306,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else
                                 _lying(level, s, part, s.materials[m.material], m.name))
     roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
+    _under_side_roads(level, land, roads)
     if (bays := _bays(work, frame, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     trees = _forest(level, work, scene, land, no_trees, lighter)

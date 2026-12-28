@@ -33,15 +33,15 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
 | Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
-| Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
+| Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). Each layout of a race track has its own, and its own place to start. |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
-| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). |
+| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). On a race track with several layouts, the main one alone: the others' roads aren't on the map the game's cars drive by. |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. Their leaves move in a light breeze, most at a branch's end. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
-| Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
+| Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
 | Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
 | Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
@@ -210,6 +210,9 @@ how the game's own levels do it.
   one piece of road a car obeys the first listed †. A lamp is an object whose `signalInstance` is a light's name. The game sets
   its `instanceColor`, `instanceColor1` and `instanceColor2` to black or white, for red, amber and green, and the material's
   `colorPaletteMap` says by its red, green and blue which lens is which †. Words for colours in a state's `lights` count for nothing but `black` †.
+- **A `DecalRoad`** is a picture on the ground, with no grip or shape of its own: a car feels the terrain's material under it, and the
+  game's ground cover grows by that material too. So the makers of the game's levels paint asphalt under their sealed roads and
+  gravel or dirt under the others †. We do the same (`_under_side_roads`).
 - **`speedLimit`** on a `DecalRoad` is in metres a second, and 0 lets the game make one up from the road †.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
