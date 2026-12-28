@@ -89,6 +89,13 @@ EXAMPLES: tuple[Example, ...] = (
                 (149.5588033, -33.439344)),
         options=RACE_TRACK, picker="mount-panorama"),
     Example(
+        name="great_ocean_road", title="Great Ocean Road", kind="Sealed road, Lorne to Wye River, Victoria",
+        text="The coast road from Lorne to Wye River, cut into the hillside above the sea, with bends round every "
+             "point and creek. It has a layout for each direction.",
+        picture="The Great Ocean Road above a bay, with a tall cutting on the right and the sea below on the left.",
+        points=((143.97893, -38.543965), (143.975368, -38.562205), (143.949166, -38.575003),
+                (143.923433, -38.59179), (143.91282, -38.616759), (143.891773, -38.637017)), options=ROAD),
+    Example(
         name="gorge_road", title="Gorge Road", kind="Sealed road, Athelstone to Cudlee Creek, South Australia",
         text="The road up the Torrens gorge in the Adelaide Hills, winding beside the river, then climbing past the "
              "Kangaroo Creek dam and along its reservoir. It has a layout for each direction.",
