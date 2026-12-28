@@ -24,6 +24,8 @@ Regions are checked in order, best data first:
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
+- New Zealand (`regions.new_zealand`), which the hosted service doesn't offer yet (`NEW_ZEALAND_OPEN`): `job_region`
+  knows it, and `region_for`, which the service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 """
@@ -40,6 +42,8 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
+from mapcreator.core.road_rules import AUSTRALIA as AUSTRALIAN_RULES
+from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 
@@ -208,6 +212,11 @@ class Region:
     # The sources among them that list the signs with towns' names too: no name is made up where one has any sign.
     posted_signs_with_names: frozenset[str] = frozenset()
     road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # The heights of the land past the track's own ground (settings, the region's CRS, how many of the model's cells to one:
+    # `scenery_stage.HORIZON_CELLS`; 0 as it is), and their credit; None: Geoscience Australia's DEM-S.
+    far_heights: Callable[[Settings, int, int], tuple] | None = None
+    # The country's own marker posts and speed signs (`core.furniture`), and whether Australia's signs stand.
+    rules: RoadRules = AUSTRALIAN_RULES
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -1657,10 +1666,11 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
     return lines
 
 
-def _osm_waterways(epsg: int) -> Callable[..., list]:
+def _osm_waterways(epsg: int, australian: bool = True) -> Callable[..., list]:
     """Rivers, lakes and dams from the local OSM index (`providers.osm.waterways`), less those ESA WorldCover sees as
     dry; none without an index. Without WorldCover, only those tagged as dry are left out. Then the rivers Geoscience
-    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say."""
+    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say, unless
+    the region isn't `australian`."""
 
     def waterways(centre_xy, reach_m: float, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1670,7 +1680,7 @@ def _osm_waterways(epsg: int) -> Callable[..., list]:
         near = shapely.LineString(centre_xy).buffer(reach_m)
         found = osm_water.query(settings.osm_index, near.bounds, epsg)
         drawn = select(found, near, centre_xy, reach_m, settings)
-        return drawn + perennial(found, drawn, near, settings)
+        return drawn + perennial(found, drawn, near, settings) if australian else drawn
 
     def perennial(found, drawn, near, settings: Settings) -> list:
         from mapcreator.providers.ga import watercourses as ga
@@ -1812,7 +1822,7 @@ def _wa_bridges_attribution() -> Attribution:
 
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
-    Wales, and Victoria (gates and cattle grids)."""
+    Wales, and Victoria (no floodways)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
     from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
@@ -1971,9 +1981,15 @@ def australia(zone: int) -> Region:
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
-# What users are told is supported (names and extents for the map page): Tasmania with
-# detailed data, and the rest of Australia on the national fallback.
-REGIONS = (TASMANIA, australia(55))
+# Whether the hosted service offers New Zealand (`regions.new_zealand`). A job file can ask for a road there either way.
+# docs/new-zealand.md has what must be in place before this is True.
+NEW_ZEALAND_OPEN = False
+
+
+def _new_zealand() -> Region:
+    from mapcreator.regions import new_zealand  # which is made from this module
+
+    return new_zealand.NEW_ZEALAND
 
 
 class OutOfArea(ValueError):
@@ -1986,24 +2002,37 @@ def region_for(lon: float, lat: float) -> Region:
     w, s, e, n = AUSTRALIA_BBOX
     if w <= lon <= e and s <= lat <= n:
         return australia(mga_zone(lon))
-    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: Australia")
+    if NEW_ZEALAND_OPEN and _new_zealand().contains(lon, lat):
+        return _new_zealand()
+    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: "
+                    f"{'Australia and New Zealand' if NEW_ZEALAND_OPEN else 'Australia'}")
 
 
 def same_region(points: list[tuple[float, float]]) -> Region:
-    """The region for a set of points. All must be in Tasmania, or all on the national fallback; there,
+    """The region for a set of points. All must be in Tasmania, all in New Zealand, or all on the national fallback; there,
     the MGA zone is the one for the points' mean longitude, so a route can cross a zone boundary."""
     if not points:
         raise OutOfArea("no points given")
     regions = [region_for(lon, lat) for lon, lat in points]
-    tas = [r is TASMANIA for r in regions]
-    if all(tas):
-        return TASMANIA
-    if any(tas):
+    alone = [r for r in regions if not r.key.startswith("au")]  # Tasmania's and New Zealand's
+    if alone and all(r is alone[0] for r in regions):
+        return alone[0]
+    if alone:
         raise OutOfArea("all waypoints must be in the same region")
     mean_lon = sum(lon for lon, _ in points) / len(points)
     return australia(mga_zone(mean_lon))
 
 
 def job_region(waypoints) -> Region:
-    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat)."""
-    return same_region([(w.lon, w.lat) for w in waypoints])
+    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). New Zealand
+    (`regions.new_zealand`) is always here: a job file can ask for a road there, and the service, which asks `region_for`
+    first, refuses one until it's open (`NEW_ZEALAND_OPEN`)."""
+    points = [(w.lon, w.lat) for w in waypoints]
+    if points and all(_new_zealand().contains(*p) for p in points):
+        return _new_zealand()
+    return same_region(points)
+
+
+# What users are told is supported (names and extents for the map page): Tasmania with detailed data, the rest of Australia
+# on the national fallback, and New Zealand once it's open. Last, since New Zealand's module is made from this one.
+REGIONS = (TASMANIA, australia(55), *((_new_zealand(),) if NEW_ZEALAND_OPEN else ()))

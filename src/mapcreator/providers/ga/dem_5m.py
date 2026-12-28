@@ -152,9 +152,11 @@ def fine_sources(cache_dir: Path, region_epsg: int, *, nsw_lidar: str = "", lida
 
 
 class NationalElevation:
-    """The finest DEM that covers the whole road, else DEM-S (see the module docstring)."""
+    """The finest DEM that covers the whole road, else DEM-S (see the module docstring). Another country gives its own
+    `fines` and `coarse`, and that one's credit, which stand in for them (`regions.new_zealand`)."""
 
     def __init__(self, cache_dir: Path, region_epsg: int, *, fines: list | None = None, fine=None, coarse=None,
+                 coarse_credit: Attribution | None = None,
                  nsw_lidar: str = "", lidar_surveys: str = ""):
         from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
         from mapcreator.providers.ga.dem_s import GaDemS
@@ -169,7 +171,7 @@ class NationalElevation:
         self.chosen = None
         self.coverage = 0.0  # the chosen source's, or the best any source reached
         self.resolution_m = getattr(self.coarse, "resolution_m", 30.0)
-        self.attributions = (DEM_S,)
+        self.attributions = (coarse_credit or DEM_S,)
 
     @property
     def use_fine(self) -> bool:

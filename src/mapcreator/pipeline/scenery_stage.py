@@ -197,18 +197,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             log.warning("vegetation map unavailable (%s: %s); trees typed by height alone", type(e).__name__, e)
             vegetation_note = "unavailable"
 
-    canopy = region.canopy(settings) if region.canopy else None
-    tree_credits = []  # what the made-up trees stand by
+    canopy = _canopy(region, settings, xy)
+    tree_credits = []  # what the trees that aren't mapped one by one stand by
     tree_region = centre.buffer(scenery.TREE_REACH_M).difference(road_clear)
     dropped = 0
     if canopy is not None:
-        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
         cxy, ch = canopy.crowns()
         shapely.prepare(tree_region)
         inside = shapely.contains_xy(tree_region, cxy[:, 0], cxy[:, 1]) if len(cxy) else np.zeros(0, bool)
         trees = scenery.Trees(cxy[inside], np.clip(ch[inside], *scenery.CROWN_HEIGHT_M))
         source = "canopy model"
-        attributions.append(_attr("mapcreator.providers.tas_list.canopy"))
+        tree_credits.extend(getattr(canopy, "attributions", None) or [_attr("mapcreator.providers.tas_list.canopy")])
+        attributions.extend(tree_credits)
     else:
         cover = worldcover.WorldCover(settings.cache_dir, region.epsg)
         cover.load_corridor(xy, scenery.TREE_REACH_M + 20)
@@ -530,9 +530,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         shown = np.where(gardens, species.DECIDUOUS, families)
     if vmap is not None:
         credits = vmap.attributions or (region.vegetation_attribution,)  # SVTM's map names NVIS too, if it used it
-        vegetation = {"source": " + ".join(a.dataset for a in credits)}
+        credits = tuple(a for a in credits if a is not None)  # none: New Zealand's trees, by height for want of a map
+        vegetation = {"source": " + ".join(a.dataset for a in credits) or "none"}
     elif vegetation_note:
-        vegetation = {"source": f"{region.vegetation_attribution.dataset} ({vegetation_note})"}
+        whose = getattr(region.vegetation_attribution, "dataset", "land cover")
+        vegetation = {"source": f"{whose} ({vegetation_note})"}
     else:
         vegetation = {"source": "none"}
     if vmap is not None:
@@ -569,11 +571,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         attributions.append(OSM_TREES)
         mapped_summary = {"trees": int((as_mapped & stand).sum()), "made_up_replaced": int(mapped_gone.sum()),
                           "by_family": species.counts(street_fam[as_mapped & stand])}
+    # A map of OpenStreetMap's that says what kind each tree is (New Zealand's) is in the trees' list with what places them.
+    kind_credits = [a for a in vmap.attributions if combined.share_alike(a)] if vmap is not None else []
+    if (as_mapped & stand).any() or kind_credits:
+        rest = ~as_mapped & ~council & ~trees.is_measured
+        how = "made up within the mapped tree cover" if canopy is None else "where the heights show a crown"
+        by_kind = [(rest & (families == f), [*tree_credits, *kind_credits], how, f) for f in np.unique(
+            families[rest].astype(str))] if kind_credits else [(rest, tree_credits, how, None)]
         combined.write(out, "trees", [
-            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), credits, {"placed": how}) for mine, credits, how in (
-                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row"), (council, council_credits, "as listed"),
-                (trees.is_measured, town_credits, "where the State has it"),
-                (~as_mapped & ~council & ~trees.is_measured, tree_credits, "made up within the mapped tree cover"))
+            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), theirs, {"placed": how, "kind": kind})
+            for mine, theirs, how, kind in (
+                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row", None),
+                (council, council_credits, "as listed", None),
+                (trees.is_measured, town_credits, "where the State has it", None), *by_kind)
             if (mine & stand).any()],
             region.to_lonlat())
     if keep_trees is not None:
@@ -1081,17 +1091,45 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     return built.meshes, summary, p.near
 
 
+def _canopy(region, settings: Settings, xy: np.ndarray):
+    """The region's canopy model, read along the road; None where it has none, or none here: trees come from tree cover."""
+    canopy = region.canopy(settings) if region.canopy else None
+    if canopy is None:
+        return None
+    if not hasattr(canopy, "known"):  # a local file of the whole state
+        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
+        return canopy
+    try:
+        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("canopy model unavailable (%s: %s); trees from tree cover", type(e).__name__, e)
+        return None
+    share = float(canopy.known(xy[:, 0], xy[:, 1]).mean())
+    if share < CANOPY_KNOWN:
+        log.warning("the canopy model has %.0f%% of the road; trees from tree cover", share * 100)
+        return None
+    return canopy
+
+
+CANOPY_KNOWN = 0.97  # of the road, for a canopy model that has gaps to be used
 HORIZON_CELLS = {"heights": 8, "cover": 32}  # past far_ground.OUT_M: the sources' own copies at 240 m and 320 m
+
+
+def _far_heights(region, settings: Settings, overview: int) -> tuple:
+    """The elevation model of the land past the track's own ground, and its credit (`regions.Region.far_heights`)."""
+    if getattr(region, "far_heights", None) is not None:
+        return region.far_heights(settings, region.epsg, overview)
+    from mapcreator.providers.ga import dem_s
+
+    return dem_s.GaDemS(settings.cache_dir, region.epsg, overview=overview), dem_s.ATTRIBUTION
 
 
 def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
     """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
     can't be read the track ends at the edge of its own ground: (None, [], ...)."""
-    from mapcreator.providers.ga import dem_s
-
     xy = c["xy"]
     try:
-        far = dem_s.GaDemS(settings.cache_dir, region.epsg)
+        far, credit = _far_heights(region, settings, 0)
         far.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
     except Exception as e:  # noqa: BLE001 - it costs the track its skyline, not the track
         log.warning("no country past the track's edge (%s: %s)", type(e).__name__, e)
@@ -1107,7 +1145,7 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
     heights, horizon_m = far.sample, 0.0
     try:
-        whole = dem_s.GaDemS(settings.cache_dir, region.epsg, overview=HORIZON_CELLS["heights"])
+        whole, _ = _far_heights(region, settings, HORIZON_CELLS["heights"])
         whole.load_corridor(xy, far_ground.HORIZON_M + 1000.0)
         heights = far_ground.past(xy, far_ground.OUT_M, far.sample, whole.sample)
         if cover:
@@ -1120,14 +1158,14 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
     except Exception as e:  # noqa: BLE001 - it costs the track the land past 8 km, not the track
         log.warning("no country past %.0f km (%s: %s)", far_ground.OUT_M / 1000, type(e).__name__, e)
     country = far_ground.plan(xy, heights, dem.sample, **cover, horizon_m=horizon_m)
-    attributions.append(dem_s.ATTRIBUTION)
+    attributions.append(credit)
 
     def ground(e, n):
         own = np.asarray(dem.sample(e, n), float)
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
     return Country(country, ground), far_ground.meshes(country, frame), {
-        "source": dem_s.ATTRIBUTION.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
+        "source": credit.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
         "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 

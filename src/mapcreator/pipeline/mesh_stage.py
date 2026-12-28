@@ -64,6 +64,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import banks, validate
 from mapcreator.core import timber_bridges
+from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core import water as water_core
 from mapcreator.core.layout import layouts_for
 from mapcreator.core.scene import LocalFrame, Material, Scene
@@ -2117,6 +2118,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ramp_zone = pram_core.zone(kerb.pram if kerb is not None else None, c["s"], c["xy"], c["heading"],
                                sec["half_left"], sec["half_right"], plan)
     floodways = _floodways(work, c)
+    rules = getattr(region, "rules", AUSTRALIA)
     posted, posted_stats, posted_credits = (_posted_signs(region, settings, c, found, limits, limits_back,
                                                            runs)
                                             if place is None else (None, None, []))
@@ -2128,7 +2130,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
         kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back, shoulder=shoulder,
-        ramps=ramp_zone,
+        ramps=ramp_zone, rules=rules,
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
         **({"legs": {"L": sec["leg_left"], "R": sec["leg_right"]}} if "leg_left" in sec else {}),
         **({"humps": hump_signs} if hump_signs else {}))
@@ -2178,7 +2180,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     speed_at = [(b.station, b.side) for b in posted[0]] if posted else []
     schools = school_zones.plan(runs, c["run"], c["s"], c["xy"], limits, limits_back, _one_way(c, runs),
                                 _beside_route(speed_posts, c),
-                                getattr(region, "school_zone_end_signs", None)) if place is None else []
+                                getattr(region, "school_zone_end_signs", None)
+                                ) if place is None and rules.australian_signs else []
     sgn, real = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),

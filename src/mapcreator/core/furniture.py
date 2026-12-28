@@ -22,6 +22,8 @@ cite it), the way the road markings are:
   gauges marked every 0.2 m to 2 m at every floodway. The boards' sizes are estimates. Floodways close together share
   their signs.
 
+That's Australia. Another country's posts and speed signs are `core.road_rules`' to say (`furniture`'s `rules`).
+
 The textures are drawn here into one atlas: the numerals are in Overpass (`core.lettering`, SIL OFL 1.1), the sign
 font the traffic lights research chose (Q7, 24 Nov 2026); they were in Pillow's built-in Aileron before.
 
@@ -42,6 +44,7 @@ from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import lettering, own_legs, posted_signs
+from mapcreator.core.road_rules import AUSTRALIA, RoadRules
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # (radius up to, metres; spacing on the outside of the curve; on the inside). Straights: 150 m.
@@ -69,6 +72,8 @@ DEFAULT_LIMIT_KMH = 80.0  # where no zone and no OSM tag gives a limit: the spee
 # Tasmania's rural default is 100 km/h, but winding back roads are mostly posted lower; at 100 a 20 km coast road got 723 CAMs (4 Nov).
 
 SIGN_BOARD = (0.45, 0.6)
+DISC_SIDES = 24  # a round speed sign's (`RoadRules.disc_m`)
+DISC_BORDER = 0.1  # its red border's width, of the sign's (an estimate)
 SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
 NARROWS_M, NARROWS_MOST_M = 20.0, 1.0  # `narrowing` (estimates)
@@ -122,7 +127,8 @@ class Atlas:
     cells: dict  # name -> (u0, v0, u1, v1)
 
 
-def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), humps: bool = False) -> Atlas:
+def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), humps: bool = False,
+          rules: RoadRules = AUSTRALIA) -> Atlas:
     """Every face the furniture needs, in one texture: guide post faces, CAM chevrons, speed signs (`areas`: the
     limits of those that read AREA), with `floodways` the FLOODWAY sign and the depth gauge, and with `humps` the road
     hump sign and its advisory speed."""
@@ -158,9 +164,19 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
         thick = 0.22 * w
         d.polygon([(back, y0 + 0.1 * h), (tip, y0 + 0.5 * h), (back, y0 + 0.9 * h), (back - sign * thick, y0 + 0.9 * h),
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=(15, 15, 15))
+    if rules.post_left[0] != "post":
+        _marker_posts(d, cell)
     font = lettering.font(int(CELL * 0.36))
     for i, (name, limit) in enumerate(faces):
         area = name.startswith("area")
+        if rules.disc_m:
+            x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS)
+            d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(210, 20, 30))
+            rim = CELL * DISC_BORDER
+            d.ellipse([x0 + rim, y0 + rim, x1 - 1 - rim, y1 - 1 - rim], fill=(250, 250, 250))
+            d.text(((x0 + x1) / 2, (y0 + y1) / 2), str(limit), fill=(15, 15, 15), anchor="mm",
+                   font=lettering.fit(d, str(limit), CELL * 0.66, CELL * 0.44))
+            continue
         x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS, 0.6 if area else 0.75, 1.0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250), outline=(20, 20, 20), width=3)
         w = x1 - x0
@@ -207,6 +223,19 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
     return Atlas(img, cells)
 
 
+def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
+    """New Zealand's edge marker post, the face on a driver's left and the one on the right, and the yellow reflector,
+    in the first row's last cell (`core.road_rules`)."""
+    white, red = (244, 244, 240), (196, 30, 34)
+    for name, col, strips in (("post_left", 7, (0.0, 0.3, 0.7, 1.0)), ("post_right", 7.375, (0.0, 1.0))):
+        x0, y0, x1, y1 = cell(name, col, 0, 0.375)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=white)
+        for a, b in zip(strips[::2], strips[1::2]):
+            d.rectangle([x0 + a * (x1 - x0), y0 + 10, x0 + b * (x1 - x0) - 1, y0 + 40], fill=red)
+    x0, y0, x1, y1 = cell("reflector_yellow", 7.75, 0, 0.25)
+    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 200, 20))
+
+
 def speed_limits(run: np.ndarray, runs: list[dict]) -> np.ndarray:
     """The posted limit (km/h) at each station from OSM's `maxspeed` on its way, NaN where it's missing."""
     per_run = []
@@ -220,11 +249,11 @@ def speed_limits(run: np.ndarray, runs: list[dict]) -> np.ndarray:
     return np.asarray(per_run, dtype=float)[np.asarray(run, dtype=int)] if per_run else np.full(len(run), np.nan)
 
 
-def _spacing(radius: float, outside: bool) -> float:
+def _spacing(radius: float, outside: bool, most: float = np.inf) -> float:
     for limit, out, inner in GUIDE_POST_SPACING:
         if radius < limit:
-            return float(out if outside else inner)
-    return 150.0
+            return min(float(out if outside else inner), most)
+    return min(150.0, most)
 
 
 def narrowing(s, half) -> np.ndarray:
@@ -240,7 +269,8 @@ def narrowing(s, half) -> np.ndarray:
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
-              floodways=(), posted=None, ramps=None, legs=None, humps=()) -> tuple[list[Mesh], dict, Atlas]:
+              floodways=(), posted=None, ramps=None, legs=None, humps=(),
+              rules: RoadRules = AUSTRALIA) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -264,6 +294,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `humps`: the stations of the speed humps with a sign (`core.speed_humps.signed`), one facing each way's traffic.
     `legs`: {"L", "R"}, half way to another leg of the route beside the road (`core.own_legs.half_way`), or None: in the
     narrow median between them everything stands short of half way, not on the other leg's road.
+    `rules`: the country's own marker posts and speed signs.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -289,7 +320,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     floods = sorted(int(np.argmin(np.abs(np.asarray(s) - f))) for f in floodways)
     boards, complete = posted if posted is not None else ((), np.zeros(n, bool))
     tex = atlas(sorted({*known, *(b.value for b in boards if b.kind == posted_signs.SPEED)}), bool(floods),
-                sorted({b.value for b in boards if b.kind == posted_signs.AREA}), len(humps) > 0)
+                sorted({b.value for b in boards if b.kind == posted_signs.AREA}), len(humps) > 0, rules)
     builder = _Builder(tex)
 
     def kerbed(i, side) -> bool:
@@ -391,7 +422,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         waiting = False
         for i in range(n):
             outside = (k[i] > 0) == (side == "R")
-            if s[i] < s[0] + 5.0 or s[i] - last < _spacing(float(radius[i]), outside):
+            if s[i] < s[0] + 5.0 or s[i] - last < _spacing(float(radius[i]), outside, rules.post_straight_m):
                 continue
             if mouths is not None and mouths[side][i]:
                 # Due in a side road's mouth: the post goes up at the first station past it.
@@ -407,8 +438,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
                 continue
             e, nn, h = point(i, side, post_offset(i, side), aside=None)
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
-            builder.guide_post(e, nn, h, tangent[i], front="reflector_red" if side == "L" else "reflector_white",
-                               back="reflector_white" if side == "L" else "reflector_red")
+            seen = (rules.post_left, rules.post_right)
+            builder.guide_post(e, nn, h, tangent[i], *(seen if side == "L" else seen[::-1]), rules.post_height_m)
             posts[side] += 1
 
     signs = 0
@@ -419,6 +450,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
     placements = [(i, "L", float(limits[i]), 1.0) for i in changes]  # forward traffic, entering the new zone
     placements += [(i - 1, "R", float(back[i - 1]), -1.0) for i in back_changes]  # reverse traffic, the other way
+    if rules.both_sides:
+        placements += [(i, "R" if side == "L" else "L", value, facing) for i, side, value, facing in placements]
     first = int(np.searchsorted(s, s[0] + SIGN_FROM_START_M))
     last = int(np.searchsorted(s, s[-1] - SIGN_FROM_START_M))
     if 0 < first < n and known_at[first]:
@@ -438,8 +471,11 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
         sign_posts.append((float(e), float(nn)))
-        builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
-                     back="metal", back_reflects=False)
+        if rules.disc_m:
+            builder.disc(e, nn, h, tangent[i] * facing, rules.disc_m, SIGN_BOTTOM_M, face)
+        else:
+            builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
+                         back="metal", back_reflects=False)
         signs += 1
     flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
     hump_signs = _hump_signs(humps, np.asarray(s, float), tangent, mouths, standing, point, builder)
@@ -576,15 +612,15 @@ class _Builder:
         self._quad([c - hd - hw + lo, c + hd - hw + lo, c + hd - hw + hi, c - hd - hw + hi], -x, side_cell)
         self._quad([c + hd + hw + lo, c - hd + hw + lo, c - hd + hw + hi, c + hd + hw + hi], x, side_cell)
 
-    def guide_post(self, e, n, h, along, front, back):
-        """A post with a reflector on each face: `front` (an atlas cell) seen by the traffic coming along `along`,
-        `back` by the other way."""
-        self._box(e, n, h - 0.3, h + GUIDE_POST_HEIGHT_M, along, GUIDE_POST_W, GUIDE_POST_D, ("post", "post", "white"))
+    def guide_post(self, e, n, h, along, front, back, height=GUIDE_POST_HEIGHT_M):
+        """A post with a reflector on each face: `front` (the face's atlas cell and its reflector's) seen by the traffic
+        coming along `along`, `back` by the other way."""
+        self._box(e, n, h - 0.3, h + height, along, GUIDE_POST_W, GUIDE_POST_D, (front[0], back[0], "white"))
         a = np.array([along[0], along[1], 0.0])
         x = np.array([-along[1], along[0], 0.0]) * REFLECTOR_W / 2
-        top = h + GUIDE_POST_HEIGHT_M - REFLECTOR_TOP_M
+        top = h + height - REFLECTOR_TOP_M
         lo, hi = np.array([0, 0, top - REFLECTOR_H]), np.array([0, 0, top])
-        for facing, cell in ((-1.0, front), (1.0, back)):
+        for facing, (_, cell) in ((-1.0, front), (1.0, back)):
             c = np.array([e, n, 0.0]) + a * facing * (GUIDE_POST_D / 2 + REFLECTOR_GAP_M)
             sx = x * -facing  # bottom left first, seen from the side the face points to (as _box's faces)
             self._quad([c + sx + lo, c - sx + lo, c - sx + hi, c + sx + hi], a * facing, cell, REFLECTOR_MATERIAL)
@@ -608,6 +644,27 @@ class _Builder:
             c = np.array([e, n, h + bottom + r]) + a * (facing * 0.005 - POST_R - 0.01)
             right = x * facing
             self._quad([c - up, c + right, c + up, c - right], a * facing, cell, material, diamond=True)
+
+    def disc(self, e, n, h, along, across, bottom, front):
+        """A round board on a post, its face towards the traffic coming along `along`: DISC_SIDES sides, cut into quads
+        across it, over the round face that fills its atlas cell."""
+        r = across / 2
+        self._box(e, n, h - 0.4, h + bottom + r, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
+        a = np.array([along[0], along[1], 0.0])
+        x = np.array([-along[1], along[0], 0.0])  # to the left of the traffic that reads it
+        turn = np.arange(DISC_SIDES) * 2 * np.pi / DISC_SIDES
+        flat = np.column_stack([np.cos(turn), np.sin(turn)])  # as its reader sees it: right, up
+        for facing, cell, material in ((-1.0, front, RETRO_MATERIAL), (1.0, "metal", MATERIAL)):
+            c = np.array([e, n, h + bottom + r]) + a * (facing * 0.005 - POST_R - 0.01)
+            u0, v0, u1, v1 = self.tex.cells[cell]
+            pos, nrm, uv, tri = self.parts[material]
+            for k in range(DISC_SIDES // 2 - 1):
+                i = len(pos)
+                for right, up in flat[[k, k + 1, DISC_SIDES - 2 - k, DISC_SIDES - 1 - k]]:
+                    pos.append(c + x * (facing * right * r) + np.array([0.0, 0.0, up * r]))
+                    uv.append(((u0 + u1) / 2 + right * (u1 - u0) / 2, (v0 + v1) / 2 - up * (v1 - v0) / 2))
+                nrm.extend([a * facing] * 4)
+                tri.extend([(i, i + 1, i + 2), (i, i + 2, i + 3)])
 
     def meshes(self, frame: LocalFrame) -> list[Mesh]:
         out = []

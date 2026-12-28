@@ -25,7 +25,7 @@ const placeNames = (() => {
     mount: ["mt"], saint: ["st"], street: ["st"], tasmania: ["tas"], queensland: ["qld"], victoria: ["vic"],
   };
   const STATES = [["new south wales", "nsw"], ["western australia", "wa"], ["south australia", "sa"],
-    ["northern territory", "nt"], ["australian capital territory", "act"]];
+    ["northern territory", "nt"], ["australian capital territory", "act"], ["new zealand", "nz"]];
 
   let index = null; // the promise of index.json
   const files = new Map(); // number -> the promise of its rows
