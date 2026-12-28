@@ -109,7 +109,7 @@ KINDS: dict[str, Kind] = {
     "platform": Kind((("railway", "platform"),), frozenset({LINE, AREA}),
                      ("railway", "public_transport", "name", "surface", "height", "width", "covered", "shelter", "train", "tram",
                       "light_rail", "area", "bridge", *_WHERE)),
-    # guard rails, concrete barriers and retaining walls,
+    # guard rails and concrete and wire barriers (`road_barriers`), and retaining walls,
     "road_barrier": Kind((("barrier", "guard_rail"), ("barrier", "jersey_barrier"), ("barrier", "cable_barrier"),
                           ("barrier", "retaining_wall")), frozenset({LINE}),
                          ("barrier", "material", "height", "bridge", *_WHERE)),

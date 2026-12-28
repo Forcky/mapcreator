@@ -84,3 +84,20 @@ def best_stretch(b: Bends, length_m: float, *, step_m: float = 250.0) -> tuple[f
     scores = total[np.searchsorted(mid, starts + length_m)] - total[np.searchsorted(mid, starts)]
     start = float(starts[int(np.argmax(scores))])
     return start, start + length_m
+
+
+def stretches(b: Bends, lengths_m: tuple[float, ...], shortest_m: float, *, gain: float = 2.0) -> list[tuple[float, float]]:
+    """A road cut into stretches to drive, as (start, end) in order: its twistiest first, then the twistiest of what's
+    left on either side of that, and so on, until a piece is under `shortest_m`.
+
+    Each is as long as the first of `lengths_m` (the longest first), or a later one where that's `gain` times as twisty:
+    a road that crosses a plain to a mountain pass is best as the pass alone."""
+    if b.length_m < shortest_m:
+        return []
+    start, end = best_stretch(b, lengths_m[0])
+    for length_m in lengths_m[1:]:
+        shorter = best_stretch(b, length_m)
+        if b.between(*shorter).per_km > gain * b.between(start, end).per_km:
+            start, end = shorter
+    return (stretches(b.between(0.0, start), lengths_m, shortest_m, gain=gain) + [(start, end)]
+            + [(end + s, end + e) for s, e in stretches(b.between(end, b.length_m), lengths_m, shortest_m, gain=gain)])

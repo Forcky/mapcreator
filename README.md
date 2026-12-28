@@ -38,7 +38,7 @@ The original Assetto Corsa on PC, with [Custom Shaders Patch](https://acstuff.cl
 - **A circuit on public roads,** with a start/finish line and counted laps.
 - **A real race track or hillclimb.** The map page offers more than 80 by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. A bit over a third of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
 
-On the map page you can search for a road, suburb or town, and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
+On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
 
 The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.html) as well, rebuilt every week, and puts up a road of the week every Monday.
 
@@ -50,7 +50,7 @@ The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.htm
 - **Town streets:** kerbs, footpaths, driveways, letterboxes, parking bays, bus stops, benches, post boxes, street lights, and, if you ask for them, the speed humps and raised crossings on the map. A street tree is drawn as its species where a council or the map names it: palms, Norfolk Island pines, planes, jacarandas.
 - **Country roads:** guard rails, guide posts, speed signs, town names, distance signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, and snow lies on the high country in winter, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
-- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, beaches, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
+- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, playgrounds, beaches, rivers, lakes and the sea, power lines, railway lines, stations' platforms and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
 An optional app for the game, [MapCreator Roads](app/MapCreatorRoads), shows the road's name, speed limit and distance left as you drive, and warns of fixed speed cameras. On a road with a separate start and finish it also shows your time at places along the way, against your best run in the same car.
 
@@ -65,6 +65,7 @@ These are used across Australia:
 - **The road** and its surface, junctions and bridges come from OpenStreetMap.
 - **Heights** come from Geoscience Australia: its 5 m LiDAR model where that covers the whole road, or its 30 m model where nothing finer does.
 - **Trees and grass** come from ESA WorldCover's tree cover, checked against Meta and WRI's canopy map, and from vegetation and land use maps: NVIS and ABARES, or the state's own.
+- **Guard rails** stand where OpenStreetMap has them, or where the state's own record does in Victoria and the ACT, and where the ground drops away beside the road.
 - **Buildings, rivers and power lines** come from OpenStreetMap, with Geoscience Australia's year-round rivers and, outside Tasmania, Microsoft's building outlines where neither OpenStreetMap nor the state has a building.
 
 Each state and territory adds to that, or has something better:

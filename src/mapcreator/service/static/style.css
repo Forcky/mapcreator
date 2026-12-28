@@ -615,6 +615,70 @@ input[type="radio"] {
   margin-top: 0.5rem;
 }
 
+/* ----- the map of twisty roads (twisty.js) ----- */
+
+.twisty-open {
+  width: 100%;
+  margin-bottom: 0.25rem;
+}
+
+.twisty-list {
+  max-height: 24rem;
+}
+
+.twisty-key {
+  margin: 0.5rem 0;
+  padding: 0;
+  font-size: 0.92rem;
+  list-style: none;
+}
+
+/* The size and colour of a road's dot on the map, as twisty.js draws them. */
+.twisty-dot {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: #35127d;
+  vertical-align: -2px;
+}
+
+.twisty-dot-1 {
+  background: #7640c4;
+  transform: scale(0.8);
+}
+
+.twisty-dot-2 {
+  background: #a98be0;
+  transform: scale(0.62);
+}
+
+.twisty-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.twisty-item .track-item-about {
+  grid-column: 2;
+}
+
+.twisty-popup .maplibregl-popup-content {
+  padding: 0.4rem 0.7rem;
+  font: inherit;
+  pointer-events: none;
+}
+
+.twisty-popup {
+  max-width: 20rem;
+  pointer-events: none;
+}
+
+.twisty-popup .track-item-name {
+  font-size: 0.95rem;
+}
+
 /* A chequered flag on the map: its pole stands on the start line. */
 .track-flag {
   width: 26px;
@@ -636,9 +700,12 @@ input[type="radio"] {
   clip-path: none;
 }
 
-/* A road's points wait out of sight while a race track is chosen, and while a fault on a built track is reported. */
+/* A road's points wait out of sight while a race track or a twisty road is chosen, and while a fault on a built track is reported. */
 .map-race .marker,
 .map-race .found,
+.map-twisty .marker,
+.map-twisty .found,
+.map-twisty .track-flag,
 .map-report .marker,
 .map-report .track-flag {
   display: none;

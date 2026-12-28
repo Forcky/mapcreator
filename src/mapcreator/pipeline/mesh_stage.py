@@ -36,7 +36,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, sports_grounds, street_items
+from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, playgrounds, sports_grounds, street_items
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -53,7 +53,7 @@ from mapcreator.core import sand as sand_core
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
 from mapcreator.core import stage_boards
-from mapcreator.core import distance_signs, rail_wires, road_guide, school_zones, speed_humps, town_names, tram_wires
+from mapcreator.core import distance_signs, platforms, rail_wires, road_guide, school_zones, speed_humps, town_names, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads, rail_and_paths, rail_ground, railways, retaining_walls, road_survey, shoulders
@@ -73,8 +73,8 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import (OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_SAND, OSM_SPEED_CAMERAS, OSM_STREET_ITEMS,
-                                       OSM_STREET_LIGHTS)
+from mapcreator.providers.base import (OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_PLATFORMS, OSM_ROAD_BARRIERS, OSM_SAND,
+                                       OSM_SPEED_CAMERAS, OSM_STREET_ITEMS, OSM_STREET_LIGHTS)
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -184,8 +184,8 @@ def _coarse_at(dem):
 
 
 def _stays(region, settings: Settings, work: WorkDir, c, dem) -> list | None:
-    """What keeps the ground under it where land is brought down to water on coarse heights (`water.sloped`): the houses
-    and railways the scenery stage and this one stand on the DEM's. None on a DEM that's fine throughout."""
+    """What keeps the ground under it where land is brought down to water on coarse heights (`water.sloped`): the houses,
+    railways and platforms the scenery stage and this one stand on the DEM's. None on a DEM that's fine throughout."""
     if getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M:
         if not hasattr(dem, "lidar_mask"):
             return None
@@ -194,7 +194,7 @@ def _stays(region, settings: Settings, work: WorkDir, c, dem) -> list | None:
         except Exception as e:  # noqa: BLE001 - the shores then stay as the DEM has them
             log.warning("shores left as they are: the LiDAR index is unavailable (%s: %s)", type(e).__name__, e)
             return None
-    out = [railways.zone(route_stage.rail_lines(work), 0.0)]
+    out = [railways.zone(route_stage.rail_lines(work), 0.0), platforms.zone(getattr(dem, "platforms", ()), 0.0)]
     if region.buildings is not None:
         try:  # the scenery stage's own box, so one read serves both
             out += list(region.buildings(reach.scenery_box(c["xy"]), settings))
@@ -238,9 +238,9 @@ LAWN_M = 40.0  # how far back from a street with a nature strip its houses and g
 
 
 def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, list] | None = None, lawns=None, sand=()):
-    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's or `sand`
-    (`core.paved.Roofs`), from the region's building footprints and what's mapped; None without any. `paths`: `beside_paths`;
-    `lawns`: `_lawns`.
+    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's, a
+    playground's or `sand` (`core.paved.Roofs`), from the region's building footprints and what's mapped; None without any.
+    `paths`: `beside_paths`; `lawns`: `_lawns`.
     The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
     if region.buildings is None:
         return None
@@ -268,10 +268,15 @@ def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, li
     yards += sports_grounds.grounds(pitches, sports_grounds.CONCRETE)
     sealed += sports_grounds.grounds(pitches, sports_grounds.SEALED)
     bare += sports_grounds.grounds(pitches, sports_grounds.BARE)
-    if not (len(footprints) or yards or bare or sealed or pitches or sand):
+    plays = mapped_playgrounds(region, settings, xy)
+    bare += playgrounds.grounds(plays, playgrounds.BARK)
+    if not (len(footprints) or yards or bare or sealed or pitches or plays or sand):
         return None
-    return paved_core.Roofs(footprints, yards, bare, sealed, lawns, sports_grounds.grounds(pitches, sports_grounds.COURT),
-                            sports_grounds.grounds(pitches, sports_grounds.GRASS), [s.shape for s in sand])
+    return paved_core.Roofs(
+        footprints, yards, bare, sealed, lawns,
+        courts=sports_grounds.grounds(pitches, sports_grounds.COURT) + playgrounds.grounds(plays, playgrounds.RUBBER),
+        ovals=sports_grounds.grounds(pitches, sports_grounds.GRASS) + playgrounds.grounds(plays, playgrounds.GRASS),
+        sand=[s.shape for s in sand] + playgrounds.grounds(plays, playgrounds.SAND))
 
 
 def _lawns(c, sec):
@@ -378,6 +383,18 @@ def mapped_sports_grounds(region, settings: Settings, xy: np.ndarray) -> list:
     return sports_grounds.settled(found, xy)
 
 
+def mapped_playgrounds(region, settings: Settings, xy: np.ndarray) -> list:
+    """The playgrounds beside the route (`core.playgrounds.settled`); none where they can't be read."""
+    if getattr(region, "playgrounds", None) is None:
+        return []
+    try:
+        found = region.playgrounds(shapely.LineString(xy).buffer(playgrounds.REACH_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("playgrounds unavailable (%s: %s)", type(e).__name__, e)
+        return []
+    return playgrounds.settled(found, xy)
+
+
 def mapped_sand(region, settings: Settings, xy: np.ndarray, look: grass.Look | None = None) -> list:
     """The beaches and sand beside the route (`core.sand.settled`), and in red country (`look`) the beaches alone; none
     where they can't be read."""
@@ -432,7 +449,9 @@ def _street_items(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, 
     placed, planned = street_items.plan(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
                                         {side: kerbs.kerbed(side) for side in "LR"} if kerbs is not None else None,
                                         footprints, zones, blocked)
-    built = street_items.build(placed, frame, _TopNear(meshes, frame, (*stub_closures.GROUND_PREFIXES, *PAVED)))
+    # One on a railway platform stands on the platform.
+    built = street_items.build(placed, frame, _TopNear(meshes, frame, (*stub_closures.GROUND_PREFIXES, *PAVED,
+                                                                       platforms.PREFIX)))
     if found:
         built.stats = {**planned, **built.stats}
         log.info("street items: %s", built.stats)
@@ -953,10 +972,51 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
                             _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])
 
 
-def level_railways(dem, work: WorkDir, c, sec):
-    """`dem` with its ground level under the railways near the route (`core.rail_ground`), for this stage and the scenery's."""
+def level_railways(dem, work: WorkDir, c, sec, region, settings: Settings):
+    """`dem` with its ground level under the railways near the route (`core.rail_ground`) and their platforms
+    (`core.platforms`), for this stage and the scenery's."""
+    doc = route_stage.rail_lines(work)
     half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
-    return rail_ground.level(dem, route_stage.rail_lines(work), c["xy"], half, TERRAIN_CORRIDOR_M)
+    level = rail_ground.level(dem, doc, c["xy"], half, TERRAIN_CORRIDOR_M)
+    if doc is None or getattr(region, "platforms", None) is None or race_track.venue(work) is not None:
+        return level
+    try:
+        found = region.platforms(shapely.LineString(c["xy"]).buffer(platforms.REACH_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("railway platforms unavailable (%s: %s)", type(e).__name__, e)
+        return level
+    stood, stats = platforms.plan(found, doc, level.sample, c["xy"], _low_road(c, sec, level.sample))
+    if found:
+        log.info("railway platforms: %d planned, %s", len(stood), stats)
+    return platforms.Ground(level, stood, c["xy"], half) if stood else level
+
+
+def _low_road(c, sec, sample) -> shapely.Geometry:
+    """The route's road and verges in plan, but for its bridges high enough to have a railway platform under them."""
+    low = np.ones(len(c["s"]), bool)
+    for a, b in bridges_core.rows(c):
+        low[a:b + 1] = c["z"][a:b + 1] - sample(*c["xy"][a:b + 1].T) < platforms.UNDER_M
+    return shapely.union_all(streets_core.bands(c["xy"], c["heading"], -sec["half_right"] - mesh.VERGE_M,
+                                                sec["half_left"] + mesh.VERGE_M, low))
+
+
+def _platforms(dem, region, settings: Settings, c, frame: LocalFrame, meshes: list, rails: list) -> platforms.Built:
+    """The railway platforms `level_railways` planned, beside the lines as drawn."""
+    stood = getattr(dem, "platforms", None)
+    if not stood or not rails:
+        return platforms.Built()
+    try:
+        buildings = region.buildings(reach.scenery_box(c["xy"]), settings) if region.buildings is not None else []
+    except Exception as e:  # noqa: BLE001 - it only says where no shelter need be made up
+        log.warning("no shelters on railway platforms: the buildings are unavailable (%s: %s)", type(e).__name__, e)
+        buildings = [p.shape for p in stood]
+    built = platforms.build(
+        stood, frame, _TopNear(rails, frame, (railways.TRACK_PREFIX,)),
+        _TopNear(meshes, frame, (*mesh.ROAD_PREFIXES, *stub_closures.GROUND_PREFIXES, *PAVED)),
+        _TopNear(meshes, frame, (*mesh.ROAD_PREFIXES, *PAVED)), c["xy"], buildings)
+    log.info("railway platforms: %s", built.stats)
+    return built
+
 
 
 def _railways(work: WorkDir, c, sec, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
@@ -1356,9 +1416,10 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
     """`roadside.guard_rails(behind=)` with the surveyed barriers' own distances from the road, standing on the ground
     built. `behind`, a kerbed road's, goes first. One coded only by how far out it is comes in towards the road where the
     ground out there is much above or below the road's edge, and the barrier either side of it bends in with it
-    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part. It also
-    comes in to meet a bridge's parapet or a tunnel's wall (`fixed`, per side: the stations with one), and
-    none stands on a sealed shoulder (`shoulder`: `shoulders.widths`) unless it's coded that near."""
+    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part. So does one of
+    OSM's, whose distance is a guess too. It also comes in to meet a bridge's parapet or a tunnel's wall (`fixed`, per
+    side: the stations with one), and none stands on a sealed shoulder (`shoulder`: `shoulders.widths`) unless it's coded
+    or surveyed that near."""
     s, xy, nrm = c["s"], c["xy"], cl.normals(c["heading"])
     half = {"L": sec["half_left"], "R": sec["half_right"]}
     slope = {"L": sec["slope_left"], "R": sec["slope_right"]}
@@ -1368,9 +1429,12 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
         kerbed = behind[k] if behind is not None else (np.full(len(s), np.nan), np.full(len(s), np.nan))
         off, up = (np.array(a, float) for a in kerbed)
         least = shoulders.behind(shoulder[k])
+        mapped = np.isfinite(survey.mapped[k])
+        beyond[k] = np.where(survey.traced[k], np.maximum(beyond[k], least), beyond[k])
+        beyond[k] = road_survey.flared(s, masks[k], beyond[k], mapped, least)
         # A rail that only the ground's slope puts there stands behind the shoulder too.
         beyond[k] = np.where(np.isnan(beyond[k]) & (shoulder[k] > 0), least, beyond[k])
-        mapped = np.isfinite(survey.mapped[k])
+        mapped &= ~survey.traced[k]
         beyond[k] = np.where(mapped, beyond[k], road_survey.towards(s, beyond[k], fixed[k]))
         rows = np.flatnonzero(masks[k] & np.isfinite(beyond[k]) & ~np.isfinite(off) & ~fixed[k])
         if len(rows):
@@ -1389,6 +1453,29 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
             up[lost] = -off[lost] * roadside.VERGE_FALL
         out[k] = (off, up)
     return out
+
+
+def _combined_barriers(work: WorkDir, region, c, sec, masks: dict, traced: dict, kinds: dict, behind: dict | None,
+                       apart: np.ndarray) -> list[combined.Item]:
+    """The safety barriers as built on a road with some of OSM's (`traced`), for the track's combined data
+    (`core.combined`): those, and the rails the ground's slope alone put there, credited to the heights they came from.
+    Not a bridge's own (`apart`), which are there because the bridge is."""
+    from mapcreator.providers.base import Attribution
+
+    path = work.root / profile_stage.STAGE / "attributions.json"
+    heights = [Attribution(**a) for a in work.read_json(profile_stage.STAGE, "attributions.json")] if path.exists() else []
+    look = {v: k for k, v in road_survey.CODES.items()}
+    places = roadside.rail_places(c["xy"], c["heading"], sec["half_left"], sec["half_right"], behind)
+    items = []
+    for k, side in (("L", "left"), ("R", "right")):
+        on = np.asarray(masks[k], bool) & (traced[k] | ~apart)
+        for a, b in combined.runs(on, traced[k], kinds[k]):
+            if on[a] and b > a:
+                items.append(combined.Item(
+                    shapely.LineString(places[k][a:b + 1]).simplify(0.05),
+                    [OSM_ROAD_BARRIERS] if traced[k][a] else heights,
+                    {"kind": look[int(kinds[k][a])], "side": side, "place": None if traced[k][a] else "estimated"}))
+    return items
 
 
 def _short_of_legs(behind: dict | None, sec) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -1805,7 +1892,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sec = work.arrays(section_stage.STAGE, "section.npz")
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
-    dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec)
+    dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec, region, settings)
     stays = _stays(region, settings, work, c, dem)
 
     frame = frame_for(c["xy"], c["z"])
@@ -2138,6 +2225,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                  behind=behind, kinds=rail_kinds)
         if survey_stats is not None:
             rail_stats["survey"] = survey_stats
+        if survey is not None and any(survey.traced[k].any() for k in "LR"):
+            combined.write(out, "safety_barriers", _combined_barriers(work, region, c, sec, masks, survey.traced, rail_kinds,
+                                                                      behind, on_bridge), region.to_lonlat())
         if on_bridge.any():
             rail_stats["on_bridges_m"] = round(float(on_bridge.sum() * (c["s"][1] - c["s"][0])), 1)
     meshes += rails
@@ -2368,8 +2458,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     rail_meshes, line_stats = _railways(work, c, sec, frame, meshes, off_lines, lines_built.banks)
     level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
     rail_wired = _rail_wires(work, region, settings, c, sec, frame, meshes, rail_meshes, off_lines, lines_built.decks)
-    meshes += lines_built.meshes + rail_meshes + level.meshes + rail_wired.meshes
-    for name, image in rail_wired.textures().items():
+    (out / f"{platforms.CONCRETE}.png").unlink(missing_ok=True)
+    stations = _platforms(dem, region, settings, c, frame, meshes, rail_meshes)
+    meshes += lines_built.meshes + rail_meshes + level.meshes + rail_wired.meshes + stations.meshes
+    for name, image in (*rail_wired.textures().items(), *stations.textures.items()):
         textures[name] = str(out / f"{name}.png")
         image.save(textures[name])
     (out / RAILWAYS).unlink(missing_ok=True)
@@ -2687,6 +2779,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **({road_wear.MATERIAL: road_wear.material()} if worn.meshes else {}),
             **wired.materials(),
             **rail_wired.materials(),
+            **stations.materials,
             # The bus stops' (`core.bus_stops`): the signs' faces brighter at night, no specular.
             **{name: m for name, m in bus_core.materials().items() if any(x.material == name for x in bus.meshes)},
             # The closures' (closure, closure_retro) and the police cars' (with their own KN5 and night values).
@@ -2741,6 +2834,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             credits.append(credit)
     if items.meshes:
         credits.append(OSM_STREET_ITEMS)
+    if stations.meshes:
+        credits.append(OSM_PLATFORMS)
     if sand and gmap is not None and gmap.yards is not None:
         credits.append(OSM_SAND)
         # A vegetation map has bare sand of its own (TASVEG's `OSM`), so the two make up one list of it.
@@ -2797,6 +2892,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"road_wear": worn.stats} if worn.meshes else {}) | (
         {"tram_wires": wired.stats} if wired.meshes else {}) | (
         {"rail_wires": rail_wired.stats} if rail_wired.meshes else {}) | (
+        {"platforms": stations.stats} if stations.stats else {}) | (
         {"retaining_walls": walls.stats()} if walls is not None else {}) | (
         {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
          | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}

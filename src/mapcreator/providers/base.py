@@ -136,9 +136,25 @@ OSM_SPORTS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Playgrounds from the local OSM index (`osm.playgrounds`), with made-up equipment: a Produced Work too.
+OSM_PLAYGROUNDS = Attribution(
+    dataset="Playgrounds",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Benches, bins, post boxes and the like from the local OSM index (`osm.street_items`): a Produced Work too.
 OSM_STREET_ITEMS = Attribution(
     dataset="Benches, bins, post boxes and phone boxes",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Railway and tram platforms from the local OSM index (`osm.platforms`): a Produced Work too.
+OSM_PLATFORMS = Attribution(
+    dataset="Railway and tram platforms",
     holder="© OpenStreetMap contributors",
     licence="ODbL 1.0",
     licence_url="https://www.openstreetmap.org/copyright",
@@ -170,6 +186,15 @@ OSM_STREETS = Attribution(
 # Fences, walls and hedges from the local OSM index (`osm.barriers`), built into models: a Produced Work.
 OSM_BARRIERS = Attribution(
     dataset="Fences, walls and hedges",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Guard rails, concrete and wire rope barriers from the local OSM index (`osm.road_barriers`), built into models: a Produced
+# Work too.
+OSM_ROAD_BARRIERS = Attribution(
+    dataset="Guard rails and other safety barriers",
     holder="© OpenStreetMap contributors",
     licence="ODbL 1.0",
     licence_url="https://www.openstreetmap.org/copyright",

@@ -135,7 +135,7 @@ def test_about_page_runs_no_script_and_links_only_to_what_exists():
     assert not re.search(r"<script\b|<style\b|\sstyle\s*=|\son[a-z]+\s*=", html, re.I)
     assert "javascript:" not in html.lower()
     local = [ref for ref in re.findall(r'(?:src|href)="([^"]+)"', html)
-             if not ref.startswith(("https://", "#", "data:")) and not ref.endswith("/")]
+             if not ref.startswith(("https://", "#", "data:")) and not ref.partition("#")[0].endswith("/")]
     assert local and [ref for ref in local if not (STATIC / ref).is_file()] == []
     # The map page links to it, and it says what is kept about people.
     assert 'href="about.html"' in INDEX.read_text(encoding="utf-8")

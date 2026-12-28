@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mapcreator.core.twistiness import BEND_DEG, MOST_DEG, bends, best_stretch
+from mapcreator.core.twistiness import BEND_DEG, MOST_DEG, bends, best_stretch, stretches
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 import find_twisty_roads as finder  # noqa: E402
@@ -69,6 +69,19 @@ def test_the_best_stretch_of_a_long_road_is_where_its_bends_are():
     assert end - start == 3000 and start < 6500 and end > 7300
     assert b.between(start, end).per_km > 2 * b.per_km
     assert best_stretch(b, 1e6) == (0.0, b.length_m)
+
+
+def test_a_long_road_is_cut_into_its_twistiest_stretch_and_what_is_left_on_either_side():
+    twisty = [p for _ in range(8) for p in (60, (50, 70), 60, (50, -70))]  # 2.9 km
+    b = bends(drive(6000, *twisty, 6000))
+    assert stretches(b, (8000.0,), 3000.0) == [(0.0, 8000.0), (8000.0, b.length_m)]
+    assert stretches(b, (1e6,), 3000.0) == [(0.0, b.length_m)]
+    assert stretches(b, (8000.0,), 7000.0) == [(0.0, 8000.0)]  # what's left is too short to keep
+    assert stretches(b, (8000.0,), 1e6) == []
+    # The bends alone are far twistier than 8 km with them in, so where a shorter stretch may be taken it is.
+    cut = stretches(b, (8000.0, 3000.0), 3000.0, gain=1.5)
+    assert cut == [(0.0, 5000.0), (5000.0, 8000.0), (8000.0, b.length_m)]
+    assert [round(b.between(*s).per_km) for s in cut] == [0, pytest.approx(355, abs=20), 0]
 
 
 def _way(osm_id, nodes, at, **tags):

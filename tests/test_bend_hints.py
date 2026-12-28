@@ -352,6 +352,46 @@ def test_a_bend_already_hinted_low_enough_gets_no_second_hint():
     assert len(weak) == 1 and weak[0].pace == pytest.approx(found.pace, abs=0.011)
 
 
+# Like Mount Crosby Road at 1.64 km (29 Dec 2026): a bend of 187 m opens out over a crest of 190 m, taken at 156 km/h.
+OPENING = {"radii": (1000, 1000, 187, 187, 390, 820, 1000), "where": (1430, 1480, 1500, 1515, 1540, 1555, 1570)}
+SHARP_CREST = {"grades": ([0, 1400, 1450, 1520, 1558, 1700, 1800], [0, 0, 0.1, 0.1, -0.1, -0.1, 0]), "total": 3000.0}
+
+
+def test_a_crest_that_throws_a_turning_car_wide_gets_a_hint():
+    line = closing_line(**OPENING, **SHARP_CREST)
+    assert ai_line.grip_hints(line) == [] == ai_line.entry_hints(line)  # nowhere is the bend too tight for the speed
+    hints = ai_line.bend_hints(line)
+    assert len(hints) == 1
+    hint = hints[0]
+    assert hint.wide_m > ai_line.CREST_SLIDE_M and hint.crest_radius_m == pytest.approx(190, rel=0.15)
+    assert hint.radius_m == pytest.approx(187, abs=1) and 1520 < hint.at < 1560
+    assert 1400 < hint.start < 1450 and hint.at < hint.end < 1620  # from before the bend to where the car has its grip back
+    assert hint.road_kmh < hint.ai_kmh - 10 and 0.62 <= hint.pace < 0.9
+    assert ai_line.crest_hints(line, hints) == []  # with it, the car isn't thrown wide
+
+
+def test_neither_the_sharp_crest_nor_the_bend_throws_a_car_wide_alone():
+    assert ai_line.bend_hints(closing_line(**OPENING, total=3000.0)) == []
+    straight = closing_line(radii=(1000, 1000), where=(0, 3000), **SHARP_CREST)
+    assert ai_line.bend_hints(straight) == []
+    gentle = SHARP_CREST | {"grades": ([0, 1400, 1450, 1500, 1700, 1800], [0, 0, 0.1, 0.1, -0.1, 0])}  # 1,000 m
+    assert ai_line.bend_hints(closing_line(**OPENING, **gentle)) == []
+
+
+def test_a_car_is_carried_wide_only_while_its_tyres_have_too_little():
+    n = 120
+    level, turn, car = np.zeros(n), np.ones(n), np.full(n, 40.0)
+    crest = np.where((np.arange(n) >= 40) & (np.arange(n) < 70), 1 / 170, 0.0)  # next to no weight on the tyres
+    radius = np.full(n, 400.0)
+    assert ai_line.crest_slides(radius, level, turn, car).max() == 0
+    wide = ai_line.crest_slides(radius, crest, turn, car)
+    assert wide[:41].max() < 0.01 and wide.max() > 1 and 68 <= np.argmax(wide) < 90 and wide[-1] < wide.max()
+    assert ai_line.crest_slides(radius, crest, turn, car, level + 0.45).max() == 0  # steep banking holds it
+    # Where the line turns the other way, the slide starts again from nothing.
+    other = ai_line.crest_slides(radius, crest, np.where(np.arange(n) < 55, 1.0, -1.0), car)
+    assert other[55] < 0.05 and other.max() < wide.max() / 2
+
+
 def test_a_circuit_has_such_a_bend_found_across_its_start_line():
     lap = closing_line(**CLOSING, **OVER_A_CREST, total=2400.0)
     lap.pos[:, 1] = np.interp(lap.length, [0, 1800, lap.length[-1]], [0, 0, lap.pos[0, 1] - lap.pos[-1, 1]]
@@ -530,4 +570,18 @@ def test_the_validator_says_when_a_car_has_to_brake_while_it_turns(tmp_path):
     assert warning.startswith(f"main: the 41 m bend at {bend.start:.0f}-{bend.end:.0f} m along the AI line (over a ")
     assert (f"having to brake for it while it turns, the car may do {bend.ai_kmh:.0f} km/h at {bend.at:.0f} m, where "
             f"the grip left allows {bend.road_kmh:.0f} km/h") in warning
+    assert warning.endswith(f"a hint of {bend.pace:g} is written there")
+
+
+def test_the_validator_says_when_a_crest_throws_a_car_wide(tmp_path):
+    line = closing_line(**OPENING, **SHARP_CREST)
+    length = float(line.station[-1] + layout.AI_END_SHORT_M)
+    written, ini = _layout(tmp_path, line, ai_line.pace_hints(length, layout.finish_distance(length), line=line,
+                                                              bends=ai_line.bend_hints(line)))
+    bend = ai_line.bend_hints(written)[0]
+    rep = validate.Report()
+    validate.bend_hint_checks(rep, "main", written, LevelRoad(), ini)
+    warning = next(w for w in rep.warnings if "wide" in w)
+    assert rep.ok and warning.startswith(f"main: the {bend.radius_m:.0f} m bend at {bend.start:.0f}-{bend.end:.0f} m along")
+    assert f"the car may slide {bend.wide_m:.1f} m wide at {bend.ai_kmh:.0f} km/h, and should do {bend.road_kmh:.0f}" in warning
     assert warning.endswith(f"a hint of {bend.pace:g} is written there")

@@ -1,0 +1,1213 @@
+"""A finished track as a BeamNG.drive level (`docs/beamng.md`): the files it's written in, and that they agree."""
+
+import dataclasses
+import io
+import json
+import shutil
+import struct
+import zipfile
+from xml.etree import ElementTree
+
+import numpy as np
+import pytest
+import shapely
+from PIL import Image
+from scipy import ndimage
+from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
+
+from mapcreator import config
+from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
+                             snow, sports_grounds, street_lights, textures, treefx)
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
+from mapcreator.job import Job
+from mapcreator.pipeline import beamng_level, beamng_track
+from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.osm import roads as osm_roads
+
+ROUTE = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
+
+
+def square(z=0.0, half=10.0, material="m"):
+    pos = np.array([[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]], float)
+    return formats.Part(material, pos, np.tile([0.0, 0, 1], (4, 1)), pos[:, :2] / 7, np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+# -- files ---------------------------------------------------------------------------------------------------------------
+
+def test_our_axes_turn_into_the_game_s_without_turning_a_face_over():
+    assert from_ac([1.0, 2.0, 3.0]).tolist() == [1.0, -3.0, 2.0]  # east, up, south -> east, north, up
+    a, b, c = np.array([[0.0, 0, 0], [0, 0, 1], [1, 0, 0]])  # faces up (+y)
+    assert np.cross(b - a, c - a)[1] > 0
+    assert np.cross(from_ac(b) - from_ac(a), from_ac(c) - from_ac(a))[2] > 0
+
+
+def test_a_terrain_file_is_laid_out_as_documented():
+    heights = np.arange(16, dtype=np.uint16).reshape(4, 4) * 1000
+    layers = np.zeros((4, 4), np.uint8)
+    layers[3, 3], layers[0, 1] = 1, formats.HOLE
+    data = formats.ter(heights, layers, ["grass", "rock"])
+    assert data[:5] == bytes([9]) + struct.pack("<I", 4)
+    assert struct.unpack_from("<16H", data, 5) == tuple(heights.ravel())  # the south row first, west to east
+    assert data[5 + 32:5 + 48] == layers.tobytes()
+    assert data[5 + 48:] == struct.pack("<I", 2) + b"\x05grass\x04rock"
+    back = formats.read_ter(data)
+    assert np.array_equal(back[0], heights) and np.array_equal(back[1], layers) and back[2] == ["grass", "rock"]
+
+
+@pytest.mark.parametrize("size, names", [(3, ["a"]), (4, []), (4, [""])])
+def test_a_terrain_the_game_can_t_read_is_refused(size, names):
+    with pytest.raises(ValueError):
+        formats.ter(np.zeros((size, size), np.uint16), np.zeros((size, size), np.uint8), names)
+
+
+def test_a_shape_reads_back_as_it_was_with_its_details_and_what_s_felt():
+    text = formats.dae([(200, [square(material="road")]), (20, [square(1.0, material="road"), square(2.0, material="kerb")])],
+                       collision=square(3.0, material="road"), billboard_px=5)
+    parts = formats.read_dae(text)
+    assert list(parts) == ["d0_0_a200", "d1_0_a20", "d1_1_a20", "Colmesh-1"]
+    assert [p.material for p in parts.values()] == ["road", "road", "kerb", "road"]
+    p = parts["d1_1_a20"]
+    want = square(2.0)
+    assert np.allclose(p.pos, want.pos) and np.allclose(p.nrm, want.nrm) and np.allclose(p.uv, want.uv, atol=1e-4)
+    assert np.array_equal(p.tri, want.tri)
+    assert "<up_axis>Z_UP</up_axis>" in text
+    base = next(n for n in ElementTree.fromstring(text).iter(f"{{{formats.COLLADA}}}node") if n.get("name") == "base00")
+    assert [n.get("name") for n in base] == ["bb_autobillboard5", "start01"]
+
+
+def test_a_big_part_is_cut_into_pieces_that_together_are_the_same():
+    n = 400
+    pos = np.random.default_rng(1).random((3 * n, 3))
+    part = formats.Part("m", pos, pos, pos[:, :2], np.arange(3 * n).reshape(-1, 3))
+    pieces = formats.split(part, 300)
+    assert len(pieces) > 3 and max(len(p.pos) for p in pieces) <= 300
+    assert np.allclose(np.concatenate([p.pos[p.tri] for p in pieces]), pos[part.tri])
+
+
+@pytest.mark.parametrize("direction", [(0, 1), (0, -1), (1, 0), (-0.6, 0.8)])
+def test_a_start_s_matrix_turns_a_car_s_front_along_the_road(direction):
+    m = np.array(formats.facing(direction)).reshape(3, 3).T  # written column by column
+    assert np.allclose(m @ [0, -1, 0], [*direction, 0]) and np.isclose(np.linalg.det(m), 1)
+
+
+def test_a_turn_is_counter_clockwise_seen_from_above():
+    m = np.array(formats.turned(30)).reshape(3, 3).T
+    assert np.allclose(m @ [1, 0, 0], [np.sqrt(3) / 2, 0.5, 0], atol=1e-5) and np.isclose(np.linalg.det(m), 1)
+
+
+def test_every_slot_of_a_terrain_material_is_filled():
+    shared = {k: f"/{k}.png" for k in ("colour", "grey_macro", "grey_detail", "normal", "normal_macro", "normal_detail", "rough",
+                                       "white", "half")}
+    m = formats.terrain_material("x_ground", "GRASS", shared, 16.0)
+    slots = [k for k in m if k.endswith("Tex")]
+    assert len(slots) == 15 and all(m[f"{k}Size"] > 0 for k in slots)
+    assert m["baseColorBaseTex"] == "/colour.png" and m["baseColorBaseTexSize"] == 16.0
+
+
+# -- the ground ------------------------------------------------------------------------------------------------------------
+
+def test_the_terrain_is_as_fine_as_the_road_s_span_lets_it_be():
+    short = ground.fitting(np.array([[0.0, 0], [700, 300]]))
+    assert (short.cell, short.size) == (1.0, 1024)
+    long = ground.fitting(np.array([[0.0, 0], [3900, 100]]))
+    assert (long.cell, long.size) == (1.0, 4096)
+    for span, cell in ((6000, 2), (9000, 4), (30_000, 8), (60_000, 16)):
+        longer = ground.fitting(np.array([[0.0, 0], [span, 100]]))
+        assert (longer.cell, longer.size) == (cell, 4096)
+        assert longer.inside(np.array([[0.0, 0], [span, 100]])).all()
+    with pytest.raises(ValueError):
+        ground.fitting(np.array([[0.0, 0], [66_000, 0]]))
+
+
+def test_the_highest_triangle_over_a_post_gives_its_height_and_its_kind():
+    grid = ground.Grid(0, 0, 1.0, 64)
+    tilted = np.array([[[0, 0, 0], [40, 0, 40], [40, 40, 40]], [[0, 0, 0], [40, 40, 40], [0, 40, 0]]], float)
+    over = square(100.0, 5.0)
+    over = (over.pos + (20, 20, 0))[over.tri]
+    top, which = ground.rasterise(grid, np.concatenate([over, tilted]), np.array([7, 7, 1, 2]), chunk=300)
+    assert np.allclose(top[10, :11], np.arange(11), atol=1e-4) and top[20, 20] == 100
+    assert which[20, 20] == 7 and which[2, 30] == 1 and which[30, 2] == 2
+    assert which[50, 50] == 255 and np.isnan(top[50, 50])
+
+
+def test_the_ground_stays_under_the_road_and_meets_what_s_beside_it():
+    grid = ground.Grid(-128, -128, 1.0, 256)
+    x, y = grid.points()
+    data = (0.05 * x + 10).astype(np.float32)
+    built_ = np.where(np.abs(x) < 110, data + 1, np.nan)
+    laid = np.where(np.abs(x) <= 5, 10.5 + 0.05 * x, np.nan)
+    z = ground.heights(grid, data, built_, laid, np.full_like(data, np.nan))
+    under = laid - z
+    assert np.allclose(under[60, np.abs(x[60]) == 5], ground.UNDER_M[0], atol=1e-4)
+    assert np.allclose(under[60, np.abs(x[60]) <= 3], ground.UNDER_M[2], atol=1e-4)
+    assert np.allclose((z - data)[60, (np.abs(x[60]) > 6) & (np.abs(x[60]) < 40)], 1, atol=1e-4)  # the track's own ground
+    # That's a bank half a metre over the road: next to it, it starts level with the road, and never comes up through it.
+    assert np.allclose(z[60, np.abs(x[60]) == 6], (10.5 + 0.05 * x[60])[np.abs(x[60]) == 6], atol=1e-4)
+    assert np.allclose((z - data)[60, np.abs(x[60]) > 100], 0, atol=1e-4)  # the height data's
+
+
+def test_a_pond_has_a_bed_and_a_gap_in_the_data_is_filled():
+    grid = ground.Grid(0, 0, 1.0, 64)
+    data = np.full((64, 64), 5.0, np.float32)
+    data[:10, :10] = np.nan
+    none = np.full((64, 64), np.nan, np.float32)
+    water = none.copy()
+    water[30:50, 30:50] = 5.0
+    z = ground.heights(grid, data, none, none, water)
+    assert z[0, 0] == 5.0
+    assert z[30, 40] == pytest.approx(5 - 0.25) and z[40, 40] == pytest.approx(5 - ground.WATER_BED[2])
+    assert (z[np.isfinite(water)] < 5).all()
+
+
+def hills(grid, high=3.0, long=37.0):
+    x, y = grid.points()
+    return (high * np.sin(x / long) * np.cos(y / long)).astype(np.float32)
+
+
+def test_coarse_ground_goes_down_only_where_something_lies_too_low_over_it():
+    grid = ground.Grid(-512, -512, 8.0, 128)
+    z = hills(grid)
+    # A road over the hills, level across and following them along its middle every 5 m: in places under the ground.
+    y = np.arange(-300, 301, 5.0)
+    mid = 3 * np.sin(0 / 37) * np.cos(y / 37) + 0.05 * np.cos(y / 5)
+    left, right = np.column_stack([np.full(len(y), -4), y, mid]), np.column_stack([np.full(len(y), 4), y, mid])
+    road = np.concatenate([np.stack([left[:-1], right[:-1], right[1:]], 1), np.stack([left[:-1], right[1:], left[1:]], 1)])
+    none = np.zeros((128, 128), bool)
+    low = ground.sunk(grid, z, road, np.full(len(road), 0.15), none)
+    assert (low <= z).all() and (low < z - 0.05).any()
+    gap = ground.along_edges(road, 0.5)
+    gap = gap[:, 2] - grid.height(low, gap)
+    assert gap.min() > 0.14
+    assert np.array_equal(low[:, :60], z[:, :60])  # nothing lies there
+    holes = ground.squares(grid, road)
+    assert np.array_equal(ground.sunk(grid, z, road, np.full(len(road), 0.15), holes), z)  # no ground there to come through
+
+
+def test_a_triangle_smaller_than_a_square_is_found_and_so_is_the_inside_of_a_big_one():
+    grid = ground.Grid(0, 0, 10.0, 16)
+    small = np.array([[[33, 41, 0], [35, 41, 0], [35, 43, 0]]], float)
+    assert np.argwhere(ground.squares(grid, small)).tolist() == [[4, 3]]
+    big = np.array([[[1, 1, 0], [149, 1, 0], [1, 149, 0]]], float)
+    assert ground.squares(grid, big)[:7, :7].all()
+    assert not ground.squares(grid, np.zeros((0, 3, 3))).any()
+
+
+def test_ground_under_a_bridge_is_the_ground_and_not_its_deck():
+    built_, laid = np.zeros((4, 4), np.float32), np.full((4, 4), 0.1, np.float32)
+    laid[1], built_[3] = 6.0, np.nan
+    got = ground.under_decks(laid, built_)
+    assert np.isnan(got[1]).all() and np.isfinite(got[[0, 2, 3]]).all()
+
+
+def test_far_land_takes_over_from_the_track_s_own_without_a_step():
+    near, far = np.full((8, 200), np.nan, np.float32), np.full((8, 200), 10.0, np.float32)
+    near[:, :50] = 14.0
+    z = ground.joined(near, far, 8.0)
+    assert (z[:, :50] == 14).all() and (z[:, -100:] == 10).all()
+    assert np.abs(np.diff(z, axis=1)).max() < 0.2
+    assert np.array_equal(ground.joined(np.full_like(far, np.nan), far, 8.0), far)
+
+
+def test_ground_laid_over_the_terrain_goes_down_under_it_only_where_it_ends():
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    z = np.full((64, 64), -0.05, np.float32)
+    x = np.arange(-10.0, 11, 10)
+    pos = np.array([[a, b, 0] for b in x for a in x])
+    tri = np.array([t for i in (0, 1, 3, 4) for t in ([i, i + 1, i + 4], [i, i + 4, i + 3])])
+    part = formats.Part("m", pos, np.tile([0.0, 0, 1], (9, 1)), pos[:, :2], tri)
+    use = pos[tri].mean(axis=1)[:, 1] < 0  # its southern half
+    laid = ground.dipped(grid, z, part, use, ground.corners(pos[tri[~use]]))
+    assert len(laid.tri) == 4
+    end = laid.pos[:, 1] == 0
+    assert np.allclose(laid.pos[end, 2], -0.05 - ground.EDGE_UNDER_M) and (laid.pos[~end, 2] == 0).all()
+
+
+def test_heights_survive_being_stored():
+    z = np.array([[-11.3, 0.0], [248.45, 331.0]], np.float32)
+    stored, low, span = ground.stored(z)
+    assert np.allclose(stored * (span / formats.HEIGHT_STEPS) + low, z, atol=0.01)
+
+
+def test_far_ground_is_kept_only_outside_the_terrain_and_goes_down_under_its_edge():
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    z = np.zeros((64, 64), np.float32)
+    assert ground.beyond(grid, z, square(0.0, 10.0)) is None
+    far = square(0.0, 10.0)
+    far.pos = np.vstack([far.pos, far.pos + (100, 0, 0), far.pos[:1] + (0, -100, 0)])
+    far.nrm, far.uv = np.tile([0.0, 0, 1], (9, 1)), np.zeros((9, 2))
+    far.tri = np.vstack([far.tri, far.tri + 4, [8, 1, 0]])
+    left = ground.beyond(grid, z, far)
+    assert len(left.tri) == 3
+    inside = grid.inside(left.pos)
+    assert inside.sum() == 2 and (left.pos[inside, 2] == -6).all() and (left.pos[~inside, 2] == 0).all()
+
+
+# -- plants ----------------------------------------------------------------------------------------------------------------
+
+def test_every_plant_a_road_can_have_has_its_pictures():
+    for name in (*treefx.MODEL_NAMES, *treefx.SHRUBS, treefx.TREE_FERN):
+        used = {m for lod in treefx.model(name).lods for m in lod}
+        assert used <= set(plants.PICTURES), name
+
+
+def test_the_wind_moves_a_tree_s_leaves_and_leaves_its_wood_alone():
+    model = treefx.model("euc_tall")
+    parts = formats.read_dae(plants.shape(model, {"bark": "b", "leaves": "l"}))
+    for name, p in parts.items():
+        if name.startswith("Colmesh"):
+            assert p.rgb is None
+        elif p.material == "b":
+            assert not p.rgb.any()
+        else:
+            out = np.hypot(p.pos[:, 0], p.pos[:, 1])
+            red, green, blue = p.rgb.T
+            assert set(red) == {plants.LEAF_FLUTTER} and 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
+            assert np.corrcoef(out, blue)[0, 1] > 0.9 and blue.max() <= 1  # the further out, the further it swings
+    tall, low = (plants.definition(n, "", treefx.model(n)) for n in ("euc_tall", "manuka_shrub"))
+    assert 0 < tall["trunkBendScale"] < low["trunkBendScale"] < 0.07  # the most the game's own trees have
+
+
+def test_a_tree_has_three_details_its_own_materials_and_a_trunk_that_stops_a_car():
+    model = treefx.model("euc_young")
+    parts = formats.read_dae(plants.shape(model, {"bark": "b", "leaves": "l"}))
+    assert {n.rsplit("_a", 1)[-1] for n in parts} == {*map(str, plants.DETAIL_PX), "Colmesh-1"}
+    assert max(p.pos[:, 2].max() for p in parts.values()) == pytest.approx(model.box[0], abs=0.6)
+    felt = parts["Colmesh-1"]
+    corners = felt.pos[felt.tri]
+    out = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    middle = corners.mean(axis=1) - felt.pos.mean(axis=0)
+    assert ((out * middle).sum(axis=1) > 0).all()  # every face looks outwards
+
+
+def test_grass_takes_the_ground_s_colour_and_keeps_its_own_stalks():
+    atlas = grassfx.atlas()
+    im = np.asarray(plants.tinted(atlas, np.array([120.0, 100.0, 60.0])), float)
+    x, y, w, h = grassfx.POA.pixels()
+    cell = im[y:y + h, x:x + w][np.asarray(atlas)[y:y + h, x:x + w, 3] > 200][:, :3]
+    assert np.allclose(cell[:, 0] / cell[:, 1], 1.2, atol=0.05)
+    assert np.array_equal(im[..., 3], np.asarray(atlas, float)[..., 3])
+
+
+def test_light_comes_through_a_leaf():
+    m = formats.material("grass", "/c.png", leaf=True)
+    assert m["subSurface"] is True and m["subSurfaceIntensity"] == 1 and m["invertBackFaceNormals"] is True
+    assert "subSurface" not in formats.material("road", "/c.png")
+
+
+def test_ground_cover_grows_where_grass_does():
+    look = grass.TASMANIA
+    assert plants.cover("c", "l", "m", grass.BY_KEY[grass.FOREST], look) is None
+    for kind in (grass.PASTURE, grass.TUSSOCK, grass.ROUGH):
+        c = plants.cover("c", "l", "m", grass.BY_KEY[kind], look)
+        assert 0 < len(c["Types"]) <= plants.MOST_KINDS
+        for t in c["Types"]:
+            u, v, w, h = t["billboardUVs"]
+            assert 0 <= u and u + w <= 1 and 0 <= v and v + h <= 1
+            assert t["layer"] == "l" and t["probability"] > 0 and t["sizeMin"] <= t["sizeMax"]
+
+
+def test_every_look_has_grass_to_grow():
+    assert all(beamng_level.grass_atlas(look) in grassfx.LAYOUTS for look in grass.LOOKS.values())
+
+
+# -- seasons -----------------------------------------------------------------------------------------------------------------
+
+LINE = snow.Line((None,) * 4 + (1900, 1500, 1400, 1400, 1500, 1800, None, None), 140.0)
+
+
+def test_snow_lies_as_high_as_in_the_season_s_month():
+    summer, autumn, winter, spring = (seasons.look(s, LINE, 1000.0, 1600.0, 2200.0) for s in seasons.Season)
+    assert not summer.snow and not summer.snowfall and summer.snowy_trees_m is None
+    assert [*winter.snow.values()] == [snow.PATCHY, snow.BROKEN, snow.FULL] and [*winter.snow] == sorted(winter.snow)
+    assert min(winter.snow) < 1400 < min(spring.snow) < 1800 < min(autumn.snow) + 250  # patches start below where half is white
+    assert winter.snowfall and not autumn.snowfall
+    assert not seasons.look(seasons.Season.WINTER, None, 1000.0, 1600.0, 2200.0).snow  # a place without a snow line
+    assert not seasons.look(seasons.Season.WINTER, LINE, 0.0, 300.0, 400.0).snow  # and one under it
+    x, y = np.arange(0, 400, 2.0), np.arange(0, 300, 2.0)
+    for z, state in ((-400.0, snow.BARE), (1100.0, snow.FULL)):
+        assert (seasons.states(winter, x, y, np.full((150, 200), z), np.zeros((150, 200))) == state).all()
+    assert not seasons.states(winter, x, y, np.full((150, 200), 1100.0), np.full((150, 200), 1.5)).any()  # none on a cliff
+
+
+def test_the_snow_on_a_mesh_is_the_terrain_s_beside_it():
+    look = seasons.look(seasons.Season.WINTER, LINE, 1000.0, 1600.0, 2200.0)
+    x, y = np.meshgrid(np.arange(0, 1500, 25.0), np.arange(0, 1500, 25.0))
+    n = x.shape[0]
+    a = (np.arange(n - 1) * n + np.arange(n - 1)[:, None]).ravel()
+    slope = formats.Part("m", np.column_stack([x.ravel(), y.ravel(), x.ravel() * 0.5]), np.tile([0.0, 0, 1], (n * n, 1)),
+                         np.column_stack([x.ravel(), y.ravel()]), np.vstack([np.column_stack([a, a + 1, a + n + 1]), np.column_stack([a, a + n + 1, a + n])]))
+    for far in (False, True):
+        pieces = seasons.lying(look, slope, "terrain", far=far)
+        assert {s for _, s in pieces} == {snow.BARE, snow.PATCHY, snow.BROKEN, snow.FULL}
+        area = [np.linalg.norm(np.cross(*(p.pos[p.tri[:, k]] - p.pos[p.tri[:, 0]] for k in (1, 2))), axis=1).sum() / 2 for p, _ in pieces]
+        assert sum(area) == pytest.approx(1475**2 * np.hypot(1, 0.5), rel=1e-4)
+        assert all((np.cross(p.pos[p.tri[:, 1]] - p.pos[p.tri[:, 0]], p.pos[p.tri[:, 2]] - p.pos[p.tri[:, 0]])[:, 2] > 0).all() for p, _ in pieces)
+    middle = {s: p.pos[p.tri].mean(axis=1) for p, s in seasons.lying(look, slope, "terrain")}
+    for s, at in middle.items():
+        there = [seasons.states(look, q[:1], q[1:2], np.array([[q[2]]]), np.zeros((1, 1)))[0, 0] for q in at[::40]]
+        assert set(there) == {s}
+    assert [s for _, s in seasons.lying(look, slope, "road")] == [snow.BARE]  # the road is cleared
+    assert {s for _, s in seasons.lying(look, slope, "roof_red")} == {snow.BARE, snow.FULL}  # and a roof has all or none
+
+
+def test_only_the_trees_that_turn_do_and_only_high_ones_are_snowy():
+    at = np.array([[0.0, 0, 0], [0, 0, 1500]])
+    looks = {s: seasons.look(s, LINE, 1000.0, 1600.0, 2600.0) for s in seasons.Season}
+    assert {s: [*looks[s].leaves("deciduous", at)] for s in looks} == {
+        "summer": ["", ""], "autumn": ["turned"] * 2, "winter": ["bare"] * 2, "spring": ["", ""]}
+    assert [*looks["winter"].leaves("euc_tall", at)] == ["", "snowy"] and [*looks["summer"].leaves("euc_tall", at)] == ["", ""]
+
+
+@pytest.mark.parametrize("name", ["leaves", "street"])
+def test_leaves_turn_go_or_take_snow(name):
+    green = plants.PICTURES[name]()
+    was = np.asarray(green, float)
+    solid = was[..., 3] > 200
+    turned, bare, snowy = (np.asarray(seasons.leaves(name, green, how), float) for how in (seasons.TURNED, seasons.BARE, seasons.SNOWY))
+    assert turned.shape == bare.shape == snowy.shape == was.shape
+    assert (was[solid].mean(axis=0)[1] > was[solid].mean(axis=0)[0]) and turned[solid].mean(axis=0)[0] > 1.2 * turned[solid].mean(axis=0)[1]
+    assert (turned[..., 3] == was[..., 3]).all() and snowy[solid][:, :3].mean() > was[solid][:, :3].mean() + 20
+    for (x0, y0, x1, y1), _ in seasons._cells(name):  # every spray has twigs, and far less of them than of leaves
+        assert 0.01 < (bare[y0:y1, x0:x1, 3] > 127).mean() < 0.25
+
+
+# -- a whole level -----------------------------------------------------------------------------------------------------------
+
+def a_level(work, out, cells=ground.CELLS_M, season=seasons.Season.SUMMER, snow_line=None):
+    with pytest.MonkeyPatch.context() as m:
+        region = made_up_region(ROUTE.waypoints)
+        m.setattr(ground, "CELLS_M", cells)
+        m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
+        m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
+        return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", season=season)
+
+
+@pytest.fixture(scope="module")
+def level(built, tmp_path_factory):  # noqa: F811
+    """The made-up block of `test_circuit`, as a level."""
+    work, _ = built
+    out = tmp_path_factory.mktemp("beamng")
+    before = {p: p.stat().st_mtime_ns for p in work.root.rglob("*")}
+    stats = a_level(work, out)
+    assert {p: p.stat().st_mtime_ns for p in work.root.rglob("*")} == before  # it changes nothing it reads
+    return out, stats, work
+
+
+@pytest.fixture(scope="module")
+def coarse(built, tmp_path_factory):  # noqa: F811
+    """The same with a height every 4 m, as a road that spans 10 km has."""
+    out = tmp_path_factory.mktemp("beamng_coarse")
+    return out, a_level(built[0], out, (4.0,)), built[0]
+
+
+def land_of(root):
+    """The terrain of a level: its grid, its heights and its layers."""
+    block = next(o for o in check.objects(root) if o["class"] == "TerrainBlock")
+    stored, layers, _ = formats.read_ter((root / "theTerrain.ter").read_bytes())
+    z = stored * (block["maxHeight"] / formats.HEIGHT_STEPS) + block["position"][2]
+    return ground.Grid(*block["position"][:2], block["squareSize"], len(stored)), z, layers
+
+
+def shapes(root, kind):
+    """The parts of a level's shapes of one kind, where they stand."""
+    for o in check.objects(root):
+        if o["class"] == "TSStatic" and o["name"].startswith(kind):
+            for p in formats.read_dae((root / o["shapeName"].removeprefix("/levels/the_block/")).read_text(encoding="utf-8")).values():
+                p.pos = p.pos + o["position"]
+                yield o, p
+
+
+def test_a_level_s_files_agree_with_each_other(level):
+    out, stats, _ = level
+    root = out / "levels" / "the_block"
+    assert check.problems(root) == []
+    assert sum(stats["trees"].values()) > 100 and stats["terrain"] == [1024, 1.0]
+    with zipfile.ZipFile(out / "the_block.zip") as z:
+        assert {n for n in z.namelist()} == {
+            p.relative_to(out).as_posix() for folder in (root, out / "gameplay") for p in folder.rglob("*") if p.is_file()}
+    text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
+    assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
+
+
+def test_the_ground_never_comes_through_the_road(level):
+    root = level[0] / "levels" / "the_block"
+    grid, z, _ = land_of(root)
+    seen, verges = 0, set()
+    for o, p in shapes(root, "built"):
+        assert o["collisionType"] == "Visible Mesh Final"
+        if p.material.startswith("the_block_grass"):
+            verges.add(p.material)
+        if p.material == "the_block_road":
+            middle = p.pos[p.tri].mean(axis=1)
+            seen += len(middle)
+            assert (middle[:, 2] - grid.height(z, middle)).min() > 0
+    assert seen > 1000
+    assert any("_by_terrain" in v for v in verges)  # its grass is coloured for the ground beside it
+
+
+def test_the_ordinary_track_s_posts_stop_a_car_and_its_walls_don_t():
+    solid = [f"1WALL_{p}" for p in (signs.MESH_PREFIX, "SIGN_BOARD", "SIGNAL", "BUSSTOP", parking.MESH_PREFIX, gates.PREFIX, "MARSHAL")]
+    solid += [sports_grounds.COLLIDER_MESH, playgrounds.COLLIDER_MESH, car_parks.COLLIDER_MESH]
+    assert all(f"{name}_000".startswith(beamng_level.POSTS) for name in solid)
+    # A closed side road is open here, a tree has its own trunk, and the rest are felt as they're drawn.
+    for name in ("CLOSURE", "POLICE", "END_START", "BANK", "TRUNK", "RAIL_L", "BRIDGE", "BUILDINGS", "FENCE", "TUNNEL"):
+        assert not f"1WALL_{name}_000".startswith(beamng_level.POSTS)
+
+
+def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
+    def box(x, y):
+        return formats.Part("m", np.array([[x, y, 0.0], [x + 1, y, 0], [x, y + 1, 0]]), np.tile([0.0, 0, 1], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+
+    made = beamng_level.Level("l", tmp_path / "levels" / "l")
+    near, far = beamng_level._statics(made, "small", [box(10, 10), box(2010, 10)], felt=False, px=150, posts=[box(20, 20), box(700, 20)])
+    assert "collisionType" not in near and far["collisionType"] == "None"  # the game feels a `Colmesh-1` unless it's told not to
+    parts = formats.read_dae((made.root / "art/shapes/world/small_0_0.dae").read_text(encoding="utf-8"))
+    assert sorted((parts["Colmesh-1"].pos + near["position"])[:, 0].round(3)) == [20, 20, 21, 700, 700, 701]
+    assert beamng_level._statics(made, "none", [], felt=False, px=150, posts=[box(0, 0)]) == []
+
+
+def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coarse):
+    out, stats, _ = coarse
+    root = out / "levels" / "the_block"
+    assert check.problems(root) == [] and stats["terrain"] == [1024, 4.0]
+    grid, z, _ = land_of(root)
+    over = {"the_block_road": 0, "the_block_terrain": 0}
+    for o, p in shapes(root, "built"):
+        if p.material in over:
+            assert o["collisionType"] == "Visible Mesh Final"
+            points = ground.along_edges(p.pos[p.tri], 1.0)
+            above = points[:, 2] - grid.height(z, points)
+            over[p.material] += len(points)
+            if p.material == "the_block_road":
+                assert above.min() > 0
+            else:  # its own edge goes down under the terrain; all the rest of it lies over
+                assert (above > 0).mean() > 0.8 and above.min() > -2
+    assert min(over.values()) > 1000
+    roads = [o for o in check.objects(root) if o["class"] == "DecalRoad" and o["name"].startswith("road_")]
+    assert roads and all(o["overObjects"] for o in roads)  # drawn on the ground laid over the terrain too
+
+
+def test_marks_on_the_road_are_drawn_and_never_felt(level):
+    root, scene = level[0] / "levels" / "the_block", Scene.load(level[2].root / "04_mesh")
+    assert any(m.name.startswith(beamng_level.MARKS) for m in scene.meshes)
+    marks = [o for o in check.objects(root) if o["class"] == "TSStatic" and o["name"].startswith("marks")]
+    assert marks and all(o["collisionType"] == "None" for o in marks)
+
+
+def test_what_s_laid_on_the_ground_is_known_by_its_name():
+    class Named:
+        renderable = True
+
+        def __init__(self, name):
+            self.name = name
+
+    laid = ("1ROAD_001", "1GRASS_V001L", "1PITLANE_P0", "1SAND_P0", "KERB_000", "PATCH_0", "1GRASS_TUNNEL0")
+    assert all(beamng_level._laid(Named(n)) for n in laid)
+    assert not any(beamng_level._laid(Named(n)) for n in ("1GRASS_T0P", "1WALL_RAIL_L0", "FURNITURE_0", "WATER_000", "BRIDGE_0"))
+
+
+def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
+    root = level[0] / "levels" / "the_block"
+    objects = check.objects(root)
+    route = next(o for o in objects if o["name"] == "route")
+    line = np.array(route["nodes"])
+    assert route["drivability"] == 1 and route["lanesLeft"] == route["lanesRight"] == 1
+    assert route["looped"] is True and np.hypot(*(line[0] - line[-1])[:2]) > 3  # round the block, no place in it twice
+    starts = {o["name"]: o for o in objects if o["class"] == "SpawnSphere"}
+    info = json.loads((root / "info.json").read_text(encoding="utf-8"))
+    assert info["defaultSpawnPointName"] in starts and {s["objectname"] for s in info["spawnPoints"]} == set(starts)
+    assert info["roadRules"]["rightHandDrive"] is True  # cars keep left
+    assert info["region"] == "asiaPacific"  # one the game knows, or all its traffic is one kind of car
+    for o in starts.values():
+        near = np.hypot(*(line[:, :2] - o["position"][:2]).T)
+        assert 1 < shapely.LineString(line[:, :2]).distance(shapely.Point(o["position"][:2])) < 2  # in its lane
+        assert near.min() < 6 and abs(line[near.argmin(), 2] - o["position"][2]) < 1.5
+    assert sum(o["class"] == "DecalRoad" for o in objects) > 1
+    geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
+    assert geo["features"] and all(f["properties"]["license"] == "ODbL-1.0" for f in geo["features"])
+
+
+@pytest.fixture(scope="module")
+def added(level, tmp_path_factory):
+    """What the track stage added to the made-up block, and the ways it's driven."""
+    work = level[2]
+    scenes = [Scene.load(work.root / s) for s in ("04_mesh", "04b_scenery")]
+    return beamng_track.read(work, scenes[0].frame, {m.name for s in scenes for m in s.meshes}, tmp_path_factory.mktemp("added"))
+
+
+def test_what_only_the_finished_track_has_is_in_the_level_too(level, added):
+    root, (scene, ways) = level[0] / "levels" / "the_block", added
+    names = {m.name.rstrip("0123456789") for m in scene.meshes}
+    assert "STARTLINE_" in names and all(n.startswith(beamng_track.ADDED) for n in names)
+    for m in scene.meshes:
+        m.validate()
+    used = {p.material.removeprefix("the_block_") for kind in ("built", "marks", "small") for _, p in shapes(root, kind)}
+    assert {m.material for m in scene.meshes} <= used
+    line = next(p for _, p in shapes(root, "marks") if p.material == "the_block_startline")
+    gate = next(w for w in ways if w.key == "forward").gates["line"].mean(axis=0)
+    assert np.hypot(*(line.pos[:, :2] - gate[:2]).T).min() < 6
+
+
+def test_a_circuit_starts_before_its_line_and_the_other_way_round_too(level, added):
+    ways = added[1]
+    assert [w.key for w in ways][:1] == ["forward"] and all(w.closed for w in ways)
+    starts = {o["name"]: o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "SpawnSphere"}
+    for name, way in zip(("spawns_default", "spawns_end"), ways):
+        o = starts[name]
+        nose = -np.array(o["rotationMatrix"][3:5])  # a car's front is its own -y
+        to_line = way.gates["line"].mean(axis=0)[:2] - o["position"][:2]
+        assert 0 < to_line @ nose < 60
+        left, right = way.gates["line"][:, :2]
+        assert nose @ np.array([(left - right)[1], (right - left)[0]]) > 0  # the gate's left is the driver's
+
+
+def lenses(*at, turned=0.0, key="main"):
+    """A street light's lens at each x, turned about its corner."""
+    lens = np.array([[0.0, 6.5, 0], [0.4, 6.5, 0], [0.4, 6.5, 0.2], [0, 6.5, 0.2]])
+    c, s = np.cos(turned), np.sin(turned)
+    lens = lens @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    pos = np.concatenate([lens + (x, 0, 0) for x in at]).astype(np.float32)
+    tri = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * i for i in range(len(at))])
+    return Mesh("STREETLIGHT_0", street_lights.LENS[key], pos, np.zeros_like(pos), pos[:, :2], tri)
+
+
+def test_lenses_side_by_side_are_a_light_each():
+    mesh = lenses(0, 5, 50, turned=0.5)
+    got = beamng_track.lamps(Scene(None, [mesh]))
+    assert [k.kind.key for k in got] == ["main"] * 3 and np.allclose([k.at[2] for k in got], 6.5)
+    want = from_ac(mesh.positions)[mesh.triangles].reshape(3, 2, 3, 3)
+    for lamp in got:
+        c, s = np.cos(np.radians(lamp.degrees)), np.sin(np.radians(lamp.degrees))
+        back = lamp.lens @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + lamp.at  # turned as its object is, and put there
+        assert min(np.abs(back - w).max() for w in want) < 1e-3
+        assert np.ptp(lamp.lens[..., 0]) == pytest.approx(0.4, abs=1e-3)  # its long side along x before that
+
+
+def test_a_street_light_shines_down_at_night_and_only_then(tmp_path):
+    level = beamng_level.Level("x", tmp_path)
+    lamps = beamng_track.lamps(Scene(None, [lenses(0, 30), lenses(60, key="local")]))
+    made = {o["name"]: o for o in beamng_level._street_lights(level, lamps)}
+    lit = [made[f"street_light_{i}"] for i in range(3)]
+    assert [o["intensity"] for o in lit] == [beamng_level.LAMP_CD[k] for k in ("main", "main", "local")]
+    assert [o["range"] for o in lit] == [street_lights.MAIN.range_m] * 2 + [street_lights.LOCAL.range_m]
+    for i, o in enumerate(lit):
+        x, y, z = np.array(o["rotationMatrix"]).reshape(3, 3)
+        assert np.allclose(np.cross(x, y), z) and y.tolist() == [0, 0, -1]  # it shines along its own y
+        assert o["nightLight"] == "1" and o["isEnabled"] is False
+        lens = made[f"lamp_{i}"]
+        assert lens["child"] == o["name"] and lens["instanceColor"] == [0, 0, 0, 1] and lens["useInstanceRenderData"]  # dark by day
+        assert 0 < lens["position"][2] - o["position"][2] < 0.5
+    assert {p.split("/")[-1] for p in level.files} == {"lens_main.dae", "lens_local.dae"}  # one shape for all of a kind
+    lens = level.materials["art/shapes/lamps"]["x_lamp"]["Stages"][0]
+    assert lens["instanceEmissive"] and lens["emissiveIntensityNits"] > 0
+
+
+# -- timed runs -------------------------------------------------------------------------
+
+def test_a_lap_can_be_driven_against_the_clock(level):
+    root = level[0] / "gameplay/missions/the_block/timeTrial"
+    assert sorted(p.name for p in root.iterdir())[0] == "forward" and level[1]["timed_runs"] == len(list(root.iterdir()))
+    info, race = (json.loads((root / "forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
+    assert race["classification"]["closed"] and race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"]
+    assert [n["name"] for n in race["pathnodes"]] == ["Start and finish", "Split 1", "Split 2"]
+    told = info["missionTypeData"]
+    assert info["missionType"] == "timeTrial" and told["closed"] and told["defaultLaps"] == race["defaultLaps"] == 3
+    assert told["goldTime"] < told["silverTime"] < told["bronzeTime"] and len(told) == 50  # as many as the game's own have
+    assert told["goldTime"] == pytest.approx(3 * told["goldDynamicLapTimePerLap"], abs=0.2)
+    assert info["startTrigger"]["level"] == "the_block"
+    line = np.array(next(o for o in check.objects(level[0] / "levels/the_block") if o["name"] == "route")["nodes"])
+    for p, n in zip(race["startPositions"], race["pathnodes"]):
+        assert 1 < shapely.LineString(line[:, :2]).distance(shapely.Point(p["pos"][:2])) < 2  # in the left lane
+        a = 2 * np.arctan2(p["rot"][2], p["rot"][3])  # clockwise from north, as the game's own turn a car
+        assert np.allclose((np.sin(a), np.cos(a)), n["normal"][:2], atol=1e-4)
+    for name, size in (("preview.jpg", (1920, 1080)), ("thumbnail.jpg", (200, 200))):
+        with Image.open(root / "forward" / name) as im:
+            assert im.size == size
+    with zipfile.ZipFile(level[0] / "the_block.zip") as z:
+        assert "gameplay/missions/the_block/timeTrial/forward/info.json" in z.namelist()
+
+
+def straight(length=12_000.0):
+    """A road 7 m wide that runs north."""
+    s = np.arange(0, length + 1, 10.0)
+
+    class Frame:
+        e0 = n0 = h0 = 0.0
+    return beamng_level.Route({"s": s, "xy": np.column_stack([0 * s, s]), "z": s / 100, "bridge": s < 0, "tunnel": s < 0},
+                              {"half_left": np.full(len(s), 3.5), "half_right": np.full(len(s), 3.5)}, Frame)
+
+
+# -- what the game's traffic knows of the roads -----------------------------------------------
+
+def a_route(tmp_path, runs, limits=(), names=(), length=1000):
+    """The roads the traffic knows of a straight road to the north, one run of tags for each of its equal parts."""
+    work = WorkDir(tmp_path / "road")
+    work.write_json("01_route", "runs.json", [{"tags": t, **({"reversed": True} if back else {})} for t, back in runs])
+    work.write_json("04_mesh", "road_guide.json", {"limits": limits, "roads": names})
+    s = np.arange(length + 1.0)
+    c = {"s": s, "xy": np.column_stack([0 * s, s]), "z": 0 * s, "heading": np.full(len(s), np.pi / 2),
+         "run": np.minimum(s * len(runs) // length, len(runs) - 1).astype(int)}
+
+    class Frame:
+        e0 = n0 = h0 = 0.0
+    return work, c, Frame
+
+
+def test_traffic_keeps_to_the_real_limits_and_lanes(tmp_path):
+    two = {"highway": "secondary"}
+    work, c, frame = a_route(tmp_path, [(two, False), (two | {"lanes:forward": "1", "lanes:backward": "2"}, True),
+                                        (two | {"oneway": "yes", "lanes": "3"}, False), (two | {"lanes": "3"}, False)],
+                             limits=[[0.0, 80, 80], [100.0, None, None], [250.0, 60, 60]])
+    sec = {"half_left": np.where(c["run"] == 1, 7.0, 3.5), "half_right": np.full(len(c["s"]), 3.5)}
+    roads = beamng_level._route_roads(beamng_level.Level("x", tmp_path), work, c, sec, frame, [133.0], "m")
+    assert [round(o["speedLimit"] * 3.6) for o in roads] == [80, 0, 60, 60, 60]
+    assert [(o["lanesLeft"], o["lanesRight"], o["oneWay"]) for o in roads] == [
+        (1, 1, False), (1, 1, False), (2, 1, False), (0, 2, True), (1, 1, False)]  # no more than it's wide enough for
+    nodes = [np.array(o["nodes"]) for o in roads]
+    assert all(np.array_equal(a[-1], b[0]) for a, b in zip(nodes, nodes[1:]))  # each begins where the one before it ends
+    assert 133.0 in nodes[1][:, 1]  # where another road meets it
+    assert nodes[2][5, 0] == -1.75 and nodes[2][5, 3] == 10.5  # its points are in the middle of all its lanes
+    assert [o["name"] for o in roads[:2]] == ["route", "route_2"]
+
+
+def test_the_small_map_knows_the_streets_names(tmp_path):
+    work, c, frame = a_route(tmp_path, [({}, False)], names=[[0.0, "Long Road", "A1"], [600.0, "Short Street", ""]])
+    sec = {"half_left": np.full(len(c["s"]), 3.5), "half_right": np.full(len(c["s"]), 3.5)}
+    bent = shapely.LineString([(10 + 10 * k, 300 + 30 * (k % 2)) for k in range(25)])
+    streets = beamng_level._named(work, c, sec, frame, "Long Road", [
+        ("Far Lane", "residential", shapely.LineString([(900, 0), (900, 90)]), 7.0), ("Side Street", "tertiary", bent, 6.0)])
+    zones = street_names.sites("x", streets)["zones"]
+    assert [z["name"] for z in zones] == ["Short Street", *["Side Street"] * 3, "Far Lane"]  # the level's own title needs none
+    assert len({z["oldId"] for z in zones}) == len(zones) and max(len(z["vertices"]) for z in zones) <= 28
+    rank = {z["name"]: z["customFields"]["values"]["priority"] for z in zones}
+    assert rank["Short Street"] > rank["Side Street"] > rank["Far Lane"]
+    side = shapely.union_all([shapely.Polygon([v[:2] for v in z["vertices"]]) for z in zones if z["name"] == "Side Street"])
+    assert side.buffer(0.1).covers(bent)
+
+
+def crossroads(tmp_path):
+    """A track's record of one crossroads with cycling lights, 500 m along a straight road to the north, and its lenses."""
+    work = WorkDir(tmp_path / "lights")
+    legs = [{"route": "before", "side": None, "heading": -np.pi / 2, "inbound": True, "outbound": True, "lanes": 1},
+            {"route": "after", "side": None, "heading": np.pi / 2, "inbound": True, "outbound": True, "lanes": 1},
+            {"route": None, "side": "L", "heading": np.pi, "inbound": True, "outbound": True, "lanes": 1, "stop_m": 9.0},
+            {"route": None, "side": "R", "heading": 0.0, "inbound": False, "outbound": True, "lanes": 1}]
+    work.write_json("01_route", "signals.json", {"sites": [{"id": 4, "node": 1, "kind": "junction", "legs": legs}]})
+    work.write_json("04_mesh", "signal_lines.json", {"drawn": [{"site": 4, "before": {"stop_m": 490.0}, "after": {"stop_m": None}}]})
+    work.write_json("04_mesh", "signals.json", {"drawn": [
+        {"site": 4, "station_m": 500.0, "vehicle_faces": 9, "cycle": {"slot": 3, "groups": ["A", "A", "B", "B"]}}, {"station_m": 900.0}]})
+    lens = np.array([[3.0, 3.4, -500.0], [3.2, 3.4, -500.0], [3.1, 3.6, -500.0]])  # our axes: up is y, and north is -z
+    scene = Scene(None, [Mesh(f"SIGNAL_LENS_3{name}_0", signals.LENS_MATERIAL, lens + (0, i / 10, 0), np.zeros((3, 3)), np.zeros((3, 2)),
+                              np.array([[0, 1, 2]])) for i, name in enumerate(("A_RED", "A_AMBER", "A_GREEN", "B_RED", "B_PED_GREEN"))])
+    return beamng_track.junctions(work, scene, straight(1000.0))
+
+
+def test_each_way_into_a_junction_stops_at_its_line_in_its_own_lane(tmp_path):
+    (j,) = crossroads(tmp_path)
+    back, ahead, side = j.ways_in  # the way out on the right has no lights
+    assert (ahead.group, back.group, side.group) == ("A", "A", "B")
+    assert ahead.stop[1] == pytest.approx(490) and ahead.stop[0] < 0 and ahead.along == pytest.approx([0, 1])
+    assert back.stop[1] == pytest.approx(510) and back.stop[0] > 0 and back.along == pytest.approx([0, -1])
+    assert side.stop[:2] == pytest.approx([-9, 500 + beamng_track.SIDE_LANE_M], abs=1) and side.along == pytest.approx([1, 0], abs=1e-9)
+    assert set(j.lenses) == {("A", "RED"), ("A", "AMBER"), ("A", "GREEN"), ("B", "RED"), ("B", "PED_GREEN")}
+
+
+def test_a_side_road_s_stop_line_follows_its_bend(tmp_path):
+    level = beamng_level.Level("town", tmp_path / "levels" / "town")
+
+    def road(name, *points, **more):
+        xy = np.array(points, float)
+        return beamng_level._decal_road(level, name, xy, np.zeros(len(xy)), 6.0, "seal", 0.8, **more)
+
+    bent = road("road_1_0", (-30, 530), (-9, 505), (0, 500))  # from the north-west, where the lights' record has it from the west
+    others = [road("route", (0, 0), (0, 1000)), road("road_2_0", (-9, 480), (-9, 520)), road("road_3_0", (0, 500), (-40, 500), lanes=(1, 0))]
+    (j,) = beamng_level._on_side_roads(crossroads(tmp_path), [*others, bent])
+    _, ahead, side = j.ways_in
+    along = np.array([9, -5]) / np.hypot(9, 5)
+    assert side.along == pytest.approx(along) and ahead.along == pytest.approx([0, 1])
+    line = shapely.LineString([p[:2] for p in bent["nodes"]])
+    assert line.distance(shapely.Point(side.stop[:2])) == pytest.approx(beamng_track.SIDE_LANE_M, abs=0.05)
+
+
+def test_traffic_lights_take_turns_and_cars_obey_no_walker_s(tmp_path):
+    (j,) = crossroads(tmp_path)
+    made, walkers = traffic_lights.files([j])
+    assert traffic_lights.problems(made, []) == []
+    states = {c["name"]: c for c in made["controllers"]}
+    assert set(states) == {"cars_0_A", "cars_0_B", "walkers_0_B"}
+    turn = [[states[n]["id"] for n in names] for names in (("cars_0_A",), ("cars_0_B", "walkers_0_B"))]
+    assert [p["controllerIds"] for p in made["sequences"][0]["phases"]] == turn
+    assert {sum(x["duration"] for x in c["states"]) for c in states.values()} == {signals.CYCLE_PHASE_S}  # all of a turn alike
+    assert {s["action"] for s in walkers["states"].values()} == {"none"}
+    assert [i["name"].split("_")[0] for i in made["instances"]] == ["cars"] * 3 + ["walkers"]  # a car obeys the first it finds
+    assert made["sequences"][0]["startTime"] == 3 * signals.CYCLE_SLOT_S - signals.CYCLE_S  # it has already begun
+    assert {s["state"] for s in states["walkers_0_B"]["states"]} == set(walkers["states"])
+
+
+def test_a_level_s_traffic_lights_light_their_own_lenses(tmp_path):
+    level = beamng_level.Level("town", tmp_path / "levels" / "town")
+    objects = beamng_level._traffic_lights(level, crossroads(tmp_path))
+    made = json.loads((level.root / traffic_lights.FILE).read_text(encoding="utf-8"))
+    assert {o["signalInstance"] for o in objects} == {"cars_0_A_0", "cars_0_B_0", "walkers_0_B"}
+    assert traffic_lights.problems(made, objects) == []
+    folder = level.root / "art/shapes/traffic_lights"
+    (part,) = formats.read_dae((folder / "cars_0_A.dae").read_text(encoding="utf-8")).values()
+    stage = level.materials["art/shapes/traffic_lights"][part.material]["Stages"][0]
+    assert stage["instanceEmissive"] and stage["instanceDiffuse"] and stage["emissiveIntensityNits"] > 0
+    seen = {}
+    for which in ("baseColorMap", "colorPaletteMap"):
+        im = opened((folder / f"{stage[which].rsplit('/', 1)[-1].removesuffix('.png')}.dds").read_bytes())
+        seen[which] = [np.array(im.getpixel((8, int(v * im.height)))[:3]) for v in np.unique(part.uv[:, 1].round(3))]
+    assert [int(np.argmax(c)) for c in seen["colorPaletteMap"]] == [0, 1, 2]  # red's light is the object's first colour
+    red, amber, green = seen["baseColorMap"]
+    assert red[0] > 4 * red[1] and amber[0] > amber[1] > 4 * amber[2] and green[1] > green[2] > 4 * green[0]
+    assert [round(z, 1) for z in np.sort(part.pos[:, 2])[[0, -1]]] == pytest.approx([3.4 - 5, 3.8 - 5])
+    assert beamng_level._traffic_lights(level, []) == []
+    made["controllers"].pop()
+    found = " ".join(traffic_lights.problems(made, [*objects, {"name": "x", "signalInstance": "nobody"}]))
+    assert "has no lights" in found and "in no phase" in found and "x is lit by no traffic light" in found
+
+
+@pytest.mark.parametrize("back", (False, True))
+def test_a_long_road_has_a_split_time_every_few_kilometres(back):
+    route, ends = straight(), {"start": 100.0, "finish": 11_900.0}
+    face = np.array([0.0, -1 if back else 1, 0])
+    if back:
+        ends = {"start": 11_900.0, "finish": 100.0}
+    way = beamng_track.Way("forward", {k: np.array([[-4.0, y, 0], [4, y, 0]]) for k, y in ends.items()}, (np.array([0, ends["start"], 0.0]), face), None)
+    gates = beamng_level._gates(route, way)
+    assert [g.name for g in gates] == ["Start", "Split 1", "Split 2", "Split 3", "Split 4", "Finish"]
+    along = np.array([g.at[1] for g in gates])
+    assert along[0] == ends["start"] and along[-1] == ends["finish"]
+    assert np.all((np.abs(np.diff(along)) > 2000) & (np.abs(np.diff(along)) < 3000))
+    for g in gates:
+        assert g.wait[0] == pytest.approx(1.575 if back else -1.575)  # the left of the way it's driven
+    assert (gates[0].at - gates[0].wait) @ face == pytest.approx(timed_runs.BEHIND_M)
+    race = timed_runs.race(gates, "there")
+    assert not race["classification"]["closed"] and len(race["segments"]) == 5
+    assert race["endNode"] == race["pathnodes"][-1]["oldId"] == race["segments"][-1]["to"]
+
+
+def test_a_broken_timed_run_is_found(level, tmp_path):
+    folder = tmp_path / "x"
+    shutil.copytree(level[0] / "gameplay/missions/the_block", folder)
+    start = [json.loads((folder / "timeTrial/forward/info.json").read_text(encoding="utf-8"))["startTrigger"]["pos"]]
+    assert timed_runs.problems(folder, "the_block", start) == []
+    path = folder / "timeTrial/forward/race.race.json"
+    race = json.loads(path.read_text(encoding="utf-8"))
+    race["pathnodes"][1]["oldId"] = race["pathnodes"][0]["oldId"]
+    race["startPositions"][0]["pos"] = [2 * a - b for a, b in zip(race["pathnodes"][0]["pos"], race["startPositions"][0]["pos"])]
+    path.write_text(json.dumps(race), encoding="utf-8")
+    (folder / "timeTrial/forward/thumbnail.jpg").unlink()
+    found = "\n".join(timed_runs.problems(folder, "another", [[9e4, 0, 0]]))
+    for words in ("two things have the same number", "nothing has the number", "Start stands past", "has no thumbnail.jpg", "is for the level the_block",
+                  "over 200 m from anywhere"):
+        assert words in found
+
+
+# -- speed cameras, petrol pumps and bays --------------------------------------------------------------------------------
+
+def test_a_speed_camera_looks_at_the_cars_that_come_both_ways(tmp_path):
+    work, level, route = WorkDir(tmp_path / "work"), beamng_level.Level("a_road", tmp_path / "levels" / "a_road"), straight(1000.0)
+    work.write_json("04_mesh", "road_guide.json", {"limits": [[0.0, 60, 80], [600.0, 0, 0]], "cameras": [[400.0, 0], [5.0, 50], [700.0, 0]]})
+    made = beamng_level._speed_cameras(level, work, route)
+    traps = {o["name"]: o for o in made if o["class"] == "BeamNGTrigger"}
+    ahead, back, start = traps.values()  # none measures before the road starts, and none where nobody knows the limit
+    assert [round(float(t["speedLimit"]) * 3.6) for t in (ahead, back, start)] == [60, 80, 50]
+    for t, y, way in ((ahead, 370, 1), (back, 430, -1)):
+        assert t["position"][1] == pytest.approx(y, abs=4) and np.allclose(t["rotationMatrix"][3:6], (0, way, 0), atol=1e-6)
+        assert t["scale"][0] > 7 and t["position"][2] - t["scale"][2] / 2 < 4  # from side to side, and down to the road
+        flash = next(o for o in made if o["name"] == t["speedTrapLightName"])
+        to_car = np.subtract(t["position"], flash["position"])[:2]
+        assert flash["class"] == "SpotLight" and np.allclose(flash["rotationMatrix"][3:5], to_car / np.linalg.norm(to_car), atol=0.02)
+        assert flash["position"][0] < -3.5  # beside the road, on its left
+    poles = [o for o in made if o["class"] == "TSStatic"]
+    assert len(poles) == 2 and all(o["shapeName"] == level.path("art/shapes/speed_camera/speed_camera.dae") for o in poles)
+    assert freeroam.problems(level.root, made) == []
+    assert len(freeroam.problems(level.root, [ahead | {"speedLimit": "0"}])) == 2
+    assert beamng_level._speed_cameras(level, WorkDir(tmp_path / "none"), route) == []
+
+
+def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
+    groups, frame = {}, LocalFrame(0, 0, 0)
+    drawer = canopies.Drawer(lambda key, material: groups.setdefault(material, buildings._Builder()), None, lambda e, n: (np.full(len(e), 4.0),) * 2,
+                             lambda e, n, z: (e, z, -n), lambda e, n, z: (e, z, -n))
+    turned = shapely.affinity.rotate(shapely.box(0, 0, 24, 12), 30)
+    for poly in (turned, shapely.box(200, 0, 212, 7)):
+        drawer.pumps(poly, 9.0, 1)
+    mesh = groups[canopies.MATERIAL].mesh("CANOPY_0", canopies.MATERIAL)
+    level = beamng_level.Level("town", tmp_path / "levels" / "town")
+    made = beamng_level._petrol_stations(level, [Scene(frame, [mesh])])
+    listed = json.loads((level.root / freeroam.STATIONS_FILE).read_text())["gasStations"]
+    islands = [canopies.islands(p) for p in (turned, shapely.box(200, 0, 212, 7))]
+    assert sorted(len(s["pumps"]) for s in listed) == sorted(map(len, islands)) and freeroam.problems(level.root, made) == []
+    boxes = [o for o in made if o["class"] == "BeamNGGameplayArea"]
+    for middle, along, _ in islands[0]:
+        box = min(boxes, key=lambda o: np.hypot(*np.subtract(o["position"][:2], middle)))
+        assert np.hypot(*np.subtract(box["position"][:2], middle)) < 0.05 and 4 < box["position"][2] < 5
+        assert abs(np.dot(box["rotationMatrix"][:2], along)) < 0.01  # it reaches out to both sides of the island
+    made.pop()
+    assert freeroam.problems(level.root, made) != []
+    assert beamng_level._petrol_stations(level, [Scene(frame, [])]) == []
+
+
+def test_the_game_parks_its_cars_in_the_empty_bays(tmp_path):
+    work, grid = WorkDir(tmp_path / "work"), ground.Grid(0.0, 0.0, 1.0, 101)
+    folder = work.stage("04b_scenery")
+    xy = np.array([[20.0, 30], [22.6, 30], [25.2, 30], [500, 30]])
+    np.savez(folder / "car_parks.npz", xy=xy + 1000, into=np.tile([0.0, -1], (4, 1)), car=[-1, 2, -1, -1])
+    land = beamng_level.Land(grid, {}, np.zeros((101, 101)), [], None, np.full((101, 101), 7.0), {}, None, None, None)
+    bays = beamng_level._bays(work, LocalFrame(1000, 1000, 0), land)
+    assert [b["pos"] for b in bays] == [[20, 30, 7], [25.2, 30, 7]]  # not where one of our own stands, nor off the map
+    assert all(np.allclose(np.abs(b["rot"]), (0, 0, 1, 0), atol=1e-6) for b in bays)  # facing south
+    assert street_names.sites("x", [], bays)["parkingSpots"] == bays and len({b["oldId"] for b in bays}) == 2
+    assert len(freeroam.bays(np.zeros((5000, 3)), np.ones((5000, 2)))) == freeroam.MOST_BAYS
+    assert beamng_level._bays(WorkDir(tmp_path / "none"), LocalFrame(0, 0, 0), land) == []
+
+
+# -- races against the computer's cars ------------------------------------------------------------------------------------
+
+def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
+    folder = level[0] / "gameplay/missions/the_block"
+    assert level[1]["races"] == len(list((folder / "aiRace").iterdir()))
+    about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
+    told = about["missionTypeData"]
+    assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
+    grid = [p for p in race["startPositions"] if p["name"].startswith(races.GRID)]
+    assert [p["name"] for p in grid] == [f"{races.GRID} {k + 1}" for k in range(len(grid))] and len(grid) > told["maxRacerCount"] >= told["racerCount"] >= 1
+    (folder / "aiRace/forward" / told["raceFile"].split("/")[-1]).resolve(strict=True)
+    line, ahead = (np.array(race["pathnodes"][0][k][:2]) for k in ("pos", "normal"))
+    before = [(line - p["pos"][:2]) @ ahead for p in grid[:4]]
+    assert 0 < before[0] == min(before)  # the first is in front, and none past the line
+
+
+@pytest.mark.parametrize("back", (False, True))
+def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
+    route, level = straight(3000.0), beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    y, on = {"start": 2900.0, "finish": 100.0} if back else {"start": 100.0, "finish": 2900.0}, -1 if back else 1
+    face = np.array([0.0, on, 0.0])
+    grid = [(np.array([-2.0 * on, y["start"] - on * (5 + 8 * k), 0.0]), face) for k in range(12)]
+    way = beamng_track.Way("forward", {k: np.array([[-4.0, v, 0], [4, v, 0]]) for k, v in y.items()}, grid[0], None, seconds=100, grid=grid)
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._races(level, route, "A road", [way], picture.getvalue()) == 1
+    folder = tmp_path / "gameplay/missions/a_road"
+    road = np.column_stack([0 * route.s, route.s, route.z, 0 * route.s + 7])
+    assert races.problems(folder, "a_road", [road]) == []
+    path = folder / "aiRace/forward/race.race.json"
+    race, told = json.loads(path.read_text()), json.loads((path.parent / "info.json").read_text())["missionTypeData"]
+    at = np.array([n["pos"][1] for n in race["pathnodes"]])
+    assert at[[0, -1]] == pytest.approx(list(y.values())) and np.abs(np.diff(at)) == pytest.approx(races.GATE_EVERY_M, abs=20)
+    assert race["endNode"] == race["pathnodes"][-1]["oldId"] and told["lapCount"] == 1 and told["maxRacerCount"] == races.MOST_CARS
+    race["startPositions"] = [p for p in race["startPositions"] if p["name"] != f"{races.GRID} 3"][:-3]
+    race["startPositions"][-1]["pos"] = race["startPositions"][-2]["pos"]
+    path.write_text(json.dumps(race))
+    found = "\n".join(races.problems(folder, "another", [road[:200]]))
+    for words in ("another level", "places for 9 cars", "0.0 m from each other", "no road leads to Gate"):
+        assert words in found
+
+
+# -- rally stages --------------------------------------------------------------------------------------------------------
+
+def driven(pieces, z=lambda s: 0 * s, **where):
+    """A road of `pieces`, each a length and a radius (0 for a straight, over 0 to the left), as a stage sees it."""
+    turn = np.concatenate([np.full(int(length), 1 / radius if radius else 0.0) for length, radius in pieces])
+    heading = np.concatenate([[0], np.cumsum(turn)])
+    at = np.concatenate([[[0, 0]], np.cumsum(np.column_stack([np.cos(heading), np.sin(heading)]), axis=0)])[:-1]
+    s = np.arange(len(at), dtype=float)
+    kinds = {k: (s >= where.get(k, (0, 0))[0]) & (s < where.get(k, (0, 0))[1]) for k in ("unsealed", "bridge", "tunnel")}
+    return rally.road(s, np.column_stack([at, z(s)]), *kinds.values(), 0.0, s[-1])
+
+
+def test_a_co_driver_calls_each_bend_by_its_size():
+    around = {"2 left": (40, 25), "5 right": (120, -110), "4 left": (110, 70), "6 right": (100, -200), "1 left": (18, 12)}
+    way = driven([p for piece in around.values() for p in ((150, 0), piece)] + [(150, 0)])
+    found = rally.bends(way)
+    assert [f"{rally.called(b.across)} {'left' if b.turn > 0 else 'right'}" for b in found] == list(around)
+    starts = np.cumsum([150 + length for length, _ in around.values()])
+    assert [b.b for b in found] == pytest.approx(starts, abs=8)  # each ends where its arc does
+
+
+def test_a_co_driver_says_what_the_game_can_t_measure():
+    way = driven([(300, 0), (48, 15), (200, 0), (80, -130), (45, -28), (200, 0), (20, 12), (400, 0)], unsealed=(700, 2000),
+                 z=lambda s: 12 * np.exp(-((s - 1050) / 40) ** 2))
+    said = rally.notes(way, way.s[-1] - 40)
+    corners = [n.items["4"] for n in said if "4" in n.items]
+    assert corners[0]["descriptor"] == "hairpin" and said[0].slow and said[0].items["1"]["type"] == "caution"
+    assert corners[1]["shape"] == "tightens" and corners[2]["descriptor"] == "square"
+    others = [n.items["2"]["type"] for n in said if "2" in n.items]
+    assert others.index("ontoGravel") < others.index("bigCrest") < others.index("finish") == len(others) - 1
+    assert all(p.b < n.a for p, n in zip(said, said[1:]))
+
+
+def test_a_bend_the_same_way_as_the_last_is_part_of_it():
+    assert len(rally.bends(driven([(200, 0), (50, 60), (6, 0), (50, 60), (200, 0)]))) == 1
+    assert len(rally.bends(driven([(200, 0), (50, 60), (60, 0), (50, 60), (200, 0)]))) == 2
+    # Macquarie Pass at 4,004 m: a tight bend that eases, and never straightens, before a gentle one. As one, it was a 4.
+    eased = rally.bends(driven([(200, 0), (32, 25), (25, 140), (45, 95), (200, 0)]))
+    assert [rally.called(b.across) for b in eased] == [2, 5] and rally.called(rally.circle(*driven([(1, 0), (32, 25), (25, 140), (45, 95)]).at[[0, 51, -1]])) == 4
+    assert len(rally.bends(driven([(200, 0), (40, 60), (25, 90), (40, 60), (200, 0)]))) == 1
+    # The same at 2,808 m, where the two turn a car right round: then it's one hairpin, whatever it does on the way.
+    (round_it,) = rally.bends(driven([(200, 0), (30, 50), (15, 110), (42, 25), (200, 0)]))
+    assert round_it.turn > rally.HAIRPIN_DEG and rally._describe(None, round_it) == {"descriptor": "openHairpin"}
+
+
+def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
+    s = np.arange(0, 3001.0)
+    xy = np.column_stack([s, 60 * np.sin(s / 90)])
+    c = {"s": s, "xy": xy, "z": 5 + s / 100, "bridge": s < 0, "tunnel": s < 0}
+    sec = {k: np.full(len(s), 3.5) for k in ("half_left", "half_right")} | {"unsealed": s < 0}
+    route = beamng_level.Route(c, sec, LocalFrame(0, 0, 0))
+    ends = {"start": np.array([[30, 0, 5], [30, 8, 5.0]]), "finish": np.array([[2970, 0, 5], [2970, 8, 5.0]])}
+    ways = [beamng_track.Way("forward", ends, (np.array([30, 0, 5.0]), np.array([1, 0.6])), None, seconds=120),
+            beamng_track.Way("reverse", {"start": ends["finish"], "finish": ends["start"]}, (np.array([2970, 0, 5.0]), np.array([-1, -0.6])), None, seconds=120)]
+    level = beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._rally_stages(level, route, "A road", ways, picture.getvalue()) == 2
+    folder = tmp_path / "gameplay" / "missions" / "a_road"
+    assert not rally.problems(folder, "a_road")
+    race = json.loads((folder / "rallyStage/reverse/race.race.json").read_text())
+    finish, stop = (np.array(p["pos"]) for p in (race["pathnodes"][-1], race["startPositions"][-1]))
+    assert finish[0] < 400 and stop[0] > 0 and race["startPositions"][-1]["name"] == rally.STOP  # the finish comes earlier, for room to stop
+    assert [p["name"] for p in race["startPositions"]] == [rally.START, rally.STOP]
+    about, spline = (json.loads((folder / "rallyStage/forward" / f).read_text()) for f in ("info.json", rally.LINE_FILE))
+    run = about["missionTypeData"]
+    assert about["missionType"] == "rallyStage" and about["date"] > 1.7e9
+    assert run["baselineTime"] < run["goldTime"] < run["silverTime"] < run["bronzeTime"]
+    assert len(spline["nodes"]) == len(spline["widths"]) == len(spline["nmls"]) and spline["nodes"][0][0] < 10  # from before the start
+    notes = folder / "rallyStage/forward" / rally.NOTES_FILE
+    book = json.loads(notes.read_text())
+    assert [n["triggerType"] for n in book["pacenotes"][:3]] == [rally.AT_ONCE, rally.IN_TIME, rally.IN_TIME]
+    book["pacenotes"].reverse()
+    notes.write_text(json.dumps(book))
+    (folder / "rallyStage/reverse/info.json").unlink()
+    assert len(rally.problems(folder, "a_road")) == 2
+    short = beamng_level.Route({k: v[:1200] for k, v in c.items()}, {k: v[:1200] for k, v in sec.items()}, LocalFrame(0, 0, 0))
+    assert beamng_level._rally_stages(level, short, "A road", ways, picture.getvalue()) == 0
+
+
+# -- water ----------------------------------------------------------------------------------------------------------------
+
+GRID = ground.Grid(0.0, 0.0, 1.0, 120)
+
+
+def pond(land, top=0.0):
+    """The water of a hollow: its surface where the land in the grid's middle is under it."""
+    names, _ = ndimage.label(land < top)
+    return np.where(names == names[60, 60], top, np.nan)
+
+
+def spilt(line, land, top):
+    """The share of a ribbon's edges with the ground lower than the water."""
+    return (GRID.height(land, water.outline(line).reshape(-1, 2)) < top - water.BESIDE_OVER_M).mean()
+
+
+def test_a_pond_is_one_box_with_its_edge_under_the_ground():
+    x, y = GRID.points()
+    land = (np.hypot((x - 60) / 2, y - 60) - 15.0) / 5  # a hollow twice as long as it's wide
+    (box,), lines, held = water.ponds(GRID, pond(land), land.astype(np.float32))
+    assert not lines and held == 1
+    assert (box.x, box.y, box.top) == pytest.approx((60, 60, 0), abs=1)
+    assert sorted((box.wide, box.long)) == pytest.approx([30, 60], abs=4)
+    assert box.deep > 3  # past its bed
+
+
+def test_a_pond_behind_a_dam_has_a_box_turned_along_its_wall():
+    x, y = GRID.points()
+    along, off = (x + y - 120) / np.sqrt(2), (y - x) / np.sqrt(2)
+    land = (np.hypot(along, off) - 25.0) / 5
+    land = np.where(along > 12, np.where(along < 16, 1.0, -6.0), land).astype(np.float32)  # its wall, and the valley past it
+    (box,), lines, held = water.ponds(GRID, pond(land), land)
+    assert not lines and held == 1 and box.turn == 45
+    assert (box.x + box.y - 120) / np.sqrt(2) + box.wide / 2 < 16  # not past the wall
+
+
+def test_a_pond_with_a_bank_all_round_has_its_own_outline():
+    x, y = GRID.points()
+    out = np.hypot((x - 60) / 1.5, y - 60)
+    land = np.where(out < 25, (out - 25) / 5, np.where(out < 28, 1.0, -6.0)).astype(np.float32)  # lower land on every side
+    boxes, (line,), held = water.ponds(GRID, pond(land), land)
+    assert not boxes and held > water.SWEPT[0]
+    assert (line[:, 2] == 0).all() and not water._folds(line) and spilt(line, land, 0) < 0.05
+
+
+def test_a_river_goes_down_and_round_its_island():
+    around = shapely.LineString([(0, 0), (150, 0)]).buffer(6).union(shapely.Point(75, 0).buffer(35)).difference(shapely.Point(75, 0).buffer(25))
+    flat = np.array([np.array(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(around).geoms])
+    river = np.concatenate([flat, 10 - flat[..., :1] / 50], axis=2)
+    lines = water.ribbons(river)
+    assert len(lines) == 4  # to the island, past it on both sides, and on
+    assert all((np.diff(p[:, 2]) < 0.05).all() for p in lines)
+    assert min(p[0, 0] for p in lines) < 3 and max(p[-1, 0] for p in lines) > 147
+    assert max(p[:, 1].max() for p in lines) > 25 and min(p[:, 1].min() for p in lines) < -25
+
+
+def test_a_long_river_s_pieces_meet():
+    line = np.column_stack([np.arange(0, 1000, 10.0), np.zeros(100), np.linspace(20, 0, 100), np.full(100, 5.0)])
+    pieces = water.river("creek", line, water.RIVER)
+    assert len(pieces) == 3 and all(2 <= len(p["nodes"]) <= water.MOST_NODES for p in pieces)
+    assert all(a["nodes"][-1] == b["nodes"][0] for a, b in zip(pieces, pieces[1:]))
+    assert all(p["flowMagnitudePhysics"] > 0 and p["nodes"][0][2] > p["nodes"][-1][2] for p in pieces)  # it pushes a car downstream
+    assert "flowMagnitudePhysics" not in water.river("lake", line, water.POND)[0]
+    assert not water.problems(pieces)
+    assert water.problems([pieces[0] | {"nodes": pieces[0]["nodes"][:1]}]) and water.problems([pieces[0] | {"foamTex": "/levels/x/foam.dds"}])
+
+
+def test_a_lake_is_whole_past_where_the_track_s_water_ends():
+    x, y = GRID.points()
+    data = np.where(np.hypot(x - 60, y - 60) < 40, 5.0, 9.0).astype(np.float32)  # the height data has the lake's surface
+    data[:, 114:] = 5.0  # and a paddock as high, somewhere else
+    seen = np.where((data == 5) & (x < 70), 5.1, np.nan)
+    lake = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen)))
+    assert lake[60, 95] and not lake[60, 105] and not lake[60, 116]
+    assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
+
+
+def sheet(name, x0, x1, z, material="m"):  # AC's axes: east, up, south
+    pos = np.array([[x0, z, 0], [x1, z, 0], [x1, z, -300], [x0, z, -300]], np.float32)
+    return Mesh(name, material, pos, np.tile([0, 1, 0], (4, 1)).astype(np.float32), pos[:, [0, 2]], np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+@pytest.mark.parametrize("road, past, stands", [(3.0, -1.0, 0.4), (3.0, 0.5, 0.65), (0.5, -1.0, None)])
+def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
+    """`past`: how high the far country has it. The game's own has to lie over that, or it ends where the track's does."""
+    grid = ground.Grid(0.0, 0.0, 1.0, 301)
+    scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
+    far = Scene(LocalFrame(0, 0, 0), [sheet("FARGROUND_0", 0, 100, past, far_ground.WATER)])
+    own, laid, ponds = (ground.rasterise(grid, beamng_level._corners([m]))[0] for m in (scene.meshes[1], scene.meshes[2], scene.meshes[0]))
+    sea, mine = beamng_level._sea(scene, far, beamng_level._corners([scene.meshes[2]]), own, ponds)
+    assert sea == (stands and pytest.approx(stands)) and mine == ({"WATER_0"} if stands else set())
+    z = np.where(np.isfinite(own), 5.0, -1.0).astype(np.float32)
+    made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
+    assert meshes == {"WATER_0"} and not water.problems(made)
+    assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
+
+
+# -- grip, and what shines back ---------------------------------------------------------
+
+def test_a_damp_stretch_of_road_has_less_grip(tmp_path):
+    level = beamng_level.Level("x", tmp_path)
+    road = damp.material("road_damp")
+    scene = Scene(None, [], {"road_damp": road})
+    names = {step: beamng_level._mesh_material(level, scene, road, f"1{step}_000") for step, _ in damp.STEPS["ROAD"]}
+    made = level.materials["art/shapes/world"]
+    assert [made[n]["groundType"] for n in names.values()] == ["ASPHALT_OLD", "ASPHALT_WET", "ASPHALT_WET"]
+    assert set(beamng_level.DAMP_MODELS) == set(damp.KEYS)
+    assert made[beamng_level._mesh_material(level, scene, road, "1ROAD_000")]["groundType"] == "ASPHALT"
+
+
+def test_signs_shine_back_and_walls_don_t(tmp_path):
+    level = beamng_level.Level("x", tmp_path)
+    mats = {n: Material(n, "asphalt") for n in ("sign_retro", "furniture_reflector", "sign")}
+    names = [beamng_level._mesh_material(level, Scene(None, [], mats), m) for m in mats.values()]
+    assert ["retroreflectivity" in level.materials["art/shapes/world"][n]["Stages"][0] for n in names] == [True, True, False]
+
+
+# -- pictures ---------------------------------------------------------------------------
+
+def opened(data):
+    im = Image.open(io.BytesIO(data))
+    im.load()
+    return im
+
+
+@pytest.mark.parametrize("kind, mode, dxgi, block, most", [("color", "RGB", 99, 16, 3.0), ("normal", "RGB", 83, 16, 2.0), ("data", "L", 80, 8, 3.0)])
+def test_a_picture_is_coded_as_the_game_would(kind, mode, dxgi, block, most):
+    im = textures.LIBRARY["asphalt"]().resize((256, 64)).convert(mode)
+    data = dds.dds([im], kind)
+    head = struct.unpack("<4s7I", data[:32])
+    assert head[0] == b"DDS " and head[3:5] == (64, 256) and head[7] == 9  # 256 px down to 1
+    assert data[84:88] == b"DX10" and struct.unpack("<5I", data[128:148]) == (dxgi, 3, 0, 1, 0)
+    blocks = sum(-(-max(1, 256 >> k) // 4) * -(-max(1, 64 >> k) // 4) for k in range(9))
+    assert len(data) == 148 + blocks * block
+    got, want = np.asarray(opened(data).convert(mode), float), np.asarray(im, float)
+    if kind == "normal":  # x and y alone: the game works out z
+        got, want = got[..., :2], want[..., :2]
+    assert np.sqrt(((got - want) ** 2).mean()) < most
+
+
+def test_colours_come_back_as_they_were():
+    """Paint beside asphalt, a slow fade and plain colours: what a block of BC7 holds without a visible loss."""
+    a = np.zeros((64, 64, 3), np.uint8)
+    a[:32] = (90, 88, 85)
+    a[:32, 30:41] = (225, 225, 218)
+    a[32:, :, 0] = np.arange(64) * 4
+    a[32:, :, 1:] = 120
+    a[48:, 32:] = (255, 0, 0)
+    got = np.asarray(opened(dds.dds([Image.fromarray(a)], "color")).convert("RGB"), int)
+    assert np.abs(got - a).max() <= 3
+    steps = np.tile(np.linspace(0, 255, 8).round().astype(np.uint8), (32, 4))
+    got = np.asarray(opened(dds.dds([Image.fromarray(steps)], "data")), int)
+    assert np.abs(got - steps).max() <= 8  # half of one of its eight steps
+    assert got.min() == 0 and got.max() == 255
+
+
+def test_a_cut_out_keeps_its_colour_at_every_size(tmp_path):
+    """A leaf's clear pixels are black in the picture. Made smaller with them, its edges would go dark."""
+    a = np.zeros((64, 64, 4), np.uint8)
+    a[:, ::4] = (60, 120, 50, 255)
+    level = beamng_level.Level("x", tmp_path)
+    colour, opacity = level.cut_out("leaf", Image.fromarray(a, "RGBA"))
+    assert (colour, opacity) == ("/levels/x/art/textures/leaf.color.png", "/levels/x/art/textures/leaf_o.data.png")
+    assert level.files == {"art/textures/leaf.color.dds", "art/textures/leaf_o.data.dds"}
+    data = (tmp_path / "art/textures/leaf.color.dds").read_bytes()
+    last = np.frombuffer(data[-16:], "<u8")  # its smallest size, one pixel: both ends of its block are that colour
+    ends = [int(last[0]) >> (7 + 14 * k) & 127 for k in range(3)]
+    assert np.allclose(np.array(ends) * 2 + 1, (60, 120, 50), atol=4)
+
+
+def test_it_s_a_summer_morning_however_the_level_is_started(level):
+    day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
+    info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
+    assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
+    assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
+
+
+@pytest.fixture(scope="module")
+def winter(built, tmp_path_factory):  # noqa: F811
+    """The same in a winter whose snow line runs through the block."""
+    out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
+    line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line)
+
+
+def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, winter):
+    out, stats = winter
+    root = out / "levels" / "the_block"
+    assert check.problems(root) == []
+    _, layers, names = formats.read_ter((root / "theTerrain.ter").read_bytes())
+    snowy = {n for n in names if snow.base(n) != n}
+    share = np.isin(layers, [names.index(n) for n in snowy]).mean()
+    assert snowy and 0.1 < share
+    grounds = {m["internalName"]: m for m in check.materials(root) if m["class"] == "TerrainMaterial"}
+    assert all((grounds[n]["groundmodelName"] == "SNOW") == n.endswith("_snow3") for n in snowy)
+    used = {p.material for _, p in shapes(root, "built")}
+    assert any("grass_by" in m and "_snow" in m for m in used) and not any(m.startswith("the_block_road") and "_snow" in m for m in used)
+    objects = check.objects(root)
+    assert not any(t["layer"].endswith("_snow3") for o in objects if o["class"] == "GroundCover" for t in o["Types"])
+    day, info = next(o for o in objects if o["class"] == "TimeOfDay"), json.loads((root / "info.json").read_text())
+    assert (day["month"], info["defaultDate"]["month"]) == (7, 7) and info["title"].endswith(" in winter")
+    summer = level[0] / "levels" / "the_block"
+    assert not any("snow" in str(p.name) for p in summer.rglob("*"))
+    for name in ("shapes", "roads", "timed_runs"):
+        assert (stats[name] >= level[1][name]) if name == "shapes" else stats[name] == level[1][name]
+
+
+def test_the_check_finds_what_s_wrong(level, tmp_path):
+    root = tmp_path / "the_block"
+    shutil.copytree(level[0] / "levels" / "the_block", root)
+    (root / "art/shapes/world/spare.color.dds").write_bytes(b"")
+    (root / "art/terrains/white.data.png").unlink()
+    Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
+    (root / "art/road/side_road.color.dds").write_bytes(b"")
+    path = root / "main/MissionGroup/roads/items.level.json"
+    road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone"}
+    path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
+    path = root / "art/road/main.materials.json"
+    path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
+    found = "\n".join(check.problems(root))
+    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
+                  "two objects are called theTerrain", "has no material gone", "two materials are called the_block_texture_set"):
+        assert words in found

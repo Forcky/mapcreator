@@ -124,18 +124,31 @@ class Line:
 
 # -- where ---------------------------------------------------------------------------------------------------------
 
+def _waves(longest: int) -> Iterable[tuple[float, float, float]]:
+    """The plane waves that move the snow line: each one's length (m), its way (radians) and its phase."""
+    first = len(WAVES_M) - longest
+    for i, length in enumerate(WAVES_M[first:], first):
+        for j in range(3):
+            yield length, 2.399963 * (3 * i + j) + 0.7, 1.7 * (3 * i + j)  # the golden angle, over and over
+
+
 def wander(x: np.ndarray, z: np.ndarray, longest: int = len(WAVES_M)) -> np.ndarray:
     """How far (m) the snow line moves at AC x/z: smooth, the same for every mesh, with only the `longest` waves of
     WAVES_M. Three plane waves of each length, at angles that never line up."""
     x, z = np.asarray(x, float), np.asarray(z, float)
     out = np.zeros(np.broadcast(x, z).shape)
     each = WANDER_M * math.sqrt(2 / (3 * len(WAVES_M)))
-    first = len(WAVES_M) - longest
-    for i, length in enumerate(WAVES_M[first:], first):
-        for j in range(3):
-            angle = 2.399963 * (3 * i + j) + 0.7  # the golden angle, over and over
-            out += each * np.sin(2 * math.pi / length * (x * math.cos(angle) + z * math.sin(angle)) + 1.7 * (3 * i + j))
+    for length, angle, phase in _waves(longest):
+        out += each * np.sin(2 * math.pi / length * (x * math.cos(angle) + z * math.sin(angle)) + phase)
     return out
+
+
+def wander_grid(x: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """`wander` at every crossing of the lines `x` and `z`, a row for each of `z`: a dozen times faster."""
+    each = WANDER_M * math.sqrt(2 / (3 * len(WAVES_M)))
+    length, angle, phase = (np.array(v)[:, None] for v in zip(*_waves(len(WAVES_M))))
+    a, b = 2 * math.pi / length * np.cos(angle) * x, 2 * math.pi / length * np.sin(angle) * z + phase
+    return each * (np.cos(b).T @ np.sin(a) + np.sin(b).T @ np.cos(a))
 
 
 def base(material: str) -> str:

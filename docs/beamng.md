@@ -1,0 +1,235 @@
+# BeamNG.drive, the second game
+
+`scripts/beamng_level.py` turns a finished track into a level for BeamNG.drive. No build runs it yet and the website doesn't
+offer it yet. An Assetto Corsa track is the same to the byte with or without it.
+
+```
+mapcreator build examples/grasstree_hill_south.json
+python scripts/beamng_level.py WORK_FOLDER OUT_FOLDER
+```
+
+`OUT_FOLDER/<name>.zip` goes in the `mods` folder of the game's user folder, as it is. The script then checks the level's
+files against each other (`core/beamng/check.py`) and says what it found.
+
+**It opens in the game** (version 0.41, 28 December 2026). The files follow the game's public documentation. What that leaves
+open was settled by reading how the levels that come with the game are written, and by trying it.
+
+## What it's made from
+
+The writer reads what the mesh, scenery and track stages left in the work folder (`core/scene.py`), so the road, the houses
+and the trees are the ones the Assetto Corsa track has. What the track stage adds last, such as the start line and the
+spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
+
+| Part | In the level |
+|---|---|
+| Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
+| Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
+| Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
+| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts where the ordinary track's car waits, from either end, in the pits or at the road's highest point. |
+| Spectators and marshals | Where the track has them. A car drives through them. |
+| Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
+| Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
+| Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
+| Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). |
+| Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
+| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). |
+| Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. Their leaves move in a light breeze, most at a branch's end. |
+| Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
+| Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
+| Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
+| Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
+| Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
+| Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
+| Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
+| Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
+| Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
+| Street names | The game's small map says which street you're on. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends. |
+| Far hills | The track's far ground outside the terrain, out to 40 km. |
+
+Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
+
+## Size
+
+A road of any length and shape fits, up to about 65 km from one side of its map to the other. The game's terrain is a square
+with a power of two posts a side, and its largest with everything working has 4096. So the longer the road, the further
+apart the posts (`ground.fitting`):
+
+| The road spans up to | Metres between posts | The track's own ground lies over the terrain |
+|---|---|---|
+| 4 km | 1 | nowhere: the terrain has its shape |
+| 8 km | 2 | within 30 m of the road |
+| 16 km | 4 | within 70 m |
+| 32 km | 8 | within 160 m |
+| 65 km | 16 | everywhere it reaches, some 300 m |
+
+Posts more than a metre apart are too coarse for the cuttings, banks and ditches beside a road. There the ground meshes of the
+Assetto Corsa track are laid over the terrain, as shapes a car feels, as far out as they're the finer of the two
+(`ground.OWN_GROUND_M`). The terrain goes down by just as much as it takes for them to lie 5 cm over it everywhere
+(`ground.sunk`), so the grass that grows on it stands through them. Where they end, their edge goes down under the terrain.
+Past them its heights come from the track's far ground, so a long road needs no height data that the track didn't read already.
+
+| Made on 4 processors | Road | Time | Memory | Download |
+|---|---|---|---|---|
+| Central Hobart | 2.3 km | 37 s | 1.1 GB | 45 MB |
+| Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
+| Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
+
+With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
+their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
+otherwise a bank that rises straight from the verge comes up through it in a jagged line. Measured on Grasstree Hill Road at
+480,000 points, the ground comes through the road nowhere, and through the verges at one point in 10,000. In the game, the first
+thing a wheel meets is within 7 mm of the road's height.
+
+The verges are a mesh, where the game grows no grass, so their picture is tinted towards the ground beside them.
+
+## Timed runs
+
+`core/beamng/timed_runs.py` makes one of the game's own "time trial" missions for each way the road is driven, so it's on the
+game's map like any other, and keeps the player's times. A road has a split time about every 2.5 km (9 at most), a circuit its
+line and two sectors. A car that needs rescuing goes back to the last gate it passed.
+
+The three times to beat are set against the ordinary track's fastest driver, whose speed at every point is already worked out
+(`core/ai_line.py`): 1.15 times that for gold, 1.35 for silver and 1.7 for bronze. That's our choice. Nobody has driven against
+them yet.
+
+## Rally stages
+
+`core/beamng/rally.py` makes one of the game's own "rally stage" missions for each way a road is driven. The car starts from the
+line, crosses the finish and stops at a stop control 200 m past it. Where the road ends sooner than that, the finish comes earlier.
+The times to beat are worked out as a timed run's are.
+
+The game's co-driver has recorded words for its notes, and measures a bend itself: the way it goes, a number for how tight it is
+(1 the tightest, 6 the fastest), how long it is, and how far to the next. It measures along a line down the middle of the road,
+between two points that each note gives. So what the track adds is where every bend starts and ends, and what that line doesn't
+say:
+
+- a hairpin (a turn of 125° or more), a square bend, one that tightens or opens on the way, one over a crest;
+- a warning before a 1 or a 2 that comes after 200 m or more without a bend;
+- a crest, a bridge, a tunnel, and where the asphalt ends or starts again;
+- the finish, and "to stop".
+
+A bend starts and ends where it's 0.4 times as sharp as at its sharpest, and leaves no more than 15% of its turn out at either end:
+a long bend that slowly tightens is called from its start. One that eases a good deal on the way, or at all between two parts of
+which one is twice as tight, is called as two: the game has one number for a bend, and it would fit neither. One that turns less
+than 11° isn't called. That makes a note for every 113 m on Dyers Pass Road, 134 m on Macquarie Pass and 200 m on the south
+side of Grasstree Hill Road; the game's own stages have one for every 67 to 122 m.
+
+## Races against the computer
+
+`core/beamng/races.py` makes one of the game's own "AI race" missions for each way the road is driven: laps on a circuit, once from
+end to end on a road. The computer's cars are copies of the player's own, 3 of them unless the player picks another number. They start
+from the ordinary track's grid, with the player last, and there are stars for third, second and first.
+
+The game's cars have no racing line of ours. They follow the level's roads from gate to gate by the shortest way, so there's a
+gate about every 180 m (60 at most): between two gates that near, no side street is shorter than the road itself.
+
+## Seasons
+
+The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`,
+`--season`), and has a day in it as its date. Everything comes from the rules the ordinary track follows by the game's date:
+
+| | Date | What changes |
+|---|---|---|
+| Summer | 15 January | Nothing: it's how every track is built. |
+| Autumn | 1 May | Planes, elms, poplars and willows have turned. Grass that's green again after the summer is. |
+| Winter | 15 July | The same trees stand bare. Snow lies on ground, roofs and hills as high as it does there in July (`core/snow.py`), in patches at first and whole further up, and on the leaves of the trees above it. |
+| Spring | 15 October | Leaves are back, grass is green, and the highest ground still has snow. |
+
+The road is drawn cleared, and grips as it does in summer. Ground wholly under snow is the game's `SNOW`, which has about half the
+grip of grass. Among snow the game's rain slider brings snow instead of rain. How the snow lies and how the leaves turn are
+estimates, as they are on the ordinary track.
+
+## Pictures
+
+A material names a picture `x.color.png`, and the file is `x.color.dds`. The game would make that from a PNG itself the first time
+it loads the level, with a stand-in on everything until it has, so the documentation asks for the DDS to be shipped.
+`core/beamng/dds.py` writes it as the game does: BC7 for colour, BC4 for one number a pixel, BC5 for normals, each with every
+smaller size. The ground's pictures stay PNGs: the game puts all of a level's together itself.
+
+## Licences
+
+- **The game's terms** let players make levels and share them free of charge. They don't allow the game's own files to be
+  passed on. A level from here has none: every shape and texture is ours. It only names things the game has, such as its
+  ground models (`ASPHALT`, `GRASS`) and the pictures its clouds and its water are drawn with.
+- **The name** is used to say which game a level is for. We don't use its logo, and `ATTRIBUTION.txt` says we have nothing to
+  do with its maker.
+- **OpenStreetMap:** `centreline.geojson` and `side_roads.geojson` go with every level under the ODbL.
+
+## The formats, and where they're from
+
+From [documentation.beamng.com](https://documentation.beamng.com/), read in December 2026. What's marked † isn't there: it's
+how the game's own levels do it.
+
+- **Axes:** z is up and y is north, in metres. `core.beamng.from_ac` turns our axes; it's a rotation, so triangles keep their
+  winding.
+- **`theTerrain.ter`, version 9:** a byte of version, four of size, the heights (two bytes a post), the layers (one byte a
+  post), then the materials' names, each after its length in one byte †. The first row is the south edge. A height in metres
+  is the stored one times `maxHeight` over 65,536.
+- **`main/.../items.level.json`:** one JSON object a line. A `SimGroup` loads the folder of its name.
+- **Materials:** version 1.5. A terrain material needs all fifteen of its pictures, and each must have exactly the size the
+  level's texture set gives.
+- **Collada:** `base00/start01`, then meshes whose names end in the height in pixels they're drawn from. `Colmesh-1` is felt
+  and not seen. An empty `bb_autobillboard<pixels>` in `base00`, before `start01`, asks for the far picture of a tree †.
+- **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
+  is its start's own -y †.
+- **`GroundCover`:** a list of `Types`, one object a kind of plant †.
+- **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †, and none at all for one that's felt by its `Colmesh-1` †. `groundType` in a mesh's material says how it
+  feels under a tyre †.
+- **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
+  without one gets a day in June, with a low sun †.
+- **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
+- **`region`** in `info.json` is one of the game's own (`asiaPacific`): it picks the cars for its traffic by it †.
+- **Street lights** are `SpotLight`s with `nightLight` on and `isEnabled` off, as the documentation's page on night lighting has
+  them, and shine along their own +y †. A lamp's lens is an object of its own that names its light as its `child`. The game puts the
+  light's colour in that object's `instanceColor` at night, and a material with `instanceEmissive` glows in it †.
+- **Timed runs** are folders beside the level, `gameplay/missions/<level>/timeTrial/<name>/`, with `info.json`, `race.race.json` and two
+  pictures. The documentation gives only the place †. `date`, in seconds since 1970, is what the menu shows and sorts by †.
+- **Rally stages** are folders of the same kind, under `rallyStage`, with the line down the road in `rally/drivelineSpline.json` and the
+  notes in `rally/notebooks/structured.notebook.json` †. The race has exactly two places to stand, `SS_start_line` and
+  `SS_stop_control`, and its last gate is the finish †. A note's six `items` are what's said, in order: a warning, two things before
+  the bend, the bend, two things after it †.
+- **Speed cameras** (`core/beamng/freeroam.py`) are a `BeamNGTrigger` across the road 27 m before the camera, with a
+  `speedTrapType` of "speed", its limit in metres a second as text and the name of a `SpotLight` that flashes †. It counts only cars that
+  drive along its own +y †, so a camera has one for each way. It goes off over 1.1 times the limit †.
+- **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
+  `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †.
+- **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
+  is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
+- **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
+- **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
+  `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
+  computer's cars without a way †. `raceFile`, `lapCount`, the three `racerCount`s and the five goals have to be there †.
+- **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
+  (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
+  one piece of road a car obeys the first listed †. A lamp is an object whose `signalInstance` is a light's name. The game sets
+  its `instanceColor`, `instanceColor1` and `instanceColor2` to black or white, for red, amber and green, and the material's
+  `colorPaletteMap` says by its red, green and blue which lens is which †. Words for colours in a state's `lights` count for nothing but `black` †.
+- **`speedLimit`** on a `DecalRoad` is in metres a second, and 0 lets the game make one up from the road †.
+- **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
+  `customFields`' `names`, `types` and `values` †.
+- **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and
+  drops. Wood is black †. One `ForestWindEmitter` makes the wind.
+- **Water** (`core/beamng/water.py`) is a `WaterBlock` (a box whose `position` is the middle of its top †), a `River` (a ribbon
+  through `nodes` of eight numbers: a place on its surface, a width, a depth and a way up) or a `WaterPlane` (the sea, without an
+  end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand
+  over lower land, as below a dam's wall, the pond is a level river with its own outline. The sea is a plane only where the road
+  is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
+  pictures are the game's own, by name, from folders any level may use †.
+- **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
+  against the sun †.
+
+## What the game showed
+
+- The starts face along the road, in the left lane, with the car standing on it.
+- The game's own driver took all 7.3 km without leaving the road or stopping, at 61 km/h on average.
+- Five of the game's traffic cars drove the route and its side road, and kept left.
+- 42 to 50 frames a second at 2560 × 1440 with a graphics card at the least the game asks for (6 GB). Ten times the grass cost at
+  most 7% of that.
+
+Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages,
+races, damp road, clouds and rain, trees moving, traffic lights, speed limits, street names, water, speed cameras, petrol
+stations, parked cars and any season but summer.
+
+Still to do: a tuft here and there grows at a paved edge.
