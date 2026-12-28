@@ -45,6 +45,7 @@ class Line:
             p.write_bytes(raw)
             l = ai_line.read(p)
         L = l.length
+        self.line = l
         self.s = s = np.arange(0.0, L[-1] + 1e-6, 1.0)
         f = lambda k: np.interp(s, L, l.extra[:, k])
         self.R, self.turn, self.g = np.maximum(f(4), 1.0), np.sign(f(8)), f(17)
@@ -142,11 +143,15 @@ def tally(b):
     return out, np.array([np.median(x) if len(x) > 2 else np.nan for x in V])
 
 
-def slide(L, v, tyre):
-    """How far wide the shortfall carries a car, every metre. Once the tyres hold again they stop the slide, and the car
+def slide(L, v, tyre, crest=1):
+    """How far wide the shortfall carries a car, every metre; with `crest` 0, on the same road without its crests. Once the tyres hold again they stop the slide, and the car
     comes back 5 cm a metre."""
     out, x, u = np.zeros(len(v)), 0.0, 0.0
-    for j, (s, r, k) in enumerate(zip(v.tolist(), L.R.tolist(), L.k.tolist())):
+    for j, (s, r, k) in enumerate(zip(v.tolist(), L.R.tolist(), (L.k * crest).tolist())):
+        if s != s:  # no speed there: start again after the gap
+            x = u = 0.0
+            out[j] = np.nan
+            continue
         s = max(s, 3.0)
         short = s * s / r - tyre * G * max(1 - s * s * k / G, 0.0)
         if short > 0 or u > 0:
@@ -168,8 +173,15 @@ def main(path):
         speed = ai_line.entry_speeds(L.R, L.g, L.k, L.hint)
         at = np.arange(len(seen)) * SEG + SEG / 2
         ok = np.isfinite(seen)
-        real = np.interp(L.s, at[ok], seen[ok]) if ok.sum() > 3 else speed
-        S = [slide(L, w, t) for w in (speed, real) for t in TYRES]
+        real = np.full(len(L.s), np.nan)
+        if ok.sum() > 3:
+            real = np.interp(L.s, at[ok], seen[ok])
+            gap = np.interp(L.s, at, ok.astype(float)) < 0.999
+            real[gap] = np.nan
+        S = [f for w in (speed, real) for t in TYRES for f in (slide(L, w, t), slide(L, w, t, 0))]
+        # The hints this road would get now: those found on its line, whatever it was raced with.
+        found = ai_line.bend_hints(L.line)
+        L.now = np.minimum(ai_line._hint_paces(L.s, found), L.hint)
         end = len(L.s) - (0 if L.closed else 450)
         for q in range(2, len(seen)):
             lo, hi = q * SEG - 60, min((q + 1) * SEG, len(L.s))
@@ -178,10 +190,10 @@ def main(path):
             w = slice(lo, hi)
             top = lo + int(np.argmax(L.k[w]))
             rows.append((b["name"], b["new"], q * SEG, L.hint[w].min(), L.R[w].min(), L.R[top], 1 / max(L.k[top], 1e-4), L.g[top],
-                         speed[top] * 3.6, seen[q - 1] * 3.6, *count[q].ravel(), *(s[w].max() for s in S)))
-    new, hint = np.array([r[1] for r in rows]), np.array([r[3] for r in rows])
+                         speed[top] * 3.6, seen[q - 1] * 3.6, *count[q].ravel(), L.now[w].min(), *(np.max(s[w]) for s in S)))
+    new, hint, now = (np.array([r[i] for r in rows]) for i in (1, 3, 16))
     n = np.array([r[10:16] for r in rows]).reshape(-1, 2, 3)
-    score = np.array([r[16:] for r in rows])
+    score = np.array([r[17:] for r in rows]).reshape(len(rows), 2, len(TYRES), 2)  # speed, tyre, with crests or without
     # The same place on another build of the road counts once as a place.
     key = np.array([hash((round(r[4]), round(r[5] / 5), round(r[6] / 5), round(r[7], 2))) for r in rows])
     print(f"{len(rows)} pieces of {SEG} m, {len(set(key))} different; {n[:, :, 0].sum()} passes")
@@ -191,27 +203,31 @@ def main(path):
         clean = len(set(key[q]) - set(key[q][bad]))
         return f"{len(set(key[q]))} pl, {clean} clean; alone {ran[0, 0]}/{ran[0, 1]}/{ran[0, 2]}; near {ran[1, 0]}/{ran[1, 1]}/{ran[1, 2]}"
 
-    for title, group in (("NO HINT NEAR", hint > 0.99), ("WITH A HINT NEAR", hint <= 0.99)):
+    raced = hint > 0.99  # with no hint near
+    for title, group in (("RACED WITHOUT A HINT, and today's rules give none either", raced & (now > 0.99)),
+                         ("RACED WITHOUT A HINT, but today's rules give one", raced & (now <= 0.99))):
         print(f"\n== {title}: places, clean places; passes/went past the edge there/over 1 m, on their own and near another. Old roads | new roads")
         print("all:", " | ".join(cell(group & w) for w in (~new, new)))
-        for j in range(score.shape[1]):
-            what = f"{'measured' if j >= len(TYRES) else 'reckoned'} speed, tyre {TYRES[j % len(TYRES)]}"
-            for T in LIMITS:
-                q = group & (score[:, j] >= T)
-                print(f"{what}, slide {T}+:", " | ".join(cell(q & w) for w in (~new, new)))
+        for v, what in enumerate(("reckoned", "measured")):
+            print(f"all with a {what} speed:", " | ".join(cell(group & w & np.isfinite(score[:, v, 0, 0])) for w in (~new, new)))
+            for j, tyre in enumerate(TYRES):
+                for T in LIMITS:
+                    wide = np.nan_to_num(score[:, v, j, 0]) >= T
+                    print(f"{what}, tyre {tyre}, slide {T}+:", " | ".join(cell(group & wide & w) for w in (~new, new)))
+                    q = group & wide & (np.nan_to_num(score[:, v, j, 1]) < T)
+                    print("   only with the crest:", " | ".join(cell(q & w) for w in (~new, new)))
     j = TYRES.index(1.4)
-    print("\n== PLACES with a slide of 0.35 m or more (tyre 1.4) by either speed: line, metres, least radius, radius at the crest, crest radius, grade; "
-          "least hint; km/h reckoned, measured; slide reckoned, measured; alone; near")
-    said = set()
-    for r in sorted(range(len(rows)), key=lambda r: -max(score[r, j], score[r, j + len(TYRES)])):
-        x, s = rows[r], score[r]
-        if max(s[j], s[j + len(TYRES)]) < 0.35 or len(said) >= 45:
+    print("\n== PLACES raced without a hint, none today, with a reckoned slide of 0.35 m or more (tyre 1.4): line, metres, least radius, radius at the "
+          "crest, crest radius, grade; km/h reckoned, measured; slide reckoned, without the crest, measured; alone; near")
+    said, one = set(), raced & (now > 0.99) & (score[:, 0, j, 0] >= 0.35)
+    for r in sorted(np.flatnonzero(one), key=lambda r: (-n[key == key[r]][:, :, 1].sum(), -n[key == key[r]][:, :, 0].sum())):
+        if len(said) >= 70:
             break
         if key[r] in said:
             continue
         said.add(key[r])
-        m = n[(key == key[r]) & (np.abs(hint - x[3]) < 0.01)].sum(0)
-        print(f"{x[0][-30:]} {x[2]} R{x[4]:.0f} {x[5]:.0f} {x[6]:.0f} {x[7]:+.3f}; {x[3]:.2f}; {x[8]:.0f} {x[9]:.0f}; {s[j]:.1f} {s[j + len(TYRES)]:.1f}; "
+        x, s, m = rows[r], np.minimum(score[r, :, j], 99), n[(key == key[r]) & one].sum(0)
+        print(f"{x[0][-26:]} {x[2]} R{x[4]:.0f} {x[5]:.0f} {x[6]:.0f} {x[7]:+.3f}; {x[8]:.0f} {x[9]:.0f}; {s[0, 0]:.1f} {s[0, 1]:.1f} {s[1, 0]:.1f}; "
               f"{m[0, 0]}/{m[0, 1]}/{m[0, 2]}; {m[1, 0]}/{m[1, 1]}/{m[1, 2]}")
 
 
