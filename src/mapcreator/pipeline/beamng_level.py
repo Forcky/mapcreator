@@ -1294,11 +1294,14 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
 
 
 def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray]) -> Scene:
-    """What the side roads' bridges are made of. `roads`: every road on the ground, with its width: no column stands on one."""
+    """What the side roads' bridges are made of. `roads`: every road on the ground, with its width: no column stands on one, nor on a
+    lower bridge."""
     below = shapely.union_all([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads])
+    decks_ = [shapely.buffer(shapely.LineString(b.line), b.width / 2) for b in bridges]
     made: dict[str, list] = {SIDE_BRIDGE: [], crossing_roads.CONCRETE: [], crossing_roads.RAIL_MATERIAL: []}
-    for b in bridges:
-        for kind, some in zip(made, side_bridges.pieces(b, below)):
+    for b, mine in zip(bridges, decks_):
+        lower = [theirs for o, theirs in zip(bridges, decks_) if o is not b and theirs.intersects(mine) and side_bridges.higher(b, o)]
+        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([below, *lower]))):
             made[kind] += some
     look = {SIDE_BRIDGE: "asphalt", crossing_roads.CONCRETE: crossing_roads.CONCRETE_TEXTURE, crossing_roads.RAIL_MATERIAL: "steel"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
@@ -1446,7 +1449,7 @@ class Mapped:
         near = shapely.MultiLineString(near)
         out = [self._clear_of(higher, near, road_z, layers, routed) or self._clear_of(b, near, road_z, layers, routed) for b, higher in zip(found, up)]
         self.no_room = {i for b, clear in zip(found, out) if clear is None for i in b.ways}
-        return [b for b in out if b is not None]
+        return [b for b in out if b is not None and b.needed]
 
     def _clear_of(self, b: side_bridges.Bridge, near, road_z, layers: list[int], routed: set[int]) -> side_bridges.Bridge | None:
         """The bridge as it can be drawn where it crosses a route. The heights are the ground's, which a motorway's ramps are far
