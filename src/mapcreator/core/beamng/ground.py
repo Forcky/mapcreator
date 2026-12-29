@@ -7,6 +7,7 @@ out as it's the finer of the two (`OWN_GROUND_M`), and the terrain runs just und
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,6 +26,7 @@ HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past it
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
 LAKE_FLAT, LAKE_OFF_M, LAKE_GAP = 0.01, 0.3, 4  # a lake in the height data: its slope, how far off the track's level, and posts between
 # A lake of the far ground: the least there is, how level its heights are, and how far off the track's level where the two are one.
+FILL_UP_M, FILL_M = 25.0, 500.0  # a reservoir's bay that was surveyed low is filled up by so much at most, and out from its water by so far
 LAKE_M2, LAKE_LEVEL_M, LAKE_OFF_AT_MOST_M = 10_000.0, 1.5, 8.0
 RIVER_FALL_M, RIVER_JOIN_M = 4.0, 40.0  # a river that falls no more than this is a lake too, and joins the track's where it's so broad
 INSIDE_M = 20.0  # this far in from its shore, what stands up isn't its bank
@@ -206,15 +208,18 @@ def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarr
 
 
 def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray, far: np.ndarray, own: np.ndarray,
-              sea: float | None = None, dry: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+              sea: float | None = None, dry: np.ndarray | None = None,
+              road_on: Callable[[np.ndarray], bool] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The lakes that lie further out than the track's own water, or go on from it, as the far ground has them (`far`). Returns
     `water` with them, `data` with no shore lower than its lake, and which lake each post is in, by number.
 
     One that goes on from a level water of the track's (`level`) is as high as that. The far heights come from another survey, and
     a reservoir is seldom as full twice: Lake Burbury is 3.4 m lower in the one than in the other. So is a broad river that goes on
-    from the track's, and one that falls so little that nobody sees it is level: the Swan in Perth, the Brisbane River. `own`: where
-    the track's own ground is, which stays as it is. What's as high as the `sea` is part of that already. `dry`: where a road is, which the land cover
-    is too coarse to show on a causeway: it's land, and as high as the shore."""
+    from the track's, and one that falls so little that nobody sees it is level: the Swan in Perth, the Brisbane River. But where
+    the track's water is the lower one, that's filled up to the lake instead, unless there's a road on what would be under it
+    (`road_on`): the survey near the road found Great Lake 8 m down, and its bays were ponds in pits beside it. `own`: where
+    the track's own ground is, which stays as it is. What's as high as the `sea` is part of that already. `dry`: where a road is,
+    which the land cover is too coarse to show on a causeway: it's land, and as high as the shore."""
     names, _ = ndimage.label(far & ~np.isfinite(water) & ~own & (True if dry is None else ~dry), np.ones((3, 3)))
     was, lakes, number = water, np.zeros(water.shape, np.int32), 0
     water, out = water.copy(), data.copy()
@@ -231,7 +236,14 @@ def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray
         track_s = beside & level[where]
         if not track_s.any() and beside.sum() * grid.cell / LAKE_GAP >= RIVER_JOIN_M:
             track_s = beside
-        if track_s.any() and abs((joined := float(np.median(was[where][track_s]))) - top) <= LAKE_OFF_AT_MOST_M:
+        bays = None
+        if track_s.any():
+            lake = np.zeros(water.shape, bool)
+            lake[where] = here
+            bays = _filled(grid, out, water, level, lake, top)
+        if bays is not None and (road_on is None or not road_on(bays)):
+            water[bays], lakes[bays] = top, number + 1
+        elif track_s.any() and abs((joined := float(np.median(was[where][track_s]))) - top) <= LAKE_OFF_AT_MOST_M:
             top = joined
             here |= ndimage.binary_dilation(here, iterations=LAKE_GAP) & ndimage.binary_dilation(track_s, iterations=LAKE_GAP) & ~own[where]
         here &= True if dry is None else ~dry[where]
@@ -245,9 +257,43 @@ def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray
     return water, out, lakes
 
 
+def _filled(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray, lake: np.ndarray, top: float) -> np.ndarray | None:
+    """The bays of a `lake` that a survey found lower than its `top`, filled up to that: the level waters that touch it with the
+    land round them that's lower, as far as it goes. Nothing if it has none, or that would go on for more than `FILL_M`."""
+    wet = np.isfinite(water) & level
+    names, _ = ndimage.label(wet, np.ones((3, 3)))
+    bays = np.isin(names, np.unique(names[wet & ndimage.binary_dilation(lake, iterations=LAKE_GAP)]))
+    bays &= wet
+    if not bays.any():
+        return None
+    low = top - water[bays]
+    if low.min() < LAKE_LEVEL_M or low.max() > FILL_UP_M:
+        return None
+    room = int(np.ceil(FILL_M / grid.cell)) + 2
+    where = tuple(slice(max(s.start - room, 0), s.stop + room) for s in ndimage.find_objects(bays.astype(np.uint8))[0])
+    bay = bays[where]
+    names, _ = ndimage.label(~lake[where] & (bay | wet[where] & (water[where] < top) | (data[where] < top)), np.ones((3, 3)))
+    more = np.isin(names, np.unique(names[bay]))
+    if ndimage.distance_transform_edt(~(bay | lake[where]), sampling=grid.cell)[more].max() > FILL_M:
+        return None
+    bays[where] = more
+    return bays
+
+
 def under_decks(laid: np.ndarray, built: np.ndarray) -> np.ndarray:
     """`laid` without what stands well over the track's own ground: a bridge, whose ground is the one under it."""
     return np.where(np.isfinite(built) & (laid - np.nan_to_num(built) > DECK_M), np.nan, laid)
+
+
+def under_spans(grid: Grid, laid: np.ndarray, tri: np.ndarray, spans: np.ndarray, built: np.ndarray) -> np.ndarray:
+    """`laid`, the top of the triangles `tri`, with what's laid under a bridge in place of its deck, and nothing where there's
+    only the deck. `spans`: the undersides of the bridges' open parts; `built`: the track's own ground."""
+    under = np.isfinite(rasterise(grid, spans)[0])
+    if not under.any():
+        return laid
+    low = -rasterise(grid, tri * (1, 1, -1))[0]
+    out = np.where(ndimage.binary_dilation(under, np.ones((3, 3), bool)) & (laid - low > DECK_M), low, laid)
+    return np.where(under & (out == laid) & ~np.isfinite(built), np.nan, out)
 
 
 def spread(values: np.ndarray, on: np.ndarray) -> np.ndarray:

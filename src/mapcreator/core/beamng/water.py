@@ -33,7 +33,9 @@ STRAIGHTER = 0, 2, 5, 10  # tried with its middle smoothed over so many points..
 SWEPT = 0.9, 0.02  # ...and is good enough if it holds this much of the pond, and lower land of no more than this much of its size
 SMALL = 120  # for the cutting, squares a side
 MOST_EACH, SHARE = 12, 0.985  # a pond is cut into at most so many boxes, until they hold this much of it
-LAKE_SMALL, LAKE_EACH = 250, 48  # the same two for a lake (`LAKE_M2`), whose steps along the shore would be a hundred metres otherwise
+LAKE_SMALL, LAKE_EACH, LAKE_SHARE = 250, 48, 0.9999  # the same three for a lake (`LAKE_M2`), whose shore is many kilometres
+LAKE_LEAST_M2 = 200.0  # none is made for less of it than this
+LAKE_SWEPT = 0.98  # a ribbon that holds less of a lake than this is held against the boxes it could be
 LEAST_M2 = 4.0
 DEEPER_M = 1.5  # how far a box goes down past the ground's lowest point in it
 
@@ -81,9 +83,10 @@ def _back(xy: np.ndarray, deg: float) -> np.ndarray:
     return _turned(xy, -deg)
 
 
-def _largest(mask: np.ndarray) -> tuple[int, int, int, int, int]:
-    """The largest rectangle of True in `mask`: its squares, and its first and last row and column (past the end)."""
+def _fullest(mask: np.ndarray, value: np.ndarray) -> tuple[int, int, int, int, int]:
+    """The rectangle of True in `mask` with the most `value` in it: how much, and its first and last row and column (past the end)."""
     best = (0, 0, 0, 0, 0)
+    to = np.pad(value, ((1, 0), (1, 0))).cumsum(axis=0).cumsum(axis=1).tolist()  # what's in it up to each corner
     high = np.zeros(mask.shape[1], np.int64)
     for row in range(mask.shape[0]):
         high = np.where(mask[row], high + 1, 0)
@@ -92,35 +95,42 @@ def _largest(mask: np.ndarray) -> tuple[int, int, int, int, int]:
             start = col
             while stack and stack[-1][1] >= h:
                 start, tall = stack.pop()
-                if tall * (col - start) > best[0]:
-                    best = (tall * (col - start), row + 1 - tall, row + 1, start, col)
+                last, first = to[row + 1], to[row + 1 - tall]
+                if (n := last[col] - last[start] - first[col] + first[start]) > best[0]:
+                    best = (n, row + 1 - tall, row + 1, start, col)
             if h:
                 stack.append((start, h))
     return best
 
 
-def _cut(need: np.ndarray, bad: np.ndarray, deg: float, small: int = SMALL, most: int = MOST_EACH) -> tuple[list[tuple[float, float, float, float]], float]:
+def _cut(need: np.ndarray, bad: np.ndarray, deg: float, small: int = SMALL, most: int = MOST_EACH,
+         enough: float = SHARE, least: float = 1) -> tuple[list[tuple[float, float, float, float]], float]:
     """Boxes turned by `deg` that hold the points `need` and none of `bad`, as (u0, v0, u1, v1) in their own axes, and the
-    share of `need` they hold."""
+    share of `need` they hold, each at least so many points of it. They go on under land that's higher than the water, where nobody sees them, so that none ends
+    short of the shore: two may share that, but no water."""
     p, b = _turned(need, deg), _turned(bad, deg)
     lo, hi = p.min(axis=0), p.max(axis=0)
     cell = max(0.5, float((hi - lo).max()) / small)
-    lo = lo - cell / 2
-    shape = np.ceil((hi - lo) / cell).astype(int) + 1
+    lo = lo - 1.5 * cell
+    shape = np.ceil((hi - lo) / cell).astype(int) + 2
     want, wrong = np.zeros(shape[::-1], int), np.zeros(shape[::-1], bool)
     i = np.floor((p - lo) / cell).astype(int)
     np.add.at(want, (i[:, 1], i[:, 0]), 1)
     i = np.floor((b - lo) / cell).astype(int)
     i = i[((i >= 0) & (i < shape)).all(axis=1)]
     wrong[i[:, 1], i[:, 0]] = True
-    open_, out, whole = ~wrong, [], len(need)
-    while len(out) < most and want.sum() > (1 - SHARE) * whole:
-        near = open_ & ndimage.binary_closing(np.pad(want > 0, 3), np.ones((5, 5)))[3:-3, 3:-3]
-        n, r0, r1, c0, c1 = _largest(near)
-        if n * cell**2 < LEAST_M2:
+    wet, open_, out, whole = want > 0, ~wrong, [], len(need)
+    while len(out) < most and want.sum() > (1 - enough) * whole:
+        n, r0, r1, c0, c1 = _fullest(open_, want)
+        if n < least:
+            break
+        # No more of it than there's water for, and a square over the shore, whose line may be in the next one.
+        rows, cols = (np.flatnonzero((want[r0:r1, c0:c1] > 0).any(axis=a)) for a in (1, 0))
+        r0, r1, c0, c1 = max(r0, r0 + rows[0] - 1), min(r1, r0 + rows[-1] + 2), max(c0, c0 + cols[0] - 1), min(c1, c0 + cols[-1] + 2)
+        if (r1 - r0) * (c1 - c0) * cell**2 < LEAST_M2:
             break
         out.append((lo[0] + c0 * cell, lo[1] + r0 * cell, lo[0] + c1 * cell, lo[1] + r1 * cell))
-        open_[r0:r1, c0:c1] = False
+        open_[r0:r1, c0:c1] &= ~wet[r0:r1, c0:c1]
         want[r0:r1, c0:c1] = 0
     return out, 1 - want.sum() / whole
 
@@ -216,15 +226,17 @@ def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray,
                     continue
                 share, wrong = ((on & m).sum() / max(mine.sum(), 1) for m in (mine, wrongs))
                 swept = max(swept, (share - 3 * wrong, share, wrong, line), key=lambda t: t[0])
-            if swept[1] >= SWEPT[0] and swept[2] <= SWEPT[1]:
+            lake = len(need) * grid.cell**2 >= LAKE_M2
+            fits = swept[1] >= SWEPT[0] and swept[2] <= SWEPT[1]
+            if not fits or lake and swept[1] < LAKE_SWEPT:
+                finer = (LAKE_SMALL, LAKE_EACH, LAKE_SHARE, LAKE_LEAST_M2 / grid.cell**2) if lake else (SMALL, MOST_EACH, SHARE)
+                tried = [(deg, *_cut(need, bad, deg, *finer)) for deg in np.arange(0, 90, BY_DEG * 2)]
+                best = 0.0, *max(tried, key=lambda t: (round(min(t[2], finer[2]), 3 if lake else 2), -len(t[1])))
+            if fits and (best is None or best[3] <= swept[1]):
                 line = swept[3]
                 ribbon.append(np.column_stack([line[:, :2], np.full(len(line), top), line[:, 2]]))
                 held += swept[1] * len(need)
                 continue
-            finer = (LAKE_SMALL, LAKE_EACH) if len(need) * grid.cell**2 >= LAKE_M2 else (SMALL, MOST_EACH)
-            tried = [(deg, *_cut(need, bad, deg, *finer)) for deg in np.arange(0, 90, BY_DEG * 2)]
-            deg, cut, share = max(tried, key=lambda t: (round(min(t[2], SHARE), 2), -len(t[1])))
-            best = 0.0, deg, cut, share
         _, deg, cut, share = best
         held += share * len(need)
         p = _turned(need, deg)

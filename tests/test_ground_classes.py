@@ -528,6 +528,14 @@ def test_the_cut_texture_is_tileable_bare_earth_with_streaks_down_the_face():
     assert np.abs(np.diff(lum, axis=1)).mean() > 1.2 * np.abs(np.diff(lum, axis=0)).mean()
 
 
+def test_the_moss_on_europe_s_cuts_isn_t_drawn_out_down_the_face():
+    def drawn(name):  # how much more the brightness changes across the columns than down them
+        lum = np.asarray(textures.LIBRARY[name]()).astype(float).mean(axis=2)
+        return np.abs(np.diff(lum, axis=1)).mean() / np.abs(np.diff(lum, axis=0)).mean()
+
+    assert drawn("ground_cut_grey") < 1.15 < 1.2 < drawn("ground_cut")
+
+
 def test_the_cut_grows_no_grass_and_is_listed_with_the_bare_ground():
     cut = grass.CUT_MATERIAL
     assert not grass.grows(cut) and grass.BY_KEY[grass.CUT].config is None and not grass.BY_KEY[grass.CUT].warp

@@ -46,7 +46,8 @@ def files(player: timed_runs.Gate, police: Sequence[timed_runs.Gate], end: timed
                                 "rot": timed_runs.turn(p.along)} for i, p in enumerate(police)]
     data = {**{f"time{medal}": round(seconds * over, 1) for medal, over in MEDALS}, "longTime": 240, "goalOffenses": 3, "goalScore": 3000,
             "goalRoadblocks": 3, "goalCollisions": 3, "goalPoliceWrecks": 3,
-            "playerTransformPos": formats.rounded(player.wait), "playerTransformRot": _faces(player.along), "startPositionsActive": True,
+            "playerTransformPos": formats.rounded(player.wait), "playerTransformRot": _faces(player.along),
+            "playerTransformScl": [1, 1, 1], "startPositionsActive": True,
             "vehicleGroupActive": False, "spawnAmount": len(police), "spawnShuffle": False, "pursuitMode": 3, "respawnRate": 1.5,
             "evadeRespawnRate": 0.1, "roadblockChance": 0.5, "arrestLimit": 5, "evadeLimit": 30,
             "hideoutActive": True, "hideoutPos": formats.rounded(end.at), "hideoutRot": timed_runs.turn(end.along),
