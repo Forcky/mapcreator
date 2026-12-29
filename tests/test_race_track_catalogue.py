@@ -118,6 +118,17 @@ def test_every_venue_with_facts_is_offered():
         assert f"{venues.load(way)['name']['value']} is built as a {kind}" in said, name
 
 
+def test_no_two_points_of_the_pieces_we_draw_share_a_number():
+    """Pieces join where they share a point's number, so one used twice would tie two places together."""
+    for module in MODULES:
+        joins = getattr(import_module(f"mapcreator.providers.venues.{module}"), "JOINS", {})
+        places = {}
+        for way in [*joins.get("ways", ()), *joins.get("beside", ())]:
+            for number, lon, lat in way["nodes"]:
+                places.setdefault(number, set()).add((round(lon, 6), round(lat, 6)))
+        assert not {n: at for n, at in places.items() if len(at) > 1}, module
+
+
 def test_a_named_track_is_answered_without_a_router_and_anything_else_by_it():
     roads = NoRoads()
     router = CatalogueRouter(roads)

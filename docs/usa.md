@@ -43,7 +43,7 @@ They go by where the middle of a road is, by rough lines of ours round seventeen
 
 ## Race tracks
 
-Sixty-three are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+Sixty-four are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
 
 | | |
 |---|---|
@@ -53,6 +53,7 @@ Sixty-three are in the catalogue by name (`providers/venues/catalogue.py`, `docs
 | Middle | Road America (6.44 km by the Kink, and by the bend), Mid-Ohio (3.65 km), Indianapolis' road course (3.91 km), Brainerd (4.81 km), GingerMan (3.44 km, and as it was before 2010), Putnam Park (2.84 km) and Hallett (2.83 km) |
 | South | Circuit of the Americas (5.50 km, and its short course), Road Atlanta (4.09 km, with the motorcycles' and the short course), Barber (3.72 km), Sebring (5.86 km), Daytona's road course (5.72 km), NOLA (4.44 km), Carolina Motorsports Park (3.67 km) and NCM Motorsports Park (5.00 km) |
 | East | Watkins Glen (5.47 km, and the short course), Virginia International Raceway (5.26 km), Lime Rock (2.37 km, and by either chicane), Summit Point's main circuit (3.22 km) and Shenandoah (3.38 km), New Jersey's Thunderbolt (3.50 km) and Lightning (3.00 km), and New Hampshire's road course (2.58 km) |
+| Old laps | Watkins Glen's first circuit of 1948 to 1952, on public roads through the village and up round the gorge (10.45 km) |
 | Street circuits | Las Vegas' Strip (6.19 km), Long Beach (3.23 km), St Petersburg (2.89 km) and Detroit (2.65 km) |
 | Ovals | Daytona (4.01 km), Talladega (4.30 km), Indianapolis (4.07 km), Pocono (4.06 km), Michigan (3.24 km), Charlotte, Texas, Las Vegas, Kansas and Homestead-Miami (2.36 to 2.48 km), Nashville Superspeedway (2.11 km), Darlington (2.10 km), Gateway (2.04 km), New Hampshire, Phoenix, Dover and Milwaukee (1.66 km), Iowa (1.43 km), Richmond (1.18 km), Raceway Park at Indianapolis (1.07 km), Nashville's Fairgrounds (0.92 km), Bristol (0.85 km), North Wilkesboro (0.84 km) and Martinsville (0.83 km) |
 | Hillclimbs | Mount Washington's Auto Road (12.0 km, up 1,430 m) and Giants Despair (a mile, up 198 m) |
