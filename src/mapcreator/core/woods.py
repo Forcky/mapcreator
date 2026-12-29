@@ -36,7 +36,7 @@ def planting(wood: tuple[str, ...], planted: tuple[str, ...] = (C, C, C, P)) -> 
     return Planting(
         families={**dict.fromkeys(TOWN, (D, D, D, D, C)), **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), farm),
                   WOOD: wood, BROADLEAVED: (D,), NEEDLELEAVED: planted, MARSH: (W,), SALTMARSH: (W,), BOG: (*wood, P)},
-        wild=wood, scrub=(D,), tall_m={W: 20.0}, tall=C)
+        wild=wood, scrub=(D,), tall_m={W: 20.0}, tall=C, street=species.DECIDUOUS)
 
 
 def field_crop(shape) -> int:

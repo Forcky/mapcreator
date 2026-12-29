@@ -796,7 +796,7 @@ def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, roa
             return kinds
         houses = cKDTree(shapely.get_coordinates(shapely.centroid(footprints)))
         count = houses.query_ball_point(points, kerbs_core.TOWN_RADIUS_M, return_length=True)
-        return np.where(count >= kerbs_core.TOWN_BUILDINGS, species.STREET, kinds)
+        return np.where(count >= kerbs_core.TOWN_BUILDINGS, getattr(vmap, "street", species.STREET), kinds)
 
     new = mapped_core.planted(found, kind_at, reach_zone, line.buffer(mapped_core.NEAR_M))
     if not len(new):

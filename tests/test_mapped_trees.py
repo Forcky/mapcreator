@@ -12,7 +12,8 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator import config
-from mapcreator.core import kerbs, mapped_trees, scenery, species
+from mapcreator.core import kerbs, mapped_trees, scenery, species, woods
+from mapcreator.core.lcdb import LcdbMap
 from mapcreator.pipeline import scenery_stage
 from mapcreator.providers.osm import index, trees
 from mapcreator.providers.osm.features import LONLAT_CRS
@@ -178,6 +179,10 @@ def test_a_tree_in_a_town_is_a_street_tree():
     got, family, _ = scenery_stage._mapped_trees(Region(*found), None, none, None, C, CLEAR, houses, None)
     town = got.xy[:, 1] < 100
     assert set(family[town]) == {species.STREET, species.PINE} and set(family[~town]) == {species.DRY_SMOOTH}
+    # A share of those unnamed are gums, but not in Europe.
+    europe = LcdbMap([], elsewhere=woods.GRAZED, planting=woods.planting(wood=(woods.D,)))
+    _, family, _ = scenery_stage._mapped_trees(Region(*found), None, none, europe, C, CLEAR, houses, None)
+    assert set(family[town]) == {species.DECIDUOUS, species.PINE} and set(family[~town]) <= {species.OAK, species.WILLOW}
 
 
 def test_where_the_state_has_its_own_map_its_trees_stand():
