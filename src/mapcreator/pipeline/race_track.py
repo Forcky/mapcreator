@@ -18,14 +18,15 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures
+from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures, tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core import between_walls as walls_core
+from mapcreator.core import on_the_bank as bank_core
 from mapcreator.core import rounded as rounded_core
 from mapcreator.core.race import pit_lane
-from mapcreator.core.scene import Z_SIGN
+from mapcreator.core.scene import Z_SIGN, in_pieces
 from mapcreator.pipeline import race_links
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
@@ -38,19 +39,22 @@ log = logging.getLogger(__name__)
 ROUTE_STAGE = "01_route"
 VENUE = "venue.json"
 SHARE = 0.5  # of the route on raceways, at least
+LAP_SHARE = 0.9  # of a lap's raceways that are a public road circuit's, at least, for it to be that circuit
 REACH_M = 300.0  # what's kept of the place: anything this near the route
 REACH_DEG = 0.004
 MEETS_M = 0.5  # a node this near the route's line is on it
 # What a race track's things stand on: the ground of any road, and the patches cut into it, a gravel trap's by its top.
 # Not the ripple strips, which are laid on it.
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
-CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X")  # `core.crossing_roads`' meshes
-BRIDGE_KERBS = "1ROAD_BK"  # `core.bridges`' kerb strips, each with its parapet along the outside
+# The roads under and over the route (`core.crossing_roads`), and the kerbs of its own bridges, with parapets already.
+CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X", "1ROAD_BK")
+TUNNEL_WALL_M = 1.0  # what a tunnel's wall and its portal take beyond the ground inside it
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
 OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
+PITS_REACH_M = 150.0  # from the pit lane and the pit buildings to the paddock's far side
 OFF_GROUND_M = 0.5  # a layout's line further than this from the ground isn't on it: a bridge is over it, say
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
 WIDTH_EVERY_M = 50.0  # how often a road between walls may change its width
@@ -155,19 +159,26 @@ def with_lanes(data: dict, tracks: dict, points_xy: np.ndarray, to_xy) -> dict:
 
 def circuit_way(route: osm_graph.Route) -> int | None:
     """The raceway a route drives most of, or None where it isn't a race track (`SHARE`). For a track on public roads and
-    a place's other laps (`venues.OTHER_LAPS`), the way its facts are kept under."""
+    a place's other laps (`venues.OTHER_LAPS`), the way its facts are kept under. A lap that only shares a straight with a
+    track on public roads isn't it: Le Mans' Bugatti circuit has the pits of the 24 Hours."""
     seg = np.hypot(*np.diff(route.xy, axis=0).T)
     metres: dict[int, float] = {}
     for m, w in zip(seg.tolist(), route.seg_way):
         way = route.ways[int(w)]
         if way["tags"].get("highway") == RACEWAY:
-            key = venues.circuit(way["id"])
-            metres[key] = metres.get(key, 0.0) + m
-    if not metres or sum(metres.values()) < SHARE * float(seg.sum()):
+            metres[way["id"]] = metres.get(way["id"], 0.0) + m
+    raced = sum(metres.values())
+    if not metres or raced < SHARE * float(seg.sum()):
         return None
     driven = {route.ways[int(w)]["id"] for w in np.unique(route.seg_way)}
     other = next((key for key, (_, only) in venues.OTHER_LAPS.items() if only <= driven), None)
-    return max(metres, key=metres.get) if other is None else other
+    if other is not None:
+        return other
+    whole: dict[int, float] = {}
+    for w, m in metres.items():
+        whole[venues.circuit(w)] = whole.get(venues.circuit(w), 0.0) + m
+    key = max(whole, key=whole.get)
+    return key if whole[key] >= LAP_SHARE * raced else max(metres, key=metres.get)
 
 
 def start_line_at(route: osm_graph.Route, to_xy) -> float | None:
@@ -223,13 +234,14 @@ def seam_for(start_m: float, length: float) -> float:
 
 
 def tagged(runs: list[dict], facts: dict) -> list[dict]:
-    """The route's runs with the venue's own width and name on its raceways, where OSM gives none."""
+    """The route's runs with the venue's own width and name on its raceways, where OSM gives none. A width that says
+    `over_osm` counts where OSM has one too: a hollow bank is built as wide as its middle, that a flat road can follow."""
     out = []
     for r in runs:
         tags = dict(r["tags"])
         if tags.get("highway") == RACEWAY:
-            if "width" in facts:
-                tags.setdefault("width", f"{facts['width']['value_m']:g}")
+            if "width" in facts and ("width" not in tags or facts["width"].get("over_osm")):
+                tags["width"] = f"{facts['width']['value_m']:g}"
             if "name" in facts:
                 tags.setdefault("name", facts["name"]["value"])
         out.append({**r, "tags": tags})
@@ -279,6 +291,23 @@ def between_walls(route: osm_graph.Route, facts: dict, near: Sequence[dict]) -> 
                 ways.append({**ways[key[0]], "tags": {**ways[key[0]]["tags"], "width": key[1]}})
             seg_way[on] = own[key]
     return osm_graph.Route(xy=xy, seg_way=seg_way, ways=ways, retraced_m=route.retraced_m)
+
+
+def on_the_bank(route: osm_graph.Route, facts: dict, region, settings: Settings) -> osm_graph.Route:
+    """A speedway's lap (the fact `steep_banks`) moved to the middle of its banking (`core.on_the_bank`), where the heights
+    show it; any other as it is."""
+    if "steep_banks" not in facts:
+        return route
+    dem = region.elevation(settings)
+    dem.load_corridor(route.xy, bank_core.REACH_M)
+    if getattr(dem, "resolution_m", 2.0) > section.RACE_READ_ACROSS_M:
+        return route
+    own = facts.get("width") or {}
+    usual = own.get("value_m")
+    widths = [section.width_from_tags(t)[0] if ("width" in t and not own.get("over_osm")) or not usual else usual
+              for t in (route.ways[int(w)]["tags"] for w in route.seg_way)]
+    xy, seg = bank_core.fit(route.xy, dem.sample, float(np.median(widths)) / 2)
+    return osm_graph.Route(xy=xy, seg_way=route.seg_way[seg].copy(), ways=route.ways, retraced_m=route.retraced_m)
 
 
 def _box(route: osm_graph.Route, region) -> tuple[float, float, float, float]:
@@ -412,6 +441,21 @@ def venue(work: WorkDir) -> race.Venue | None:
     return race.Venue.from_json(work.read_json(ROUTE_STAGE, VENUE)) if path.exists() else None
 
 
+def on_streets(work: WorkDir) -> bool:
+    """Whether the route is a street circuit between walls of its own (the `street_walls` fact)."""
+    place = venue(work)
+    return place is not None and "street_walls" in place.facts
+
+
+def pits(place: race.Venue) -> shapely.Geometry | None:
+    """The ground round a race track's pits, PITS_REACH_M from its pit lane and the pit buildings its facts name: its
+    paddock, more or less. None where neither is mapped."""
+    named = {f["way"] for f in place.facts.get("pit_buildings") or []}
+    lines = [w["xy"] for w in place.role("pit_lane")] + [b["xy"] for b in place.buildings if b["id"] in named]
+    found = [shapely.LineString(xy) for xy in lines if len(xy) >= 2]
+    return shapely.union_all(found).buffer(PITS_REACH_M) if found else None
+
+
 def start_m(place: race.Venue, xy: np.ndarray) -> float:
     """The start line's place along the centreline as built: the real one where a fact gives it."""
     line = place.facts.get("start_line")
@@ -425,13 +469,18 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
     return along(xy, line["xy"]) if line and not is_closed(xy) else None
 
 
-def raised_since(place: race.Venue | None, xy: np.ndarray) -> np.ndarray:
-    """The centreline's stations where today's ground isn't the lap's: earth moved since it was last raced (Longford's
-    flood levee, and a highway's embankment), from the venue's `raised_since`. Each has a `line`, its two ends on the road,
-    and takes the shorter way round between them."""
+STRAIGHT_ON = ("raised_since", "straight_over")
+
+
+def raised_since(place: race.Venue | None, xy: np.ndarray, keys: Sequence[str] = STRAIGHT_ON) -> np.ndarray:
+    """The centreline's stations where the heights aren't the lap's: earth moved since it was last raced (Longford's flood
+    levee, and a highway's embankment), from the venue's `raised_since`, or a bridge or a tunnel that the survey didn't
+    cut out as it should have (`straight_over`: Dijon's start straight has a hole 4 m deep over its tunnel). Each has a
+    `line`, its two ends on the road, and takes the shorter way round between them."""
     xy = np.asarray(xy, dtype=float)
     out = np.zeros(len(xy), dtype=bool)
-    for part in place.facts.get("raised_since", ()) if place else ():
+    parts = [f for key in keys for f in place.facts.get(key, ())] if place else []
+    for part in parts:
         gaps = [np.hypot(*(xy - p).T) for p in np.asarray(part["xy"], dtype=float)]
         if max(g.min() for g in gaps) > LINE_REACH_M:  # another lap's
             continue
@@ -519,14 +568,17 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
 
 
 def _crossing(meshes: list, frame) -> shapely.Geometry | None:
-    """The outline of the roads drawn under or over the route (`core.crossing_roads`), and of the kerbs on the route's
-    own bridges (`core.bridges`)."""
-    found = []
-    for m in meshes:
-        if m.name.startswith((*CROSSING_ROADS, BRIDGE_KERBS)):
-            e, n, _ = frame.from_ac(m.positions.astype(float))
-            found.append(shapely.polygons(np.column_stack([e, n])[m.triangles]))
-    return shapely.union_all(shapely.make_valid(np.concatenate(found))) if found else None
+    """The outline of the roads drawn under or over the route, of its own bridges' kerbs (`CROSSING_ROADS`), and of its
+    tunnels with TUNNEL_WALL_M round them: a tunnel's own walls stand where a barrier would."""
+    def outline(ms):
+        tri = [np.column_stack(frame.from_ac(m.positions.astype(float))[:2])[m.triangles] for m in ms]
+        return shapely.union_all(shapely.make_valid(shapely.polygons(np.concatenate(tri))))
+
+    inside = set(tunnels.inside_meshes([m.name for m in meshes]))
+    roads = [m for m in meshes if m.name.startswith(CROSSING_ROADS)]
+    boxes = [m for m in meshes if m.name in inside]
+    found = ([outline(roads)] if roads else []) + ([outline(boxes).buffer(TUNNEL_WALL_M)] if boxes else [])
+    return shapely.union_all(found) if found else None
 
 
 def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
@@ -716,9 +768,10 @@ def layout(ctx: race.Context, lay) -> race.Built:
         if not hasattr(item, "layout"):
             continue
         b = item.layout(ctx, lay)
-        out.meshes += b.meshes
+        out.meshes += in_pieces(b.meshes)  # the Nordschleife's rubber is too long for one
         out.materials |= b.materials
         out.textures |= b.textures
+        out.words |= b.words
         out.dummies += b.dummies
         out.ai_lines |= b.ai_lines
         add_data(out.data, b.data, name)

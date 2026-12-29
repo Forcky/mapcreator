@@ -432,6 +432,18 @@ def test_a_street_circuit_is_walled_on_both_sides():
     assert total > 1.8 * ctx.length
 
 
+def test_a_street_circuit_can_be_railed_instead_of_walled():
+    street = {"street_walls": {"kind": "rail", "straight_m": 1.0, "corner_m": 1.5, "source": "x", "licence": None,
+                               "estimated": True}}
+    ctx = oval()
+    found = barriers.plan(venue(**street), ctx)
+    rails = [r for r in found if r["kind"] == "rail"]
+    assert rails and {r["kind"] for r in found} <= {"rail", "tyre"}
+    assert all(r["fence_m"] > 0 and r["backing"] in (None, "rail") for r in found)
+    assert max(shapely.LineString(r["line"]).distance(ctx.tarmac) for r in rails) < 2.0
+    assert sum(r["length_m"] for r in found) > 1.8 * ctx.length
+
+
 def test_no_tree_stands_between_the_track_and_a_barrier():
     tarmac = shapely.LineString([(0, 0), (200, 0)]).buffer(5.0, cap_style="flat")
     rail = shapely.LineString([(0, 25), (100, 25)])

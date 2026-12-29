@@ -170,6 +170,16 @@ def test_a_boards_face_looks_at_the_cars_coming():
         assert (np.einsum("ij,ij->i", np.cross(b - a, c - a), m.normals[m.triangles[:, 0]]) > 0).all()
 
 
+def test_each_boards_number_is_a_face_with_words():
+    ctx = oval()
+    planned(ctx, venue(start_line=line_fact(1)))
+    built = markings.layout(ctx, FORWARD)
+    faces = built.words[markings.BOARD]
+    assert len(faces) == 3 and faces[0] == (0.0, 0.0, 0.25, 1.0)  # the picture has room for four
+    u = mesh(built, markings.BOARD_MESH).uvs[:4, 0]
+    assert any(a - 1e-6 <= u.min() and u.max() <= b + 1e-6 for a, _, b, _ in faces)
+
+
 def test_no_board_stands_on_tarmac():
     ctx = oval()
     records = planned(ctx, venue(brake_boards=[{"xy": [100.0, 0.0], "text": "100"}]))

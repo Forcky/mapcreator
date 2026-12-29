@@ -125,6 +125,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     strip = pf.road_strip_heights(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, wrap.out(z_raw),
                                   wrap.out(fine), width=wrap.out(width),
                                   roofed=wrap.out(in_tunnel), bridge=wrap.out(on_bridge)) if not coarse else None
+    place = race_track.venue(work)
+    if strip is not None and place is not None and "steep_banks" in place.facts:  # a speedway's road is the bank
+        strip = pf.RoadStrip.own(wrap.out(z_raw))
     # Where a road, a railway or a path crosses over the route, a hump the DEM shows there is bridged like the route's
     # own bridges.
     crossed = route_stage.crossings(work) + route_stage.crossing_lines(work)
@@ -132,7 +135,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     over_at = crossing_stations(line, route["xy"], over)
     under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
     # So is an old lap's road where the ground has been built up since it was raced on.
-    place = race_track.venue(work)
     raised = race_track.raised_since(place, line.xy)
     fill = wrap.out(_fill_mask(run_idx, runs) | raised) | under
     mended, roof = np.zeros((2, len(wrap.s)), dtype=bool)

@@ -49,6 +49,8 @@ def test_a_raceway_is_routed_on_whoever_may_enter_it_but_not_a_horse_track():
 
 @pytest.mark.parametrize("tags, pit", [
     (PIT, True), ({"highway": "service", "name": "Pits"}, True), ({"highway": "raceway", "raceway": "pit_lane"}, True),
+    (RACEWAY | {"name": "Boxengasse"}, True), (RACEWAY | {"name": "Boxenstraße"}, True),
+    (RACEWAY | {"name": "Voie des stands"}, True), (RACEWAY | {"name": "Boxer-Kurve"}, False),
     (RACEWAY, False), ({"highway": "raceway", "name": "Pitt Park"}, False),
     ({"highway": "residential", "name": "Pit Lane"}, False)])
 def test_a_pit_lane_is_known_by_its_name_or_tags(tags, pit):
@@ -164,6 +166,39 @@ def test_facts_come_in_metres_and_are_credited():
     assert np.hypot(*(a - b)) == pytest.approx(10.1, abs=0.3)
     assert venues.attributions(facts) == [venues.THELIST_PHOTOS]
     assert venues.load(1, to_xy) == {} and venues.attributions({}) == []
+
+
+def test_where_cars_keep_right_a_tracks_facts_are_told_in_the_mirror():
+    """The start line's first end is the driver's left, which says which way the track is raced: read in a mirror as it
+    stands, every such track would run backwards."""
+    from pyproj import Transformer
+
+    from mapcreator.core import keep_right
+    from mapcreator.regions.austria import AUSTRIA
+
+    plain, mirror = Transformer.from_crs(4326, 32633, always_xy=True), AUSTRIA.to_xy()
+    assert keep_right.is_plan(mirror.target_crs) and not keep_right.is_plan(plain.target_crs)
+    here, there = (np.array(venues.load(822592404, to_xy)["start_line"]["xy"]) for to_xy in (plain, mirror))
+    assert there[::-1] * [-1, 1] == pytest.approx(here, abs=0.01)  # the Red Bull Ring's: the other end first
+    facts = {"start_line": {"line": [[1, 2], [3, 4]]}, "car_grid": {"pole": "left"}, "width": {"value_m": 12},
+             "motorcycle_grid": {"offsets_m": [[-3.0, 0.0, 3.5]]}}
+    turned = venues._mirrored(facts)
+    assert turned["start_line"]["line"] == [[3, 4], [1, 2]] and turned["car_grid"]["pole"] == "right"
+    assert turned["motorcycle_grid"]["offsets_m"] == [[3.0, 0.0, -3.5]] and turned["width"] == facts["width"]
+    assert facts["car_grid"]["pole"] == "left"
+
+
+def test_a_paddock_isnt_a_pond():
+    """The satellite's land cover takes dark asphalt for water: at Arctic Circle Raceway the paddock was a pond."""
+    place = race.Venue(1, "Made up", ways=[{"id": 2, "role": "pit_lane", "tags": {}, "xy": [[0, 0], [300, 0]], "meets": []}],
+                       buildings=[{"id": 5, "tags": {}, "xy": [[600, 0], [650, 0], [650, 9], [600, 0]]},
+                                  {"id": 6, "tags": {}, "xy": [[2000, 0], [2050, 0], [2050, 9], [2000, 0]]}],
+                       facts={"pit_buildings": [{"way": 5, "kind": "garages"}]})
+    pits = race_track.pits(place)
+    x, y = np.array([100.0, 700.0, 100.0, 2000.0]), np.array([-120.0, 60.0, 400.0, 0.0])
+    seen = mesh_stage._not_pitches(lambda x, y: np.ones(len(x), dtype=bool), None, pits)
+    assert seen(x, y).tolist() == [False, False, True, True]
+    assert race_track.pits(race.Venue(1, "No pits")) is None
 
 
 def test_symmons_plains_starts_outside_the_control_tower():
@@ -390,6 +425,17 @@ def test_a_road_that_only_touches_a_raceway_is_no_race_track():
     assert race_track.circuit_way(route) == 2
 
 
+def test_a_circuit_that_shares_a_straight_with_one_on_public_roads_is_itself(monkeypatch):
+    """Le Mans: the Bugatti circuit shares its pits and the first corners with the 24 Hours' lap."""
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {9: frozenset({1, 2, 9})})
+    ways = [{"id": i, "tags": RACEWAY} for i in (1, 2, 3, 4)]
+    xy = np.array([[0.0, 0], [90, 0], [180, 0], [280, 0], [330, 0]])
+    route = types.SimpleNamespace(xy=xy, seg_way=np.array([0, 1, 2, 3]), ways=ways)
+    assert race_track.circuit_way(route) == 3
+    route.seg_way = np.array([0, 1, 0, 1])
+    assert race_track.circuit_way(route) == 9
+
+
 def test_a_raceway_s_width_is_a_circuit_s():
     assert section_core.width_from_tags(RACEWAY) == (section_core.RACEWAY_M, "class")
     assert section_core.width_from_tags(RACEWAY | {"sport": "karting", "lanes": "2"})[0] == section_core.KART_TRACK_M
@@ -489,6 +535,22 @@ def test_no_grass_grows_through_the_strips_and_patches():
     meshes = [one("1KERB_001", "ripple_red_white"), one("PATCH_00", "gravel_trap"), one("1SAND_P00", "unseen", False),
               one("1PITLANE_P01", "pit_concrete"), one("1GRASS_V000L", "grass"), one("1ROAD_000", "road_race")]
     assert race_track.ground_materials(meshes) == {"ripple_red_white", "gravel_trap", "pit_concrete"}
+
+
+def test_a_bridge_s_kerbs_are_kept_clear_like_the_roads_below_it():
+    from mapcreator.core.scene import LocalFrame
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+
+    def slab(name, e0, n0, e1, n1):
+        pos = frame.to_ac(np.array([e0, e1, e1, e0]), np.array([n0, n0, n1, n1]), np.zeros(4))
+        return Mesh(name, "road", pos, np.tile([0.0, 1.0, 0.0], (4, 1)), np.zeros((4, 2)),
+                    np.array([[0, 1, 2], [0, 2, 3]]))
+
+    got = race_track._crossing([slab("1ROAD_000", 0, 0, 100, 5), slab("1ROAD_BK2L", 20, 5, 80, 6),
+                                slab("1ROAD_X004", 45, -30, 52, 40)], frame)
+    assert got.symmetric_difference(shapely.union(shapely.box(20, 5, 80, 6), shapely.box(45, -30, 52, 40))).area < 0.1
+    assert race_track._crossing([slab("1ROAD_000", 0, 0, 100, 5)], frame) is None
 
 
 # -- the map page's preview --------------------------------------------------------------------------------------------
@@ -824,3 +886,12 @@ def test_a_hillclimb_on_a_public_road_is_named_for_the_climb():
         assert track_stage._title(runs, "x", None, points) == "Huntley Hillclimb"
     moved = [Waypoint(lon=climb.waypoints[0].lon + 1e-4, lat=climb.waypoints[0].lat), *climb.waypoints[1:]]
     assert track_stage._title(runs, "x", None, moved) == "Avondale Road", "any other stretch is that road"
+
+
+def test_a_venues_width_gives_way_to_the_mapped_one_unless_it_says_not_to():
+    runs = [{"tags": {"highway": "raceway", "width": "20"}}, {"tags": {"highway": "raceway"}},
+            {"tags": {"highway": "service"}}]
+    said = race_track.tagged(runs, {"width": {"value_m": 14}})
+    assert [r["tags"].get("width") for r in said] == ["20", "14", None]
+    own = race_track.tagged(runs, {"width": {"value_m": 14, "over_osm": True}})  # a hollow bank: only its middle is built
+    assert [r["tags"].get("width") for r in own] == ["14", "14", None]

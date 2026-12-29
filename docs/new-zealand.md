@@ -4,7 +4,7 @@ A road in New Zealand is built as any other is, from the map page or from a job 
 
 Two roads have been driven in the game (28 and 29 Dec 2026): 11.7 km of Crown Range Road, up from Queenstown's side, and State Highway 2 over the Remutaka Hill. AI cars finish both, through hairpins of 6 to 8 m radius on the first, and nothing jolts.
 
-Seven race circuits are offered by name, as Australia's are: Hampton Downs, Taupō, Manfeild, Ruapuna, Teretonga, Timaru and Pukekohe as it was until 2023. They're built and looked at, and not yet driven (`docs/race-tracks.md`).
+Seven race circuits are offered by name, as Australia's are: Hampton Downs, Taupō, Manfeild, Ruapuna, Teretonga, Timaru and Pukekohe as it was until 2023. Ruapuna and Hampton Downs have been driven in the game (29 Dec 2026): races of eight cars finish on both. The others are built and looked at (`docs/race-tracks.md`).
 
 ## What it's built from
 

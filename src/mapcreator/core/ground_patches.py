@@ -70,6 +70,16 @@ def _triangles(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return shapely.get_coordinates(parts[real]).reshape(-1, 4, 2)[:, :3], of[real]
 
 
+def _middles(faces: np.ndarray, corners: np.ndarray, face_of: np.ndarray) -> np.ndarray:
+    """A point well inside each face, the middle of its largest triangle (`_triangles`). `point_on_surface` may fall in
+    a spike the noding left, as thin as its grid and in no old triangle: a hole of 0.2 m² beside the Nürburgring."""
+    xy = shapely.get_coordinates(shapely.point_on_surface(faces))
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    order = np.argsort(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]), kind="stable")  # so a face's largest comes last
+    xy[face_of[order]] = corners[order].mean(axis=1)
+    return shapely.points(xy)
+
+
 def _overlaps(shapes: np.ndarray, zone: shapely.Geometry) -> np.ndarray:
     """Which of the shapes share ground with `zone` (prepared), not only an edge or a corner. Only those across its
     outline take the slow test."""
@@ -152,7 +162,8 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
         taken = whole_of_old.result()
     faces = shapely.get_parts(shapely.polygonize(shapely.get_parts(noded)))
     faces = faces[shapely.area(faces) > MIN_AREA_M2]
-    inside = shapely.point_on_surface(faces)
+    corners, face_of = _triangles(faces)
+    inside = _middles(faces, corners, face_of)
     # Which old triangle each piece is of, and which patch's.
     tree = shapely.STRtree(old)
     of = np.full(len(faces), -1)
@@ -164,9 +175,8 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
         if not g.is_empty:
             owner[pieces.query(g, predicate="contains")] = k
 
-    ours = np.flatnonzero(of >= 0)
-    corners, face_of = _triangles(faces[ours])
-    face_of = ours[face_of]
+    ours = of[face_of] >= 0
+    corners, face_of = corners[ours], face_of[ours]
     # An old corner is itself again, not its place on the noding's grid: the triangles beside it still have it.
     olds = tri_xy.reshape(-1, 2)
     far, at = cKDTree(olds).query(corners.reshape(-1, 2), distance_upper_bound=1.5 * SNAP_M)

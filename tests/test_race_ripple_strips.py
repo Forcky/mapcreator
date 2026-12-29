@@ -78,6 +78,12 @@ def test_a_corner_known_to_have_none_gets_none():
         assert all(abs((r["from_m"] + r["to_m"]) / 2 - other.apex_m) < 80 for r in records)
 
 
+def test_an_oval_has_none_by_rule():
+    ctx = oval()
+    assert rs.plan(venue(), ctx) and rs.plan(venue(steep_banks={"most_deg": 31}), ctx)  # a road course over its banks
+    assert rs.plan(venue(oval={"value": True}), ctx) == []
+
+
 def test_a_way_out_stops_short_of_the_next_strip_on_its_side():
     ctx = oval()
     ctx.corners = [race.Corner(1, 100, 120, 140, "R", 40, 60), race.Corner(2, 150, 180, 200, "L", 40, 60),

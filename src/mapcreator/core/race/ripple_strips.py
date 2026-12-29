@@ -10,7 +10,7 @@ records are marked `estimated`:
   BETWEEN_M short of the next strip on that side, and is left out if that makes it under SHORTEST_M;
 - none on the way in, where Baskerville has none;
 - neither at a corner the venue's facts say has none (`no_ripple_strips`), nor anywhere up a hillclimb, whose narrow road
-  is nothing like Baskerville's, or round an oval (`banking`).
+  is nothing like Baskerville's, or round an oval (`oval`, or `banking`).
 
 Where the rule is followed, a link road's own corners (`layouts`) have theirs too, wherever the link is a road of its
 own and not the loop's or an earlier link's.
@@ -75,7 +75,7 @@ PAINT = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEX
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     facts = venue.facts.get("ripple_strips")
-    ruled = ctx.closed and "banking" not in venue.facts
+    ruled = ctx.closed and not {"banking", "oval"} & venue.facts.keys()
     records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(venue, ctx) if ruled else []
     found = [part for r in records for part in _clear(r, venue, ctx)]
     return found if facts or not ruled else found + _on_links(venue, ctx, found)

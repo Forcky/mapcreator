@@ -72,3 +72,9 @@ def test_houses_go_by_the_land():
                      ((2.35, 48.85), france.PLAIN), ((2.7, 45.1), france.HIGHLAND)):
         assert france.houses(at) is look
         assert {part for name, _ in look.walls for part in name.split("/")} <= set(houses.WALLS)
+
+
+def test_monaco_is_in_and_the_rest_of_the_coast_isn_t():
+    contains = france.FRANCE.contains
+    assert contains(7.4277, 43.7397) and contains(7.4205, 43.7311)  # the Casino, the Rock
+    assert contains(7.41, 43.76) and not contains(7.60, 43.79)  # France above it, Ventimiglia

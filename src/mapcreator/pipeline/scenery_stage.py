@@ -163,6 +163,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
             streets += [g for kind in mesh_stage.beside_paths(
                 region, settings, c, sec, section_stage.house_drives(work)).values() for g in kind]
+        if race_track.on_streets(work):
+            records = buildings_core.cut_back(records, building_clear)
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []

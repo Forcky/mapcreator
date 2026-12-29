@@ -120,6 +120,15 @@ def test_an_estimated_post_keeps_off_a_road_that_leads_on_from_the_lap():
     assert all(mp._footprint(ctx, p["e"], p["n"], p["d_m"]).distance(road) > 4.5 for p in posts)
 
 
+def test_an_estimated_post_keeps_off_a_road_that_goes_under_the_track():
+    """The Nordschleife: a post stood on the main road its bridge goes over."""
+    ctx = oval()
+    first = mp.plan(venue(), ctx)[0]
+    ctx.crossing = shapely.Point(first["e"], first["n"]).buffer(4.0)
+    posts = mp.plan(venue(), ctx)
+    assert posts and all(mp._footprint(ctx, p["e"], p["n"], p["d_m"]).distance(ctx.crossing) > 0.0 for p in posts)
+
+
 def test_a_real_place_is_kept_and_only_moved_off_the_tarmac():
     facts = {"marshal_posts": [{"number": "2", "xy": [100.0, -36.0], "source": "photo"},
                                {"number": "1", "xy": [20.0, -45.5], "source": "photo"},

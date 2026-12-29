@@ -196,6 +196,8 @@ MIN_AREA_M2 = 6.0
 MAX_AREA_M2 = 40_000.0  # a whole CBD block or a shopping centre; past it, an outline that isn't one building
 COVERAGE_M = 50.0
 SIMPLIFY_M = 0.3
+CUT_CLEAR_M = SIMPLIFY_M + 0.1  # a cut front this far back stays clear once it's simplified
+CUT_LEAST_M2 = 30.0
 
 
 def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely.Geometry,
@@ -214,6 +216,23 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
     own, simple = own[ok], simple[ok]
     coverage = _coverage(everything, area, own, shapely.centroid(simple))
     return [replace(buildings[k], poly=p, coverage=c) for k, p, c in zip(own.tolist(), simple, coverage.tolist())]
+
+
+def cut_back(buildings: list[Building], road_clear: shapely.Geometry) -> list[Building]:
+    """The buildings with whatever of them stands in `road_clear` taken off: for a street circuit, whose road runs right
+    along the fronts, and through a tunnel under some. `select` would leave them out whole, and half the street with
+    them. One the road parts is two. A piece under CUT_LEAST_M2 isn't kept."""
+    out, polys = [], np.array([b.poly for b in buildings], dtype=object)
+    shapely.prepare(road_clear)
+    met = shapely.intersects(road_clear, polys)
+    clear = shapely.buffer(road_clear, CUT_CLEAR_M)
+    for b, hit in zip(buildings, met.tolist()):
+        if not hit:
+            out.append(b)
+            continue
+        left = shapely.get_parts(shapely.difference(shapely.make_valid(b.poly), clear))
+        out += [replace(b, poly=p) for p in left if p.geom_type == "Polygon" and p.area >= CUT_LEAST_M2]
+    return out
 
 
 def _coverage(everything: np.ndarray, area: np.ndarray, own: np.ndarray, centre: np.ndarray) -> np.ndarray:

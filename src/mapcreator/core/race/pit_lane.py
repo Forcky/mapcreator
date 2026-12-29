@@ -646,7 +646,8 @@ def build(records: list[dict], ctx: Context) -> Built:
         meshes.append(parts.mesh("PIT_BOARDS", BOARDS))
     zone = shapely.unary_union([shapely.Polygon(head["outline"]).buffer(0),
                                 *[shapely.Point(c).buffer(0.5) for c in spots]])
-    return Built(meshes, materials(), _textures(), records, zone)
+    return Built(meshes, materials(), _textures(), records, zone,
+                 words={BOARDS: [(0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 1.0, 0.5)]})
 
 
 # -- one layout --------------------------------------------------------------------------------------------------------

@@ -124,6 +124,9 @@ class Built:
     dummies: list[Dummy] = field(default_factory=list)  # `layout` only
     ai_lines: dict = field(default_factory=dict)  # `layout` only: file name in ai/ -> `ai_line.AiLine`
     data: dict[str, str] = field(default_factory=dict)  # `layout` only: file name in data/ -> its ASCII text
+    # The faces with words on them in a texture's picture, in shares of it, for a country that drives on the right
+    # (`core.keep_right.words`).
+    words: dict[str, list[tuple[float, float, float, float]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -151,7 +154,7 @@ class Context:
     line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
     finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
-    crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, and its own bridges' kerbs
+    crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, and its bridges' kerbs
     bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
     # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
     loop: Context | None = None  # along another of the track's layouts only: the main lap's own

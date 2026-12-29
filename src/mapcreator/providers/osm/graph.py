@@ -160,11 +160,15 @@ def forestry_closed(tags: dict) -> bool:
     return any("forestry" in (v.strip() for v in str(tags.get(k) or "").lower().split(";")) for k in ACCESS_KEYS)
 
 
+# A pit lane's names in OpenStreetMap: in English everywhere, in German in Germany, Austria and Switzerland, and in French.
+PIT_LANE_NAME = re.compile(r"\bpit(s|lane)?\b|\bboxen(gasse|stra(ß|ss)e)\b|\bvoie des stands\b", re.IGNORECASE)
+
+
 def is_pit_lane(tags: dict) -> bool:
     """Whether a way is a circuit's pit lane, by its name or tags: OpenStreetMap has no settled tag for one."""
     if tags.get("highway") not in (RACEWAY, "service"):
         return False
-    return (re.search(r"\bpit(s|lane)?\b", str(tags.get("name") or ""), re.IGNORECASE) is not None
+    return (PIT_LANE_NAME.search(str(tags.get("name") or "")) is not None
             or str(tags.get("raceway") or tags.get("service") or "").lower() in ("pit_lane", "pitlane", "pit"))
 
 

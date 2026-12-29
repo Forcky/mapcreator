@@ -50,7 +50,7 @@ The aim is to cover the whole world, one country at a time. More are coming soon
 | [Luxembourg](docs/europe.md) | 🛠️ In progress | The whole country. |
 | [Belgium](docs/europe.md) | 🛠️ In progress | The whole country. |
 | [Germany](docs/europe.md) | 🛠️ In progress | All but a few small gaps. |
-| [France](docs/europe.md) | 🛠️ In progress | The mainland and Corsica. |
+| [France](docs/europe.md) | 🛠️ In progress | The mainland and Corsica, and Monaco. |
 | [Slovakia](docs/europe.md) | 🛠️ In progress | The whole country. |
 | [Portugal](docs/europe.md) | 🛠️ In progress | The 82% of the mainland that has been surveyed. The north-east hasn't been yet. |
 | [Denmark](docs/europe.md) | 🛠️ In progress | All but a strip along the German border. |

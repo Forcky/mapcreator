@@ -289,8 +289,7 @@ def track_metres(route: osm_graph.Route) -> float:
 def ford_count(route: osm_graph.Route) -> int:
     """How many fords the route drives through, as ways tagged `ford` (or `highway=ford`). A ford mapped on a node of
     the road, as most are, isn't in the data the build routes on, so it isn't counted."""
-    flags = [str(route.ways[w]["tags"].get("ford") or "no").strip().lower() not in ("no", "")
-             or route.ways[w]["tags"].get("highway") == "ford" for w in route.seg_way]
+    flags = [gates_core.is_ford_way(route.ways[w]["tags"]) for w in route.seg_way]
     return len(_spans(cumulative(route.xy), flags))
 
 
@@ -1025,6 +1024,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         near_it = race_track.beside(route, region, settings)
         if circuit_core.is_closed(route.xy, 0.01):
             line = race_track.between_walls(race_track.rounded(route, facts), facts, near_it[0])
+            line = race_track.on_the_bank(line, facts, region, settings)
     lon, lat = region.to_lonlat().transform(line.xy[:, 0], line.xy[:, 1])
     route_runs = runs(line, g)
     route_runs = race_track.tagged(route_runs, facts)
