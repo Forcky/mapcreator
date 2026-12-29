@@ -257,6 +257,7 @@ def test_gorse_takes_the_sun_but_not_much_of_a_level_beam():
     beam, sun, sun_ahead = (0, 0, 1), (0, 0.77, 0.64), (0, 0.77, -0.64)
     assert lit(treefx.GORSE_SHRUB, beam) < 0.5 * lit(treefx.HEATH_SHRUB, beam)
     assert lit(treefx.GORSE_SHRUB, sun) > 0.8 and lit(treefx.GORSE_SHRUB, sun_ahead) > 0.5
+    assert float(treefx.MODEL_SHADING[treefx.GORSE_SHRUB]["BRIGHTNESS"]) <= 0.65  # at 0.9 it was white all the same
 
 
 def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path):

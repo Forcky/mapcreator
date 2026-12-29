@@ -602,9 +602,9 @@ def skirt(name: str) -> float:
 
 
 # How far a bush's normals are lifted towards the sky, on top of its dome's. Headlights come level and the sun from above:
-# pale gorse 12 m ahead was white all over on full beam, and by day its side away from the sun was near black (Snake Pass,
-# Dec 2026). Lifted by 2, its near side takes a third as much of a level beam as before, and four times the light with the sun
-# at 50 degrees behind it.
+# lifted by 2, its near side takes a third as much of a level beam, and four times the light with the sun at 50 degrees
+# behind it, where it was near black. In the game (Dartmoor, full beam, 12 m) that took a third to a half off the white on
+# bushes up a bank, and little off one level with the road; 4 did hardly more than 2.
 LIFTED = {GORSE_SHRUB: 2.0}
 # Per LOD: leaf cards, and how much bigger they're drawn.
 MANUKA_LODS = ((56, 1.05), (26, 1.5), (12, 2.15))
@@ -921,9 +921,9 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  HEATH_SHRUB: {"BRIGHTNESS": "0.6"},
                  # As heath, with little of the sky's light and shine: its cards went grey-blue and caught a pale gleam.
                  MANUKA_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"},
-                 # At 0.5, on darker leaves, it was a third as bright as the moor round it, and at 0.65 half (Snake Pass,
-                 # Dec 2026).
-                 GORSE_SHRUB: {"BRIGHTNESS": "0.9", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
+                 # With its normals lifted (`LIFTED`), it's 60 to 80% as bright as the ground by day, and 53% white on full
+                 # beam from 12 m, as heath is (34 to 56%). At 0.9 it was a white blob (76%) (Dartmoor, Dec 2026).
+                 GORSE_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
 # North of the equator the woods' own trees are lighter: at 0.6 they were 21 to 33% as bright as the grass at Snake Pass. At
 # 0.9 they were 36 to 38% there and 66 to 79% on Dartmoor, with no white pixel in full beam (the gaming PC's test, 29 Dec
 # 2026). In Australia and New Zealand they stay as they were judged there.
