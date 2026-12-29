@@ -152,6 +152,13 @@ than 150 m: a hairpin and a bend, say. The game scores a slide through one, from
 - Leaving the road by more than 8 m, stopping or turning round ends it.
 - Gold is 25 points a metre, about the middle of the game's own zones, silver half of that and bronze a quarter †.
 
+## Bus routes
+
+`core/beamng/bus_routes.py` makes a route each way along a road with three real bus stops or more on that side, for the game's own
+bus. The stops are the ones the track has, from OpenStreetMap, by their names: Canterbury Road's route calls at "Canterbury Rd at
+Park St" and goes to Canterbury Station. A stop within 150 m of the last is passed by, a route has twelve at most, and there's none
+against a one-way street. The game's bus has its doors on the right, so where cars keep left they open to the road.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
@@ -258,6 +265,8 @@ how the game's own levels do it.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
+- **Bus routes** are listed in `buslines/routes.buslines.json`. The stops, by the names of `BeamNGTrigger`s of the `type` `busstop`, are
+  6 by 22 m, in a group that has to be called `busstops` †. The game shows no route without a template in `scenarios/bus/` †.
 - **Drift zones** are folders in `driftSpots/`, each with `spot.driftSpot.json` (the two lines, and where the game's map puts a car),
   `race.race.json` (the way through), `bounds.sites.json` (what a car mustn't leave), `info.json` and a picture. A line's `scl` is half
   the size of its box. The game divides by it before it turns the box, so ours lie square with the map and are as long as they're

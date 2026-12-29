@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import beds, check, dds, drift_zones, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -125,6 +125,7 @@ APART_M = 3.0  # and one that doesn't meet it there is over or under it if they'
 LEAST_WEDGE_M, MOST_BEND = 0.3, math.radians(120)  # the gap at the outside of a bend that's filled, and the sharpest one
 SIDE_BRIDGE = "road_side_bridge"  # the asphalt on a side road's own bridge
 DRIFT_LINE_M, DRIFT_LINES_M, DRIFT_COLOUR = 0.3, 0.6, (226, 92, 34)  # the paint at a drift zone's ends: how wide, and from line to line
+BUS_M = 13.0  # a bus stands at least this far from the road's end
 PAINT_OFF_M = 0.3  # it stops this far inside the road's edge
 STANDS_M = 1.0  # what's no further than this over the ground or under it stands on it
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
@@ -1248,6 +1249,14 @@ class Route:
         half = min(self.sec["half_right" if back else "half_left"][i], WIDEST_HALF_M)
         return np.array([*(self.xy[i] + 0.45 * half * np.array([-d[1], d[0]])), self.z[i] + 0.3]), d
 
+    def by_kerb(self, station_m: float, back: bool, off_m: float) -> tuple[np.ndarray, np.ndarray]:
+        """Where something stands `off_m` from the road's left edge as it's driven, or in the middle of a narrower half, and the way
+        it's driven there."""
+        i = self.at_station(station_m)
+        d = -self.ahead[i] if back else self.ahead[i]
+        half = float(self.sec["half_right" if back else "half_left"][i])
+        return np.array([*(self.xy[i] + max(half - off_m, half / 2) * np.array([-d[1], d[0]])), self.z[i]]), d
+
     def gate(self, name: str, i: int, back: bool, behind: float = 0.0) -> timed_runs.Gate:
         """A gate right across the road, and a place to stand in the lane `behind` metres before it."""
         lane, along = self.in_lane(i, back)
@@ -1553,6 +1562,38 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
     return made
 
 
+def _bus_routes(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[list[dict], int]:
+    """A bus route each way along a road that has stops enough, by their real names. Returns the stops, and how many routes."""
+    lines = []
+    for r in roads:
+        built, mapped = (r.work.root / stage / "bus_stops.json" for stage in (mesh_stage.STAGE, "01_route"))
+        if not built.exists() or not mapped.exists():
+            continue
+        called = {m["node"]: m.get("name") for m in json.loads(mapped.read_text(encoding="utf-8"))["stops"]}
+        drawn = json.loads(built.read_text(encoding="utf-8"))["drawn"]
+        one_way = np.array([signals.is_one_way(run["tags"]) for run in r.work.read_json("01_route", "runs.json")])[r.c["run"]]
+        route, number = r.route, len({line.number for line in lines}) + 1
+        last = float(route.s[-1])
+        for back, side in ((False, "L"), (True, "R")):
+            here = sorted((d for d in drawn if d["side"] == side and bus_routes.END_M < d["station_m"] < last - bus_routes.END_M),
+                          key=lambda d: d["station_m"], reverse=back)
+            here = [here[i] for i in bus_routes.picked([d["station_m"] for d in here])]
+            if not here or back and one_way[(route.s >= here[-1]["station_m"]) & (route.s <= here[0]["station_m"] + bus_routes.START_M)].any():
+                continue
+            onward, stops = -1 if back else 1, []
+            for k, d in enumerate(here):
+                at, along = route.by_kerb(d["station_m"] - onward * bus_routes.BEHIND_M, back, bus_routes.KERB_M)
+                stops.append(bus_routes.Stop(called.get(d["node"]) or f"Stop {k + 1}", at, along))
+            first = here[0]["station_m"] - onward * (bus_routes.BEHIND_M + bus_routes.START_M)
+            lines.append(bus_routes.Line(r.title, number, back, stops, *route.by_kerb(np.clip(first, BUS_M, last - BUS_M), back, bus_routes.KERB_M)))
+    if not lines:
+        return [], 0
+    level.put(bus_routes.FILE, json.dumps(bus_routes.routes(lines), indent=1))
+    level.put(bus_routes.TEMPLATE, json.dumps(bus_routes.template(), indent=1))
+    level.put(bus_routes.PICTURE, _pictures(picture)["preview.jpg"])
+    return bus_routes.stops(lines), len(lines)
+
+
 def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[list[dict], int]:
     """The files of each road's drift zones, and the lines of paint across the road at their ends. Returns how many there are too."""
     found = [(r, k + 1, a, b) for r in roads for k, (a, b) in enumerate(drift_zones.find(r.route.s, r.c["heading"]))]
@@ -1826,8 +1867,12 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     paint, zones = _drift_zones(level, roads, preview)
     if zones:
         level.objects(drift_zones.FOLDER, paint)
+    stops, buses = _bus_routes(level, roads, preview)
+    if buses:
+        level.objects(bus_routes.GROUP, stops)
     groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
-              "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()))
+              "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()),
+              *((bus_routes.GROUP,) if buses else ()))
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
@@ -1853,7 +1898,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
-                    "rally_stages": stages, "races": against, "drift_zones": zones,
+                    "rally_stages": stages, "races": against, "drift_zones": zones, "bus_routes": buses,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 

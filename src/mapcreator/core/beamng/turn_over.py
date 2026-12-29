@@ -54,6 +54,12 @@ def turned(path: str, data: bytes | str, across: float = 0.0) -> bytes | str:
 def _over(o, across: float, key: str = ""):
     if isinstance(o, dict):
         o = {k: _over(v, across, k) for k, v in o.items()}
+        if o.keys() == {"x", "y", "z"}:
+            o["x"] = _minus(o["x"])
+        elif o.keys() == {"x", "y", "z", "w"}:  # a turn of w degrees about the vertical
+            if o["x"] or o["y"]:
+                raise ValueError(f"a level turned over: {key!r} isn't about the vertical")
+            o["w"] = round(-o["w"] % 360, 3)
         if o.get("class") == "TerrainBlock":  # its place is its south-west corner's
             o["position"][0] -= across
         if "lanesLeft" in o:

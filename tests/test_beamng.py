@@ -21,7 +21,7 @@ from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, ma
 from mapcreator import config
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import beds, drift_zones, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, drift_zones, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season
@@ -1739,6 +1739,67 @@ def test_a_drift_zone_s_files_agree_with_each_other(tmp_path):
     assert drift_zones.problems(tmp_path, []) == ["the drift zone one has no info.json"]
 
 
+def test_a_bus_calls_at_stops_a_way_apart():
+    assert bus_routes.picked([100, 160, 260, 300, 420]) == [0, 2, 4]
+    assert bus_routes.picked([900, 700, 640, 500]) == [0, 1, 3]  # and the other way
+    assert bus_routes.picked([100, 160, 260]) == []
+    many = bus_routes.picked([200.0 * k for k in range(40)])
+    assert len(many) == bus_routes.MOST and many[0] == 0 and many[-1] == 39
+
+
+def with_bus_stops(work, to, one_way=False):
+    """The block's work with four bus stops on its left and three on its right."""
+    copy = WorkDir(to / work.root.name)
+    shutil.copytree(work.root, copy.root)
+    places = [("L", 100, "Hill St"), ("L", 300, None), ("L", 320, "Too near"), ("L", 700, "Town Hall, Stand B"),
+              ("R", 900, "Town Hall, Stand A"), ("R", 500, "Mill Rd"), ("R", 200, "Hill St")]
+    (copy.root / "01_route" / "bus_stops.json").write_text(json.dumps({"stops": [{"node": k, "name": n} if n else {"node": k} for k, (*_, n) in enumerate(places)]}))
+    (copy.root / "04_mesh" / "bus_stops.json").write_text(json.dumps({"drawn": [{"node": k, "side": s, "station_m": at} for k, (s, at, _) in enumerate(places)]}))
+    if one_way:
+        runs = copy.read_json("01_route", "runs.json")
+        for run in runs:
+            run["tags"]["oneway"] = "yes"
+        (copy.root / "01_route" / "runs.json").write_text(json.dumps(runs))
+    return copy
+
+
+def test_a_bus_route_each_way_calls_at_the_road_s_own_stops(built, tmp_path):  # noqa: F811
+    work = with_bus_stops(built[0], tmp_path / "work")
+    assert a_level(work, tmp_path)["bus_routes"] == 2
+    root = tmp_path / "levels" / "the_block"
+    assert check.problems(root) == []
+    there, back = json.loads((root / bus_routes.FILE).read_text())["routes"]
+    assert (there["direction"], back["direction"], there["variance"], back["variance"]) == ("Town Hall", "Hill St", "a", "b")
+    objects = {o["name"]: o for o in check.objects(root)}
+    assert [objects[n]["stopName"] for n in there["tasklist"]] == ["Hill St", "Stop 2", "Town Hall, Stand B"]
+    centre, frame = built[0].arrays("02_profile", "centreline.npz"), Scene.load(built[0].root / "04_mesh").frame
+    xy = centre["xy"] - (frame.e0, frame.n0)
+    for route, onward in ((there, 1), (back, -1)):
+        for name in route["tasklist"]:
+            stop = objects[name]
+            i = np.hypot(*(xy - stop["position"][:2]).T).argmin()
+            ahead = onward * np.array([np.cos(centre["heading"][i]), np.sin(centre["heading"][i])])
+            aside = np.array(stop["position"][:2]) - xy[i]
+            assert np.dot(stop["rotationMatrix"][3:5], ahead) > 0.98  # its length is along the road
+            assert ahead[0] * aside[1] - ahead[1] * aside[0] > 0.5  # and it's on the left as the bus goes
+        start = route["spawnLocation"]
+        turn = np.radians(start["rotAngAxisF"]["w"])
+        first = np.array(objects[route["tasklist"][0]]["position"][:2]) - (start["pos"]["x"], start["pos"]["y"])
+        assert -np.dot((np.sin(turn), np.cos(turn)), first) > 0.9 * np.hypot(*first)  # it faces its first stop
+
+    (root / bus_routes.TEMPLATE).unlink()
+    lines = json.loads((root / bus_routes.FILE).read_text())
+    lines["routes"][0]["tasklist"] = lines["routes"][0]["tasklist"][:1] + ["nowhere"]
+    (root / bus_routes.FILE).write_text(json.dumps(lines))
+    said = " ".join(check.problems(root))
+    for words in ("so the game shows none", "has no stop nowhere", "bus route 1a has 2 stops", "no bus calls at bus_1a_stop_3"):
+        assert words in said
+
+
+def test_no_bus_goes_back_along_a_one_way_street(built, tmp_path):  # noqa: F811
+    assert a_level(with_bus_stops(built[0], tmp_path / "work", one_way=True), tmp_path)["bus_routes"] == 1
+
+
 def test_a_country_that_drives_on_the_right_gets_the_level_turned_over(level, built, tmp_path):  # noqa: F811
     out, stats, work = level
     there = tmp_path / "work"
@@ -1780,6 +1841,15 @@ def test_a_level_knows_a_country_that_only_a_job_file_can_ask_for(tmp_path):
     (tmp_path / "01_route" / "route.geojson").write_text(json.dumps({"features": [{"geometry": {"coordinates": line}}]}))
     region = beamng_level.region_of(WorkDir(tmp_path))
     assert region.key == "ch" and region.mirrored
+
+
+def test_a_place_and_a_turn_by_name_are_turned_over_too():
+    route = {"pos": {"x": 3.5, "y": 2, "z": 1}, "rotAngAxisF": {"x": 0, "y": 0, "z": 1, "w": 60.5}}
+    over = json.loads(turn_over.turned("buslines/routes.buslines.json", json.dumps(route)))
+    assert over == {"pos": {"x": -3.5, "y": 2, "z": 1}, "rotAngAxisF": {"x": 0, "y": 0, "z": 1, "w": 299.5}}
+    route["rotAngAxisF"] = {"x": 1, "y": 0, "z": 0, "w": 60.5}
+    with pytest.raises(ValueError, match="vertical"):
+        turn_over.turned("buslines/routes.buslines.json", json.dumps(route))
 
 
 def test_an_unknown_list_of_numbers_isn_t_turned_over_in_silence():
