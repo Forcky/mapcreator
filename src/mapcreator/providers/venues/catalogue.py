@@ -1631,6 +1631,36 @@ EVERY: tuple[Track, ...] = (
         (-75.847343, 41.218358),
     ), also=("Wilkes-Barre",), climb=True, country="usa",
           note=f"{NOT_DRIVEN} {ENDS}"),
+    Track("spa-francorchamps-old", "Spa-Francorchamps: the old circuit", "Francorchamps, Malmedy and Stavelot", "Belgium", (
+        (5.9723088, 50.4405968), (5.9776609, 50.4307549), (5.9907153, 50.4284952), (6.0002575, 50.423146),
+        (5.9890175, 50.4158509), (5.9742272, 50.4112344), (5.9601276, 50.4058876), (5.9497533, 50.4082006),
+        (5.9491573, 50.4184985), (5.9540173, 50.4276573), (5.9664318, 50.4344476), (5.9649191, 50.4443373),
+    ), country="belgium", also=("Spa", "Masta", "Burnenville"), note=f"{OLD_ROADS} {NO_PITS} {NOT_DRIVEN}"),
+    Track("solitude", "Solitude", "Leonberg and Stuttgart", "Germany", (
+        (9.041532, 48.7678778), (9.0406735, 48.7629163), (9.0383814, 48.755007), (9.0435995, 48.7493116),
+        (9.0556914, 48.7485634), (9.068215, 48.7483201), (9.0800322, 48.7517325), (9.08903, 48.753622),
+        (9.0831866, 48.7560502), (9.0708867, 48.7564055), (9.0605292, 48.7610482), (9.051893, 48.766113),
+    ), country="germany", also=("Solituderennen", "Solitudering", "Glemseck"), note=f"{OLD_ROADS} {NO_PITS} {NOT_DRIVEN}"),
+    Track("reims", "Reims: the lap of 1952", "Gueux, Marne", "France", (
+        (3.9269921, 49.2528264), (3.9193074, 49.2523519), (3.9130816, 49.2556447), (3.9119687, 49.2597373),
+        (3.9176267, 49.2634887), (3.9211964, 49.267818), (3.9287178, 49.2659381), (3.9361863, 49.2639625),
+        (3.9436547, 49.2619865), (3.9487789, 49.2596381), (3.9416007, 49.2572723), (3.9342948, 49.2550515),
+    ), country="france", also=("Reims-Gueux", "Thillois", "La Garenne"), note=f"{OLD_ROADS} {NO_PITS} {NOT_DRIVEN}"),
+    Track("charade-old", "Charade: the old circuit", "Saint-Genès-Champanelle, Puy-de-Dôme", "France", (
+        (3.0282762, 45.7430626), (3.0246188, 45.7478601), (3.0324846, 45.7489032), (3.0373304, 45.752611),
+        (3.0428101, 45.7530281), (3.0481612, 45.7544827), (3.0539139, 45.7533778), (3.0491885, 45.749306),
+        (3.0434242, 45.7452111), (3.037203, 45.7418943), (3.0338666, 45.7403944), (3.0275366, 45.7397181),
+    ), country="france", also=("Clermont-Ferrand", "Circuit de Montagne d'Auvergne", "Louis Rosier"), note=f"{OLD_ROADS} {NO_PITS} {NOT_DRIVEN}"),
+    Track("pirita", "Pirita-Kose-Kloostrimetsa", "Tallinn", "Estonia", (
+        (24.8460537, 59.4591814), (24.8531613, 59.4598128), (24.860865, 59.460145), (24.8663383, 59.4630439),
+        (24.8691891, 59.4669049), (24.8612222, 59.4668334), (24.8527474, 59.4666872), (24.8444113, 59.4678364),
+        (24.8363857, 59.4683616), (24.8309739, 59.4654528), (24.8302405, 59.462469), (24.8375197, 59.460158),
+    ), country="estonia", also=("Pirita", "Kalevi Suursõit", "Tallinn street circuit"), note=f"{OLD_ROADS} {NO_PITS} {NOT_DRIVEN}"),
+    Track("chimay", "Circuit de Chimay", "Chimay, Hainaut", "Belgium", (
+        (4.2986455, 50.0538042), (4.2961494, 50.0559137), (4.2941674, 50.0580166), (4.2921481, 50.0609748),
+        (4.290167, 50.0638812), (4.2883656, 50.0662608), (4.2910029, 50.067487), (4.2958821, 50.0669307),
+        (4.2987148, 50.0641833), (4.3006742, 50.0617725), (4.3037021, 50.059187), (4.3067636, 50.0563945),
+    ), country="belgium", also=("Chimay street circuit", "Grand Prix des Frontières"), note=f"{STREETS} {NOT_DRIVEN}"),
 )
 
 # The ones the map page offers. A job file can ask for any.
