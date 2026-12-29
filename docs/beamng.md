@@ -27,7 +27,8 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
-| Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
+| Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
+| Fences, wires, bins | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
@@ -39,7 +40,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
-| Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
+| Traffic lights' poles, shelters, parked cars | They stop a car, by the ordinary track's own invisible shapes, and so do gates, goal posts and signs too wide or too tall to fall. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
 | Bridges | The route's own and the ones over it, as on the ordinary track. A side road's bridge is there too, over a creek, a railway or another road: its deck and barriers are solid, and the game's traffic drives over it. |
@@ -166,6 +167,18 @@ The game shows a street's name on its map alone, and a speed limit nowhere in fr
 when the car is over the limit. A player adds "MapCreator Roads" once from the game's list of UI apps. It reads the level's
 `road_names.json` and where the car is, and changes nothing. A side road's limit is the mapped one, or a town street's usual 50.
 
+## Posts and signs that fall over
+
+A guide post or a sign's post is made to give way when a car hits it. The game has nothing for that among its scenery: what breaks
+is a vehicle of its own, and a road has a thousand posts. So each of them stands in the level by itself, as an object that nothing
+collides with, and the level has a script (`core/beamng/loose.py`). At each frame it looks for posts that a car has reached, the game's
+traffic too, and lays them down ahead of it with the game's own sound of plastic or metal. They come to lie on the slope of the
+ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent.
+
+What hangs together is one thing, with what stands within 3 cm of it: a post, its reflector, its board. Anything wider than 2.6 m,
+taller than 4.2 m or not on the ground, such as a sign on a traffic light's pole, stays as it was. Things made alike share a shape: Macquarie
+Pass has 1,531 of them, of 22 kinds.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
@@ -272,6 +285,10 @@ how the game's own levels do it.
 - **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
   `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †. The area is as long as
   it's wide: one that was 0.6 m along the island missed a car 1.6 m beside the pump, on an island 29 degrees off the map's axes.
+- **A level's own script** is `mainLevel.lua` beside `info.json`. The game loads it with the level and tells it of the level's start and
+  end, of each frame, and of each car that comes, goes or is reset †. A shape is moved with `setPosRot`, then
+  `updateInstanceRenderData` where it has `useInstanceRenderData` †. The game's quaternions turn clockwise seen from the tip of their
+  axis, and of two multiplied the left one turns first †.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.

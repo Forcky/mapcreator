@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -59,11 +59,14 @@ NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGS
             "KS_START_LIGHT")
 # What stops a car at those of them that would: the ordinary track's invisible boxes and posts. `1WALL_SIGN` is signals too.
 POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SPORTS", "1WALL_PLAYGROUND", "1WALL_PARKED", "1WALL_MARSHAL")
+# What falls over when a car reaches it, but for the wide and the tall of it (`core.beamng.loose`).
+LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
+LOOSE_PX = 2  # and a post or sign alone: about 450 m away for a guide post
 SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
 # The terrain's materials where no grass grows: under the road and all that's paved, under what's loose and a railway's track,
 # under a side road, sealed or not (that's only drawn on the ground, and it's the ground a car feels there), and the bed of any
@@ -382,6 +385,18 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
                     "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), **collision,
                     "decalType": "Visible Mesh Final" if drawn_on else "None", "useInstanceRenderData": False})
     return out
+
+
+def _loose(level: Level, fallen: list[loose.Thing], kinds: list[loose.Kind]) -> list[dict]:
+    """The posts and signs that fall over, a shape a kind, and the script that lays them down."""
+    def shape(k: int) -> str:
+        return f"art/shapes/{loose.GROUP}/{loose.GROUP}_{k}.dae"
+
+    for k, kind in enumerate(kinds):
+        level.put(shape(k), formats.dae([(LOOSE_PX, kind.parts)]))
+    level.put(loose.FILE, loose.listed(fallen, kinds))
+    level.put(loose.SCRIPT_FILE, loose.script(level.name))
+    return loose.objects(fallen, lambda k: level.path(shape(k)))
 
 
 # -- the ground ----------------------------------------------------------------------
@@ -1992,9 +2007,10 @@ def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
 
 # -- the level -----------------------------------------------------------------------------
 
-def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[str] = ()) -> str:
+def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[str] = (), named: bool = False) -> str:
     """The track's own sources and estimates, without what's only so in the other game. `credits`: what more the level is made
-    from. `mixes`: the kinds of thing that it adds to the track's combined data (`core.combined`)."""
+    from. `mixes`: the kinds of thing that it adds to the track's combined data (`core.combined`).
+    `named`: whether it has a list of the roads' names (`core.beamng.road_app`)."""
     text = next((work.root / track_stage.STAGE).glob("*/ATTRIBUTION.txt")).read_text(encoding="utf-8")
     text = re.sub(rf"^{re.escape(road_guide.FILE)} holds .*\n.*\n", "", text, flags=re.MULTILINE)  # it's for the other game's app
     kept = [ln for ln in text.splitlines()[1:] if not any(w in ln for w in ("CSP", "Custom Shaders Patch", "Kunos", "Assetto Corsa", "street light"))]
@@ -2009,6 +2025,7 @@ def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[st
         "The trees along the side roads more than 600 m from the route are an estimate: they stand as close together as nearer ones do on ground like that.",
         "side_roads.geojson holds the roads round the route, from OpenStreetMap, as they're drawn here and as the game's traffic "
         "uses them. It's available under the Open Database License (ODbL) 1.0 too.",
+        *([f"{road_app.FILE} holds their names, numbers and speed limits, for the app on the game's screen, also under the ODbL 1.0."] if named else []),
         "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
 
 
@@ -2090,7 +2107,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             lists[combined.FILE] = both.read_bytes()
 
         lamps = [lamp for r in roads for lamp in beamng_track.lamps(r.added)]
-        solid, bare, small, marks, wide, ponds = [], [], [], [], [], []
+        solid, bare, small, marks, wide, ponds, falls = [], [], [], [], [], [], []
         posts = [p for r in roads for x in (r.scene, r.far, *r.extras) for m in x.meshes
                  if m.name.startswith(POSTS) and len(m.triangles) and (p := left(_part(m, ""), m)) is not None]
         for r, s, its in (*((r, s, its) for r in roads for s, its in r.drawn()), (first, bridges, bridges.meshes), (first, opened, opened.meshes),
@@ -2115,9 +2132,12 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                             kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
                 elif not m.name.startswith(LEFT_OUT) and (part := left(_part(m, ""), m)) is not None:
                     of_verge = s is r.scene and m.material == VERGE
-                    kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or any(s is e for e in r.extras) else solid
+                    kind = marks if m.name.startswith(MARKS) else falls if LOOSE.match(m.name) else small if m.name.startswith(NOT_FELT) or any(s is e for e in r.extras) else solid
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else
                                 _lying(level, s, part, s.materials[m.material], m.name))
+    fallen, kinds, rest = loose.things(falls, lambda xy: grid.height(land.top, xy))
+    small, posts = small + rest, loose.standing(posts, fallen, kinds)
+    log.info("posts and signs that fall over: %d of %d kinds", len(fallen), len(kinds))
     _under_side_roads(level, land, drivable, first.look)
     if (bays := _bays(roads, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
@@ -2130,6 +2150,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
+    if fallen:
+        level.objects(loose.GROUP, _loose(level, fallen, kinds))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
     level.objects("water", waters)
     level.objects("roads", drivable + painted + on_bridges)
@@ -2156,7 +2178,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.objects(bus_routes.GROUP, stops)
     groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
               "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()),
-              *((bus_routes.GROUP,) if buses else ()), *(("sounds",) if town else ()))
+              *((bus_routes.GROUP,) if buses else ()), *(("sounds",) if town else ()), *((loose.GROUP,) if fallen else ()))
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
@@ -2174,14 +2196,14 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "supportsTraffic": True, "supportsTimeOfDay": True, **_country(region),
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
-    level.put("ATTRIBUTION.txt", _notes(work, title, beside.credits(region), ("buildings",) if mixed else ()))
+    level.put("ATTRIBUTION.txt", _notes(work, title, beside.credits(region), ("buildings",) if mixed else (), road_app.FILE in level.files))
     level.put("side_roads.geojson", json.dumps(side_roads))
     for local, data in sorted(lists.items()):
         level.put(local, data)
 
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
-                    "rally_stages": stages, "races": against, "drift_zones": zones, "bus_routes": buses,
+                    "rally_stages": stages, "races": against, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 

@@ -16,13 +16,14 @@ import pytest
 import shapely
 from PIL import Image
 from scipy import ndimage
+from scipy.spatial import cKDTree
 from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, openings, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
@@ -470,6 +471,22 @@ def test_a_level_s_files_agree_with_each_other(level):
             p.relative_to(out).as_posix() for folder in (root, out / "gameplay", out / "ui") for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
+    assert f"{road_app.FILE} holds" in text and f"{road_app.FILE} holds" not in beamng_level._notes(level[2], "")
+
+
+def test_posts_and_signs_stand_alone_to_fall_over(level):
+    out, stats, work = level
+    root = out / "levels" / "the_block"
+    standing = [o for o in check.objects(root) if o["name"].startswith("loose_")]
+    assert len(standing) == stats["fall_over"] > 5 and {o["collisionType"] for o in standing} == {"None"}
+    turned = {o["name"]: np.array(o["rotationMatrix"]).reshape(3, 3) for o in standing}
+    drawn = np.concatenate([(p.pos - o["position"]) @ turned[o["name"]] + o["position"] for o, p in shapes(root, "loose_")])
+    drawn = np.concatenate([drawn, *(p.pos for _, p in shapes(root, "small"))])
+    scene = Scene.load(work.root / "04_mesh")
+    track = np.concatenate([from_ac(m.positions) for m in scene.meshes if beamng_level.LOOSE.match(m.name) and m.renderable])
+    assert cKDTree(drawn).query(track)[0].max() < 0.003
+    assert len({o["shapeName"] for o in standing}) == len(list((root / "art/shapes/loose").iterdir())) < len(standing)
+    assert f"/levels/the_block/{loose.FILE}" in (root / loose.SCRIPT_FILE).read_text(encoding="utf-8")
 
 
 def test_a_level_ships_the_data_its_notes_tell_of(level, tmp_path):
