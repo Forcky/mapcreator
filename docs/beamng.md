@@ -244,6 +244,9 @@ how the game's own levels do it.
   ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that
   meet in the air, such as a motorway's ramps, meet at one height. The shape is the ordinary track's generic one, not the real
   bridge's. The road on it is a `DecalRoad` that isn't drawn, with `overObjects`, for the game's traffic and its small map.
+- **Bends between side roads.** A `DecalRoad`'s picture ends square, so two that go on from each other at a bend leave a wedge of
+  grass at its outside. A short third one goes round it (`_corners_filled`), with a `drivability` under 0, which keeps it off the
+  traffic's map †.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
   under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
   if there's 4.6 m under it, and otherwise the side road stops on both sides.

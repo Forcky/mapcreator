@@ -121,6 +121,7 @@ TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that i
 RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 MEETS_M = 10.0  # a junction on the map is at most this far along a side road from where that comes up to the route
 APART_M = 3.0  # and one that doesn't meet it there is over or under it if they're this far apart
+LEAST_WEDGE_M, MOST_BEND = 0.3, math.radians(120)  # the gap at the outside of a bend that's filled, and the sharpest one
 SIDE_BRIDGE = "road_side_bridge"  # the asphalt on a side road's own bridge
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
@@ -951,6 +952,27 @@ def _cut_where_met(line: shapely.LineString, met: np.ndarray, beside, clear) -> 
     return out
 
 
+def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
+    """A road's picture ends square, so where two side roads go on from each other at a bend there's a wedge of grass between
+    them. Returns a short piece round the outside of each such bend, which the game's traffic knows nothing of."""
+    ends: dict[tuple, list] = {}
+    for road in roads:
+        n = np.array(road["nodes"])
+        for a, b in ((n[0], n[1]), (n[-1], n[-2])):
+            ends.setdefault((*a[:2].round(1), road["material"]), []).append((math.atan2(b[1] - a[1], b[0] - a[0]), a))
+    out = []
+    for (*_, material), here in ends.items():
+        here.sort(key=lambda e: e[0])
+        for (a, p), (b, q) in zip(here, [*here[1:], here[0]]):
+            bend = (b - a) % (2 * math.pi) - math.pi  # over none, the two leave a wedge between them
+            width = min(p[3], q[3])
+            if 0 < bend < MOST_BEND and (wedge := width * math.tan(bend / 2)) > LEAST_WEDGE_M:
+                reach = wedge / 2 + 1
+                xy = p[:2] + reach * np.array([(math.cos(a), math.sin(a)), (0, 0), (math.cos(b), math.sin(b))])
+                out.append(_decal_road(level, f"road_corner_{len(out) + 1}", xy, height(xy), width, material, -1.0))
+    return out
+
+
 def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray]) -> Scene:
     """What the side roads' bridges are made of. `roads`: every road on the ground, with its width: no column stands on one."""
     below = shapely.union_all([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads])
@@ -1070,6 +1092,7 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
                                "width_m": width, "license": "ODbL-1.0"}})
     streets = [_named(r.work, r.c, r.sec, frame, title, [] if k else named) for k, r in enumerate(roads)]
+    out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
     out = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")] + out
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
     return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets)),
