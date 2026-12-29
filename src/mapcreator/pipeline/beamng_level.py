@@ -601,6 +601,9 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
     for n, (rows, cols) in enumerate(ndimage.find_objects(land.lakes) if land.lakes is not None else [], 1):
         here = land.lakes[rows, cols] == n
         top = float(land.water[rows, cols][here][0])
+        if land.sea is not None and abs(top - land.sea) <= water.FLAT_M:  # a bay of the sea, whose plane has no end
+            done |= bays.get(n, set())
+            continue
         if (int(names[rows, cols][here][0]), round(top / water.FLAT_M)) in held_to:
             continue
         near = water.around(np.array([[grid.x0 + c * grid.cell, grid.y0 + r * grid.cell] for r, c in ((rows.start, cols.start), (rows.stop, cols.stop))]))

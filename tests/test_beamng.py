@@ -2185,6 +2185,10 @@ def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
     made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
     assert meshes == {"WATER_0"} and not water.problems(made)
     assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
+    if stands:  # a river's mouth that's as high as the sea is under the same plane, and not in a water of its own as well
+        lakes = (np.isfinite(ponds) & (np.arange(301) < 40)).astype(np.int32)
+        surface = np.where(lakes > 0, sea, ponds)
+        assert beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, surface, sea, mine, lakes))[0] == made
 
 
 # -- grip, and what shines back ---------------------------------------------------------
