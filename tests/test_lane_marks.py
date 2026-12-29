@@ -119,6 +119,27 @@ def test_the_line_between_opposing_lanes_can_be_yellow():
     assert across[lm.YELLOW].max() < 0.1 and across[lm.MATERIAL].min() > 2.0
 
 
+def test_two_lines_between_the_ways_and_dashes_beside_a_lane_both_turn_from():
+    rb, s = _ribbon(half=8.0)
+    frame = LocalFrame(e0=0.0, n0=0.0, h0=0.0)
+
+    def yellow(tags):
+        built = lm.build(_plan(tags, half=8.0), rb, s, frame, middle_paint=lm.YELLOW, twin_m=0.1)
+        found = {}
+        for m in (m for m in built.meshes if m.material == lm.YELLOW):
+            for tri in m.positions[m.triangles]:
+                (x0, _, z0), (x1, _, z1) = tri.min(axis=0), tri.max(axis=0)
+                found[round((z0 + z1) / 2, 1)] = found.get(round((z0 + z1) / 2, 1), 0.0) + (x1 - x0) * (z1 - z0) / 2
+        return {at: area / lm.LINE_W_M for at, area in sorted(found.items())}
+
+    four = yellow({"lanes": "4"})
+    assert list(four) == [-0.1, 0.1] and all(m == pytest.approx(200.0, abs=1.0) for m in four.values())
+    five = yellow({"lanes": "5", "lanes:forward": "2", "lanes:backward": "2", "lanes:both_ways": "1"})
+    outer_left, inner_left, inner_right, outer_right = five.values()
+    assert outer_left == outer_right == pytest.approx(200.0, abs=1.0)
+    assert inner_left == inner_right == pytest.approx(51.0, abs=2.0)  # 3 m in 12
+
+
 def test_no_lines_cross_a_junction_that_an_approach_with_arrows_ends_at():
     rb, s = _ribbon()
     frame = LocalFrame(e0=0.0, n0=0.0, h0=0.0)
