@@ -1989,7 +1989,7 @@ class _TopNear:
             a, b = corners.min(axis=0), corners.max(axis=0)
             near = np.flatnonzero((self.lo <= b).all(axis=1) & (self.hi >= a).all(axis=1))
             self.blocks[block] = stub_closures.TopSurface([self.meshes[i] for i in near], self.frame, [box],
-                                                          self.prefixes)
+                                                          self.prefixes, only_inside=True)
         return self.blocks[block]
 
 
