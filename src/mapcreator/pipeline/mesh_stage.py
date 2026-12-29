@@ -1317,14 +1317,26 @@ def _signal_lines(work: WorkDir, job: Job, planned, found, plan, c, sec, rb, fra
                               dividers=dividers)
 
 
+def _twin_m(rules) -> float:
+    """How far from the middle each of the two lines between a wide road's two ways is (`LineRules.lanes_twin`); 0 for one."""
+    return rules.apart_m if rules is not None and rules.lanes_twin else 0.0
+
+
+def _unsigned(work: WorkDir, job: Job, found, c, runs, signs: list, give_way: GiveWay) -> list[dict]:
+    """The give way or stop signs of the side roads with none mapped, in a country with a line at every one's mouth."""
+    if not give_way.everywhere:
+        return []
+    return hold_lines.unsigned(found or [], signs, runs, lambda at_m: int(c["run"][np.argmin(np.abs(c["s"] - at_m))]),
+                               give_way.lower_only, "stop" if give_way.stop else "give_way",
+                               [site["xy"] for site in route_stage.signals(work, job)])
+
+
 def _hold_lines(work: WorkDir, job: Job, found, plan, rings, c, sec, rb, frame: LocalFrame, meshes: list,
                 runs, give_way: GiveWay = GiveWay()) -> hold_lines.Built:
     """The give way and stop lines away from the traffic signals (`core.hold_lines`): at the roundabouts as built, and
     where a sign is mapped, or in some countries at every public side road."""
     signs = [r for r in route_stage.signs(work, job).get("signs", []) if r["kind"] in ("give_way", "stop")]
-    if give_way.everywhere:
-        signs += hold_lines.unsigned(found or [], signs, runs, lambda at_m: int(c["run"][np.argmin(np.abs(c["s"] - at_m))]),
-                                     give_way.lower_only)
+    signs += _unsigned(work, job, found, c, runs, signs, give_way)
     if not signs and not rings:
         return hold_lines.Built([], {})
     s, xy = c["s"], c["xy"]
@@ -1399,7 +1411,7 @@ def _centre_lines(work: WorkDir, region, c, sec, runs, rb, frame: LocalFrame, no
     classes = [str(r["tags"].get("highway") or "") for r in runs]
     two_way = np.array([hold_lines.both_ways(r["tags"]) for r in runs])[c["run"]]
     kind = centre_lines.plan(c["s"], c["xy"], c["z"], (sec["half_left"] + sec["half_right"]) / 2, limits, marked,
-                             centre_lines.major(classes)[c["run"]], rules, lane=~two_way, mouths=mouths)
+                             rules.minor_too | centre_lines.major(classes)[c["run"]], rules, lane=~two_way, mouths=mouths)
     edges = {}
     for side in "LR":
         on = np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in _broken_edges(getattr(region, "rules", AUSTRALIA))])
@@ -1674,7 +1686,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
            oneway=None, no_yield=None, carriageways=(None, ()),
            clear: dict[str, np.ndarray] | None = None, names: list = (),
            standing: list = (), yards=None, look: str = "",
-           paint=AUSTRALIA.zebra) -> tuple[signs_core.Built, sign_boards.Built]:
+           paint=AUSTRALIA.zebra, runs=(), give_way: GiveWay = GiveWay()) -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
@@ -1683,8 +1695,10 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     of its speed signs (`speed`: station and side of each). `names`: the made-up signs with a town's name
     (`core.town_names`); `standing`: where the furniture's signs stand; `yards`: the ground map's streets and
     paths beside the route, which the side roads' signs keep off; `look`: how the country's signs look; `paint`: the colour of its
-    zebras."""
+    zebras; `give_way`: whether a side road with no sign mapped has a STOP all the same (`GiveWay.stop`)."""
     doc = route_stage.signs(work, job)
+    if give_way.stop:
+        doc = {**doc, "signs": [*doc.get("signs", []), *_unsigned(work, job, found, c, runs, doc.get("signs", []), give_way)]}
     mine = recorded.signs if recorded is not None else []
     if recorded is not None:
         doc = sign_boards.without_replaced(doc, recorded.complete_rules)
@@ -2430,7 +2444,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
                        names=names + schools + far, standing=speed_posts, yards=getattr(gmap, "yards", None),
-                       look=rules.signs, paint=rules.zebra,
+                       look=rules.signs, paint=rules.zebra, runs=runs, give_way=rules.give_way,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
@@ -2505,7 +2519,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         section_stage.lanes(work), rb, c["s"], frame, blocked=in_mouth, ring=no_lines,
         zones=section_stage.kerb_use(work),
         crossings=crossings_at + [r["station_m"] for r in humps.records if "station_m" in r],
-        middle_paint=centre_lines.material(getattr(region, "rules", AUSTRALIA).centre))
+        middle_paint=centre_lines.material(getattr(region, "rules", AUSTRALIA).centre),
+        twin_m=_twin_m(getattr(region, "rules", AUSTRALIA).centre))
     meshes += lane_paint.meshes
     centre_paint = _centre_lines(work, region, c, sec, runs, rb, frame, no_lines, in_mouth, limits, kerb, mouths)
     meshes += centre_paint.meshes

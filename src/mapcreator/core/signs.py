@@ -61,7 +61,8 @@ so from the route you see its back beside the closure; a closure's own signs and
   mesh `ZEBRA_LIFT_M` above the road's surface, which they follow (its heights sampled under every vertex): the road
   mesh is unchanged, so the physics, the AI line and the road's meshes are byte for byte as without them.
 
-**Another country's** (`road_rules.RoadRules.signs`): the same signs in the same places, with `core.european_signs`' faces.
+**Another country's** (`road_rules.RoadRules.signs`): the same signs in the same places, with the faces of `core.european_signs` or
+`core.american_signs`.
 
 **Faces** (`atlas`): drawn here from plain written descriptions, shapes, colours and words; no AS 1742 artwork and
 no Commons file is traced or copied, and the pedestrian on R3-1 is our own (`signals._figure`). Lettering in
@@ -83,7 +84,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
 
 from mapcreator.core import junctions as junctions_core
-from mapcreator.core import european_signs, furniture, lettering, signals
+from mapcreator.core import american_signs, european_signs, furniture, lettering, signals
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import LocalFrame, Mesh
 
@@ -96,8 +97,8 @@ MIN_ANGLE_DEG = signals.BLADE_MIN_ANGLE_DEG  # a side road leaving closer than t
 NO_ONE_WAY_CLASSES = frozenset({"motorway"})  # and every link and roundabout: not one-way streets
 ONE_WAY_REPEAT_M = 200.0  # a one-way block longer than this gets repeaters, about this far apart (estimate)
 DIVIDED_M = 40.0  # the same name, one-way the other way, this near: one carriageway of a divided road
-STOP_SIGNS = frozenset({"AU:R1-1", "stop"})
-GIVE_WAY_SIGNS = frozenset({"AU:R1-2", "give_way"})
+STOP_SIGNS = frozenset({"AU:R1-1", "US:R1-1", "stop"})
+GIVE_WAY_SIGNS = frozenset({"AU:R1-2", "US:R1-2", "give_way"})
 BAN_KINDS = ("no_left_turn", "no_right_turn", "no_u_turn")  # OSM's `restriction` values, and the signs' kinds
 CARS = frozenset({"motorcar", "motor_vehicle", "vehicle"})  # a ban with one of these in `except` isn't for a car
 BAN_SIGNAL_M = 30.0  # signals this near a junction's node are its own, for a U-turn ban there
@@ -784,8 +785,8 @@ def _triangle(w: float, h: float) -> np.ndarray:
 
 
 def faces_of(look: str = "") -> dict:
-    """The faces of a country's signs (`road_rules.RoadRules.signs`): `FACES`, or Europe's."""
-    return european_signs.FACES if look else FACES
+    """The faces of a country's signs (`road_rules.RoadRules.signs`): `FACES`, or Europe's or America's."""
+    return american_signs.FACES if look == american_signs.AMERICAN else european_signs.FACES if look else FACES
 
 
 def outline(kind: str, look: str = "") -> np.ndarray:
@@ -796,6 +797,8 @@ def outline(kind: str, look: str = "") -> np.ndarray:
         return _octagon(w, h)
     if shape == "triangle":
         return _triangle(w, h)
+    if shape == "diamond":
+        return american_signs.diamond(w, h)
     return np.array([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]])
 
 
@@ -845,10 +848,11 @@ def ban_face(d: ImageDraw.ImageDraw, cell, kind: str, board: bool = True) -> Non
 def atlas(look: str = "", paint=PAINT_WHITE) -> signals.Atlas:
     """Every face, in one texture (module docstring): drawn SCALE times larger and reduced. `look`: a country's
     (`faces_of`), and `paint` the colour of its zebras."""
+    european = european_signs.is_one(look)
     big = Image.new("RGB", (ATLAS_PX * SCALE, ATLAS_PX * SCALE), (40, 40, 40))
     d = ImageDraw.Draw(big)
     cells = {name: (x / ATLAS_PX, y / ATLAS_PX, (x + w) / ATLAS_PX, (y + h) / ATLAS_PX)
-             for name, (x, y, w, h) in (european_signs.CELLS if look else CELLS).items()}
+             for name, (x, y, w, h) in (european_signs.CELLS if european else CELLS).items()}
 
     def box(name):
         x, y, w, h = CELLS[name]
@@ -926,8 +930,10 @@ def atlas(look: str = "", paint=PAINT_WHITE) -> signals.Atlas:
     # NO LEFT TURN, NO RIGHT TURN, NO U-TURN: white with a black border, a black arrow in a red ring, struck through.
     for name in BAN_KINDS:
         ban_face(d, box(name), name)
-    if look:
+    if european:
         european_signs.draw(big, SCALE)
+    elif look:
+        american_signs.draw(big, box)
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     return signals.Atlas(img, cells, {})
 
