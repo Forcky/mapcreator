@@ -1,10 +1,10 @@
-"""Guide posts, signs and letterboxes that fall over when a car reaches them, in BeamNG.drive.
+"""Guide posts, signs, letterboxes, bins and benches that fall over when a car reaches them, in BeamNG.drive.
 
 On a real road they're made to give way; in the game they'd otherwise be something to drive through, or a wall. The game has no
 scenery that breaks: what does is a vehicle, and a road has a thousand posts. So each stands in the level as an object that
 nothing collides with, and the level's own script (`SCRIPT_FILE`, which the game loads with the level) looks at each frame for
 those a car reaches, lays them down ahead of it and plays the sound. They stand up again when the player's car is reset. The car
-itself feels nothing.
+itself feels nothing of a post, and loses a little of its speed to a bin or a bench.
 
 - **What's one thing** (`things`): the triangles that hang together, and those whose outlines in plan meet: a post, its reflector
   and its board. What's wide or tall, or doesn't stand on the ground (a sign on a lamp post), stays as it was.
@@ -41,6 +41,7 @@ SAME_M = 0.004  # the most any corner of a thing may be off its kind's
 BUMPER_M = 1.2  # a car meets what's lower than this
 LEAST_HALF_M = 0.06  # half as wide as the thinnest post is taken to be
 POST_HALF_M = 0.1  # what's nowhere wider than two of these is a post alone
+THICK_HALF_M, KG_M3, CAR_KG = 0.18, 150.0, 1500.0  # a bin, a bench or a phone box: guesses at how heavy they are, all of them hollow
 
 
 @dataclass
@@ -58,6 +59,14 @@ class Kind:
     high: float
     low: tuple[float, float]  # half as long and half as wide as what a car meets of it, along its own x and y
     metal: bool  # by its sound: a guide post is plastic, and a sign isn't
+
+    @property
+    def takes(self) -> float:
+        """How much of a car's speed it takes, going on with the car as it does."""
+        if min(self.low) < THICK_HALF_M:
+            return 0.0
+        kg = KG_M3 * 4 * self.low[0] * self.low[1] * self.high
+        return kg / (kg + CAR_KG)
 
 
 def things(parts: Sequence[formats.Part], height: Callable[[np.ndarray], np.ndarray]) -> tuple[list[Thing], list[Kind], list[formats.Part]]:
@@ -78,7 +87,7 @@ def things(parts: Sequence[formats.Part], height: Callable[[np.ndarray], np.ndar
         z = max(ground, float(lo[2]))
         foot = pos[used][pos[used][:, 2] < z + FOOT_M]  # both legs of two, though one starts lower on a slope
         at = np.array([*(foot.min(axis=0) + foot.max(axis=0))[:2] / 2, z])
-        if np.hypot(*(hi - lo)[:2]) > WIDEST_M or hi[2] - z > TALLEST_M or hi[2] < z + STANDS_M or lo[2] > ground + STANDS_M:
+        if _across(pos[used][:, :2]) > WIDEST_M or hi[2] - z > TALLEST_M or hi[2] < z + STANDS_M or lo[2] > ground + STANDS_M:
             stay[mine] = True
             continue
         pieces = _pieces(parts, start, tri, part_of, mine)
@@ -118,6 +127,12 @@ def _apart(pos: np.ndarray, tri: np.ndarray) -> np.ndarray:
     a, b = shapely.STRtree(outline).query(outline, "intersects")
     _, of = connected_components(sparse.coo_matrix((np.ones(len(a), bool), (a, b)), (count, count)), directed=False)
     return of[piece]
+
+
+def _across(xy: np.ndarray) -> float:
+    """The furthest that two of some places are apart."""
+    hull = shapely.get_coordinates(shapely.convex_hull(shapely.multipoints(xy)))
+    return float(np.linalg.norm(hull[:, None] - hull[None], axis=2).max())
 
 
 def _pieces(parts, start, tri, part_of, mine) -> list[formats.Part]:
@@ -196,7 +211,8 @@ def objects(things: Sequence[Thing], shape: Callable[[int], str]) -> list[dict]:
 
 def listed(things: Sequence[Thing], kinds: Sequence[Kind], fences: dict | None = None) -> str:
     """The level's `FILE`, which its script reads. `fences`: `core.beamng.wire_fences.listed`."""
-    return json.dumps({"kinds": [{"high": round(k.high, 2), "halfLong": round(k.low[0], 2), "halfWide": round(k.low[1], 2), "metal": k.metal} for k in kinds],
+    return json.dumps({"kinds": [{"high": round(k.high, 2), "halfLong": round(k.low[0], 2), "halfWide": round(k.low[1], 2), "metal": k.metal,
+                                  "takes": round(k.takes, 3)} for k in kinds],
                        "things": [{"name": t.name, "kind": t.kind, "normal": formats.rounded(t.normal)} for t in things],
                        **({"fences": fences} if fences else {})}, separators=(",", ":"))
 
@@ -219,8 +235,8 @@ def problems(root: Path, objects: Sequence[dict]) -> list[str]:
 
 
 SCRIPT = """\
--- Made with mapcreator. Guide posts, signs, letterboxes and paddocks' wire fences fall over when a car reaches them, and stand
--- up again when the player's car is reset.
+-- Made with mapcreator. Guide posts, signs, letterboxes, bins, benches and paddocks' wire fences fall over when a car reaches
+-- them, and stand up again when the player's car is reset.
 local M = {}
 
 local SQUARE = 20 -- the posts are kept by squares of the map this wide (m)
@@ -275,7 +291,9 @@ local function put(post)
   if obj then
     -- the game does the left one of two turns first, and turns clockwise
     local q = post.stood * laid(post.dx, post.dy, post.over)
-    obj:setPosRot(post.x, post.y, post.z, q.x, q.y, q.z, q.w)
+    local on = post.edge or 0 -- what's thick goes over its edge, not into the ground
+    local along = on * (1 - math.cos(post.over))
+    obj:setPosRot(post.x + along * post.dx, post.y + along * post.dy, post.z + on * math.sin(post.over), q.x, q.y, q.z, q.w)
     obj:updateInstanceRenderData()
   end
   for _, bay in ipairs(post.bays or {}) do stretch(bay) end
@@ -391,7 +409,7 @@ local function load()
       local post = {
         id = obj:getID(), x = at.x, y = at.y, z = at.z, stood = stood, ax = along.x, ay = along.y,
         long = kind.halfLong, wide = kind.halfWide, high = kind.high, metal = kind.metal,
-        nx = t.normal[1], ny = t.normal[2], nz = t.normal[3], over = 0, dx = 1, dy = 0,
+        nx = t.normal[1], ny = t.normal[2], nz = t.normal[3], over = 0, dx = 1, dy = 0, takes = kind.takes,
       }
       local k = key(floor(post.x / SQUARE), floor(post.y / SQUARE))
       squares[k] = squares[k] or {}
@@ -422,9 +440,15 @@ local function fall(post, dx, dy, speed)
   local rise = max(STEEPEST, -(post.nx * post.dx + post.ny * post.dy) / post.nz)
   post.last = math.pi / 2 - math.atan(rise) - PROPPED
   post.rate = min(MOST_TURN, max(LEAST_TURN, speed / BUMPER))
+  if post.takes and post.takes > 0 then
+    post.edge = post.long * abs(post.ax * dx + post.ay * dy) + post.wide * abs(post.ax * dy - post.ay * dx)
+  end
   table.insert(going, post)
   table.insert(down, post)
 end
+
+-- The car loses so much of its speed.
+local function push(veh, vx, vy, off) veh:applyClusterVelocityScaleAdd(veh:getRefNodeId(), 1, -off * vx, -off * vy, 0) end -- in m/s
 
 -- A bay's posts go over, square to it and the way the car goes, with the wires they hold. The car loses some of its speed.
 local function flatten(bay, veh, vx, vy, speed)
@@ -441,8 +465,7 @@ local function flatten(bay, veh, vx, vy, speed)
   local side = bay.ay * vx - bay.ax * vy < 0 and -1 or 1
   for _, post in ipairs(falls) do fall(post, side * bay.ay, -side * bay.ax, speed) end
   sound(bay.x, bay.y, bay.z, speed, METAL)
-  local off = 1 - sqrt(max(speed * speed - FENCE_TAKES, speed * speed / 4)) / speed
-  veh:applyClusterVelocityScaleAdd(veh:getRefNodeId(), 1, -off * vx, -off * vy, 0) -- a push, in m/s
+  push(veh, vx, vy, 1 - sqrt(max(speed * speed - FENCE_TAKES, speed * speed / 4)) / speed)
 end
 
 -- Whether a car, an upright box at (x, y) that faces (fx, fy), has reached a post, a smaller one.
@@ -478,6 +501,7 @@ local function look(id, veh, dt)
         if not post.fell and post.z < z + car.high and post.z + post.high > z - car.high
           and meets(post, x, y, fx, fy, car.half, car.wide) then
           fall(post, vx / speed, vy / speed, speed)
+          if post.takes > 0 then push(veh, vx, vy, post.takes) end
           sound(post.x, post.y, post.z, speed, post.metal and METAL or PLASTIC)
         end
       end

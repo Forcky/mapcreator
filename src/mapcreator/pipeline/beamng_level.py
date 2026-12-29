@@ -61,7 +61,7 @@ NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGS
 POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SPORTS", "1WALL_PLAYGROUND", "1WALL_PARKED", "1WALL_MARSHAL")
 GUARD = "1WALL_RAIL"  # and at a guard rail (`core.beamng.guard_rails`)
 # What falls over when a car reaches it, but for the wide and the tall of it (`core.beamng.loose`).
-LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|FURNITURE(?!_BRIDGE)")
+LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.

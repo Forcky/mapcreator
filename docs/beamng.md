@@ -27,9 +27,9 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
-| Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
+| Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
-| Power lines, bins | The track's own meshes too, but a car drives through them. |
+| Power lines, flagpoles | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
@@ -188,7 +188,11 @@ A guide post or a sign's post is made to give way when a car hits it. The game h
 is a vehicle of its own, and a road has a thousand posts. So each of them stands in the level by itself, as an object that nothing
 collides with, and the level has a script (`core/beamng/loose.py`). At each frame it looks for posts that a car has reached, the game's
 traffic too, and lays them down ahead of it with the game's own sound of plastic or metal. They come to lie on the slope of the
-ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent.
+ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent by a post.
+
+Bins, benches, post boxes, phone boxes and picnic tables tip over too, over their edge, so that they lie on the ground and not half in
+it. They take some of the car's speed: a bin 5%, a bench 8%, a phone box 16%. That's what's left when one of 150 kg for each cubic metre
+of its box goes on with a car of 1.5 t. Both weights are our own guesses.
 
 What hangs together is one thing, with what stands within 3 cm of it: a post, its reflector, its board. Anything wider than 2.6 m,
 taller than 4.2 m or not on the ground, such as a sign on a traffic light's pole, stays as it was. Things made alike share a shape: Macquarie
