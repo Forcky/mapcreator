@@ -457,7 +457,7 @@ def test_a_level_s_files_agree_with_each_other(level):
     assert sum(stats["trees"].values()) > 100 and stats["terrain"] == [1024, 1.0]
     with zipfile.ZipFile(out / "the_block.zip") as z:
         assert {n for n in z.namelist()} == {
-            p.relative_to(out).as_posix() for folder in (root, out / "gameplay") for p in folder.rglob("*") if p.is_file()}
+            p.relative_to(out).as_posix() for folder in (root, out / "gameplay", out / "ui") for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
 
