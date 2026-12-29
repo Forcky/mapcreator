@@ -154,6 +154,7 @@ class RoadRules:
     zebra: tuple[int, int, int] = (212, 212, 205)  # the colour of a pedestrian crossing's stripes
     street_names: tuple[tuple[int, int, int], tuple[int, int, int]] = ((246, 246, 242), (12, 12, 12))  # a plate, its letters
     tactile: str = "tgsi"  # the bumps at a dropped kerb (`textures.tgsi`)
+    bus_words: tuple[str, ...] = ("BUS", "STOP")  # on a bus stop's sign; () for a bus and no words
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
     # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
@@ -180,7 +181,8 @@ _SIGHT = ((31.0, 40.0), (41.0, 60.0), (51.0, 85.0), (61.0, 115.0), (71.0, 150.0)
           (111.0, 335.0), (121.0, 390.0), (999.0, 450.0))
 _WARNED = tuple((speed, 0.0 if speed < 60.0 else far + 75.0) for speed, far in _SIGHT)  # ten dashes before the unbroken line
 SWITZERLAND = RoadRules(
-    right=True, signs="european", zebra=(222, 176, 24), street_names=((24, 52, 116), (246, 246, 242)), tactile="tgsi_grey",
+    right=True, signs="european", bus_words=(), zebra=(222, 176, 24), street_names=((24, 52, 116), (246, 246, 242)),
+    tactile="tgsi_grey",
     post_straight_m=50.0, post_left=("post", "reflector_white"),
     post_right=("post", "reflector_twin"), disc_m=0.6, chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False,
     usual=usual_roads.ALPS, channels=False, chevrons_unlined=False,

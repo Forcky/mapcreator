@@ -147,3 +147,13 @@ def test_no_gums_grow_there():
     assert {p.street for p in (woods.NORDIC, belgium.HILL_WOODS)} == {species.DECIDUOUS}
     assert belgium.ardennes((5.5, 50.2)) and not belgium.ardennes((3.7, 51.0)) and slovakia.mountains((20.1, 49.1))
     assert shapely.Point(17.1, 48.15).within(borders.land("slovakia")) and not slovakia.mountains((17.1, 48.15))
+
+
+def test_a_bus_stop_s_sign_has_no_english_words_on_the_continent():
+    from mapcreator.core import bus_stops
+
+    x, y, w, h = bus_stops.CELLS["blade"]
+    foot = lambda words: np.asarray(bus_stops.atlas(words).image, float)[y + int(0.7 * h):y + int(0.94 * h),  # noqa: E731
+                                                                         x + w // 8:x + 7 * w // 8].mean(axis=(0, 1))
+    assert NORWAY.bus_words == BELGIUM.bus_words == () and foot(NORWAY.bus_words) == pytest.approx(bus_stops.NAVY, abs=3)
+    assert foot(bus_stops.WORDS).min() > 120

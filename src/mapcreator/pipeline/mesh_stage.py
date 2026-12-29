@@ -1731,10 +1731,10 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
 
 def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list, dem, blocked: dict | None,
                rails: dict, kerb: _Kerbed | None, posts: list,
-               clear: dict[str, np.ndarray] | None = None) -> bus_core.Built:
+               clear: dict[str, np.ndarray] | None = None, words=bus_core.WORDS) -> bus_core.Built:
     """The bus stops (`core.bus_stops`) as the section stage planned them, clear of `blocked` (the mouths the signals'
     posts keep out of), the guard rails, the sealed shoulders (`clear`: `shoulders.posts`) and `posts` already standing,
-    on the ground built."""
+    on the ground built. `words`: on their signs."""
     planned = section_stage.bus_stops(work, job)
     if not planned or not planned["stops"]:
         return bus_core.Built([], None, {})
@@ -1748,7 +1748,7 @@ def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list,
         h = ground(e, n)
         return np.where(np.isfinite(h), h, dem.sample(e, n))
 
-    return bus_core.build(planned, road, frame, blocked=blocked, no_shelter=rails, posts=posts, height=height)
+    return bus_core.build(planned, road, frame, blocked=blocked, no_shelter=rails, posts=posts, height=height, words=words)
 
 
 def _area(meshes) -> float:
@@ -2463,7 +2463,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         park.atlas.image.save(textures[parking_core.TEXTURE])
     # Bus stops, their shelters and benches (`core.bus_stops`), clear of the same mouths and every post standing.
     standing += [(r["e"], r["n"]) for r in park.records if "e" in r]
-    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing, post_clear)
+    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing, post_clear, rules.bus_words)
     meshes += bus.meshes
     (out / BUS_STOPS).unlink(missing_ok=True)
     if bus.records:
