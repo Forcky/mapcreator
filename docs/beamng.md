@@ -277,8 +277,10 @@ how the game's own levels do it.
   road †.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
-- **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and
-  drops. Wood is black †. One `ForestWindEmitter` makes the wind.
+- **Wind** moves a tree by its points' colours: red for how far a branch lifts and drops, green for when, blue for how much a leaf
+  trembles. Wood is black †. One `ForestWindEmitter` makes the wind. Only trees within 25 m of the camera move †.
+- **Shade** gets its colour from the `ScatterSky`: its `...GradientFile`s name the game's own pictures of how the light changes with
+  the sun's height, as all of the game's levels do †. Without them it's the sky's bare blue.
 - **Water** (`core/beamng/water.py`) is a `WaterBlock` (a box whose `position` is the middle of its top †), a `River` (a ribbon
   through `nodes` of eight numbers: a place on its surface, a width, a depth and a way up) or a `WaterPlane` (the sea, without an
   end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand

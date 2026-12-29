@@ -285,8 +285,9 @@ def test_the_wind_moves_a_tree_s_leaves_and_leaves_its_wood_alone():
         else:
             out = np.hypot(p.pos[:, 0], p.pos[:, 1])
             red, green, blue = p.rgb.T
-            assert set(red) == {plants.LEAF_FLUTTER} and 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
-            assert np.corrcoef(out, blue)[0, 1] > 0.9 and blue.max() <= 1  # the further out, the further it swings
+            assert 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
+            assert np.corrcoef(out, red)[0, 1] > 0.9 and red.min() < 0.1 and 0.9 < red.max() <= 1  # the further out, the further it swings
+            assert plants.FLUTTER[0] <= blue.min() and blue.max() <= plants.FLUTTER[1]
     tall, low = (plants.definition(n, "", treefx.model(n)) for n in ("euc_tall", "manuka_shrub"))
     assert 0 < tall["trunkBendScale"] < low["trunkBendScale"] < 0.07  # the most the game's own trees have
 
@@ -1579,6 +1580,8 @@ def test_a_cut_out_keeps_its_colour_at_every_size(tmp_path):
 
 def test_it_s_a_summer_morning_however_the_level_is_started(level):
     day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
+    sky = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "ScatterSky")
+    assert sum(v.startswith("/art/sky_gradients/") for k, v in sky.items() if k.endswith("GradientFile")) == 6  # the game's own, not ours
     info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
     assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
