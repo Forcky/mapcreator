@@ -283,8 +283,7 @@ def track_metres(route: osm_graph.Route) -> float:
 def ford_count(route: osm_graph.Route) -> int:
     """How many fords the route drives through, as ways tagged `ford` (or `highway=ford`). A ford mapped on a node of
     the road, as most are, isn't in the data the build routes on, so it isn't counted."""
-    flags = [str(route.ways[w]["tags"].get("ford") or "no").strip().lower() not in ("no", "")
-             or route.ways[w]["tags"].get("highway") == "ford" for w in route.seg_way]
+    flags = [gates_core.is_ford_way(route.ways[w]["tags"]) for w in route.seg_way]
     return len(_spans(cumulative(route.xy), flags))
 
 

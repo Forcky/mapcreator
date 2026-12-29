@@ -425,6 +425,17 @@ def test_a_road_that_only_touches_a_raceway_is_no_race_track():
     assert race_track.circuit_way(route) == 2
 
 
+def test_a_circuit_that_shares_a_straight_with_one_on_public_roads_is_itself(monkeypatch):
+    """Le Mans: the Bugatti circuit shares its pits and the first corners with the 24 Hours' lap."""
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {9: frozenset({1, 2, 9})})
+    ways = [{"id": i, "tags": RACEWAY} for i in (1, 2, 3, 4)]
+    xy = np.array([[0.0, 0], [90, 0], [180, 0], [280, 0], [330, 0]])
+    route = types.SimpleNamespace(xy=xy, seg_way=np.array([0, 1, 2, 3]), ways=ways)
+    assert race_track.circuit_way(route) == 3
+    route.seg_way = np.array([0, 1, 0, 1])
+    assert race_track.circuit_way(route) == 9
+
+
 def test_a_raceway_s_width_is_a_circuit_s():
     assert section_core.width_from_tags(RACEWAY) == (section_core.RACEWAY_M, "class")
     assert section_core.width_from_tags(RACEWAY | {"sport": "karting", "lanes": "2"})[0] == section_core.KART_TRACK_M
@@ -524,6 +535,22 @@ def test_no_grass_grows_through_the_strips_and_patches():
     meshes = [one("1KERB_001", "ripple_red_white"), one("PATCH_00", "gravel_trap"), one("1SAND_P00", "unseen", False),
               one("1PITLANE_P01", "pit_concrete"), one("1GRASS_V000L", "grass"), one("1ROAD_000", "road_race")]
     assert race_track.ground_materials(meshes) == {"ripple_red_white", "gravel_trap", "pit_concrete"}
+
+
+def test_a_bridge_s_kerbs_are_kept_clear_like_the_roads_below_it():
+    from mapcreator.core.scene import LocalFrame
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+
+    def slab(name, e0, n0, e1, n1):
+        pos = frame.to_ac(np.array([e0, e1, e1, e0]), np.array([n0, n0, n1, n1]), np.zeros(4))
+        return Mesh(name, "road", pos, np.tile([0.0, 1.0, 0.0], (4, 1)), np.zeros((4, 2)),
+                    np.array([[0, 1, 2], [0, 2, 3]]))
+
+    got = race_track._crossing([slab("1ROAD_000", 0, 0, 100, 5), slab("1ROAD_BK2L", 20, 5, 80, 6),
+                                slab("1ROAD_X004", 45, -30, 52, 40)], frame)
+    assert got.symmetric_difference(shapely.union(shapely.box(20, 5, 80, 6), shapely.box(45, -30, 52, 40))).area < 0.1
+    assert race_track._crossing([slab("1ROAD_000", 0, 0, 100, 5)], frame) is None
 
 
 # -- the map page's preview --------------------------------------------------------------------------------------------

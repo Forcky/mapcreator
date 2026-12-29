@@ -154,7 +154,7 @@ class Context:
     line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
     finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
-    crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, where there are some
+    crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, and its bridges' kerbs
     bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
     # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
     loop: Context | None = None  # along another of the track's layouts only: the main lap's own

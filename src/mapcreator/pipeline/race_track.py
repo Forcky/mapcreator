@@ -25,7 +25,7 @@ from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core import between_walls as walls_core
 from mapcreator.core import rounded as rounded_core
 from mapcreator.core.race import pit_lane
-from mapcreator.core.scene import Z_SIGN
+from mapcreator.core.scene import Z_SIGN, in_pieces
 from mapcreator.pipeline import race_links
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
@@ -38,13 +38,15 @@ log = logging.getLogger(__name__)
 ROUTE_STAGE = "01_route"
 VENUE = "venue.json"
 SHARE = 0.5  # of the route on raceways, at least
+LAP_SHARE = 0.9  # of a lap's raceways that are a public road circuit's, at least, for it to be that circuit
 REACH_M = 300.0  # what's kept of the place: anything this near the route
 REACH_DEG = 0.004
 MEETS_M = 0.5  # a node this near the route's line is on it
 # What a race track's things stand on: the ground of any road, and the patches cut into it, a gravel trap's by its top.
 # Not the ripple strips, which are laid on it.
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
-CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X")  # `core.crossing_roads`' meshes
+# The roads under and over the route (`core.crossing_roads`), and the kerbs of its own bridges, with parapets already.
+CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X", "1ROAD_BK")
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
@@ -155,19 +157,26 @@ def with_lanes(data: dict, tracks: dict, points_xy: np.ndarray, to_xy) -> dict:
 
 def circuit_way(route: osm_graph.Route) -> int | None:
     """The raceway a route drives most of, or None where it isn't a race track (`SHARE`). For a track on public roads and
-    a place's other laps (`venues.OTHER_LAPS`), the way its facts are kept under."""
+    a place's other laps (`venues.OTHER_LAPS`), the way its facts are kept under. A lap that only shares a straight with a
+    track on public roads isn't it: Le Mans' Bugatti circuit has the pits of the 24 Hours."""
     seg = np.hypot(*np.diff(route.xy, axis=0).T)
     metres: dict[int, float] = {}
     for m, w in zip(seg.tolist(), route.seg_way):
         way = route.ways[int(w)]
         if way["tags"].get("highway") == RACEWAY:
-            key = venues.circuit(way["id"])
-            metres[key] = metres.get(key, 0.0) + m
-    if not metres or sum(metres.values()) < SHARE * float(seg.sum()):
+            metres[way["id"]] = metres.get(way["id"], 0.0) + m
+    raced = sum(metres.values())
+    if not metres or raced < SHARE * float(seg.sum()):
         return None
     driven = {route.ways[int(w)]["id"] for w in np.unique(route.seg_way)}
     other = next((key for key, (_, only) in venues.OTHER_LAPS.items() if only <= driven), None)
-    return max(metres, key=metres.get) if other is None else other
+    if other is not None:
+        return other
+    whole: dict[int, float] = {}
+    for w, m in metres.items():
+        whole[venues.circuit(w)] = whole.get(venues.circuit(w), 0.0) + m
+    key = max(whole, key=whole.get)
+    return key if whole[key] >= LAP_SHARE * raced else max(metres, key=metres.get)
 
 
 def start_line_at(route: osm_graph.Route, to_xy) -> float | None:
@@ -528,7 +537,7 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
 
 
 def _crossing(meshes: list, frame) -> shapely.Geometry | None:
-    """The outline of the roads drawn under or over the route (`core.crossing_roads`)."""
+    """The outline of the roads drawn under or over the route, and of its own bridges' kerbs (`CROSSING_ROADS`)."""
     found = []
     for m in meshes:
         if m.name.startswith(CROSSING_ROADS):
@@ -724,7 +733,7 @@ def layout(ctx: race.Context, lay) -> race.Built:
         if not hasattr(item, "layout"):
             continue
         b = item.layout(ctx, lay)
-        out.meshes += b.meshes
+        out.meshes += in_pieces(b.meshes)  # the Nordschleife's rubber is too long for one
         out.materials |= b.materials
         out.textures |= b.textures
         out.words |= b.words
