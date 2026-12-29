@@ -25,7 +25,7 @@ from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, chec
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season, Waypoint
-from mapcreator.pipeline import beamng_level, beamng_track
+from mapcreator.pipeline import beamng_level, beamng_track, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
@@ -460,6 +460,24 @@ def test_a_level_s_files_agree_with_each_other(level):
             p.relative_to(out).as_posix() for folder in (root, out / "gameplay", out / "ui") for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
+
+
+def test_a_level_ships_the_data_its_notes_tell_of(level, tmp_path):
+    work, folder = level[2], tmp_path / "05_track" / "here"
+    folder.mkdir(parents=True)
+    track_stage._write_attribution(folder, [], "Here", power_geojson=True, guided=True, mixes=["buildings", "footpaths"])
+    text = beamng_level._notes(WorkDir(tmp_path), "Here")
+    assert "combined_data.geojson holds the lists" in text and "power.geojson holds" in text and "centreline.geojson holds" in text
+    assert "road_guide" not in text and "on-screen app" not in text and "\nalso under the ODbL 1.0.\ncombined_data" in text
+    root = tmp_path / "levels" / "the_block"
+    shutil.copytree(level[0] / "levels" / "the_block", root)
+    track, = (work.root / "05_track").glob("*/centreline.geojson")
+    assert {p.name for p in track.parent.glob("*.geojson")} | {"side_roads.geojson"} == {p.name for p in root.glob("*.geojson")}
+    (root / "ATTRIBUTION.txt").write_text(text, encoding="utf-8")
+    assert check.problems(root) == [f"ATTRIBUTION.txt tells of {n}, which isn't there" for n in ("power.geojson", "combined_data.geojson")]
+    for n in ("power.geojson", "combined_data.geojson"):
+        (root / n).write_text("{}")
+    assert check.problems(root) == []
 
 
 @pytest.mark.parametrize(("lon", "lat", "country", "cars", "on_red"), [
