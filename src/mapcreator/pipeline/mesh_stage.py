@@ -2399,7 +2399,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **_no_cams(rings, c, sec, rules), no_posts=_no_posts(c, runs, rules),
         kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back, shoulder=shoulder,
-        ramps=ramp_zone, rules=rules,
+        ramps=ramp_zone, rules=rules, ground=_TopNear(meshes, frame, ("1GRASS",)),
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
         **({"legs": {"L": sec["leg_left"], "R": sec["leg_right"]}} if "leg_left" in sec else {}),
         **({"humps": hump_signs} if hump_signs else {}))

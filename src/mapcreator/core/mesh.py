@@ -707,8 +707,24 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                     pos, uv, tri = compact(pos, uv, tri[np.concatenate([keep, keep])])
                     if not len(tri):
                         continue
-                out.append(_mesh(f"1GRASS_{name_prefix}V{k:03d}{side}", "grass", pos, tri, uv))
+                pos, tri, uv, normals = _upright(pos, tri, uv, grass_uv_m) if skirt else (pos, tri, uv, None)
+                out.append(_mesh(f"1GRASS_{name_prefix}V{k:03d}{side}", "grass", pos, tri, uv, normals))
     return out
+
+
+def _upright(pos: np.ndarray, tri: np.ndarray, uv: np.ndarray, tile_m: float,
+             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+    """Ground without classes, its texture `uv` laid from above every `tile_m`: on faces too steep for that it stands
+    upright instead (`classmap.draped`), as it ran down the Furka Pass's banks in streaks (Dec 2026). Returns the AC
+    positions, triangles and texture coordinates with a point more wherever the two meet, and the normals the points had
+    before, or None where nothing is steep and all is as it was."""
+    faces, uvs, added = classmap.draped(tri, pos[:, [0, 2]], pos[:, 1], tile_m)
+    if not len(added):
+        return pos, tri, uv, None
+    normals = _vertex_normals(pos, tri)
+    every = np.append(np.arange(len(pos)), added)
+    used, faces = np.unique(faces, return_inverse=True)
+    return pos[every[used]], faces.reshape(-1, 3), uvs[used], normals[every[used]]
 
 
 def no_centre_line(u: np.ndarray) -> np.ndarray:
@@ -1683,7 +1699,10 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     out: list[Mesh] = []
     if material is None:
         for k in np.unique(chunk):
-            out.extend(_split_by_vertex_limit(f"1GRASS_T{k:03d}", tri[chunk == k], pts, hts, frame, uv_m))
+            for m in _split_by_vertex_limit(f"1GRASS_T{k:03d}", tri[chunk == k], pts, hts, frame, uv_m):
+                pos, faces, uv, normals = _upright(m.positions, m.triangles, m.uvs, uv_m)
+                as_was = normals is None or len(pos) > MAX_VERTICES
+                out.append(m if as_was else _mesh(m.name, m.material, pos, faces, uv, normals))
         return out + steps
     road = classmap.Road.from_ribbon(rb)
     loose = ~np.asarray(certain(cen), bool) if certain is not None else np.ones(len(tri), bool)
