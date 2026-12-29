@@ -43,7 +43,7 @@ They go by where the middle of a road is, by rough lines of ours round seventeen
 
 ## Race tracks
 
-Forty-eight are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+Fifty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
 
 | | |
 |---|---|
@@ -53,10 +53,10 @@ Forty-eight are in the catalogue by name (`providers/venues/catalogue.py`, `docs
 | Middle | Road America (6.44 km by the Kink, and by the bend), Mid-Ohio (3.65 km), Indianapolis' road course (3.91 km) and Brainerd (4.81 km) |
 | South | Circuit of the Americas (5.50 km, and its short course), Road Atlanta (4.09 km, with the motorcycles' and the short course), Barber (3.72 km), Sebring (5.86 km), Daytona's road course (5.72 km), NOLA (4.44 km) and Carolina Motorsports Park (3.67 km) |
 | East | Watkins Glen (5.47 km, and the short course), Virginia International Raceway (5.26 km), Lime Rock (2.37 km, and by either chicane), Summit Point's main circuit (3.22 km) and Shenandoah (3.38 km), New Jersey's Thunderbolt (3.50 km) and Lightning (3.00 km), and New Hampshire's road course (2.58 km) |
-| Ovals | Daytona (4.01 km), Talladega (4.30 km), Indianapolis (4.07 km), Pocono (4.06 km), Michigan (3.24 km), Charlotte, Texas, Las Vegas, Kansas and Homestead-Miami (2.36 to 2.48 km), Darlington (2.10 km), Gateway (2.04 km), New Hampshire, Phoenix and Dover (1.66 km), Iowa (1.43 km), Richmond (1.18 km), Bristol (0.85 km) and Martinsville (0.83 km) |
+| Ovals | Daytona (4.01 km), Talladega (4.30 km), Indianapolis (4.07 km), Pocono (4.06 km), Michigan (3.24 km), Charlotte, Texas, Las Vegas, Kansas and Homestead-Miami (2.36 to 2.48 km), Darlington (2.10 km), Gateway (2.04 km), New Hampshire, Phoenix, Dover and Milwaukee (1.66 km), Iowa (1.43 km), Richmond (1.18 km), Bristol (0.85 km) and Martinsville (0.83 km) |
 | Hillclimb | Mount Washington's Auto Road (12.0 km, up 1,430 m) |
 
-**The ovals' banking is read from the ground.** The 1 m heights show it as it's published: 31 degrees at Daytona with 18 on the front straight, 33 at Talladega, 26 to 28 at Bristol. `docs/race-tracks.md` ("Banking") says how the road is kept to the middle of it. How wide each is was read from them too. The concrete wall and fence round the outside are ours, a metre from the road's edge.
+**The ovals' banking is read from the ground.** The 1 m heights show it as it's published: 31 degrees at Daytona with 18 on the front straight, 33 at Talladega, 26 to 28 at Bristol. Milwaukee's is the exception: 9 degrees as published, about 4 in the heights, and the road goes by the heights. `docs/race-tracks.md` ("Banking") says how the road is kept to the middle of it. How wide each is was read from them too. The concrete wall and fence round the outside are ours, a metre from the road's edge.
 
 Left out so far: Atlanta's oval (rebuilt steeper in 2022, and the heights are from before), Thompson's road course (its one-way arrows in OpenStreetMap disagree), Palmer (a gap in its lap there), Pittsburgh (closed), Blackhawk Farms (its pieces don't close into the published lap), Buttonwillow (not looked at closely yet), and the Pikes Peak hillclimb (no 1 m heights over part of its road).
 

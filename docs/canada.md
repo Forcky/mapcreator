@@ -44,6 +44,24 @@ They go by where the middle of a road is, by rough lines of ours round eight par
 
 Where OpenStreetMap has no woods, ESA's satellite map says where they are, as in the United States.
 
+## Race tracks
+
+Thirteen are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. All are built and looked over on 1 m heights, and **none has been driven yet.** Laps are as built.
+
+| | |
+|---|---|
+| Ontario | Canadian Tire Motorsport Park, which is Mosport (3.95 km), Calabogie (4.99 km, and its east course) and Shannonville (3.84 km) |
+| Quebec | Circuit Gilles Villeneuve (4.36 km), Mont-Tremblant (4.24 km, with its chicane as another layout, and its north course), ICAR (3.32 km) and Sanair's tri-oval (1.30 km) |
+| West | Area 27 (4.82 km), Mission (2.21 km), Vancouver Island (2.32 km), RAD Torque Raceway, which was Castrol Raceway (2.68 km), and Gimli (2.15 km) |
+| Nova Scotia | Atlantic Motorsport Park (2.40 km) |
+
+- **Two laps are shorter than published.** OpenStreetMap's Shannonville is 0.19 km short of the long course's 4.03, and its Atlantic Motorsport Park 0.17 km short of 2.58. They're built as mapped.
+- **Widths are estimates**, 12 m for most: hardly one is mapped.
+- **Sanair leans about 5 degrees** in its bends in the 1 m heights, and the road follows them. No published figure was found.
+- **Circuit Gilles Villeneuve's grandstands** are put up for the race, so there are none.
+
+Left out: Rocky Mountain Motorsports in Alberta (no 1 m heights there yet), Toronto Motorsports Park at Cayuga (its lap in OpenStreetMap is 2.36 km and the published one 3.0), and the street circuits of Trois-Rivières and Toronto (not looked at closely yet).
+
 ## What isn't drawn
 
 - Each province's own signs, and the shields with a road's number.
