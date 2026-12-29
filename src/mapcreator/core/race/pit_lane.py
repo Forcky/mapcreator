@@ -29,7 +29,7 @@ import numpy as np
 import shapely
 import shapely.ops
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 
 from mapcreator.core import ai_line
 from mapcreator.core.along import Along
@@ -61,6 +61,7 @@ LIMIT_LINE_M = 0.3  # the limit lines' width, an estimate: in game a line 0.1 m 
 LIMIT_KMH = 40  # Motorsport Australia Circuit Race Standing Regulations 2025, 5.10.1
 PIECE_MIN_M2 = 3.0  # scraps of ground smaller than this are left to the terrain
 SMOOTH_M = 8.0  # the lane's heights are the ground's along it, smoothed this much
+NOTCH_M, NOTCH_DEEP_M = 30.0, 0.6  # a dip no longer than this and at least this deep is a way under the lane, not the lane
 BLEND_M = 8.0  # and meet the track's edge height over this distance from it
 
 BOX_MAX = 26
@@ -359,12 +360,34 @@ def _work_width(drive: Line, side: float, ground: shapely.Geometry) -> np.ndarra
 
 # -- the ground --------------------------------------------------------------------------------------------------------
 
+def _over_notches(t: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """The heights `h` along a lane, carried straight over any notch NOTCH_DEEP_M deep that rises again within NOTCH_M.
+    Heights measured from the air see into the mouth of a tunnel: Hampton Downs' pit lane crosses one, whose 3.4 m
+    notch left its first two pit boxes on a 12% slope. A pit lane has no such dip of its own."""
+    if len(t) < 3:
+        return h
+    step = float(np.median(np.diff(t)))
+    n = 2 * int(round(NOTCH_M / 2 / step)) + 1
+
+    def filled(a):  # the lowest of the highest nearby: the same on any slope or crest, level across a dip
+        return minimum_filter1d(maximum_filter1d(a, n, mode="nearest"), n, mode="nearest")
+
+    trend = gaussian_filter1d(filled(h), NOTCH_M / step, mode="nearest")  # so a notch in a slope has level shoulders
+    low, out = filled(h - trend) - (h - trend), h.copy()
+    for a, b in _runs(low > 0.05):
+        if low[a:b + 1].max() >= NOTCH_DEEP_M:
+            a, b = max(a - 1, 0), min(b + 1, len(h) - 1)
+            out[a:b + 1] = np.interp(t[a:b + 1], (t[a], t[b]), (h[a], h[b]))
+    return out
+
+
 def _heights(found: Lane, ctx: Context):
     """(e, n) -> metres: level across the lane at its smoothed height along, and the track's at the track's edge."""
     drive = found.drive
     along = np.asarray(ctx.ground(*drive.xy.T), dtype=float)
     good = np.isfinite(along)
     along = np.interp(drive.t, drive.t[good], along[good]) if good.any() else np.zeros(len(drive.t))
+    along = _over_notches(drive.t, along)
     along = gaussian_filter1d(along, SMOOTH_M, mode="nearest")
     route = Line(ctx.xy)
     s = ctx.s - ctx.s[0]

@@ -232,6 +232,16 @@ def test_heights_meet_the_track_and_follow_the_ground():
     assert np.allclose(out, -1.0, atol=0.05)  # level across the lane, at the ground's height on its line
 
 
+def test_a_tunnel_under_the_lane_leaves_no_dip_in_it():
+    t = np.arange(0.0, 400.0)
+    slope = 10.0 - 0.03 * t  # as Hampton Downs' lane falls
+    notch = slope - 3.4 * np.clip((6.0 - np.abs(t - 200.0)) / 3.0, 0.0, 1.0)
+    assert np.allclose(pit_lane._over_notches(t, notch), slope, atol=0.03)
+    # A hollow or a crest of its own is the lane's, and stays.
+    for own in (slope - 1.0 * np.exp(-((t - 200.0) / 40.0) ** 2), slope + 1.0 * np.exp(-((t - 200.0) / 15.0) ** 2)):
+        assert np.array_equal(pit_lane._over_notches(t, own), own)
+
+
 def test_the_ai_line_leaves_and_rejoins_the_racing_line(tmp_path):
     ctx = track()
     v = venue(areas=[APRON])
