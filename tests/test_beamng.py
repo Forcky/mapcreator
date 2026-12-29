@@ -1835,6 +1835,7 @@ def test_the_police_can_chase_a_player_from_one_end_of_a_road_to_the_other(tmp_p
     # The player is 50 m on from the start, the police one behind another after them, and all are in the lane on the left.
     assert (cars[:, 1] - y["start"]) * on == pytest.approx([escape.AHEAD_M - 1, 36, 25, 14], abs=0.1)
     assert (cars[:, 0] * on < -1).all() and len(police) == told["spawnAmount"] == escape.POLICE
+    assert len(told["playerTransformScl"]) == 3  # the game writes an error at each start without it
     assert told["hideoutPos"][1] == y["finish"] and told["hideoutScl"] > route.sec["half_left"][0]
     assert told["timeGold"] < told["timeSilver"] < told["timeBronze"] and set(about["careerSetup"]["defaultStarKeys"]) < set(escape.STARS)
     # A mission puts the player's car down by its own front, which is its -y, and the police by the way they're to drive.

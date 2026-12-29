@@ -495,6 +495,15 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
 - **Canterbury Road** in Sydney, 1.4 km: driven both ways, with nothing damaged. Both side roads' bridges were crossed at up to 70 and
   79 km/h with four whole tyres, and the route's own two can't be felt. The speed camera flashes from 67 km/h.
 
+- **Huon Road and three roads that join it** at Fern Tree near Hobart, 17.5 km in all: the road map is whole, and the game's traffic
+  turns from one road into the next. Two of its bus routes, the rally stage up Pinnacle Road with its 29 notes, and the drift zones
+  work.
+- **Snake Pass** in England, 11.8 km: loads in 32 seconds. Cars thrown at its guard rails at 38 to 133 km/h slide along them and never
+  stop dead, and a race of four cars ended with nothing damaged.
+- **Mascoma Street** in Sydney, 3.3 km, with speed humps: 1.2 to 1.4 g on a hump at 20 to 40 km/h, as a real one gives. Races both ways
+  against three cars, with nothing damaged.
+- **Grasstree Hill Road** again: signs fall over when a car hits them, and side roads have their lines.
+
 Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
 
 Still to do: a tuft here and there grows at a paved edge.

@@ -28,7 +28,7 @@ TURNS = {"rot", "playerTransformRot", "hideoutRot"}  # quaternions, the real par
 RIVER_NODE, RIVER_UP = 8, 5  # a river's node has a way up too, from here
 # Lists of numbers that aren't places.
 PLAIN = {"scale", "scl", "size", "color", "baseColor", "underwaterColor", "billboardUVs", "distanceFade", "startEndFade", "sidePadding",
-         "widths", "controllerIds", "rippleTexScale"}
+         "widths", "controllerIds", "rippleTexScale", "playerTransformScl"}
 AS_THEY_ARE = re.compile(r"^art/(shapes/trees|forest)/|\.materials\.json$|\.terrain\.json$|\.geojson$|signalControllerDefinitions\.json$")
 _NUMBERS = re.compile(r'(<float_array id="g\d+-[pn]-a"[^>]*>)([^<]*)')
 _CORNERS = re.compile(r"(<p>)([^<]*)")
