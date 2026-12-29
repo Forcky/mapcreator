@@ -138,7 +138,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from mapcreator.core import usual_roads
+from mapcreator.core import usual_roads, zebra_marks
 from mapcreator.core.usual_roads import MILE_KM as MILE_KM
 from mapcreator.core.usual_roads import UsualRoads
 
@@ -222,6 +222,7 @@ class RoadRules:
     give_way: GiveWay = GiveWay()
     signs: str = ""  # whose stop, give way, no entry and one way signs: "" Australia's (`core.signs`, `core.european_signs`)
     zebra: tuple[int, int, int] = (212, 212, 205)  # the colour of a pedestrian crossing's stripes
+    crossing: zebra_marks.Crossing = zebra_marks.Crossing()  # what else a zebra crossing has
     street_names: tuple[tuple[int, int, int], tuple[int, int, int]] = ((246, 246, 242), (12, 12, 12))  # a plate, its letters
     tactile: str = "tgsi"  # the bumps at a dropped kerb (`textures.tgsi`)
     bus_words: tuple[str, ...] = ("BUS", "STOP")  # on a bus stop's sign; () for a bus and no words
@@ -236,7 +237,7 @@ class RoadRules:
 AUSTRALIA = RoadRules()
 NEW_ZEALAND = RoadRules(post_height_m=0.9, post_straight_m=100.0, post_left=("post_left", "reflector_white"),
                         post_right=("post_right", "reflector_yellow"), disc_m=0.75, both_sides=True,
-                        australian_signs=False)
+                        australian_signs=False, crossing=zebra_marks.NEW_ZEALAND)
 BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national_limits=(60, 70),
                     chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False, usual=usual_roads.BRITAIN,
                     centre=LineRules(
@@ -246,9 +247,10 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
                         solid_from_m=6.1, solid_from_kmh=80.0),
                     give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), signs="british", channels=False, tactile="tgsi_buff",
-                    chevrons_unlined=False, street_paints=(("phone", (172, 34, 38)), ("band", (172, 34, 38))))
+                    chevrons_unlined=False, crossing=zebra_marks.BRITAIN, street_paints=(("phone", (172, 34, 38)), ("band", (172, 34, 38))))
 _YELLOW_BOX = (("red", (232, 184, 24)), ("slot", (232, 184, 24)))  # Norway's and Belgium's are red (Wikipedia, "Post box")
-CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS, street_paints=_YELLOW_BOX)
+CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS, street_paints=_YELLOW_BOX,
+                 crossing=zebra_marks.Crossing())
 _SIGHT = ((31.0, 40.0), (41.0, 60.0), (51.0, 85.0), (61.0, 115.0), (71.0, 150.0), (81.0, 190.0), (91.0, 230.0), (101.0, 280.0),
           (111.0, 335.0), (121.0, 390.0), (999.0, 450.0))
 _WARNED = tuple((speed, 0.0 if speed < 60.0 else far + 75.0) for speed, far in _SIGHT)  # ten dashes before the unbroken line
