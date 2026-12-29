@@ -1,9 +1,9 @@
 """Makes `regions/border_lines.py` (`regions.borders`): countries' outer borders from OpenStreetMap, simplified.
 
-    python scripts/make_borders.py NAME=FILE:CODE[+CODE][@LON,LAT,LON,LAT...]...
+    python scripts/make_borders.py NAME=FILE:CODE[+CODE][^NORTH][@LON,LAT,LON,LAT...]...
 
 `FILE`: an extract that holds the whole border; `CODE`: the ISO code of a country in it, or of a state, as DE-BY, whose border
-is kept to 400 m, not 120. A name already in the file is replaced, and the others stay. After the `@`, points out at sea: where most of a border is, and outside the extract, its line on
+is kept to 400 m, not 120, and north of `NORTH` degrees to 5 km, where there's little but a ragged coast. A name already in the file is replaced, and the others stay. After the `@`, points out at sea: where most of a border is, and outside the extract, its line on
 land is closed through them, from its last point round to its first. Needs osmium's Python package (`pip install -e ".[osm]"`)."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pyproj import Transformer
 from mapcreator.regions import borders
 from mapcreator.regions.border_lines import LINES
 
-WITHIN_M, STATE_WITHIN_M = 120.0, 400.0
+WITHIN_M, STATE_WITHIN_M, FAR_WITHIN_M = 120.0, 400.0, 5000.0
 FILE = Path(borders.__file__).with_name("border_lines.py")
 HEAD = '''"""Made by `scripts/make_borders.py`; `regions.borders` reads it. © OpenStreetMap contributors, ODbL 1.0."""
 
@@ -84,8 +84,15 @@ def main(args: list[str]) -> None:
         path, codes = source.rsplit(":", 1)
         codes, _, sea = codes.partition("@")
         sea = [tuple(p) for p in np.array(sea.split(","), float).reshape(-1, 2).tolist()] if sea else []
+        codes, _, north = codes.partition("^")
         codes = codes.split("+")
-        points = simplified(rings(path, codes, sea), STATE_WITHIN_M if "-" in codes[0] else WITHIN_M)
+        land = rings(path, codes, sea)
+        points = simplified(land, STATE_WITHIN_M if "-" in codes[0] else WITHIN_M)
+        if north:
+            south = shapely.box(-180.0, -90.0, 180.0, float(north))
+            roughly = shapely.Polygon(simplified(land, FAR_WITHIN_M)).difference(south)
+            whole = shapely.union_all([shapely.Polygon(points).intersection(south), roughly])
+            points = np.array(max(shapely.get_parts(whole), key=lambda p: p.area).exterior.coords)[:-1].round(4).tolist()
         found[name] = borders.packed(points)
         print(name, len(points), "points")
     FILE.write_text(written(found), encoding="utf-8")

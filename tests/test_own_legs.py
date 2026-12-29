@@ -99,6 +99,34 @@ def test_a_hairpin_a_crossing_and_legs_that_meet_are_left_alone():
     assert not np.isfinite(own_legs.half_way(s, apart, heading, np.where(s > s[-1] / 2, 6.0, 0.0), 9.7)["L"]).any()
 
 
+def test_a_hairpin_s_legs_keep_to_their_own_half_however_far_one_is_above_the_other():
+    # The Furka Pass (Dec 2026): 6.9 m apart and 5.2 m in height, and the bank below the upper one lay over the lower lane.
+    xy = out_and_back(6.7)
+    s, heading, _ = road(xy)
+    z = np.interp(s, [s[-1] / 2 - 25, s[-1] / 2 + 25], [0.0, 6.0])
+    ground = np.ones(len(s), bool)
+    legs = own_legs.half_way(s, xy, heading, z, 9.7, grounded=ground)
+    assert legs["L"].min() == pytest.approx(6.7 / 2, abs=0.05) and np.isfinite(legs["L"][110:190]).all()
+    # One on a bridge there, or in a tunnel, goes over or under the other.
+    bridge = ground & ~((s > 80) & (s < 220))
+    assert not np.isfinite(own_legs.half_way(s, xy, heading, z, 9.7, grounded=bridge)["L"][100:200]).any()
+
+    half, flat = np.full(len(s), 3.5), np.zeros(len(s))
+    slope = np.full(len(s), 0.03)
+    # The bank between them, from the upper one's edge to the lower one's.
+    dem = lambda e, n: 6.0 * np.clip((np.asarray(n) - 1.0) / 4.7, 0.0, 1.0)  # noqa: E731
+    lower = np.column_stack([xy[110:190, 0], xy[110:190, 1] + 2.4])  # in the lower one's lane, a metre from its edge
+
+    def over(**kw) -> int:
+        left = own_legs.narrowed(half, legs["L"], 1.0) if kw else half
+        rb = mesh.build_ribbon(xy, z, heading, flat, left, half, slope, slope, dem, **kw)
+        up = np.arange(len(s)) > len(s) / 2
+        outline = np.vstack([np.column_stack([rb.e[up, 0], rb.n[up, 0]]), np.column_stack([rb.e[up, -1], rb.n[up, -1]])[::-1]])
+        return int(shapely.contains_xy(shapely.Polygon(outline).buffer(0), *lower.T).sum())
+
+    assert over() > 50 and over(leg_l=legs["L"], leg_r=legs["R"]) == 0
+
+
 def test_no_kerb_runs_across_a_leg_that_crosses_or_meets_this_one():
     a = np.arange(0.0, 200.0)
     loop = np.vstack([np.column_stack([a, 0 * a]), np.column_stack([200 + 0 * a, a]),

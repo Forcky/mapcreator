@@ -178,6 +178,12 @@ class NationalElevation:
     def use_fine(self) -> bool:
         return self.chosen is not None
 
+    @property
+    def mixed_detail(self) -> bool:
+        """Whether part of the road is on the coarse model, for a source that says so little of it is `enough`: the profile
+        smooths those parts more (`lidar_mask`)."""
+        return self.chosen is not None and self.coverage < MIN_COVERAGE
+
     def _by_name(self, name: str | None):
         return next((f for f in self.fines if f.name == name), None)
 
@@ -219,7 +225,7 @@ class NationalElevation:
                 share = float(has.mean()) if len(has) else 0.0
                 tried[fine.name] = round(share, 4)
                 coverage = max(coverage, share)
-                if share >= MIN_COVERAGE:
+                if share >= getattr(fine, "enough", MIN_COVERAGE):
                     chosen, coverage = fine, share
                     break
             decided = {"source": chosen.name if chosen else None, "coverage": round(coverage, 4), "tried": tried}
