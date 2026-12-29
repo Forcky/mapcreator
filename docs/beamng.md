@@ -82,6 +82,7 @@ Past them its heights come from the track's far ground, so a long road needs no 
 | Central Hobart | 2.3 km | 37 s | 1.1 GB | 45 MB |
 | Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
 | Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
+| Old Windsor Road, Sydney, with 2,700 km of side roads | 17.9 km | 343 s | 3.3 GB | 127 MB |
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
 their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
@@ -357,6 +358,7 @@ how the game's own levels do it.
     face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
   - It ends past the lip of its bank, or a car hits the ground's edge as a step.
   - The route's own bridges are the track's, and get no second deck.
+  - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
@@ -375,6 +377,9 @@ how the game's own levels do it.
     another, and not beside the route or a bridge, which keep their heights.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+  - It's worked out at a place every metre along each road, or every 2 m or 4 m where the terrain's posts are 4 m or further apart.
+    Round a long road through a city there are thousands of kilometres of them: with a place every metre, 2,700 km took 3 GB. Only
+    the 3,000 km nearest to the route are in a level (`MOST_KM`).
   - What's laid stays as it is, and so does the ground's own edge there. The road's ground comes to its level within a metre of it.
     That was 6 m, and a car fell into a hole 0.9 m deep on the low side of an opening's end (Turnip Fields Road, Tasmania) †. A road
     that leaves a street at a narrow angle lies about as high as the street does while the two are side by side, and comes to the
@@ -382,16 +387,24 @@ how the game's own levels do it.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
-  at its rim as whatever is round it.
+  at its rim as whatever is round it. Where the road leaves at a flat angle that goes on for as long as the footpath is under its
+  edge: a footpath doesn't show a `DecalRoad`, and its corners looked like dark wedges in the asphalt (McRobies Road, Tasmania) †.
+  A hem 12 cm wide goes on from its rim just under what's round it. Without one there was a slit a few centimetres wide at the
+  road's edge, up to 0.3 m deep, at about one opening in two.
 - **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
   `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
+- **A long side road is in pieces** (`_in_pieces`). The game draws so much of a `DecalRoad` and then no more of it, without a word in
+  its log: a road was bare ground from there on, with its white lines and its place on the traffic's map. In the game that was after
+  11,100 m2 or more where the terrain's posts are 2 m apart (1.6 km of a road 6.8 m wide), and after 5,250 to 6,600 m2 where they're
+  1 m apart (905 m of one 5.8 m wide, 310 m of one 21 m wide). So no piece is over 6,000 m2, or 4,000 where the posts are 1 m apart.
+  They meet at a point they share, where the road is straightest.
 - **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
   one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
   roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle
   half, unknown to the traffic. It has the smaller `renderPriority`: the documentation says that roads are drawn in descending order
   of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. In the game a line with 2 lies on asphalt
-  with 10, and one with 20 is gone. On a side road's own bridge they're thin shapes just over it.
+  with 10, and one with 20 is gone. Gravel has 11, so that it ends under the asphalt it comes to. On a side road's own bridge they're thin shapes just over it.
 - **A `DecalRoad`'s picture and material.** Its picture goes along the road from its top to its bottom, not from side to side, as the
   game showed: turned the other way, edge lines were half metre dashes. Its material (`formats.LAID`) is blended, with its depth
   written, as the game's own roads' are †. Solid asphalt tore the lines on it wherever the ground is bumpy.
@@ -415,6 +428,9 @@ how the game's own levels do it.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
   under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
   if there's 4.6 m under it, and otherwise the side road stops on both sides.
+  - The heights under a bridge of the route's are those of what's laid under it, or of the ground there (`ground.under_spans`), not
+    the deck's. With the deck's, a motorway under a bridge in Sydney stopped at both sides of it, its last few metres climbing to the
+    deck, and the game's traffic had no way through.
 - **The way the game's drivers take** goes by length, and by how good the ground is under a road, out of sight or not †. So the
   terrain has asphalt or gravel under the route too: with grass there, they counted it as 1.6 times its length and took side roads.
 - **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
@@ -436,9 +452,12 @@ how the game's own levels do it.
   is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
   pictures are the game's own, by name, from folders any level may use †. A river is at most 1 km wide, the documentation says, so a
   wider lake is several side by side, in pieces up to 50 m long. No ribbon goes over a road that's lower than its water, in a
-  cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes.
+  cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes, which go on under its shore wherever the land is
+  higher than the water: ending at the shore they left strips of dry bed behind a straight edge of water, up to 200 m wide.
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
-  Burbury, a reservoir. `ground.far_lakes` takes the near one for all of it, and raises any shore that would lie under it.
+  Burbury, a reservoir. Where the near one is lower, its bays are filled up to the lake (`ground._filled`), over all the lower land
+  round them: the near survey found Great Lake 8 m down, and its bays were ponds in pits. Not where a road would come under water,
+  nor for more than 500 m. `ground.far_lakes` then takes the near one for all of it, and raises any shore that would lie under it.
   A broad river's far part is level as well, up to a fall of 4 m: round a bend it would be grass otherwise, as in Brisbane.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
@@ -479,6 +498,18 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
   From 47 km/h a car stops in 11 m on the cleared road and in 34 m in the snow beside it. The warmest of them on a long drive.
 - **Canterbury Road** in Sydney, 1.4 km: driven both ways, with nothing damaged. Both side roads' bridges were crossed at up to 70 and
   79 km/h with four whole tyres, and the route's own two can't be felt. The speed camera flashes from 67 km/h.
+
+- **Huon Road and three roads that join it** at Fern Tree near Hobart, 17.5 km in all: the road map is whole, and the game's traffic
+  turns from one road into the next. Two of its bus routes, the rally stage up Pinnacle Road with its 29 notes, and the drift zones
+  work.
+- **Snake Pass** in England, 11.8 km: loads in 32 seconds. Cars thrown at its guard rails at 38 to 133 km/h slide along them and never
+  stop dead, and a race of four cars ended with nothing damaged.
+- **Mascoma Street** in Sydney, 3.3 km, with speed humps: 1.2 to 1.4 g on a hump at 20 to 40 km/h, as a real one gives. Races both ways
+  against three cars, with nothing damaged.
+- **Grasstree Hill Road** again: signs fall over when a car hits them, side roads have their lines, and their asphalt goes on past
+  2.2 km in its pieces, with no gap between them. Three police cars start behind the player, follow the road at up to 163 km/h, ram
+  and close the road ahead; stopping at the other end gets away from them, and standing among them is an arrest.
+- **Great Lake** in Tasmania, 8.9 km: the lake is whole out to its far shore, and takes nothing off the card's speed that shows.
 
 Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
 
