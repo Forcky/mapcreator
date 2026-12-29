@@ -56,10 +56,24 @@ class Country:
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
 
 
-def survey(name: str, credit: Attribution, zoom: int = 16) -> Callable[[Settings, int | str], list]:
-    """A country's `fine` heights where one survey of 1 m or finer holds all of it, in Mapterhorn's tiles."""
-    return lambda settings, epsg: [Mapterhorn(settings.cache_dir, epsg, name=name, zoom=zoom, credit=credit,
-                                              user_agent=settings.user_agent)]
+def survey(name: str, credit: Attribution, zoom: int = 16, gaps: shapely.Geometry | None = None
+           ) -> Callable[[Settings, int | str], list]:
+    """A country's `fine` heights where one survey of 1 m or finer holds all of it but `gaps`, in Mapterhorn's tiles, which
+    have a coarser model there and don't say so."""
+
+    def fine(settings: Settings, epsg: int | str) -> list:
+        from pyproj import Transformer
+
+        def surveyed(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+            return ~shapely.contains_xy(gaps, *lonlat.transform(x, y))
+
+        if gaps is not None:
+            shapely.prepare(gaps)
+            lonlat = Transformer.from_crs(epsg, 4326, always_xy=True)
+        return [Mapterhorn(settings.cache_dir, epsg, name=name, zoom=zoom, credit=credit,
+                           cover=surveyed if gaps is not None else None, user_agent=settings.user_agent)]
+
+    return fine
 
 
 def region(country: Country) -> regions.Region:
