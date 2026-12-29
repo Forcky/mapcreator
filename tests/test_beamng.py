@@ -1187,7 +1187,7 @@ def test_a_side_road_beside_something_laid_lies_as_high_as_it():
     laid = beds.Laid(np.array(slab(-50, 2, 150, 9, 1.0) + slab(70, -40, 80, 0, 6.0)))
     z = side.standing(ground_, lambda p: np.maximum(2 - p[:, 1], 0), laid).z
     beside = side.xy[:, 0] < 38
-    assert alone[beside].min() < 0.1 and z[beside].min() > 0.7  # its middle is 3 m from the edge at most, and its camber is all it goes down
+    assert alone[beside].min() < 0.1 and z[beside].min() > 0.55  # its middle is 3 m from the edge at most, and it leans no more than 12 % to there
     assert np.abs(np.diff(z)).max() < 0.15 and np.abs(z[side.xy[:, 0] > 70]).max() < 0.1  # and it goes down to the ground from there
 
 

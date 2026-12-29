@@ -35,7 +35,8 @@ FREE_M = 6.0  # a bank is whole this far from anything that stays as it is
 ON_M = 1.0  # and the road itself is this far from it
 BESIDE_M = 1.0  # something laid this near a road's edge is beside it
 DECK_M = 1.5  # but not a bridge over it, which is this much higher at least
-HOLDS = 100.0  # how much more a place with something laid beside it weighs than another
+LEAN = 0.12  # and how much it may lean from there to the road's own middle
+HOLDS = 30.0  # how much more a place beside something laid weighs than another
 JOINED_M = 0.75  # two roads meet where the end of one is this near the other
 WAVE_M = 40.0  # humps and dips along a road that are shorter than this are smoothed away, as the route's own are (`core.profile`)
 STRAIGHT = -0.5  # a way on that turns less than 60 degrees (the cosine between two ways out of a joint)
@@ -112,7 +113,8 @@ class Beds:
             to = at[:, :2] - self.xy
             abreast = np.abs(np.einsum("ij,ij->i", to, self.along)) < np.abs(to[:, 0] * self.along[:, 1] - to[:, 1] * self.along[:, 0])
             on = np.flatnonzero((off < self.half + BESIDE_M) & abreast & (apart > 0) & (np.abs(at[:, 2] - self.z) < DECK_M))
-            self.z[on] = np.clip(self.z[on], at[on, 2] - CAMBER * off[on], at[on, 2] + CAMBER * off[on])
+            most = LEAN * off[on] + BANK * np.maximum(off[on] - self.half[on], 0)
+            self.z[on] = np.clip(self.z[on], at[on, 2] - most, at[on, 2] + most)
             weight[on] = np.maximum(weight[on], 1 + HOLDS * np.clip((self.half[on] + BESIDE_M - off[on]) / BESIDE_M, 0, 1) ** 2)
         self.z = self.smooth(weight)
         return self

@@ -376,8 +376,8 @@ how the game's own levels do it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
   - What's laid stays as it is, and so does the ground's own edge there. The road's ground comes to its level within a metre of it.
     That was 6 m, and a car fell into a hole 0.9 m deep on the low side of an opening's end (Turnip Fields Road, Tasmania) †. A road
-    that leaves a street at a narrow angle lies as high as the street does while the two are side by side, and goes down to the ground
-    from there: one leaned 38 % along the foot of the street's bank.
+    that leaves a street at a narrow angle lies about as high as the street does while the two are side by side, and comes to the
+    ground's own height from there: one leaned 38 % along the street's bank.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
