@@ -1422,9 +1422,9 @@ class Mapped:
         layers = [_way_layer(way["tags"]) for way in self.drawn]
         routed = {i for i, w in enumerate(self.ways) if self.of_route.issuperset(w.nodes)}
         theirs = {i for i, way in enumerate(self.drawn) if way["id"] in self.theirs}
-        up = side_bridges.over_roads(found, self.ways, layers, lambda xy: grid.height(z, xy), routed | theirs)
+        up, level = (side_bridges.over_roads(found, self.ways, layers, lambda xy: grid.height(z, xy), routed | theirs, lift) for lift in (True, False))
         near = shapely.MultiLineString(near)
-        out = [self._clear_of(higher, near, road_z, layers, routed) or self._clear_of(b, near, road_z, layers, routed) for b, higher in zip(found, up)]
+        out = [next((clear for b in each if (clear := self._clear_of(b, near, road_z, layers, routed)) is not None), None) for each in zip(up, level, found)]
         self.no_room = {i for b, clear in zip(found, out) if clear is None for i in b.ways}
         return [b for b in out if b is not None and b.needed]
 
