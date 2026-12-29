@@ -235,6 +235,8 @@ how the game's own levels do it.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
   low sun. Water keeps that.
+- **`invertBackFaceNormals`** goes with `doubleSided`: without it the back of a fence or a leaf is lit as its front is, so it's dark in
+  the sun. `subSurface` needs both, by the documentation.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 

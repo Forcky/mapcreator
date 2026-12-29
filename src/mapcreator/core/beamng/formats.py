@@ -245,9 +245,9 @@ def material(name: str, colour: str, *, opacity: str = "", normal: str = "", rou
     if blend:
         out |= {"translucent": True, "translucentBlendOp": "PreMulAlpha" if shiny else "LerpAlpha", "translucentZWrite": False}
     if both_sides:
-        out["doubleSided"] = True
+        out |= {"doubleSided": True, "invertBackFaceNormals": True}  # or its back is lit as its front is
     if leaf:
-        out |= {"invertBackFaceNormals": True, "subSurface": True, "subSurfaceIntensity": 1.0}
+        out |= {"subSurface": True, "subSurfaceIntensity": 1.0}
     if ground:
         out["groundType"] = ground
     return out
