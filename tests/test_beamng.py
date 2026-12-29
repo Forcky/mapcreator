@@ -886,6 +886,25 @@ def test_a_railway_leaves_a_side_road_clear_but_for_its_rails():
     assert beamng_level._railway(beside, land, streets, steel=True) == (beside, None)
 
 
+def test_only_what_lies_across_an_edge_is_cut_small():
+    """A track along a street was cut to half-metre pieces all the way: 90 km of it in Melbourne came to 5.7 million triangles."""
+    pos = np.array([(0, 0, 0), (40, 0, 0), (40, 3, 0), (0, 3, 0), (60, 0, 0), (60, 3, 0), (90, 0, 0), (90, 3, 0)], float)
+    strip = formats.Part("x", pos, np.tile([0.0, 0.0, 1.0], (8, 1)), pos[:, :2], np.array([(0, 1, 2), (0, 2, 3), (1, 4, 5), (1, 5, 2), (4, 6, 7), (4, 7, 5)]))
+    region = shapely.box(30, -5, 70, 8)
+    shapely.prepare(region)
+    off, on = ground.parted(strip, region)
+    size = [shapely.area(shapely.polygons(p.pos[p.tri][:, :, :2])) for p in (off, on)]
+    edge = np.minimum(*(np.abs(off.pos[off.tri][:, :, 0].mean(axis=1) - x) for x in (30, 70)))
+    assert sum(size[0]) == pytest.approx(50 * 3, abs=1) and sum(size[1]) == pytest.approx(40 * 3, abs=1)
+    assert size[1].max() == 30 and (size[1] == 30).sum() == 2  # the piece that's all inside is as it was
+    assert size[0][edge < 0.1].max() < 0.13
+    assert len(off.tri) < 250 and len(off.pos) < len(off.tri)  # neighbours share the points they're cut at
+    whole, none = ground.parted(strip, shapely.box(200, 0, 210, 8))
+    assert whole is strip and none is None
+    none, whole = ground.parted(strip, shapely.box(-10, -10, 100, 10))
+    assert none is None and np.array_equal(whole.tri, strip.tri)
+
+
 def creek(xy, half=10.0, deep=4.0, slope=1.0):
     """Ground at 0 with a creek along y, whose banks go down from `half` m off x = 0."""
     return -np.clip((half - np.abs(np.asarray(xy, float)[:, 0])) * slope, 0, deep)
