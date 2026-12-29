@@ -154,6 +154,7 @@ class Context:
     crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, where there are some
     bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
     # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
+    loop: Context | None = None  # along another of the track's layouts only: the main lap's own
 
     @property
     def closed(self) -> bool:

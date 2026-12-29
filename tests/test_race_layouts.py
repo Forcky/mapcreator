@@ -459,3 +459,21 @@ def test_a_link_round_a_banked_oval_has_all_of_it_and_joins_it_with_no_step():
     on = shapely.intersects_xy(ctx.tarmac, *p.T)
     z[on] = ground(*p[on].T)
     assert np.isfinite(z).all() and np.abs(np.diff(z)).max() < 0.08  # 16% at the very most, off the bank's side
+
+
+def test_a_link_between_two_near_stretches_of_the_loop_goes_from_edge_to_edge():
+    """Cadwell Park's Club Hairpin joins two roads 7 m apart, one 0.6 m the higher: the link had a step half-way over."""
+    line = cl.smooth(loop_xy(h=24.0, r=12.0), closed=True)  # the two long sides are 24 m apart, 12 m from edge to edge
+    n, half = len(line.s), 6.0
+    high = np.clip((line.xy[:, 1] - N0) / 24.0, 0.0, 1.0)
+    z = 100.0 + 0.8 * high * high * (3 - 2 * high)
+    ctx = race.Context(line.s, line.xy, z, line.heading, line.curvature, np.full(n, half), np.full(n, half), np.zeros(n),
+                       np.zeros(n), LocalFrame(E0, N0, 100.0), ground, 20.0, shapely.LineString(line.xy).buffer(half),
+                       race.corners(line.s, line.curvature, 20.0))
+    across = np.arange(0.0, 24.01, 0.25)
+    y = layouts._carried_on(ctx, shapely.points(np.column_stack([np.full(len(across), E0 + 300.0), N0 + across])))
+    assert y[across <= half] == pytest.approx(100.0, abs=0.02) and y[across >= 24 - half] == pytest.approx(100.8, abs=0.02)
+    assert np.abs(np.diff(y)).max() < 0.03
+    # Out past the last of the loop's roads there's only the one to follow.
+    out = layouts._carried_on(ctx, shapely.points([[E0 + 300.0, N0 - 15.0], [E0 + 300.0, N0 + 39.0]]))
+    assert out == pytest.approx([100.0, 100.8], abs=0.02)

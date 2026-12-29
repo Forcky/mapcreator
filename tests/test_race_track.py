@@ -429,6 +429,33 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
 
 
+def test_a_step_in_a_race_track_s_road_and_a_way_to_the_pits_over_the_grass_fail():
+    from mapcreator.core import ai_line, validate
+
+    def strip(name, x0, x1, z, y=0.0):
+        vertices = np.zeros(4, dtype=[("pos", np.float32, 3)])
+        vertices["pos"] = [[x0, y, z - 4], [x1, y, z - 4], [x1, y, z + 4], [x0, y, z + 4]]
+        return {"class": 2, "name": name, "vertices": vertices, "indices": np.array([0, 1, 2, 0, 2, 3])}
+
+    def line(z, y=0.0):
+        x = np.arange(0.0, 201.0, 5.0)
+        return ai_line.AiLine(np.column_stack([x, 0 * x + y, 0 * x + z]), x, np.zeros((len(x), 18)))
+
+    def failed(*nodes):
+        rep = validate.Report()
+        validate.race_road_checks(rep, "t", {"nodes": list(nodes)}, line(0.0), line(20.0))
+        return rep.failed
+
+    road = [strip("1ROAD_000", 0, 200, 0)]
+    lane = [strip("1PITLANE_P00", 0, 90, 20), strip("1ROAD_100", 120, 200, 20)]  # 30 m the map has no tarmac for
+    assert failed(*road, *lane) == []
+    assert failed(*road, *lane, strip("1ROAD_BRIDGE", 50, 60, 0, y=6.0)) == []  # over it
+    step, = failed(strip("1ROAD_000", 0, 100, 0), strip("1LINK_X", 100, 200, 0, y=0.5), *lane)
+    assert "step in the road" in step and "0.50 m" in step and "100 m along" in step
+    grass, = failed(*road, *lane[:1], strip("1GRASS_0", 0, 200, 20))
+    assert "stays on tarmac" in grass and "91 m along" in grass
+
+
 def test_the_edge_line_ends_square_at_a_gap():
     from mapcreator.core import mesh, textures
     from mapcreator.core.scene import LocalFrame
