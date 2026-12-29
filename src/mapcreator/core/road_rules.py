@@ -54,6 +54,26 @@ SWITZERLAND, AUSTRIA and SLOVENIA drive on the right, and are as each country's 
   has its own, so those stand for its country, and Switzerland's blue is by eye.
 - **The bumps at a dropped kerb** are buff in Britain (Department for Transport, guidance on tactile paving, 1.5.4: red at
   crossings with signals, which isn't drawn) and yellow in Australia. In the Alps they're pale grey, by eye.
+
+NORWAY, BELGIUM, LUXEMBOURG and SLOVAKIA drive on the right too, and are from these, read 29 Dec 2026:
+- **Limits:** outside towns 80 km/h in Norway (Road Traffic Act, section 6), 70 in Flanders and 90 in Wallonia, Luxembourg
+  and Slovakia, 50 in towns. Only mapped ones are drawn.
+- **Norwegian lines** (the road administration's N302, draft of 2015: the one in force couldn't be read): the one down the
+  middle is yellow. 1 m dashes and 3 m gaps up to 50 km/h, 3 and 9 above it; 3 and 1, 9 and 3 where drivers don't see far;
+  unbroken only on a road of 7.5 m or more. On one narrower than 6 m there's none, and the edges have 3 m dashes 3 m apart.
+- **Belgian lines** (decree of 11 October 1976, in Flanders' circular MOW/AWV/2025/7 and Wallonia's Sécurothèque): 2.5 m
+  dashes and 10 m gaps, 15 cm wide, where each lane has 2.75 m; 1 m and 1.5 m before an unbroken line.
+- **Slovak lines** (TP 118 of 2023): 3 m dashes and 6 m gaps in towns and 4 and 8 outside, 12 cm wide; 3 and 1.5, 4 and 2 before
+  an unbroken line. From 5 m to 6 the road has only broken edge lines, 1.5 m and 1.5 m, and nothing under that.
+- **Luxembourg's** aren't published where we could find them: they're Germany's, from a guide of 2014, as a guess.
+- **Give way:** a row of triangles in all four, 0.7 m tall and 0.5 m across in Belgium, 0.5 m tall and up to 0.75 m across in
+  Slovakia. Norway's size wasn't in what we read, so it's Switzerland's; Luxembourg's is Belgium's.
+- **Posts:** Norway has them on its busiest roads only (N300, part 2): one tall white reflector on the right, two round ones on
+  the left. Belgium's and Slovakia's are orange on the right and white on the left (Qualiroutes, chapter L; TP 105).
+  Luxembourg's weren't found, so it has none.
+- **Curve boards** are yellow on black in Norway (N300). The other three's colours weren't in the texts: red on white, from
+  memory.
+- **Street names** are black on white in Norway (Store norske leksikon). The others' white on blue is by eye.
 """
 
 from __future__ import annotations
@@ -100,6 +120,11 @@ class LineRules:
     one_solid: bool = False  # whether a line neither way may cross is one unbroken line, not two
     # Whether how far drivers must see goes by the speed the bends allow (`centre_lines.driven`), where that's under the limit.
     by_bends: bool = False
+    # What the line down the middle is painted in: "" for white, or "yellow".
+    colour: str = ""
+    # The broken edge lines of a road too narrow for a centre line (`usual_roads.BROKEN`).
+    edge: tuple[float, float] = (3.0, 3.0)
+    edge_width_m: float = 0.10
 
 
 @dataclass(frozen=True)
@@ -112,6 +137,7 @@ class RoadRules:
     disc_m: float = 0.0  # across a round speed sign; 0: the limit is a ring on a rectangular board
     both_sides: bool = False  # whether a new limit's sign stands on the right as well
     posts: bool = True  # whether marker posts stand along a road at all
+    post_roads: tuple[str, ...] = ()  # the classes of road they stand along; () for every one
     mph: bool = False  # whether limits are in miles an hour
     # Limits (as signed) that the sign for the country's own limit stands for, a white disc with a black stripe, unless the
     # map says a road was given that number.
@@ -173,3 +199,27 @@ SLOVENIA = replace(
     centre=replace(SWITZERLAND.centre, ordinary=((3.0, 3.0), (5.0, 10.0)), warning=((3.0, 3.0), (10.0, 5.0)),
                    lane=((3.0, 3.0), (6.0, 12.0)), width_m=0.12, solid_from_m=5.5),
     give_way=GiveWay(0.6, 0.5, 0.5, everywhere=True, triangles=True, lower_only=True))
+_RED_BOARD = ((250, 250, 250), (200, 24, 32))
+NORWAY = replace(
+    SWITZERLAND, usual=usual_roads.NORWAY, zebra=AUSTRALIA.zebra, street_names=((246, 246, 242), (12, 12, 12)),
+    chevron=((15, 15, 15), (250, 200, 0)), post_height_m=1.1, post_roads=("motorway", "trunk"),
+    centre=LineRules(slow_to_kmh=55.0, ordinary=((1.0, 3.0), (3.0, 9.0)), warning=((3.0, 1.0), (9.0, 3.0)),
+                     lane=((1.0, 3.0), (3.0, 9.0)), warn_m=_SIGHT, solid_m=_SIGHT, solid_from_m=7.5, solid_from_kmh=60.0,
+                     width_m=0.12, one_solid=True, by_bends=True, colour="yellow", edge=(3.0, 3.0)),
+    give_way=GiveWay(0.6, 0.5, 0.25, everywhere=True, triangles=True, lower_only=True))
+BELGIUM = replace(
+    NORWAY, usual=usual_roads.BELGIUM, street_names=SWITZERLAND.street_names, chevron=_RED_BOARD,
+    post_height_m=1.0, post_left=("post", "reflector_orange"), post_right=("post", "reflector_white"),
+    post_roads=("motorway", "trunk", "primary", "secondary"),
+    centre=LineRules(slow_to_kmh=65.0, ordinary=((2.5, 10.0), (2.5, 10.0)), warning=((1.0, 1.5), (1.0, 1.5)),
+                     lane=((2.5, 10.0), (2.5, 10.0)), warn_m=_WARNED, solid_m=_SIGHT, solid_from_m=5.5, solid_from_kmh=60.0,
+                     width_m=0.15, apart_m=0.125, one_solid=True, by_bends=True),
+    give_way=GiveWay(0.7, 0.5, 0.2, everywhere=True, triangles=True, lower_only=True))
+LUXEMBOURG = replace(
+    BELGIUM, usual=usual_roads.LUXEMBOURG, posts=False,
+    centre=replace(BELGIUM.centre, ordinary=((3.0, 6.0), (4.0, 8.0)), warning=((3.0, 1.5), (4.0, 2.0)),
+                   lane=((3.0, 6.0), (4.0, 8.0)), width_m=0.12, apart_m=0.12))
+SLOVAKIA = replace(
+    BELGIUM, usual=usual_roads.SLOVAKIA, post_height_m=1.05, post_roads=(),
+    centre=replace(LUXEMBOURG.centre, solid_from_m=6.0, edge=(1.5, 1.5), edge_width_m=0.12),
+    give_way=GiveWay(0.5, 0.6, 0.25, everywhere=True, triangles=True, lower_only=True))

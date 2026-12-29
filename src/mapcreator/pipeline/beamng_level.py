@@ -1,7 +1,8 @@
 """A finished track's work folder made into a level for BeamNG.drive (`docs/beamng.md`).
 
-No build runs this yet, and it changes nothing in the folder it reads: `scripts/beamng_level.py` calls it by hand. It reads what
-the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has.
+A build runs this last, where the job asks for a level (`Job.beamng`), and `scripts/beamng_level.py` calls it by hand. It reads
+what the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has, and it
+changes none of that.
 """
 
 from __future__ import annotations
@@ -32,15 +33,17 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
+from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
+from mapcreator.job import Job
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
 log = logging.getLogger(__name__)
 
+STAGE = "07_beamng"
 TERRAIN = "theTerrain.ter"
 TILE_M = 500.0
 # What an ordinary track closes its side roads with, and its invisible walls: here a car can turn off and drive on.
@@ -1434,10 +1437,22 @@ def _notes(work: WorkDir, title: str) -> str:
         "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
 
 
+def run(job: Job, settings: Settings, work: WorkDir) -> dict:
+    """The build's last stage, for a job that asks for a level: the level as a zip, checked, without the same files unpacked."""
+    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season), waypoints=job.waypoints,
+                  lighter=job.lighter_trees)
+    root = work.root / STAGE / "levels" / job.track_id
+    if wrong := check.problems(root):
+        raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
+    for made in (root.parent, work.root / STAGE / "gameplay"):
+        shutil.rmtree(made, ignore_errors=True)  # a road too short for gates has no timed runs
+    return stats | {"zip": f"{STAGE}/{job.track_id}.zip"}
+
+
 def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None,
-          season: seasons.Season = seasons.Season.SUMMER, lighter: bool = False) -> dict:
-    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu.
-    `lighter` is a job's lighter trees. Returns what it holds."""
+          season: seasons.Season = seasons.Season.SUMMER, waypoints=(), lighter: bool = False) -> dict:
+    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu. A
+    hillclimb is known by the job's `waypoints`; `lighter` is the job's lighter trees. Returns what it holds."""
     if region_of(work).mirrored:
         raise ValueError("a road that's driven on the right has no BeamNG level yet: it's built in a mirror, and only the "
                          "finished files of an Assetto Corsa track are turned over")
@@ -1455,7 +1470,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     frame = scene.frame
     region = region_of(work)
     lon, lat = region.to_lonlat().transform(*c["xy"].mean(axis=0))
-    title = track_stage._title(work.read_json("01_route", "runs.json"), name)
+    title = track_stage._title(work.read_json("01_route", "runs.json"), name, race_track.venue(work), waypoints)
     level.look = _season(season, region, c, [scene, far])
     look = _month_s_grass(work, look, level.look.day.month, [scene, far])
     _draw_ahead([scene, far])
@@ -1545,7 +1560,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.put("preview.png", preview)
     runs, stages, against = (f(level, route, title, ways, preview) for f in (_timed_runs, _rally_stages, _races))
     level.put("info.json", json.dumps({
-        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
+        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
@@ -1583,6 +1598,12 @@ def _month_s_grass(work: WorkDir, look: grass.Look, month: int, scenes: list[Sce
     for s in scenes:
         s.materials |= {name: replace(m, texture=now[name]) for name, m in s.materials.items() if name in now}
     return grass.in_month(look, state)
+
+
+def _whereabouts(region, c) -> str:
+    """The state, or the country, that a road is in."""
+    lonlat = region.to_lonlat().transform(*c["xy"][::50].T)
+    return police_car.state_name(region, list(zip(*lonlat)))
 
 
 def region_of(work: WorkDir) -> regions.Region:

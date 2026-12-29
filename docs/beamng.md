@@ -1,7 +1,10 @@
 # BeamNG.drive, the second game
 
-`scripts/beamng_level.py` turns a finished track into a level for BeamNG.drive. No build runs it yet and the website doesn't
-offer it yet. An Assetto Corsa track is the same to the byte with or without it.
+A build makes a level for BeamNG.drive where the job asks for one (`"beamng": true`): it builds and checks the Assetto Corsa
+track first, then makes the level from it as its last stage (`pipeline/beamng_level.py`). The website offers it once the worker
+can build it. An Assetto Corsa track is the same to the byte with or without all this.
+
+`scripts/beamng_level.py` makes one by hand from a track that's already built:
 
 ```
 mapcreator build examples/grasstree_hill_south.json
@@ -134,8 +137,9 @@ wheels would be over the edge line.
 
 ## Seasons
 
-The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`,
-`--season`), and has a day in it as its date. Everything comes from the rules the ordinary track follows by the game's date:
+The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`),
+the one the job asks for (`"season": "winter"`) or `--season` says, and has a day in it as its date. Everything comes from the rules
+the ordinary track follows by the game's date:
 
 | | Date | What changes |
 |---|---|---|

@@ -61,6 +61,13 @@
     humpsChoice: $("humps-choice"),
     lighter: $("lighter-toggle"),
     lighterChoice: $("lighter-choice"),
+    gameChoice: $("game-choice"),
+    joinedGame: $("joined-game"),
+    beamngHint: $("beamng-hint"),
+    seasonChoice: $("season-choice"),
+    beamngInstall: $("beamng-install"),
+    acInstall: $("ac-install"),
+    acByHand: $("ac-by-hand"),
     spectators: $("spectators-toggle"),
     spectatorsChoice: $("spectators-choice"),
     forwardLabel: $("forward-label"),
@@ -469,7 +476,8 @@
     el.roadPanel.hidden = el.pointsPanel.hidden = el.mapTools.hidden = race || looking;
     joined.show(!race && !looking);
     // What only a public road has. A race track is built as it is.
-    el.widthChoice.hidden = el.signalsChoice.hidden = race;
+    el.widthChoice.hidden = race;
+    showGameChoices();
     el.layoutsLegend.textContent = race ? "Direction" : "Layouts";
     el.map.classList.toggle("map-race", race);
     showTrack();
@@ -756,11 +764,13 @@
       : `Put the start or the finish of road ${n + 1} on a road you've already drawn, where a side street leaves it, and the other end up that street. It's cut to the junction for you.`;
     el.circuitChoice.hidden = !state.config.circuits || many;
     el.twistyOpen.hidden = Boolean(state.twisty) || !offersTwisty() || many;
-    el.layoutsChoice.hidden = many;
+    el.gameChoice.hidden = !state.config.beamng || many; // joined roads are for Assetto Corsa alone
+    showGameChoices();
     el.joinedNote.hidden = !many;
+    el.joinedGame.hidden = !state.config.beamng;
     joined.total(state.routeUsable ? state.routeM : null);
     const room = limit && limit.max_length_km * 1000 - joined.lengthM() - state.routeM;
-    el.join.hidden = !limit || state.race || state.looking || el.circuit.checked || Boolean(state.raceTrack) ||
+    el.join.hidden = !limit || isBeamng() || state.race || state.looking || el.circuit.checked || Boolean(state.raceTrack) ||
       !state.routeUsable || !state.route || n + 1 >= limit.max_roads || !(room > 0);
     el.joinAdd.textContent = many ? "Add another road" : "Add a road that joins this one";
     el.joinHint.hidden = many;
@@ -923,6 +933,21 @@
   // Whether a hillclimb is chosen from the list: it runs from bottom to top, and has no laps.
   function isClimb() {
     return Boolean(state.race && state.track && state.track.climb);
+  }
+
+  // Whether the map is for BeamNG.drive: only offered once the builder can make one.
+  function isBeamng() {
+    return !el.gameChoice.hidden && checkedValue("game") === "beamng";
+  }
+
+  // The choices that go with the game.
+  function showGameChoices() {
+    const beamng = isBeamng();
+    el.beamngHint.hidden = !beamng;
+    el.seasonChoice.hidden = !beamng;
+    el.layoutsChoice.hidden = beamng || (joined.all().length > 0 && !state.race);
+    el.signalsChoice.hidden = beamng || Boolean(state.race);
+    el.lighterChoice.hidden = !state.config.lighter_trees;
   }
 
   // Whether what's drawn is a circuit: a race track, or points joined round a loop.
@@ -1333,6 +1358,14 @@
     if (el.spectators.checked && !el.spectatorsChoice.hidden) job.spectators = true;
     if (el.humps.checked && !el.humpsChoice.hidden) job.speed_humps = true;
     if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;
+    if (isBeamng()) {
+      // A map is one place that's driven either way, and its traffic lights always change, because the game's traffic obeys
+      // them: neither choice is on show.
+      job.beamng = true;
+      job.season = checkedValue("season");
+      job.layouts = state.raceTrack || isClimb() ? "forward" : "both";
+      if (!state.race) job.signals = "cycling";
+    }
     await send(job, el.submit, "Build my track");
   }
 
@@ -1441,6 +1474,11 @@
     const url = job.status === "done" ? downloadUrl(job.download_url) : null;
     if (url) {
       el.downloadLink.href = url;
+      const beamng = Boolean(job.summary && job.summary.game === "beamng");
+      el.downloadLink.textContent = beamng ? "Download the map (.zip)" : "Download the track (.zip)";
+      el.downloadLink.classList.toggle("button-primary", beamng);
+      el.contentManagerLink.hidden = el.acInstall.hidden = el.acByHand.hidden = beamng;
+      el.beamngInstall.hidden = !beamng;
       el.contentManagerLink.href = contentManagerLink(url);
       el.roadsAppLink.href = contentManagerLink(new URL("vendor/roads-app/MapCreatorRoads.zip", window.location.href).href);
       el.roadsAppNote.hidden = Boolean(job.summary && job.summary.roads > 1); // it shows nothing on joined roads yet
@@ -1534,7 +1572,10 @@
     const rows = [];
     if (typeof summary.title === "string") rows.push(["Road", summary.title]);
     if (typeof summary.length_m === "number") rows.push(["Length", formatKm(summary.length_m)]);
-    if (Array.isArray(summary.layouts)) {
+    if (summary.game === "beamng") {
+      rows.push(["Game", "BeamNG.drive"]);
+      if (typeof summary.season === "string") rows.push(["Season", summary.season[0].toUpperCase() + summary.season.slice(1)]);
+    } else if (Array.isArray(summary.layouts)) {
       const names = summary.layouts.map((l) => l && l.name).filter((name) => typeof name === "string");
       if (names.length) rows.push(["Layouts", names.join("; ")]);
     }
@@ -1605,6 +1646,10 @@
     for (const radio of document.querySelectorAll('input[name="layouts"]')) {
       radio.addEventListener("change", () => { state.layoutsPicked = true; });
     }
+    for (const radio of document.querySelectorAll('input[name="game"]')) {
+      radio.checked = radio.value === "assetto_corsa"; // a reload can keep the last choice
+      radio.addEventListener("change", updateRoads); // a map for BeamNG.drive has one road
+    }
     for (const radio of document.querySelectorAll('input[name="mode"]')) {
       radio.checked = radio.value === "road"; // as with the boxes below: a reload can keep the last choice
       radio.addEventListener("change", () => pickMode(radio.value === "race"));
@@ -1670,7 +1715,6 @@
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
     el.trackOther.hidden = !state.config.raceways;
     el.examplesLink.hidden = !state.config.example_tracks;
-    el.lighterChoice.hidden = !state.config.lighter_trees;
     updateRoads();
     showSpectatorsChoice();
     if (state.config.circuits) {

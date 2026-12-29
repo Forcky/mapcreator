@@ -5,6 +5,7 @@
   what has been flown of Scotland, over Copernicus's 30 m.
 - Trees one by one where Scotland's surveys show them (`providers.britain.scotland.Canopy`); elsewhere ESA WorldCover's.
 - Miles an hour, round signs, white chevrons on black and no marker posts (`core.road_rules.BRITAIN`).
+- Hedges, walls and fences along the fields where none is mapped (`core.field_edges`), by what stands there most.
 - Broadleaved woods and hedgerow trees, spruce plantations, moor above 300 m (`core.woods`).
 
 Not Northern Ireland: its heights are open too, but in no set of tiles this can read.
@@ -13,12 +14,14 @@ Not Northern Ireland: its heights are open too, but in no set of tiles this can 
 from __future__ import annotations
 
 import shapely
+from pyproj import Transformer
 
 from mapcreator.config import Settings
 from mapcreator.core import woods
 from mapcreator.core.houses import Houses
 from mapcreator.core.road_rules import BRITAIN as RULES
 from mapcreator.providers.britain import grid, heights, scotland
+from mapcreator.regions import british_edges
 from mapcreator.regions.mapped import Country, region
 
 BBOX = (-8.75, 49.8, 1.85, 60.95)
@@ -67,9 +70,29 @@ def _houses(lonlat: tuple[float, float]) -> Houses:
     return WHITE if lon < -3.2 and lat <= 51.3 else BRICK
 
 
+# Where fewer fields have one: the wide arable land of the east, most of whose hedges were taken out, and the Fens, which
+# have ditches. Estimates, on the National Grid (metres).
+EAST = shapely.Polygon([(490e3, 215e3), (560e3, 200e3), (660e3, 230e3), (660e3, 350e3), (560e3, 350e3), (545e3, 400e3),
+                        (490e3, 430e3), (485e3, 330e3), (500e3, 290e3)])
+FENS = shapely.Polygon([(520e3, 285e3), (545e3, 270e3), (570e3, 285e3), (562e3, 320e3), (550e3, 365e3), (522e3, 350e3),
+                        (510e3, 320e3)])
+
+
+def _edges(lonlat: tuple[float, float]) -> tuple[float, float, float, float]:
+    """How many of the field roadsides have a hedge, a wall or a fence, and the shares of the three (`british_edges`)."""
+    e, n = Transformer.from_crs(4326, 27700, always_xy=True).transform(*lonlat)
+    row, column = len(british_edges.ROWS) - 1 - int(n // british_edges.SQUARE_M), int(e // british_edges.SQUARE_M)
+    pairs = british_edges.ROWS[row].split() if 0 <= row < len(british_edges.ROWS) else []
+    pair = pairs[column] if 0 <= column < len(pairs) else ".."
+    hedge, wall = (int(d) / 9 for d in pair) if pair != ".." else (0.0, 0.0)
+    here = shapely.Point(e, n)
+    some = 0.2 if FENS.contains(here) else 0.55 if EAST.contains(here) else 0.87
+    return some, hedge, wall, max(1.0 - hedge - wall, 0.0)
+
+
 WOODS = woods.planting(wood=(woods.D, woods.D, woods.D, woods.D, woods.D, woods.C))
 BRITAIN = region(Country(
     key="gb", name="Britain", epsg=grid.EPSG, bbox=BBOX, outline=OUTLINE, fine=_fine, rules=RULES,
     planting=lambda lonlat: WOODS, rough_from_m=300.0,
-    canopy=_canopy, drystone=True, houses=_houses, rail_rise_m=0.915, height_datum="ODN",
+    canopy=_canopy, drystone=True, houses=_houses, edges=_edges, rail_rise_m=0.915, height_datum="ODN",
     more={"asphalt_footpaths": True}))

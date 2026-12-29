@@ -77,10 +77,12 @@ BLANK = frozenset({"", "none", "merge_to_left", "merge_to_right"})
 
 MATERIAL = "lane_paint"
 TEXTURE = "lane_paint"
+YELLOW = "lane_yellow"  # the material, and its texture, of lines a country paints yellow (`core.centre_lines`)
 MESH_PREFIX = "LANES_"
 # The road's own values less its sheen, as the zebras' paint (`signs.KN5_PROPERTIES`).
 KN5_PROPERTIES = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 28.0}
 PAINT_WHITE = (212, 212, 205)
+PAINT_YELLOW = (226, 172, 28)  # by eye
 # What ATTRIBUTION.txt says of a track with them.
 ATTRIBUTION_NOTE = ("The painted lanes and their arrows follow OpenStreetMap's lane tags. Where along each lane an "
                     "arrow is painted is estimated.")
@@ -369,12 +371,12 @@ def block(st: dict, zones: Sequence[dict], left: np.ndarray, right: np.ndarray, 
 
 
 def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zones: Sequence[dict] = (),
-          crossings: Sequence[float] = ()) -> Built:
+          crossings: Sequence[float] = (), middle_paint: str = MATERIAL) -> Built:
     """The lines and arrows of `found` (`plan`) on the ribbon `rb`, whose rows are at stations `s`. `blocked`: the
     stations in a side road's, ramp's or roundabout's mouth on either side; `ring`: those of them on a roundabout or
     between a set of signals' lines, which end the lines of a stretch without arrows too (`_bare`); `zones`: the
     parking zones (`core.parking`); `crossings`: the stations of the pedestrian crossings, which an arrow keeps clear
-    of."""
+    of; `middle_paint`: the material of the lines between opposing lanes, MATERIAL or YELLOW."""
     s = np.asarray(s, float)
     stats = {"stretches": 0, "arrows": 0, "lines_m": 0.0, "left_out": 0}
     records: list = []
@@ -385,9 +387,10 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
     left, right = surf.off[:, -1], -surf.off[:, 0]
     paint = Paint()
     put = paint.put
+    middle_line = paint if middle_paint == MATERIAL else Paint()
     dividers = []
 
-    def line(t0: float, t1: float, offset):
+    def line(t0: float, t1: float, offset, put=put):
         ts = np.unique(np.concatenate([[t0, t1], s[(s > t0) & (s < t1)]]))
         o = offset(ts)
         k = np.arange(len(ts) - 1) * 2
@@ -417,7 +420,7 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
         for k in range(1, n):
             d0, d1 = lanes[k - 1][0], lanes[k][0]
             if d0 != d1:
-                line(a, b, across(k))
+                line(a, b, across(k), middle_line.put)
                 dividers.append((a, b, across(k)))
                 continue
             solid = (max(a, b - solid_m), b) if d0 > 0 else (a, min(b, a + solid_m)) if d0 < 0 else (a, b)
@@ -451,7 +454,10 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
         stats["arrows"] += drawn
         records.append({**record, "arrows": drawn, "lane_m": round(float(lane_w[inside].mean()), 2)})
     stats["lines_m"] = round(stats["lines_m"], 1)
-    return Built(paint.meshes(frame), stats, records, dividers)
+    meshes = paint.meshes(frame)
+    if middle_line is not paint:
+        meshes += middle_line.meshes(frame, f"{MESH_PREFIX}M0", material=middle_paint)
+    return Built(meshes, stats, records, dividers)
 
 
 def _arrow(surf: _Surface, outline, tail: float, d: int, centre, put) -> None:
@@ -522,7 +528,8 @@ class Paint:
         self.put(np.column_stack([p, h]), np.array([[0, 1, 2] if ax * by - ay * bx > 0 else [0, 2, 1]]))
         return 1
 
-    def meshes(self, frame: LocalFrame, name: str = f"{MESH_PREFIX}0", lift_m: float = LIFT_M) -> list[Mesh]:
+    def meshes(self, frame: LocalFrame, name: str = f"{MESH_PREFIX}0", lift_m: float = LIFT_M,
+               material: str = MATERIAL) -> list[Mesh]:
         from mapcreator.core.mesh import soup_meshes
 
         if not self.pos:
@@ -534,12 +541,12 @@ class Paint:
         # The texture tiles every metre of ground: only its faint wear shows.
         uv = (p[:, :2] - p[:, :2].min(axis=0)) / 2.0
         pieces = [(p, uv, faces[k:k + 5000]) for k in range(0, len(faces), 5000)]
-        return soup_meshes(name, MATERIAL, pieces, frame)
+        return soup_meshes(name, material, pieces, frame)
 
 
-def texture(size: int = 64) -> Image.Image:
-    """White road paint, a little worn, as the road texture's own lines are."""
+def texture(size: int = 64, paint: tuple[int, int, int] = PAINT_WHITE) -> Image.Image:
+    """Road paint, a little worn, as the road texture's own lines are."""
     from mapcreator.core.textures import tileable_noise
 
     wear = tileable_noise(size, 0.8, 31)[..., None]
-    return Image.fromarray(np.clip(np.array(PAINT_WHITE) * (0.92 + 0.08 * wear), 0, 255).astype(np.uint8))
+    return Image.fromarray(np.clip(np.array(paint) * (0.92 + 0.08 * wear), 0, 255).astype(np.uint8))

@@ -17,7 +17,7 @@ route     01_route     snapped OSM centreline and its ways' tags (roads from the
 profile   02_profile   DEM sampling, smoothing with a grade-change limit and grade cap, bridge dips filled, humps
                        under a road crossing over bridged; bridges the DEM doesn't hold (older than them, or too
                        coarse) found and warned about (dem_age.json)
-section   03_section   sealed or unsealed (OSM surface, short runs merged), width (OSM width → lanes × lane width →
+section   03_section   sealed or unsealed (OSM surface, short runs merged), setts, blocks or bricks, width (OSM width → lanes × lane width →
                        narrow → class default, narrower on gravel; the lane width from a road authority's survey where there is one; +15% / +30%), camber from the DEM (limited by
                        width, less so on race tracks; crown only on bridges and tunnels), crown; kerbs and footpaths on town stretches,
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
@@ -100,8 +100,9 @@ src/mapcreator/
                parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
                new_zealand: `docs/new-zealand.md`
-               mapped: a country on open data that covers more than one; britain, cyprus, switzerland, austria and slovenia fill
-               it in (`docs/britain.md`, `docs/cyprus.md`, `docs/alps.md`); borders: which country a road is in
+               mapped: a country on open data that covers more than one; britain, cyprus, switzerland, austria, slovenia,
+               norway, belgium, luxembourg and slovakia fill it in (`docs/britain.md`, `docs/cyprus.md`, `docs/alps.md`,
+               `docs/europe.md`); borders: which country a road is in
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
                joins, network, network_track: several roads in one track (`docs/joined-roads.md`)
   cli/         `mapcreator build job.json` and per-stage commands

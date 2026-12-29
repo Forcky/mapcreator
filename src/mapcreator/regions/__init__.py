@@ -103,6 +103,9 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # What stands along a field beside a road at a point (`core.field_edges.Edges`), where the map has none and the region
+    # has no land parcels to put paddock fences on; or None, where none is made up.
+    field_edges: Callable[[tuple[float, float]], object] | None = None
     # Whether the houses along a kerbed street that have no driveway mapped get one made up (`core.house_drives`).
     house_drives: bool = False
     # Whether neighbouring houses with no fence mapped between them get one made up (`core.yard_fences`).
@@ -2136,7 +2139,7 @@ def australia(zone: int) -> Region:
 # A job file can ask for a road there either way. "Hosting it" in docs/new-zealand.md and docs/britain.md has what must be
 # in place for a country to be True.
 COUNTRIES = {"new_zealand": True, "britain": False, "cyprus": False, "switzerland": False, "austria": False,
-             "slovenia": False}
+             "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False}
 
 
 def _abroad(all_of_them: bool = False) -> list[Region]:

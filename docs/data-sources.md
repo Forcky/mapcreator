@@ -319,6 +319,7 @@ What a British road is built from (`docs/britain.md`). Each licence was read at 
 | Where the National Grid lies (in use) | Ordnance Survey, OSTN15, as the [PROJ project](https://github.com/OSGeo/PROJ-data/tree/master/uk_os) passes it on | BSD-2-Clause | A table of 67 by 124 made from it is in `providers/britain/grid.py` (`THIRD_PARTY_NOTICES.md`) |
 | Fields, and tree cover outside Scotland (in use) | ESA WorldCover 2021 | CC BY 4.0 | As in Australia |
 | Land cover (in use) | OSM (`natural=wood`, `scrub`, `heath`, `moor`, `grassland`, `wetland`, bare rock and scree, `landuse=forest`, `farmland`, `meadow` and built-up areas) | ODbL | From the local index, kept for Europe and New Zealand only |
+| What stands along fields where nothing is mapped (in use) | OSM's hedges, walls and fences beside country roads, counted by squares of 20 km | ODbL | A table made from it is in `regions/british_edges.py` (`THIRD_PARTY_NOTICES.md`) |
 | Road classes, signs and lines | Department for Transport, [Traffic Signs Manual](https://www.gov.uk/government/publications/traffic-signs-manual), chapter 5, the Traffic Signs Regulations and General Directions 2016, and the Highway Code | Open Government Licence v3.0 | Facts and sizes only: every sign and line is drawn here |
 | Tree heights in England and Wales (not used yet) | Environment Agency, Vegetation Object Model; Welsh Government, DSM | Open Government Licence v3.0 | They'd put each tree where it stands, as in Scotland |
 | Roads, and everything else mapped | OpenStreetMap (Geofabrik's Great Britain extract) | ODbL | An index of its own, built as Australia's is |
@@ -345,6 +346,19 @@ What their roads are built from (`docs/alps.md`), where it isn't what a British 
 | Speed limits | European Commission, [Road rules and safety](https://europa.eu/youreurope/citizens/travel/driving-abroad/road-rules-and-safety/index_en.htm); Switzerland's Verkehrsregelnverordnung, article 4a | Facts only | A sign is only drawn where a limit is mapped |
 | Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
 | Tree heights (not used yet) | swisstopo's swissSURFACE3D Raster and BEV's ALS-DSM | As their ground models | They'd put each tree where it stands, as in Scotland |
+
+## Norway, Belgium, Luxembourg and Slovakia
+
+What their roads are built from (`docs/europe.md`), where it isn't what a British one is. Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, Norway (in use) | Norwegian Mapping Authority (Kartverket), national height model, DTM, 1 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | CC BY 4.0 | The whole mainland |
+| Elevation, Flanders and Brussels (in use) | Digitaal Vlaanderen, Digitaal Hoogtemodel Vlaanderen II, DTM, raster, 1 m, in the same tiles | [Modellicentie Gratis Hergebruik v1.0](https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik): free to use, change and pass on, commercially too, with the source named | The tiles don't say whose a height is, so a Belgian track names both owners |
+| Elevation, Wallonia (in use) | Service public de Wallonie, Relief de la Wallonie, MNT 2021-2022, in the same tiles | CC BY 4.0 | All of Wallonia |
+| Elevation, Luxembourg (in use) | Administration du cadastre et de la topographie, LiDAR 2019, MNT, 0.5 m, in the same tiles | CC0 | All of the country |
+| Elevation, Slovakia (in use) | Geodesy, Cartography and Cadastre Authority (ÚGKK SR), DMR 5.0, 1 m, in the same tiles | CC BY 4.0 | All of the country |
+| Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
 
 ## Old masonry bridges' arches
 
