@@ -560,7 +560,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     hump_signs = _hump_signs(humps, np.asarray(s, float), tangent, mouths, standing, point, builder)
     meshes = builder.meshes(frame)
     stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known,
-             "sign_posts": sign_posts}
+             "sign_posts": sign_posts, "boards": builder.boards}
     if posted is not None:
         stats["made_up_speed_signs"] = [(i, int(facing), int(face.removeprefix("speed_")))
                                         for i, _, face, facing, _ in made_up]
@@ -676,6 +676,7 @@ class _Builder:
 
     def __init__(self, tex: Atlas):
         self.tex = tex
+        self.boards = []  # (e, n, half its width) of each board, for what must stand clear of them
         # positions, normals, uvs, triangles
         self.parts = {m: ([], [], [], []) for m in (MATERIAL, REFLECTOR_MATERIAL, YELLOW_REFLECTOR_MATERIAL,
                                                 RETRO_MATERIAL)}
@@ -731,6 +732,7 @@ class _Builder:
         retroreflective, and so is the back when it's a face too (a CAM's): then that's a second board, on the post's other
         side. One board alone had the post in front of its back, over half the arrow (Dec 2026)."""
         w, hgt = board
+        self.boards.append((float(e), float(n), w / 2))
         self._box(e, n, h - 0.4, h + bottom + hgt * 0.5, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
         self._box(e - along[0] * 0.05, n - along[1] * 0.05, h + bottom, h + bottom + hgt, along, w, 0.02,
                   (front, "metal" if back_reflects else back, "metal"), (RETRO_MATERIAL, MATERIAL))
@@ -754,6 +756,7 @@ class _Builder:
         """A round board on a post, its face towards the traffic coming along `along`: DISC_SIDES sides, cut into quads
         across it, over the round face that fills its atlas cell."""
         r = across / 2
+        self.boards.append((float(e), float(n), r))
         self._box(e, n, h - 0.4, h + bottom + r, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
         a = np.array([along[0], along[1], 0.0])
         x = np.array([-along[1], along[0], 0.0])  # to the left of the traffic that reads it

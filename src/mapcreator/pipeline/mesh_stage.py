@@ -1857,12 +1857,13 @@ def court_fences(region, settings: Settings, c, mapped: list) -> list:
 
 
 def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, state: str, meshes: list, *, zones: list,
-                   blocked: np.ndarray, yards: list = (), gmap=None) -> tuple[mapped_core.Built, list]:
+                   blocked: np.ndarray, yards: list = (), gmap=None, signs: list = ()) -> tuple[mapped_core.Built, list]:
     """The fences, walls and hedges mapped beside the route (`core.mapped_fences`), on the ground as built, and the
     post-and-wire ones as `fences.Run`s. `kerbs`: the kerbs and footpaths as built, or None; `state`: the police cars' code;
     `zones` and `blocked` as `_fences` has them; `yards`: the lines of those made up between houses (`core.yard_fences`),
     built with the mapped ones, as tennis courts' are, and those along fields (`core.field_edges`), which `gmap`'s ground
-    classes find. What can't be read costs the fences, not the track."""
+    classes find; `signs`: those they stand behind (`mapped_core.placed`). What can't be read costs the fences, not the
+    track."""
     found, corridor = mapped_fences(region, settings, c, sec)
     courts = court_fences(region, settings, c, found)
     fields = getattr(region, "field_edges", None) if gmap is not None and len(gmap) else None
@@ -1889,7 +1890,8 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
         verge = {side: np.where(np.isfinite(w), w, mesh.VERGE_M)
                  for side, w in (("L", ribbon["path_l"][0]), ("R", ribbon["path_r"][0]))}
     zones = [z for z in zones if z is not None] + [p.buffer(-mapped_core.INTO_M) for p in footprints if corridor.intersects(p)]
-    placed, stats = mapped_core.placed(settled, c, sec, verge, shapely.unary_union(zones) if zones else None, blocked)
+    placed, stats = mapped_core.placed(settled, c, sec, verge, shapely.unary_union(zones) if zones else None, blocked,
+                                       np.array(signs, float).reshape(-1, 3))
     built = mapped_core.build(placed, frame, _TopNear(meshes, frame, ("1GRASS",)))
     built.stats = stats | built.stats
     built.fields = [np.round(shapely.get_coordinates(f.line), 2).tolist() for f in along]
@@ -2401,7 +2403,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
         **({"legs": {"L": sec["leg_left"], "R": sec["leg_right"]}} if "leg_left" in sec else {}),
         **({"humps": hump_signs} if hump_signs else {}))
-    speed_posts = furn_stats.pop("sign_posts", [])
+    speed_posts, boards_at = furn_stats.pop("sign_posts", []), furn_stats.pop("boards", [])
     if posted_stats is not None:
         furn_stats["posted_signs"] = posted_stats
     if posted is not None:
@@ -2724,7 +2726,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if place is None:
         mapped, wires = _mapped_fences(
             region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, jurisdiction, meshes,
-            blocked=off_ground, yards=section_stage.yard_fences(work), gmap=gmap, zones=[*not_here, ramp_zone] + [w.polygon for w in water] + (
+            blocked=off_ground, yards=section_stage.yard_fences(work), gmap=gmap, signs=boards_at, zones=[*not_here, ramp_zone] + [w.polygon for w in water] + (
                 [streets_beside.buffer(mapped_core.CUT_M)] if streets_beside is not None else []))
     fence_lines = mapped.lines + [w.xy for w in wires]
     if mapped.fields:

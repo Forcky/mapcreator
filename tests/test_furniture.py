@@ -152,6 +152,14 @@ def test_a_bend_alone_has_all_its_arrows(monkeypatch):
     assert alone[0][0] < 300 and alone[-1][0] > 340
 
 
+def test_every_board_is_listed_with_half_its_width():
+    k = np.zeros(1001)
+    k[400:450] = 1 / 30.0
+    _, info, _ = build(road(k))
+    assert len(info["boards"]) == info["cams"] + info["speed_signs"] > 3
+    assert {half for _, _, half in info["boards"]} == {furniture.CAM_BOARD[0] / 2, furniture.SIGN_BOARD[0] / 2}
+
+
 def test_a_gentle_curve_gets_no_cams():
     _, info, _ = build(road(np.full(500, 1 / 500.0)))
     assert info["cams"] == 0
@@ -176,7 +184,9 @@ def test_in_a_narrow_median_posts_and_signs_stand_short_of_the_other_leg():
     args = (r["s"], r["xy"], r["z"], r["heading"], r["curvature"], r["half_l"], r["half_r"], r["slope_l"], r["slope_r"],
             r["superelevation"], np.full(n, 80.0), FRAME)
     meshes, info, _ = furniture.furniture(*args, legs=legs)
-    assert info == furniture.furniture(*args)[1] and info["cams"] >= furniture.CAM_MIN  # nothing's left out
+    before = furniture.furniture(*args)[1]
+    assert len(info.pop("boards")) == len(before.pop("boards"))
+    assert info == before and info["cams"] >= furniture.CAM_MIN  # nothing's left out
     pos = np.vstack([m.positions for m in meshes]).astype(float)
     e, nn, _ = FRAME.from_ac(pos)
     i = np.argmin(np.hypot(r["xy"][:, None, 0] - e, r["xy"][:, None, 1] - nn), axis=0)
