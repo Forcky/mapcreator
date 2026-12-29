@@ -34,7 +34,7 @@ The index is written to a temporary file and moved into place when complete,
 so a reader never sees half an index, and it is opened read-only and
 immutable, so it can sit on a read-only mount in the worker's container.
 Rebuild it (from a newer extract) rather than updating it in place. Two countries' indexes can be put together
-(`join_indexes`), which takes far less memory than one index of both extracts.
+(`join_indexes`), neighbours' too, which takes far less memory than one index of both extracts.
 
     python -m mapcreator.providers.osm.index build australia-latest.osm.pbf data/osm/australia.sqlite
     python -m mapcreator.providers.osm.index join data/osm/australia.sqlite data/osm/new-zealand.sqlite data/osm/both.sqlite
@@ -426,12 +426,17 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
 
 
 _OWN_META = frozenset({"source", "osm_timestamp", "built", "reader", "feature_kinds"})  # what two indexes may differ in
-_TABLES = ("ways", "road_nodes", "bus_stops", "turn_bans")  # with the ids OSM gives, so never the same in two places
+_SAME_PLACE = 0.9  # two indexes that share more of their roads than this are of one place, not of neighbours
 
 
 def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str | os.PathLike) -> dict[str, int]:
-    """Put two indexes of places apart (two countries') together in a new file: what `build_index` makes of the two
-    extracts joined, but for the features' own numbers. Neither index is changed. Returns the counts, summed.
+    """Put two places' indexes (two countries') together in a new file: what `build_index` makes of the two extracts
+    joined, but for the features' own numbers. Neither index is changed. Returns the counts of what's in the new one,
+    but for `skipped`, which is summed.
+
+    Neighbours' extracts share what crosses the border. OSM's ids tell it's the same, whatever its tags say, and it's
+    kept once: the copy with more of its points, as an extract can cut a way at its edge, else the first index's.
+    Two extracts of one day fit best. Two indexes of one place are refused (`ValueError`).
 
     Both must keep the same things (`IndexUnavailable` otherwise), except a kind of feature kept for some parts of the
     world only (`features.Kind.within`), which an index with no road in a part may lack there."""
@@ -463,8 +468,7 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
         "source": " + ".join(m.get("source", "") for m in metas),
         "osm_timestamp": min(times),  # the older one's, and "" where one has none
         "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "feature_kinds": json.dumps(both, separators=(",", ":")),
-        **{k: str(v) for k, v in counts.items()}}
+        "feature_kinds": json.dumps(both, separators=(",", ":"))}
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".partial")
     try:
@@ -472,19 +476,16 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
         with closing(sqlite3.connect(tmp)) as con:
             con.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -262144;")
             con.execute("ATTACH DATABASE ? AS more", (str(second),))
-            for table in _TABLES:
-                if con.execute(f"SELECT 1 FROM more.{table} WHERE id IN (SELECT id FROM main.{table}) LIMIT 1"
-                               ).fetchone():
-                    raise ValueError(f"{first.name} and {second.name} hold some of the same things: their extracts "
-                                     "overlap")
-                con.execute(f"INSERT INTO main.{table} SELECT * FROM more.{table} ORDER BY id")
-            for tree in (*_RTREE.values(), "bus_stop_rtree"):
-                con.execute(f"INSERT INTO main.{tree} SELECT * FROM more.{tree}")
-            last = con.execute("SELECT coalesce(max(id), 0) FROM main.features").fetchone()[0]  # these are numbered here
-            con.execute("INSERT INTO main.features SELECT id + ?, kind, osm_type, osm_id, tags_json, geom "
-                        "FROM more.features ORDER BY id", (last,))
-            con.execute("INSERT INTO main.feature_rtree SELECT id + ?, minx, maxx, miny, maxy FROM more.feature_rtree",
-                        (last,))
+            for name, less in _join_ways(con).items():
+                counts[name] -= less
+            for table in ("road_nodes", "turn_bans"):
+                counts[table] = _add_new(con, table)
+            con.execute("INSERT INTO main.bus_stop_rtree SELECT * FROM more.bus_stop_rtree "
+                        "WHERE id NOT IN (SELECT id FROM main.bus_stops)")
+            counts["bus_stops"] = _add_new(con, "bus_stops")
+            for kind, less in _join_features(con).items():
+                counts[kind] -= less
+            meta |= {k: str(v) for k, v in counts.items()}
             con.execute("DELETE FROM main.meta")
             con.executemany("INSERT INTO main.meta (key, value) VALUES (?, ?)", meta.items())
             con.commit()
@@ -493,6 +494,53 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
         tmp.unlink(missing_ok=True)
         raise
     return counts
+
+
+def _join_ways(con: sqlite3.Connection) -> dict[str, int]:
+    """The other index's (`more`) ways and their boxes into `main`'s. How many fewer there are than in the two, by count."""
+    con.execute("CREATE TEMP TABLE shared (id INTEGER PRIMARY KEY, held TEXT, kind TEXT, better INTEGER)")
+    con.execute("INSERT INTO shared SELECT m.id, o.kind, m.kind, length(m.coords) > length(o.coords) "
+                "FROM more.ways m JOIN main.ways o ON o.id = m.id")
+    roads = con.execute("SELECT count(*) FROM more.road_rtree").fetchone()[0]
+    if con.execute("SELECT count(*) FROM shared WHERE kind = 'road'").fetchone()[0] > _SAME_PLACE * roads:
+        raise ValueError("the first index holds the second's roads already: they're of the same place")
+    for tree in _RTREE.values():
+        con.execute(f"DELETE FROM main.{tree} WHERE id IN (SELECT id FROM shared WHERE better)")
+    con.execute("DELETE FROM main.ways WHERE id IN (SELECT id FROM shared WHERE better)")
+    for table in ("ways", *_RTREE.values()):
+        con.execute(f"INSERT INTO main.{table} SELECT * FROM more.{table} "
+                    "WHERE id NOT IN (SELECT id FROM shared WHERE NOT better) ORDER BY id")
+    return {_COUNT[kind]: n for kind, n in con.execute(
+        "SELECT CASE WHEN better THEN held ELSE kind END AS dropped, count(*) FROM shared GROUP BY dropped")}
+
+
+def _add_new(con: sqlite3.Connection, table: str) -> int:
+    """The rows of `more`'s table that `main`'s lacks, by OSM's id, into it. How many it has then."""
+    con.execute(f"INSERT OR IGNORE INTO main.{table} SELECT * FROM more.{table} ORDER BY id")
+    return con.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
+
+
+def _join_features(con: sqlite3.Connection) -> dict[str, int]:
+    """`more`'s features and their boxes into `main`'s, numbered on from there: an index numbers its own. How many fewer
+    there are than in the two, by kind."""
+    con.execute("CREATE TEMP TABLE near (osm_id INTEGER, osm_type TEXT, kind TEXT, id INTEGER, size INTEGER)")
+    # Only those of the first where the second has any can be in both: looking up no more than that saves most of a continent.
+    con.execute("INSERT INTO near SELECT f.osm_id, f.osm_type, f.kind, f.id, length(f.geom) FROM "
+                "(SELECT min(minx) AS w, max(maxx) AS e, min(miny) AS s, max(maxy) AS n FROM more.feature_rtree) b "
+                "CROSS JOIN main.feature_rtree r ON r.minx <= b.e AND r.maxx >= b.w AND r.miny <= b.n AND r.maxy >= b.s "
+                "CROSS JOIN main.features f ON f.id = r.id")
+    con.execute("CREATE INDEX near_osm ON near (osm_id, osm_type, kind)")
+    con.execute("CREATE TEMP TABLE twice AS SELECT m.id, n.id AS held, m.kind, length(m.geom) > n.size AS better "
+                "FROM more.features m CROSS JOIN near n ON n.osm_id = m.osm_id AND n.osm_type = m.osm_type AND n.kind = m.kind")
+    con.execute("CREATE TEMP TABLE left_out AS SELECT id FROM twice WHERE NOT better")
+    last = con.execute("SELECT coalesce(max(id), 0) FROM main.features").fetchone()[0]
+    for table in ("features", "feature_rtree"):
+        con.execute(f"DELETE FROM main.{table} WHERE id IN (SELECT held FROM twice WHERE better)")
+    con.execute("INSERT INTO main.features SELECT id + ?, kind, osm_type, osm_id, tags_json, geom FROM more.features "
+                "WHERE id NOT IN (SELECT id FROM left_out) ORDER BY id", (last,))
+    con.execute("INSERT INTO main.feature_rtree SELECT id + ?, minx, maxx, miny, maxy FROM more.feature_rtree "
+                "WHERE id NOT IN (SELECT id FROM left_out)", (last,))
+    return dict(con.execute("SELECT kind, count(*) FROM twice GROUP BY kind"))
 
 
 def _boxes(kind: dict) -> list[tuple[float, ...]] | None:
@@ -1227,7 +1275,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--reader", choices=("auto", "osmium", "xml"), default="auto")
     b.add_argument("--locations", help="pyosmium node location store (default: in memory, the leanest it has); "
                                        "sparse_file_array,<file> keeps them in a file, slow without room to cache it")
-    j = sub.add_parser("join", help="put the indexes of two places apart together in a new file")
+    j = sub.add_parser("join", help="put two places' indexes together in a new file; what both hold is kept once")
     for name in ("first", "second", "out"):
         j.add_argument(name, type=Path)
     q = sub.add_parser("query", help="count the roads, railways, paths, service ways and buildings in a box, "
