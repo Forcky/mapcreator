@@ -37,13 +37,14 @@ def test_a_river_is_heard_along_both_its_banks_and_a_pond_isn_t():
 
 
 @pytest.mark.parametrize("cell", [1, 4])
-def test_the_open_sea_is_heard_along_its_shore_and_a_dock_isn_t(cell):
+def test_the_open_sea_is_heard_along_its_shore_and_not_up_a_dock_or_round_a_rock(cell):
     grid = ground.Grid(-1000.0, -500.0, cell, 2000 // cell)
     x, y = grid.points()
     top = np.where((y < 0) | (np.abs(x) < 40) & (y < 600), -3.0, 2.0)  # the sea to the south, with a dock 80 m wide
+    top[(np.abs(x + 300) < 50) & (np.abs(y + 100) < 50)] = 1.0  # a rock
     line, other = sorted(sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 100), (600, 100)]).buffer(sounds.HEARD_M)), key=lambda at: at[0, 0])
     for at, (west, east) in ((line, (-990, -40)), (other, (40, 990))):
-        assert np.abs(at[:, 1]).max() < 40 and at[:, 0].min() == pytest.approx(west, abs=30) and at[:, 0].max() == pytest.approx(east, abs=30)
+        assert at[:, 1].min() > -10 and at[:, 1].max() < sounds.COVE_M + 10 and at[:, 0].min() == pytest.approx(west, abs=30) and at[:, 0].max() == pytest.approx(east, abs=30)
     assert not sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 1000), (600, 1000)]).buffer(sounds.HEARD_M))
     assert not sounds.shores(grid, top + 9, -0.5, shapely.box(-1000, -500, 1000, 1500))
     _, heard = map(json.loads, sounds.waters("here", water.river("water_1", np.array([[0, 0, 5, 8], [0, 30, 4, 8]]), water.RIVER), [line], -0.5).splitlines())

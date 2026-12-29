@@ -467,8 +467,9 @@ how the game's own levels do it.
   none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
   background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second
   file has the banks of each river, a pair of points every 11 m at most. The sea's shore is in it too, as a river 15 m wide with the
-  game's sound of waves: where the road is within the 400 m that the game can be heard from, and the water is over 500 m wide, so not
-  in a dock or a creek. The game plays only the two such lines that are nearest, so a shore is one long line. Over the built-up part of a town stand boxes (`SFXSpace`) that
+  game's sound of waves: where the road is within the 400 m that the game can be heard from, and no more than 100 m from water over 500 m
+  wide, so not far up a dock or a creek. The game plays only the two such lines that are nearest, so a shore is a few long lines, and
+  rocks out in the water have none. Over the built-up part of a town stand boxes (`SFXSpace`) that
   name its distant traffic, the only one of the game's old names for a place that still has a sound to it.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is

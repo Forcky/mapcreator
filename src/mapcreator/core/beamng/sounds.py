@@ -37,7 +37,8 @@ TOWN_HIGH_M = 1000.0
 _BANKS_M = 11.0  # the most between two pairs of a river's points
 HEARD_M = 400.0  # the game plays nothing from further away
 OPEN_SEA_M = 250.0  # there are waves where the water is twice as wide as this: not in a dock or a creek
-SHORE_CELL_M, SHORE_WIDE_M, SHORE_LEAST_M = 8.0, 15.0, 60.0
+SHORE_CELL_M, SHORE_WIDE_M, SHORE_LEAST_M = 8.0, 15.0, 100.0
+COVE_M, ISLAND_M2 = 100.0, 20_000.0  # a shore is heard this far into a cove, and round an island of this size, not a rock
 
 
 def country(look: str, trees: Mapping[str, int], hectares: float) -> str:
@@ -69,8 +70,10 @@ def shores(grid: ground.Grid, top: np.ndarray, sea: float, near: shapely.Geometr
     at = np.column_stack([west, row, east, row + 1]) - edge - 0.5
     x0, y0, x1, y1 = (at * cell + (grid.x0, grid.y0) * 2).T
     water_s = shapely.union_all(shapely.box(x0, y0, x1, y1))
+    water_s = shapely.union_all([shapely.Polygon(p.exterior, [r for r in p.interiors if shapely.Polygon(r).area >= ISLAND_M2])
+                                 for p in shapely.get_parts(water_s)])
     side = (len(top) - 1) * grid.cell
-    where = shapely.intersection_all([near, water_s.buffer(-OPEN_SEA_M).buffer(OPEN_SEA_M + 2 * cell),
+    where = shapely.intersection_all([near, water_s.buffer(-OPEN_SEA_M).buffer(OPEN_SEA_M + COVE_M),
                                       shapely.box(grid.x0, grid.y0, grid.x0 + side, grid.y0 + side)])
     lines = shapely.line_merge(shapely.intersection(shapely.boundary(water_s), where))
     return [shapely.get_coordinates(line) for line in shapely.get_parts(shapely.simplify(lines, cell)) if line.length >= SHORE_LEAST_M]
