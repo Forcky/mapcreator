@@ -360,7 +360,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     signs as mapped). `mouth_l`/`mouth_r` are side roads' mouths on that side (`core.junctions.masks`): nothing
     stands in one. A guide post due in a mouth goes up just past it, a CAM there is left out, and a speed sign moves
     to the nearest station clear of it. Left is left of the direction the stations run (the forward layout).
-    `no_cams`: stations where no CAM stands on either side, the route's arc of a roundabout (`core.roundabouts`):
+    `no_cams`: stations where no CAM stands on either side (counted as `cams_ruled_out`): a road with no centre line in
+    some countries (`road_rules`), and the route's arc of a roundabout (`core.roundabouts`):
     nothing on a ring points the way to go. Guide posts there stand as anywhere.
     `kerbs` (`core.kerbs.Kerbs`): on a kerbed town stretch there are no guide posts (Q10), and CAMs and speed signs
     stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face. `ramps`: the ground the pram ramps on those
@@ -382,7 +383,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         "R": np.zeros(n, bool) if mouth_r is None else np.asarray(mouth_r, bool)}
     in_mouth = {"posts_moved": 0, "cams_left_out": 0, "signs_moved": 0}
     on_paths, kerb_posts = [0], [0]
-    on_rings = 0
+    ruled_out = 0
     k = uniform_filter1d(np.asarray(curvature, dtype=float), max(int(CURVATURE_SMOOTH_M / step), 1), mode="nearest")
     radius = 1.0 / np.maximum(np.abs(k), 1e-6)
     tangent = np.column_stack([np.cos(heading), np.sin(heading)])
@@ -476,7 +477,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
                 in_mouth["cams_left_out"] += 1
                 continue
             if no_cams is not None and no_cams[i]:
-                on_rings += 1
+                ruled_out += 1
                 continue
             i = off_ramps(i, side, taken=idx, blocked=gravel | no_cams if no_cams is not None else gravel)
             if i is None:
@@ -570,7 +571,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     if mouths is not None:
         stats["side_road_mouths"] = in_mouth
     if no_cams is not None:
-        stats["cams_left_off_roundabouts"] = on_rings
+        stats["cams_ruled_out"] = ruled_out
     if kerbs is not None:
         stats["kerbed"] = {"guide_posts_left_out": kerb_posts[0], "on_footpath": on_paths[0]}
     if ramps is not None:
