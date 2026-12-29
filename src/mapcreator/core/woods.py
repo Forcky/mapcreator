@@ -11,7 +11,8 @@ from __future__ import annotations
 import numpy as np
 
 from mapcreator.core import shrubs, species
-from mapcreator.core.grass import (BARE, CROP, CROP_GREEN, FOREST, HEATH, MOOR, PASTURE, ROUGH, SHORT, TUSSOCK, WET)
+from mapcreator.core.grass import (BARE, CROP, CROP_GREEN, FOREST, HEATH, MOOR, PASTURE, PASTURE_DRY, ROUGH, SHORT, TUSSOCK,
+                                   WET)
 from mapcreator.core.lcdb import TOWN, Planting
 
 BROADLEAVED, NEEDLELEAVED, WOOD = 68, 71, 69
@@ -37,6 +38,20 @@ def planting(wood: tuple[str, ...], planted: tuple[str, ...] = (C, C, C, P)) -> 
         families={**dict.fromkeys(TOWN, (D, D, D, D, C)), **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), farm),
                   WOOD: wood, BROADLEAVED: (D,), NEEDLELEAVED: planted, MARSH: (W,), SALTMARSH: (W,), BOG: (*wood, P)},
         wild=wood, scrub=(D,), tall_m={W: 20.0}, tall=C, street=species.DECIDUOUS)
+
+
+# Round the Mediterranean. Pine forest (Aleppo, Calabrian and black pine) as `species.PINE`; golden and holm oak, olive and
+# carob as `species.EVERGREEN`; in towns pines, palms and planes as well. Its grass is straw from May to October, and so is
+# the ground here: fields, verges and hillsides alike. Low thorny scrub stands thick where the map says scrub, and through
+# the heath the map calls garrigue.
+E, PALM = species.EVERGREEN, species.PALM_DATE
+MEDITERRANEAN = Planting(
+    families={**dict.fromkeys(TOWN, (E, E, E, species.DECIDUOUS, P, PALM)),
+              **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), (E,)), WOOD: (P, P, P, P, E), BROADLEAVED: (E,),
+              NEEDLELEAVED: (P,), MARSH: (W,), SALTMARSH: (E,), BOG: (P,)},
+    wild=(P, P, P, P, E), scrub=(E,), tall_m={E: 12.0}, tall=P, street=E)
+DRY_GROUND_OF = {**GROUND_OF, GRAZED: PASTURE_DRY, WILD_GRASS: PASTURE_DRY, GREEN_CROP: CROP, SCRUB: HEATH}
+DRY_BUSHES = {HEATH: (0.3, 1.3, shrubs.BUSH), PASTURE_DRY: (0.02, 1.0, shrubs.BUSH)}
 
 
 def field_crop(shape) -> int:

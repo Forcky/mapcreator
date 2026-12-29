@@ -22,11 +22,15 @@ BRITAIN's are from the Department for Transport's own documents, read 29 Dec 202
   6.1 m (3.1.4). None on a rural road narrower than 5.5 m (2.2.6).
 - A give way line is two rows of 0.6 m dashes, 0.3 m apart (diagram 1003 of the Traffic Signs Regulations and General
   Directions 2016), at the mouth of every side road.
+
+CYPRUS marks and signs its roads as Britain does, in kilometres an hour: 50 in towns, 80 outside and 100 on motorways
+(europa.eu, "Road rules and safety: Cyprus", read 29 Dec 2026). Its signs are the Vienna Convention's, red round white,
+which it joined in 2016. Its own manual of line lengths isn't published, so they're Britain's.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mapcreator.core import usual_roads
 from mapcreator.core.usual_roads import MILE_KM as MILE_KM
@@ -103,3 +107,4 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         solid_from_m=6.1, solid_from_kmh=80.0),
                     give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), channels=False,
                     chevrons_unlined=False)
+CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS)

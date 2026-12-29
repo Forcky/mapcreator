@@ -23,15 +23,13 @@ import numpy as np
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.britain import scotland
 from mapcreator.providers.britain.grid import EPSG, ToDrawn, ToGrid
-from mapcreator.providers.mapterhorn import Mapterhorn
+from mapcreator.providers.mapterhorn import TILES, Mapterhorn
 
 ZOOM = 16  # the finest there is of all of it: cells of 0.6 to 0.8 m
 ENGLAND = Attribution(dataset="LIDAR Composite DTM 1 m (England)",
                       holder="© Environment Agency copyright and/or database right 2022. All rights reserved.", **scotland.OGL)
 WALES = Attribution(dataset="LiDAR DTM 1 m (Wales)", holder="© Welsh Government and Natural Resources Wales. Contains public "
                     "sector information", **scotland.OGL)
-TILES = Attribution(dataset="Mapterhorn terrain tiles, which hold the national surveys", holder="Mapterhorn",
-                    licence="as the surveys in them", licence_url="https://mapterhorn.com/attribution")
 
 
 class Surveyed(Mapterhorn):

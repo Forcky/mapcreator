@@ -17,10 +17,11 @@ import shapely
 
 from mapcreator import regions
 from mapcreator.config import Settings
+from mapcreator.core import grass, woods
 from mapcreator.core.houses import Houses, rows
 from mapcreator.core.lcdb import TUSSOCK_FROM_M, Planting
 from mapcreator.core.road_rules import RoadRules
-from mapcreator.providers.base import (OSM, OSM_BUILDINGS, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
+from mapcreator.providers.base import (OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 from mapcreator.providers.copernicus import glo30
 
@@ -43,6 +44,9 @@ class Country:
     canopy: Callable[[Settings], object] | None = None
     drystone: bool = False  # whether a field's walls are of stone laid with no mortar
     houses: Callable[[tuple[float, float]], Houses] | None = None  # how houses look at a longitude and latitude
+    look: grass.Look = field(default=grass.EUROPE, hash=False)
+    ground_of: dict = field(default_factory=lambda: woods.GROUND_OF, hash=False)  # land cover's class -> the ground's
+    bushes: dict = field(default_factory=lambda: woods.BUSHES, hash=False)
     outline: shapely.Polygon | None = field(default=None, hash=False)  # its land, where the box holds another country's too
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
 
@@ -70,6 +74,7 @@ def region(country: Country) -> regions.Region:
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),
             grass=lambda xy, reach_m, settings, elevation=None: _grass(country, xy, settings, elevation),
+            farms=lambda xy, reach_m, settings: _farms(country, xy, reach_m, settings),
             waterways=r._osm_waterways(epsg, australian=False), waterways_attribution=OSM_WATER,
             landmarks=lambda bbox, settings: r._osm_landmarks(bbox, settings, epsg),
             landmarks_attributions={"OpenStreetMap": OSM_LANDMARKS}),
@@ -145,7 +150,7 @@ def _land_cover(country: Country, centre_xy, settings: Settings) -> list | None:
 def _farmed(country: Country, xy: np.ndarray, found: list, settings: Settings) -> list:
     """`landuse=farmland` is ploughed or grazed alike in OpenStreetMap: ESA WorldCover says which, field by field, and a
     ploughed one has a crop (`woods.field_crop`). Grazed, all of them, where that can't be read."""
-    from mapcreator.core import reach, woods
+    from mapcreator.core import reach
     from mapcreator.providers.esa import worldcover
 
     fields = [i for i, (_, code) in enumerate(found) if code == woods.PLOUGHED]
@@ -184,16 +189,30 @@ def _vegetation(country: Country, centre_xy, settings: Settings):
     return LcdbMap(found or [], (OSM_LAND_COVER,) if found else (), elsewhere=PASTURE_CODE, planting=country.planting)
 
 
+def _farms(country: Country, centre_xy, reach_m: float, settings: Settings):
+    """Vineyards and orchards, row by row."""
+    from mapcreator.core.farm_rows import FarmMap
+    from mapcreator.providers.osm import crops
+    from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+    if not settings.osm_index:
+        return None
+    try:
+        found = crops.farms(settings.osm_index, shapely.LineString(centre_xy).buffer(reach_m).bounds, country.epsg)
+    except INDEX_ERRORS as e:
+        log.warning("vineyards and orchards not read from OSM: %s", e)
+        return None
+    return FarmMap([replace(f, credit=OSM_CROPS) for f in found], (OSM_CROPS,)) if found else None
+
+
 def _grass(country: Country, centre_xy, settings: Settings, elevation):
-    from mapcreator.core import woods
-    from mapcreator.core.grass import EUROPE
     from mapcreator.core.lcdb import ground_map
     from mapcreator.providers.esa import worldcover
 
     found = _land_cover(country, centre_xy, settings)
     if found is None:
         return None
-    out = ground_map(found, (OSM_LAND_COVER, worldcover.LAND_COVER), elevation, ground_of=woods.GROUND_OF,
-                     rough_from_m=country.rough_from_m, look=EUROPE)
-    out.bushes = woods.BUSHES
+    out = ground_map(found, (OSM_LAND_COVER, worldcover.LAND_COVER), elevation, ground_of=country.ground_of,
+                     rough_from_m=country.rough_from_m, look=country.look)
+    out.bushes = country.bushes
     return out

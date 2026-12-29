@@ -102,3 +102,4 @@ BRITAIN = UsualRoads(
               "residential": 3.6, "living_street": 3.2, "road": 3.0},
     unsaid_m={"motorway": 7.3, "trunk": 7.3, "primary": 6.7, "secondary": 6.1, "tertiary": 5.0, "unclassified": 3.5,
               "residential": 5.5, "living_street": 5.0, "road": 3.5})
+CYPRUS = BRITAIN  # until its own are measured

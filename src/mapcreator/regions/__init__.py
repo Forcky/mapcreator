@@ -25,7 +25,7 @@ Regions are checked in order, best data first:
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
 - New Zealand (`regions.new_zealand`), and the countries built on data that covers more than one (`regions.mapped`):
-  Britain (`regions.britain`). A service without a country's maps can refuse it (`NEW_ZEALAND_OPEN`, `BRITAIN_OPEN`):
+  `COUNTRIES`. A service without a country's maps can refuse it:
   `job_region` still knows it then, and `region_for`, which the service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
@@ -37,6 +37,7 @@ import logging
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from importlib import import_module
 from typing import Callable
 
 import shapely
@@ -2120,25 +2121,16 @@ def australia(zone: int) -> Region:
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
-# Whether the hosted service offers New Zealand (`regions.new_zealand`). A job file can ask for a road there either way.
-# docs/new-zealand.md ("Hosting it") has what must be in place for this to be True.
-NEW_ZEALAND_OPEN = True
-# The same for Britain (`regions.britain`, docs/britain.md).
-BRITAIN_OPEN = False
-
-
-def _new_zealand() -> Region:
-    from mapcreator.regions import new_zealand  # which is made from this module
-
-    return new_zealand.NEW_ZEALAND
+# The countries besides Australia, each a module here with its region in capitals, and whether the hosted service offers it.
+# A job file can ask for a road there either way. "Hosting it" in docs/new-zealand.md and docs/britain.md has what must be
+# in place for a country to be True.
+COUNTRIES = {"new_zealand": True, "britain": False, "cyprus": False}
 
 
 def _abroad(all_of_them: bool = False) -> list[Region]:
     """The countries besides Australia: those the service offers, or all a job file can ask for."""
-    from mapcreator.regions import britain  # which is made from this module
-
-    return [r for r, is_open in ((_new_zealand(), NEW_ZEALAND_OPEN), (britain.BRITAIN, BRITAIN_OPEN))
-            if is_open or all_of_them]
+    return [getattr(import_module(f"mapcreator.regions.{name}"), name.upper())  # they're made from this module
+            for name, is_open in COUNTRIES.items() if is_open or all_of_them]
 
 
 def supported(joined: str = "and", each: str = "") -> str:

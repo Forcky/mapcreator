@@ -99,7 +99,7 @@ src/mapcreator/
                parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
                new_zealand: `docs/new-zealand.md`
-               mapped: a country on open data that covers more than one; britain fills it in (`docs/britain.md`)
+               mapped: a country on open data that covers more than one; britain and cyprus fill it in (`docs/britain.md`, `docs/cyprus.md`)
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
                joins, network, network_track: several roads in one track (`docs/joined-roads.md`)
   cli/         `mapcreator build job.json` and per-stage commands
