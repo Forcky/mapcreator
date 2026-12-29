@@ -394,10 +394,11 @@ how the game's own levels do it.
 - **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
   `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
-- **A long side road is in pieces** (`_in_pieces`). The game draws the first 11,000 m2 or so of a `DecalRoad` and then no more of it,
-  without a word in its log: where the terrain's posts are 2 m apart, one 6.8 m wide was bare ground from 1.6 km on, with its white
-  lines and its place on the traffic's map †. So none is over 6,000 m2, or 2,000 where the posts are 1 m apart. They meet at a point
-  they share, where the road is straightest.
+- **A long side road is in pieces** (`_in_pieces`). The game draws so much of a `DecalRoad` and then no more of it, without a word in
+  its log: a road was bare ground from there on, with its white lines and its place on the traffic's map. In the game that was after
+  11,100 m2 or more where the terrain's posts are 2 m apart (1.6 km of a road 6.8 m wide), and after 5,250 to 6,600 m2 where they're
+  1 m apart (905 m of one 5.8 m wide, 310 m of one 21 m wide). So no piece is over 6,000 m2, or 4,000 where the posts are 1 m apart.
+  They meet at a point they share, where the road is straightest.
 - **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
   one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
   roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle

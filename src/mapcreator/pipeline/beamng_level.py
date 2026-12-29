@@ -110,7 +110,7 @@ NODE_EVERY_M = 12.0
 LINES_SEEN_M = [200, 50]  # how far off a side road's lines begin to fade, and over how many metres more, as in the game's own levels
 LINE_CLEAR = 215  # how much of a painted line there is, of 255: the asphalt shows through a little
 LINES_OFF_M = 3.0  # how far from the edge of a route its lines end, where its mouth's own ground is
-DRAWN_M2 = 2000.0, 6000.0  # as much of a road as is drawn as one, on a ground with a post every metre and on a coarser one
+DRAWN_M2 = 4000.0, 6000.0  # as much of a road as is drawn as one, on a ground with a post every metre and on a coarser one
 # A road drawn on the ground lies over those with a greater `renderPriority`: lines over all, and gravel under the asphalt it ends at.
 LINES_OVER, SEAL_OVER, LOOSE_OVER = 2, 10, 11
 LEAST_LANE_M = 2.7

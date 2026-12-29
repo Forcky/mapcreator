@@ -1435,7 +1435,7 @@ def test_a_long_side_road_is_drawn_in_pieces():
     x = np.arange(0, 3001, 12.0)
     xy = np.column_stack([x, 40 * np.sin(x / 90)])
     road = beamng_level._decal_road(None, "road_7_0", xy, x / 50, 7.0, "level_side_road", 0.8, lanes=(1, 0))
-    for cell, most in ((1.0, 2000), (2.0, 6000), (8.0, 6000)):
+    for cell, most in ((1.0, 4000), (2.0, 6000), (8.0, 6000)):
         got = beamng_level._in_pieces(road, cell)
         assert [o["name"] for o in got] == ["road_7_0", *(f"road_7_0_{k}" for k in range(1, len(got)))]
         assert got[0]["nodes"] + [n for o in got[1:] for n in o["nodes"][1:]] == road["nodes"]

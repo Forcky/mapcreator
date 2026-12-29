@@ -34,6 +34,7 @@ SWEPT = 0.9, 0.02  # ...and is good enough if it holds this much of the pond, an
 SMALL = 120  # for the cutting, squares a side
 MOST_EACH, SHARE = 12, 0.985  # a pond is cut into at most so many boxes, until they hold this much of it
 LAKE_SMALL, LAKE_EACH, LAKE_SHARE = 250, 48, 0.9999  # the same three for a lake (`LAKE_M2`), whose shore is many kilometres
+LAKE_LEAST_M2 = 200.0  # none is made for less of it than this
 LAKE_SWEPT = 0.98  # a ribbon that holds less of a lake than this is held against the boxes it could be
 LEAST_M2 = 4.0
 DEEPER_M = 1.5  # how far a box goes down past the ground's lowest point in it
@@ -103,9 +104,9 @@ def _fullest(mask: np.ndarray, value: np.ndarray) -> tuple[int, int, int, int, i
 
 
 def _cut(need: np.ndarray, bad: np.ndarray, deg: float, small: int = SMALL, most: int = MOST_EACH,
-         enough: float = SHARE) -> tuple[list[tuple[float, float, float, float]], float]:
+         enough: float = SHARE, least: float = 1) -> tuple[list[tuple[float, float, float, float]], float]:
     """Boxes turned by `deg` that hold the points `need` and none of `bad`, as (u0, v0, u1, v1) in their own axes, and the
-    share of `need` they hold. They go on under land that's higher than the water, where nobody sees them, so that none ends
+    share of `need` they hold, each at least so many points of it. They go on under land that's higher than the water, where nobody sees them, so that none ends
     short of the shore: two may share that, but no water."""
     p, b = _turned(need, deg), _turned(bad, deg)
     lo, hi = p.min(axis=0), p.max(axis=0)
@@ -121,7 +122,7 @@ def _cut(need: np.ndarray, bad: np.ndarray, deg: float, small: int = SMALL, most
     wet, open_, out, whole = want > 0, ~wrong, [], len(need)
     while len(out) < most and want.sum() > (1 - enough) * whole:
         n, r0, r1, c0, c1 = _fullest(open_, want)
-        if not n:
+        if n < least:
             break
         # No more of it than there's water for, and a square over the shore, whose line may be in the next one.
         rows, cols = (np.flatnonzero((want[r0:r1, c0:c1] > 0).any(axis=a)) for a in (1, 0))
@@ -228,7 +229,7 @@ def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray,
             lake = len(need) * grid.cell**2 >= LAKE_M2
             fits = swept[1] >= SWEPT[0] and swept[2] <= SWEPT[1]
             if not fits or lake and swept[1] < LAKE_SWEPT:
-                finer = (LAKE_SMALL, LAKE_EACH, LAKE_SHARE) if lake else (SMALL, MOST_EACH, SHARE)
+                finer = (LAKE_SMALL, LAKE_EACH, LAKE_SHARE, LAKE_LEAST_M2 / grid.cell**2) if lake else (SMALL, MOST_EACH, SHARE)
                 tried = [(deg, *_cut(need, bad, deg, *finer)) for deg in np.arange(0, 90, BY_DEG * 2)]
                 best = 0.0, *max(tried, key=lambda t: (round(min(t[2], finer[2]), 3 if lake else 2), -len(t[1])))
             if fits and (best is None or best[3] <= swept[1]):
