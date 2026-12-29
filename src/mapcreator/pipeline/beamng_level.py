@@ -1385,7 +1385,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
-        "country": {"nz": "New Zealand", "gb": "United Kingdom"}.get(region.key, "Australia"), "region": "asiaPacific",  # the game picks its traffic's cars by the region
+        "country": {"nz": "New Zealand", "gb": "United Kingdom"}.get(region.key, "Australia"),
+        "region": "europe" if region.key == "gb" else "asiaPacific",  # by which the game picks its traffic's cars
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1))
     level.put("ATTRIBUTION.txt", _notes(work, title))

@@ -290,9 +290,10 @@ def test_grass_takes_the_ground_s_colour_and_keeps_its_own_stalks():
 
 
 def test_light_comes_through_a_leaf():
-    m = formats.material("grass", "/c.png", leaf=True)
+    m = formats.material("grass", "/c.png", both_sides=True, leaf=True)
     assert m["subSurface"] is True and m["subSurfaceIntensity"] == 1 and m["invertBackFaceNormals"] is True
     assert "subSurface" not in formats.material("road", "/c.png")
+    assert formats.material("fence", "/c.png", both_sides=True)["invertBackFaceNormals"] is True  # its back is lit too
 
 
 def test_ground_cover_grows_where_grass_does():
