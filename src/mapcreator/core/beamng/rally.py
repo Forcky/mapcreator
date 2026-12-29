@@ -42,7 +42,7 @@ CARE_AFTER_M, CARE = 200.0, 2  # a warning before a bend this tight, after a str
 # Crests, by how much the road's slope changes over one and how sudden it is (a circle's radius, m).
 CREST_DROP, CREST_M, BIG_CREST_M = 0.05, 700.0, 250.0
 AFTER_M, LAST_M = 200.0, 15.0  # the stop control stands this far past the finish, and the road goes on this far past it
-STOP_M = 10.0, 2.0  # its note runs from the one to the other before it: past it, the game looks for the road in vain, 60 times a second
+STOP_M = 10.0, 4.0  # its note runs from the one to the other before it, as in the game's own: the game's road ends at the stop control
 BEFORE_M = 25.0  # and the line starts this far before the start, where there's road
 MARK_M = 15.0
 LEAST_M = 1500.0  # no stage is made of a road shorter than this
