@@ -1,4 +1,4 @@
-"""Lausitzring, Germany (OSM way 766115999): the two-mile tri-oval, the Superspeedway.
+"""Lausitzring, Germany (OSM way 115077607): the two-mile tri-oval, the Superspeedway.
 
 OpenStreetMap has it driven anticlockwise. The published lap is 3.256 km, banked by up to 5.7 degrees (Wikipedia);
 OpenStreetMap's comes to 3.24 km.
