@@ -1,5 +1,6 @@
 """Posts and signs that fall over (`core.beamng.loose`). Its script runs here in a small stand-in for the game."""
 
+import dataclasses
 import json
 
 import lupa.luajit21 as lupa
@@ -181,6 +182,10 @@ def test_a_post_on_a_bank_lies_on_it():
     for game, way in ((up, 1), (down, -1)):
         x, y, z = game.top(0)
         assert x * way > 0.9 and y == pytest.approx(0, abs=1e-6) and 0.02 < z - (10 + 0.2 * x) < 0.1
+    over_a_wall = Game([dataclasses.replace(found[0], normal=np.array([0.98, 0, 0.2]))], kinds)
+    over_a_wall.drive(1, (-10, 0), (5, 0), 20, z=10.6)
+    x, _, z = over_a_wall.top(0)
+    assert 0.8 < x < 0.9 and 9.4 < z < 9.5
 
 
 def test_a_car_above_or_put_down_or_standing_knocks_nothing_over(row):

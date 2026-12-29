@@ -225,6 +225,7 @@ local SLOWEST, FASTEST = 1, 150 -- a car slower than this (m/s) knocks nothing o
 local LEAST_TURN, MOST_TURN = 4, 25 -- how fast a post goes over (radians a second)
 local BUMPER = 0.6 -- a car pushes a post over at this height (m)
 local PROPPED = 0.05 -- a post on the ground lies this far off it (radians)
+local STEEPEST = -0.7 -- it doesn't go down further than this slope, or it would hang down a wall
 local PLASTIC = "event:>Destruction>Vehicle>vehicle_part_impact_plastic"
 local METAL = "event:>Destruction>Vehicle>vehicle_part_impact"
 
@@ -279,7 +280,7 @@ end
 
 local function fall(post, vx, vy, speed)
   post.fell, post.dx, post.dy = true, vx / speed, vy / speed
-  local rise = -(post.nx * post.dx + post.ny * post.dy) / post.nz
+  local rise = max(STEEPEST, -(post.nx * post.dx + post.ny * post.dy) / post.nz)
   post.last = math.pi / 2 - math.atan(rise) - PROPPED
   post.rate = min(MOST_TURN, max(LEAST_TURN, speed / BUMPER))
   table.insert(going, post)
