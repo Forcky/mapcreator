@@ -1624,6 +1624,14 @@ def test_a_country_that_drives_on_the_right_gets_the_level_turned_over(level, bu
     assert json.loads((now / "info.json").read_text())["roadRules"]["rightHandDrive"] is False
 
 
+def test_a_level_knows_a_country_that_only_a_job_file_can_ask_for(tmp_path):
+    (tmp_path / "01_route").mkdir()
+    line = [[8.4958, 46.5936, 1600.0], [8.415, 46.5722, 2430.0]]
+    (tmp_path / "01_route" / "route.geojson").write_text(json.dumps({"features": [{"geometry": {"coordinates": line}}]}))
+    region = beamng_level.region_of(WorkDir(tmp_path))
+    assert region.key == "ch" and region.mirrored
+
+
 def test_an_unknown_list_of_numbers_isn_t_turned_over_in_silence():
     with pytest.raises(ValueError, match="whereabouts"):
         turn_over.turned("main/items.level.json", '{"class": "Thing", "whereabouts": [1, 2, 3]}')

@@ -36,7 +36,7 @@ from mapcreator.config import Settings
 from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -1723,9 +1723,9 @@ def _whereabouts(region, c) -> str:
 
 
 def region_of(work: WorkDir) -> regions.Region:
-    """The region the track was built in, from its own route."""
+    """The region the track was built in, from its own route: one that only a job file can ask for too."""
     line = work.read_json("01_route", "route.geojson")["features"][0]["geometry"]["coordinates"]
-    return regions.same_region([line[0][:2], line[-1][:2]])
+    return regions.job_region([Waypoint(lon=p[0], lat=p[1]) for p in (line[0], line[-1])])
 
 
 def _preview(work: WorkDir, picture: Path | None) -> bytes:
