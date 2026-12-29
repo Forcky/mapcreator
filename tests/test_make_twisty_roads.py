@@ -84,9 +84,9 @@ ROADS = """<?xml version="1.0"?><osm version="0.6">
 
 
 @pytest.mark.parametrize("lon, lat, ours", [(-1.8, 53.4, True), (147.3, -42.8, True), (170.5, -45.8, True), (124.5, -10.2, False),
-                                            (2.35, 48.85, False)])
+                                            (-3.7, 40.4, False)])
 def test_where_a_road_can_be_built(lon, lat, ours):
-    """In the Peak District, Hobart and Dunedin, and not on Timor or in Paris."""
+    """In the Peak District, Hobart and Dunedin, and not on Timor or in Madrid."""
     assert finder.is_ours(lon, lat) is ours
 
 

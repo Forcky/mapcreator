@@ -75,9 +75,9 @@ class UsualRoads:
 
 
 def out_of_town(tags: Mapping[str, str]) -> bool:
-    """By the speed limit, over 40 mph; with none mapped, by there being no street lights or footpaths."""
+    """By the speed limit, over 40 mph; with none mapped, or 60 km/h, by there being no street lights or footpaths."""
     limit = limit_kmh(tags)
-    if limit is not None:
+    if limit is not None and not (55.0 < limit < 65.0 and "mph" not in tags["maxspeed"]):
         return limit > 65.0
     return tags.get("lit") != "yes" and not any(k.startswith("sidewalk") and v not in ("no", "none") for k, v in tags.items())
 
@@ -192,3 +192,32 @@ SLOVAKIA = UsualRoads(
     shared_m={"motorway": 7.0, "trunk": 5.5, "primary": 5.0, "secondary": 4.5, "tertiary": 4.0, "unclassified": 3.0,
               "residential": 3.8, "living_street": 3.8, "road": 3.0},
     broken=("trunk", "primary", "secondary", "tertiary"), broken_from_m=5.0)
+# Germany's (47,000 mapped widths in seven areas, 21 Dec 2026, the parking along streets in many): main roads out of town 7.5 to
+# 8 m, the asphalt outside their edge lines too, state roads 6 to 8 where lanes are counted and 6 where they aren't, district roads 6 and 5.
+# Mappers say of a third of the state and district roads that they have no lines, most of them with no lanes counted either, so
+# those have a line from 6 m up.
+GERMANY = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.5, "primary": 3.5, "secondary": 3.2, "tertiary": 3.0, "unclassified": 2.6,
+            "residential": 2.9, "living_street": 2.5, "road": 2.6},
+    single_m={"motorway": 4.5, "trunk": 4.5, "primary": 4.2, "secondary": 4.0, "tertiary": 3.7, "unclassified": 3.2,
+              "residential": 3.8, "living_street": 3.5, "road": 3.2},
+    unsaid_m={"motorway": 7.5, "trunk": 7.5, "primary": 6.5, "secondary": 5.9, "tertiary": 5.3, "unclassified": 3.6,
+              "residential": 5.0, "living_street": 4.6, "road": 3.6}, line_from_m=6.0,
+    edged=("motorway", "trunk", "primary", "secondary", "tertiary"),
+    shared_m={"motorway": 7.0, "trunk": 6.0, "primary": 5.8, "secondary": 5.0, "tertiary": 4.4, "unclassified": 3.2,
+              "residential": 4.0, "living_street": 3.8, "road": 3.2},
+    unlined_m={"primary": 6.2, "secondary": 5.8, "tertiary": 5.3, "unclassified": 3.6, "residential": 5.0})
+# France's (seven areas, 21 Dec 2026: 5,000 mapped widths, most of them of narrow roads, so main roads' are estimates). Two
+# lanes are counted, or `lane_markings=no` said, of enough roads to tell how many have a centre line: nine in ten national and
+# main departmental roads, four in five of the next class, three in five of the third and three in ten of the rest.
+FRANCE = UsualRoads(
+    lane_m={"motorway": 3.5, "trunk": 3.5, "primary": 3.2, "secondary": 3.0, "tertiary": 2.7, "unclassified": 2.6,
+            "residential": 2.7, "living_street": 2.5, "road": 2.6},
+    single_m={"motorway": 4.5, "trunk": 4.2, "primary": 4.0, "secondary": 3.8, "tertiary": 3.6, "unclassified": 3.0,
+              "residential": 3.6, "living_street": 3.5, "road": 3.0},
+    unsaid_m={"motorway": 7.0, "trunk": 7.0, "primary": 6.4, "secondary": 5.8, "tertiary": 5.2, "unclassified": 3.6,
+              "residential": 4.8, "living_street": 4.5, "road": 3.6}, line_from_m=5.2,
+    edged=("motorway", "trunk", "primary"),
+    shared_m={"motorway": 7.0, "trunk": 5.8, "primary": 5.0, "secondary": 4.6, "tertiary": 4.2, "unclassified": 3.2,
+              "residential": 3.8, "living_street": 3.8, "road": 3.2},
+    unlined_m={"primary": 5.6, "secondary": 5.0, "tertiary": 4.6, "unclassified": 3.6, "residential": 4.8})
