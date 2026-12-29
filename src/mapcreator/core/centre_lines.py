@@ -13,7 +13,9 @@ there isn't looked at, so an open moor's bends have more unbroken line than they
 - the ordinary line, mostly gap;
 - the warning line, mostly mark, where either way's drivers see less than `LineRules.warn_m`, and past side roads;
 - two lines, the one nearer the drivers who can't see `LineRules.solid_m` unbroken and the other in dashes, on main roads
-  wide enough; both unbroken where neither can.
+  wide enough; both unbroken where neither can, or one unbroken line (`LineRules.one_solid`).
+A mountain road whose limit is 100 has bends nobody takes at half of that, so a country can go by the speed driven there
+(`driven`, `LineRules.by_bends`).
 Short stretches join what's beside them, so the line doesn't flicker (`LEAST_M`).
 """
 
@@ -23,7 +25,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.ndimage import binary_closing, binary_opening
+from scipy.ndimage import binary_closing, binary_opening, gaussian_filter1d, minimum_filter1d
 
 from mapcreator.core import lane_marks
 from mapcreator.core.road_rules import LineRules
@@ -37,6 +39,8 @@ NAMES = ("", "ordinary", "warning", "left_solid", "right_solid", "solid", "lane"
 EYE_M = 1.05
 BESIDE_M = 2.0
 LEAST_M = 60.0
+# The speed driven (`driven`): estimates. OPEN_ROAD_KMH is where a road has no limit mapped, and the fastest one looked at.
+BEND_MS2, BEND_M, BEND_SMOOTH_M, SLOWEST_KMH, OPEN_ROAD_KMH = 3.5, 40.0, 6.0, 30.0, 100.0
 STEPS = 16  # places looked at between a driver and what they look at
 ATTRIBUTION_NOTE = ("Where the centre line is broken, longer or unbroken follows this country's guidance and the road's own "
                     "bends and crests. It isn't mapped, so it differs from the real road's.")
@@ -72,6 +76,17 @@ def _settled(mask: np.ndarray, step: float) -> np.ndarray:
     return binary_opening(pad, np.ones(max(n // 2, 1), bool))[n:-n]
 
 
+def driven(s, xy, limit_kmh: np.ndarray) -> np.ndarray:
+    """The speed at each station: the limit, or what the bends within BEND_M allow at BEND_MS2 across the car."""
+    s, xy = np.asarray(s, float), np.asarray(xy, float)[:, :2]
+    step = max(float(np.median(np.diff(s))), 0.1)
+    heading = np.unwrap(np.arctan2(*np.gradient(xy, s, axis=0).T[::-1]))
+    bend = np.abs(np.gradient(gaussian_filter1d(heading, max(BEND_SMOOTH_M / step, 0.5)), s))
+    allowed = 3.6 * np.sqrt(BEND_MS2 / np.maximum(bend, 1e-6))
+    allowed = minimum_filter1d(allowed, 2 * int(round(BEND_M / step)) + 1, mode="nearest")
+    return np.minimum(np.asarray(limit_kmh, float), np.maximum(allowed, SLOWEST_KMH))
+
+
 def plan(s, xy, z, half, limit_kmh, marked: np.ndarray, major: np.ndarray, rules: LineRules, *, lane=None, mouths=None,
          ) -> np.ndarray:
     """The kind of line at each station (NONE to LANE). `marked`: where there is one; `major`: the roads that take two
@@ -80,12 +95,15 @@ def plan(s, xy, z, half, limit_kmh, marked: np.ndarray, major: np.ndarray, rules
     step = float(np.median(np.diff(s)))
     speed = np.asarray(limit_kmh, float)
     speed = np.where(np.isfinite(speed), speed, 1e3)  # no limit mapped: as the fastest
+    signed = speed
+    if rules.by_bends:
+        speed = driven(s, xy, np.minimum(speed, OPEN_ROAD_KMH))
     kind = np.where(marked, ORDINARY, NONE).astype(np.int8)
     warn = np.logical_or.reduce([~seen for seen in sight(s, xy, z, half, _by_speed(rules.warn_m, speed))])
     kind[marked & _settled(warn, step)] = WARNING
     ahead, back = (_settled(~seen, step) for seen in sight(s, xy, z, half, _by_speed(rules.solid_m, speed)))
     room = marked & np.asarray(major, bool) & (2 * np.asarray(half, float) >= rules.solid_from_m - 0.05) & (
-        speed >= rules.solid_from_kmh)
+        signed >= rules.solid_from_kmh)
     kind[room & ahead] = LEFT_SOLID  # traffic keeps left: the line on their own side
     kind[room & back] = RIGHT_SOLID
     kind[room & ahead & back] = SOLID
@@ -134,6 +152,8 @@ def build(kind: np.ndarray, limit_kmh, rb, s, frame: LocalFrame, rules: LineRule
         fast = int(not np.nanmax(np.append(limit[i:j], 0.0)) <= rules.slow_to_kmh or not np.isfinite(limit[i:j]).any())
         if k in (ORDINARY, WARNING, LANE):
             dashes(a, b, {ORDINARY: rules.ordinary, WARNING: rules.warning, LANE: rules.lane}[k][fast])
+        elif k == SOLID and rules.one_solid:
+            line(a, b, 0.0)
         else:
             for side, solid in ((rules.apart_m, k in (LEFT_SOLID, SOLID)), (-rules.apart_m, k in (RIGHT_SOLID, SOLID))):
                 line(a, b, side) if solid else dashes(a, b, rules.warning[fast], side)

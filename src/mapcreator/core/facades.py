@@ -115,7 +115,7 @@ def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0, window: bool
 # coat's colour and how rough it is.
 WALLS = {"brick_orange": ((164, 92, 62), (188, 176, 158)), "brick_brown": ((122, 78, 60), (160, 148, 132)),
          "stone_buff": "stone_buff", "stone_grey": "stone_grey", "harling": ((226, 223, 214), 0.05),
-         "pebbledash": ((176, 166, 148), 0.16)}
+         "pebbledash": ((176, 166, 148), 0.16), "render_cream": ((228, 208, 168), 0.05), "timber_dark": ((112, 78, 52), 0.1)}
 
 
 def wall(look: str, bay_m: float, storey_m: float, window: bool = True) -> Image.Image:
@@ -128,6 +128,8 @@ def wall(look: str, bay_m: float, storey_m: float, window: bool = True) -> Image
         img, lintel = _brick_base(*what, storey_m, bay_m, 61), tuple(np.array(what[0]) * 0.8)
     else:
         img, lintel = _canvas(what[0], what[1], 67), None
+        if look == "timber_dark":  # boards the sun has browned
+            img *= (0.8 + 0.2 * ((np.arange(SIZE)[:, None] % max(4, _px(0.2, storey_m))) / max(4, _px(0.2, storey_m))))[..., None]
         if look == "pebbledash":
             img *= 1.0 + 0.16 * (tileable_noise(SIZE, 0.1, 68)[..., None] - 0.5)
     if window:
@@ -296,6 +298,8 @@ def draw(material: str, bay_m: float) -> Image.Image:
         return wall(look, bay_m, houses.STOREY_M, window)
     if material == "base_brick":
         return base(bay_m)
+    if material == "base_render":
+        return _finish(_canvas((166, 163, 156), 0.05, 59))
     if material in SHED_WALLS:
         return shed(SHED_WALLS[material], bay_m)
     if material == "tiltpanel":

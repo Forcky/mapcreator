@@ -82,6 +82,21 @@ def _tops(meshes, material):
     return np.concatenate([m.positions[:, 1] for m in meshes if m.material == material])
 
 
+def test_timber_stands_on_a_rendered_storey_and_a_shop_on_the_country_s_own_base():
+    style = replace(STYLE, walls=(("timber_dark/harling", 1.0),), two_floors=1.0, base="base_render", offices=(("office_render", 1.0),))
+    small, large = home(0, w=11.0, d=10.0, kind="house"), home(100, w=20.0, d=16.0, kind="house")
+    slope = lambda e, n: 10.0 + (np.asarray(n, float) - N0 - 50) * 0.4  # noqa: E731
+
+    def walls(b):
+        return {m.material for m in B.building_meshes([b], slope, FRAME, np.random.default_rng(2), style=style)
+                if m.name.startswith("BUILDING_WALL")}
+
+    assert {"wall_timber_dark", "wall_harling"} <= walls(small)
+    assert not any("timber" in w for w in walls(large))  # too large for a farmhouse
+    shop = walls(home(0, w=14.0, d=14.0, kind="commercial", levels=3.0))
+    assert "wall_base_render" in shop and "wall_base_brick" not in shop
+
+
 def test_a_row_has_a_chimney_at_each_shared_wall_and_one_ridge():
     row, = houses.rows([home(5.0 * k, w=5.0, d=8.0) for k in range(5)])
     summary = {}

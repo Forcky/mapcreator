@@ -46,6 +46,16 @@ To update: run that script on a newer extract (its docstring says how) and commi
 
 To update: run that script on newer extracts (its docstring says how) and commit what it writes.
 
+### Countries' borders, from OpenStreetMap
+
+- Where: `src/mapcreator/regions/border_lines.py` (which country a road is in, `regions/borders.py`)
+- Source: OpenStreetMap, as in the planet file of 21 December 2026, https://planet.openstreetmap.org/
+- © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+- Licence: Open Database Licence (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/. The licence of this repository's code doesn't cover the lines in it.
+- Change: countries' outer borders (`admin_level=2`) simplified to within 120 m, by `scripts/make_borders.py`
+
+To update: run that script on newer extracts (its docstring says how) and commit what it writes.
+
 ### Overpass font (SemiBold), release 3.0.5
 
 - Where: `src/mapcreator/core/fonts/Overpass-SemiBold.ttf`, with its licence `OFL.txt` beside it (`core/lettering.py` loads it)

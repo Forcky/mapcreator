@@ -221,6 +221,9 @@ GROUND_COVERS = {
     "ground_hill_grass": ((130, 134, 76), (((154, 146, 94), 0.28, 1.0), ((100, 116, 60), 0.25, 1.1), ((86, 80, 54), 0.05, 0.8))),
     # Heather, out of flower but for some of it: brown and dark, with grass and moss between.
     "ground_heather": ((88, 78, 58), (((110, 86, 88), 0.22, 1.0), ((100, 110, 62), 0.28, 1.0), ((62, 56, 46), 0.15, 0.9))),
+    # An alpine meadow: short green grass, a little straw and grey stones; and the rock and scree over it.
+    "ground_alp": ((106, 128, 62), (((90, 116, 54), 0.28, 1.1), ((140, 140, 88), 0.18, 1.0), ((158, 158, 152), 0.05, 0.7))),
+    "ground_scree": ((142, 142, 138), (((116, 116, 114), 0.3, 1.1), ((168, 168, 162), 0.15, 0.8), ((112, 122, 80), 0.06, 0.9))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep
@@ -886,10 +889,11 @@ def rail_flush(size: int = 256, seed: int = 651, *, old: bool = False) -> Image.
 TGSI_DOTS = 12  # truncated domes across one tile (TGSI_TILE_M, 0.6 m): 50 mm centres
 
 
-def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
+def tgsi(size: int = 256, seed: int = 91, base=(196.0, 160.0, 28.0), top=(236.0, 196.0, 40.0)) -> Image.Image:
     """Yellow warning TGSIs for a pram ramp (`core.kerbs`): a square grid of truncated domes, TGSI_DOTS a tile, each
     lit on its upper side and shaded below, on a slightly darker yellow base with fine grain. Our own drawing; the
-    colour is a look (Q8), not a rule: any with 30% luminance contrast against the path complies."""
+    colour is a look (Q8), not a rule: any with 30% luminance contrast against the path complies. `base` and `top`:
+    another country's (`road_rules.RoadRules.tactile`)."""
     yy, xx = np.mgrid[0:size, 0:size].astype(float)
     cell = size / TGSI_DOTS
     u, v = (xx % cell) / cell - 0.5, (yy % cell) / cell - 0.5
@@ -897,9 +901,9 @@ def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
     dome = np.clip((0.32 - r) / 0.06, 0.0, 1.0)  # a dome's footprint, 0.64 of its cell, soft-edged
     light = np.clip(0.5 - v * 1.6, 0.0, 1.0)  # lit from above (the far side of each dome, as drawn)
     grain = tileable_noise(size, 0.4, seed)
-    base = np.array([196.0, 160.0, 28.0]) * (0.92 + 0.1 * grain[..., None])
-    top = np.array([236.0, 196.0, 40.0]) * (0.85 + 0.3 * light[..., None])
-    rgb = base * (1 - dome[..., None]) + top * dome[..., None]
+    ground = np.array(base) * (0.92 + 0.1 * grain[..., None])
+    bumps = np.array(top) * (0.85 + 0.3 * light[..., None])
+    rgb = ground * (1 - dome[..., None]) + bumps * dome[..., None]
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
@@ -1034,6 +1038,8 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            "ground_cut_grey": partial(ground_cut, seed=277, colours=CUT_GREY),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
+LIBRARY |= {"tgsi_buff": partial(tgsi, base=(178.0, 150.0, 108.0), top=(206.0, 178.0, 134.0)),
+            "tgsi_grey": partial(tgsi, base=(150.0, 149.0, 144.0), top=(200.0, 199.0, 193.0))}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
 LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
 # Dry country's loose roads: `gravel_road_red`, `gravel_road_narrow_red` and the like (`DRY_LOOKS`).
