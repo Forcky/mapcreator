@@ -39,6 +39,19 @@ def test_waypoint_bounds_and_counts():
         Job.model_validate({"track_id": "t", "waypoints": [WP[0], WP[0]]})
 
 
+def test_joined_roads_are_each_driven_one_way_and_within_their_limit():
+    side = {"waypoints": [{"lon": 147.36, "lat": -42.79}, {"lon": 147.37, "lat": -42.77}]}
+    two = {"track_id": "t", "waypoints": WP, "layouts": "forward", "joined": [side]}
+    assert len(Job.model_validate(two).joined) == 1
+    far = {"waypoints": [{"lon": 147.36, "lat": -42.79}, {"lon": 147.36, "lat": -43.10}]}  # 34 km, with the first's 11
+    for wrong in ({"layouts": "both"}, {"follow_road": True}, {"joined": []}, {"joined": [side] * 6}, {"joined": [far]},
+                  {"circuit": True, "waypoints": [*WP, {"lon": 147.40, "lat": -42.80}, WP[0]]},
+                  {"joined": [{**side, "width": "plus_15"}]},
+                  {"joined": [{"waypoints": [WP[0], WP[0]]}]}, {"joined": [{**side, "guide": [[], []]}]}):
+        with pytest.raises(ValidationError):
+            Job.model_validate({**two, **wrong})
+
+
 def test_width_factors():
     assert WidthOption("plus_15").factor == pytest.approx(1.15)
     assert WidthOption("plus_30").factor == pytest.approx(1.30)

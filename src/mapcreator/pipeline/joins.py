@@ -52,8 +52,11 @@ def arm(junction: dict) -> Arm:
     return int(junction["node"]), int(junction["way_id"]), junction["side"]
 
 
-class JoinError(ValueError):
-    """Two roads of a network can't be joined; the message says which and why."""
+class JoinError(osm_graph.RouteError):
+    """Two roads of a network can't be joined; the message says which and why, for the person who drew them."""
+
+    def __init__(self, message: str, *, kind: str = "join_blocked", xy: tuple[float, float] | None = None):
+        super().__init__(message, kind=kind, xy=xy)
 
 
 @dataclasses.dataclass(frozen=True)

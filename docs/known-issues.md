@@ -381,6 +381,8 @@ The route stage finds the real side roads that meet the route; each gets its fir
 - A junction isn't the same with a council's kerb lines as without them: they make Huon Road 3 m wider at Hillborough Road's mouth. Check a network with the data the server has.
 - The road's surface changes its look a little at a joint: the stub has a side road's worn look, and the wheel tracks start past it.
 - A footpath starts square where the joining road takes over, because side roads' stubs have none.
+- **Not every junction can be a joint.** Roads can't be joined at a roundabout, along a track, a driveway or a service road, at less than 15 degrees, or within 25 m of the earlier road's start or finish. The build page says so as the road is drawn. The build refuses a few more once it has drawn the junction, most of them at big divided roads: 3 of 28 picked at random round Hobart.
+- **Big networks:** six roads, 37 km in all, round Mount Wellington took 5 to 7.5 minutes to build and 1.6 GB of memory at the peak, for a 93 MB download. It hasn't been driven yet.
 - Where two roads run side by side at different heights, the ground between them can be steep along the line half way.
 
 ## Driveways' mouths
