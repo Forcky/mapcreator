@@ -5,7 +5,12 @@ steep across as the hill, and a car slides down it. Here the ground goes no furt
 camber lets it, as far out as the road's edge, and from there no steeper than a bank. Ground that's level enough stays as it is.
 
 Along the road its middle is smoothed (`smooth`), as the drawn line wanders off the real road by a metre or two, and on a hillside
-that's a hump or a dip: a car went light over one and landed with 2.6 g (Pinnacle Road, Tasmania, December 2026)."""
+that's a hump or a dip: a car went light over one and landed with 2.6 g (Pinnacle Road, Tasmania, December 2026).
+
+What the track has laid stays as it is, and so does the ground right at its edge. A road's own ground comes to its bed within a
+metre of there, as a car drives over where the two meet: over six, its low side was a hole 0.9 m deep past the end of an opening
+(Turnip Fields Road, Tasmania, December 2026). One that has something laid beside it, as it has where it leaves a street at a
+narrow angle, lies as high as that does."""
 
 from __future__ import annotations
 
@@ -27,10 +32,43 @@ BANK = 1.0  # and how steep its bank may be, up or down (m a metre)
 REACH_M = 10.0  # its bank ends no further than this past the road's edge
 MOST_GRADE = 0.4  # a road's own slope, as far as it's followed between two places
 FREE_M = 6.0  # a bank is whole this far from anything that stays as it is
+ON_M = 1.0  # and the road itself is this far from it
+BESIDE_M = 1.0  # something laid this near a road's edge is beside it
+DECK_M = 1.5  # but not a bridge over it, which is this much higher at least
+HOLDS = 100.0  # how much more a place with something laid beside it weighs than another
 JOINED_M = 0.75  # two roads meet where the end of one is this near the other
 WAVE_M = 40.0  # humps and dips along a road that are shorter than this are smoothed away, as the route's own are (`core.profile`)
 STRAIGHT = -0.5  # a way on that turns less than 60 degrees (the cosine between two ways out of a joint)
 HELD = 1e4  # and how much more a place that stays as it is weighs than another
+
+
+def share(apart: np.ndarray, past: np.ndarray | float) -> np.ndarray:
+    """How much of a change a point has that's `apart` m from what stays as it is, and `past` m outside a road's edge."""
+    return np.clip(apart / np.interp(past, (0, FREE_M / 2), (ON_M, FREE_M)), 0, 1)
+
+
+class Laid:
+    """The outer edges of what's laid on the ground, of its triangles' corners (n, 3, 3)."""
+
+    def __init__(self, tri: np.ndarray):
+        ends = np.asarray(tri, float)[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
+        plan = np.round(ends[:, :, :2], 2)
+        turned = (plan[:, 0, 0] > plan[:, 1, 0]) | (plan[:, 0, 0] == plan[:, 1, 0]) & (plan[:, 0, 1] > plan[:, 1, 1])
+        plan[turned] = plan[turned][:, ::-1]
+        _, first, times = np.unique(plan.reshape(-1, 4), axis=0, return_index=True, return_counts=True)
+        ends = ends[first[times == 1]]
+        self.ends = ends[np.linalg.norm(ends[:, 1, :2] - ends[:, 0, :2], axis=1) > 0]
+        self.tree = shapely.STRtree(shapely.linestrings(self.ends[:, :, :2]))
+
+    def nearest(self, xy: np.ndarray, within: float) -> tuple[np.ndarray, np.ndarray]:
+        """How far each point is from the nearest of them, and where that is (x, y, z). None `within` m is as good as none."""
+        far, at = np.full(len(xy), np.inf), np.full((len(xy), 3), np.nan)
+        if len(self.ends) and len(xy):
+            (i, k), off = self.tree.query_nearest(shapely.points(xy), max_distance=within, return_distance=True, all_matches=False)
+            a, way = self.ends[k, 0], self.ends[k, 1] - self.ends[k, 0]
+            on = np.einsum("ij,ij->i", xy[i] - a[:, :2], way[:, :2]) / np.einsum("ij,ij->i", way[:, :2], way[:, :2])
+            far[i], at[i] = off, a + np.clip(on, 0, 1)[:, None] * way
+        return far, at
 
 
 @dataclass
@@ -63,16 +101,25 @@ class Beds:
                 to.append(value)
         return cls(*(np.concatenate(a) for a in (xy, along, half, first, last, road)))
 
-    def standing(self, height, free=None) -> Beds:
-        """The same with their middles at the ground's `height` (of points in plan), smoothed. `free`: how much of a change each
-        point may have, 0 for one that stays as it is."""
+    def standing(self, height, apart=None, laid: Laid | None = None) -> Beds:
+        """The same with their middles at the ground's `height` (of points in plan), smoothed. `apart`: how far (m) each point is
+        from what stays as it is. `laid`: what a road beside it lies as high as."""
         self.z = np.asarray(height(self.xy), float)
-        self.z = self.smooth(np.ones(len(self.z)) if free is None else np.asarray(free(self.xy), float))
+        apart = np.full(len(self.z), np.inf) if apart is None else np.asarray(apart(self.xy), float)
+        weight = 1 + HELD * (1 - share(apart, 0.0)) ** 2
+        if laid is not None and len(self.z):
+            off, at = laid.nearest(self.xy, float(self.half.max()) + BESIDE_M)
+            to = at[:, :2] - self.xy
+            abreast = np.abs(np.einsum("ij,ij->i", to, self.along)) < np.abs(to[:, 0] * self.along[:, 1] - to[:, 1] * self.along[:, 0])
+            on = np.flatnonzero((off < self.half + BESIDE_M) & abreast & (apart > 0) & (np.abs(at[:, 2] - self.z) < DECK_M))
+            self.z[on] = np.clip(self.z[on], at[on, 2] - CAMBER * off[on], at[on, 2] + CAMBER * off[on])
+            weight[on] = np.maximum(weight[on], 1 + HOLDS * np.clip((self.half[on] + BESIDE_M - off[on]) / BESIDE_M, 0, 1) ** 2)
+        self.z = self.smooth(weight)
         return self
 
-    def smooth(self, free: np.ndarray) -> np.ndarray:
+    def smooth(self, weight: np.ndarray) -> np.ndarray:
         """The middles' heights without their short humps and dips: the line that stays near them and bends least (Whittaker's),
-        over the whole network, so that it goes on where one road ends on another."""
+        over the whole network, so that it goes on where one road ends on another. `weight`: how much each counts."""
         ends, known = np.flatnonzero(self.first | self.last), np.isfinite(self.z)
         if not known.any():
             return self.z
@@ -100,7 +147,7 @@ class Beds:
         rows = np.arange(len(a))
         bend = sparse.coo_matrix((np.concatenate([1 / before, 1 / after, -1 / before - 1 / after]),
                                   (np.tile(rows, 3), np.concatenate([a, b, c]).astype(int))), (len(rows), count)).tocsr()
-        weight = np.where(known, 1 + HELD * (1 - free) ** 2, 1e-6)
+        weight = np.where(known, weight, 1e-6)
         total = np.bincount(node, weight, count)
         raw = np.bincount(node, weight * np.where(known, self.z, 0), count)
         smooth = spsolve((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 * (bend.T @ bend)).tocsc(), raw)
@@ -109,15 +156,15 @@ class Beds:
     def _run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         return np.maximum(np.linalg.norm(self.xy[b] - self.xy[a], axis=1), EVERY_M / 4)
 
-    def levelled(self, points: np.ndarray, free: np.ndarray, wider: float = 0.0) -> np.ndarray:
-        """The heights of `points` (x, y, z) after it. `free`: how much of it each may have, 0 for one that stays as it is;
-        `wider`: how far past the road's edge its camber goes on, which on a coarse grid is a square."""
+    def levelled(self, points: np.ndarray, apart: np.ndarray, wider: float = 0.0) -> np.ndarray:
+        """The heights of `points` (x, y, z) after it. `apart`: how far (m) each is from what stays as it is, 0 for one that does
+        itself; `wider`: how far past the road's edge its camber goes on, which on a coarse grid is a square."""
         out = np.array(points[:, 2], float)
         if not len(self.xy) or not len(points):
             return out
         most = float(self.half.max()) + wider + REACH_M
         off, i = cKDTree(self.xy).query(points[:, :2], distance_upper_bound=most, workers=cpus.count())
-        at = np.flatnonzero((free > 0) & np.isfinite(out) & np.isfinite(off))
+        at = np.flatnonzero((apart > 0) & np.isfinite(out) & np.isfinite(off))
         at = at[np.isfinite(self.z[i[at]])]
         off, i = off[at], i[at]
         edge = self.half[i] + wider
@@ -125,7 +172,7 @@ class Beds:
         middle = self.z[i] + self.grade[i] * np.clip(on, -EVERY_M, EVERY_M)
         room = CAMBER * np.minimum(off, edge) + BANK * np.maximum(off - edge, 0)
         now = middle + np.clip(out[at] - middle, -room, room)
-        out[at] += np.clip((edge + REACH_M - off) / (REACH_M / 2), 0, 1) * free[at] * (now - out[at])
+        out[at] += np.clip((edge + REACH_M - off) / (REACH_M / 2), 0, 1) * share(apart[at], off - edge) * (now - out[at])
         return out
 
     @property

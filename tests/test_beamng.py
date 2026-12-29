@@ -1116,16 +1116,48 @@ def test_a_side_road_along_a_hillside_is_level_across():
     side = beds.Beds.of([(np.array([[0.0, 0], [100, 0]]), 6.0)]).standing(hill)
     at = np.array([[50.3, y] for y in np.arange(-16, 16.5)])
     before = hill(at)
-    after = side.levelled(np.column_stack([at, before]), np.ones(len(at)), 1.0)
+    away = np.full(len(at), np.inf)
+    after = side.levelled(np.column_stack([at, before]), away, 1.0)
     on, middle = np.abs(at[:, 1]) <= 3, 0.05 * 50.3
     assert np.abs(after[on] - middle).max() < 3 * beds.CAMBER + 0.01  # its middle stays where it was, and its edges come to it
     assert np.abs(np.diff(after)).max() <= beds.BANK + 0.01 and np.abs(after - before)[np.abs(at[:, 1]) > 14].max() == 0
     flat = np.column_stack([at, 0.05 * at[:, 1] + middle])
-    assert (side.levelled(flat, np.ones(len(at))) == flat[:, 2]).all()  # level enough as it was
+    assert (side.levelled(flat, away) == flat[:, 2]).all()  # level enough as it was
     assert (side.levelled(np.column_stack([at, before]), np.zeros(len(at))) == before).all()  # beside something laid
     past = np.array([[x, 2.5] for x in np.arange(95, 125.0)])  # its end is no step: the ground comes back to the hillside
-    assert np.abs(np.diff(side.levelled(np.column_stack([past, hill(past)]), np.ones(len(past))))).max() <= beds.BANK + 0.01
+    assert np.abs(np.diff(side.levelled(np.column_stack([past, hill(past)]), np.full(len(past), np.inf)))).max() <= beds.BANK + 0.01
     assert not len(beds.Beds.of([]).xy)
+
+
+def test_a_side_road_meets_what_s_laid_without_a_hole_at_its_low_side():
+    """A hillside 40 % steep: a level slab ends at x = 0, and a road 5 m wide goes on from it along the hill."""
+    slab = np.array([[[-20.0, -2.5, 0], [0, -2.5, 0], [0, 2.5, 0]], [[-20, -2.5, 0], [0, 2.5, 0], [-20, 2.5, 0]]])
+    laid = beds.Laid(slab)
+    assert len(laid.ends) == 4  # not where its two triangles meet
+    off, at = laid.nearest(np.array([[-10.0, 5.0], [3, 0], [90, 0]]), 6.0)
+    assert off[:2] == pytest.approx([2.5, 3]) and at[0] == pytest.approx([-10, 2.5, 0]) and np.isinf(off[2]) and np.isnan(at[2]).all()
+    side = beds.Beds.of([(np.array([[-20.0, 0], [100, 0]]), 5.0)]).standing(lambda p: np.zeros(len(p)), lambda p: np.maximum(p[:, 0], 0), laid)
+    low = np.array([[x, -2.0] for x in (0, 1.0, 2.0, 4.0, 30.0)])
+    after = side.levelled(np.column_stack([low, 0.4 * low[:, 1]]), low[:, 0], 0.0)
+    assert after == pytest.approx([-0.8, *[-2 * beds.CAMBER] * 4], abs=0.01)  # the edge itself is the slab's own, and stays
+    bank = np.array([[1.0, -8.0]])
+    assert side.levelled(np.array([[1.0, -8.0, -3.2]]), bank[:, 0]) - -3.2 == pytest.approx([0], abs=0.15)  # its bank comes up over more
+
+
+def test_a_side_road_beside_something_laid_lies_as_high_as_it():
+    """A street's edge along y = 2, 1 m up at the top of a bank; a road leaves it at a narrow angle, and passes under a bridge."""
+    def ground_(p):
+        return np.where(p[:, 1] >= 2, 1.0, np.maximum(1.0 - 0.5 * (2 - p[:, 1]), 0))
+
+    slab = lambda x0, y0, x1, y1, z: [[[x0, y0, z], [x1, y0, z], [x1, y1, z]], [[x0, y0, z], [x1, y1, z], [x0, y1, z]]]  # noqa: E731
+    line = np.array([[0.0, 1.0], [40, -1.0], [100, -30]])
+    side = beds.Beds.of([(line, 6.0)])
+    alone = side.standing(ground_).z.copy()
+    laid = beds.Laid(np.array(slab(-50, 2, 150, 9, 1.0) + slab(70, -40, 80, 0, 6.0)))
+    z = side.standing(ground_, lambda p: np.maximum(2 - p[:, 1], 0), laid).z
+    beside = side.xy[:, 0] < 38
+    assert alone[beside].min() < 0.1 and z[beside].min() > 0.7  # its middle is 3 m from the edge at most, and its camber is all it goes down
+    assert np.abs(np.diff(z)).max() < 0.15 and np.abs(z[side.xy[:, 0] > 70]).max() < 0.1  # and it goes down to the ground from there
 
 
 def test_a_side_road_s_humps_are_smoothed_across_its_joints():

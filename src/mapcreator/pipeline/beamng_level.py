@@ -146,6 +146,7 @@ BUS_M = 13.0  # a bus stands at least this far from the road's end
 LINE_PIECE_M, LINE_PICTURE_M, LINE_UP_M = 0.4, 2.0, 0.015  # in pieces that follow the road, how long its picture is, and how far over the road
 PAINT_OFF_M = 0.3  # it stops this far inside the road's edge
 STANDS_M = 1.0  # what's no further than this over the ground or under it stands on it
+FAR_OFF_M = 1e6  # a height a post, so no infinity
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -646,7 +647,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
         ponds, data, lakes = with_lakes(ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds)
         top = z = ground.heights(grid, data, built, laid, ponds)
         if side_of is not None:
-            top = z = _levelled(grid, z, side_of(z), np.isfinite(laid) | np.isfinite(ponds) | holes, [scene, far])
+            top = z = _levelled(grid, z, side_of(z), np.isfinite(laid) | np.isfinite(ponds) | holes, [scene, far], laid=laid_on)
         z = ground.sunk(grid, z, laid_on, np.full(len(laid_on), ground.UNDER_M[0] / 2), holes)
     else:
         flat = ground.under_decks(laid, built)
@@ -722,7 +723,7 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
     """The heights with a level bed under each side road, but at the posts that stay as they are (`still`). What stands beside one
     in the `scenes`, such as a fence or a power pole, goes down with the ground it stood on. The track's `own` ground over the
     terrain is levelled as that is, but where it meets something `laid`."""
-    free = np.clip(ndimage.distance_transform_edt(~still, sampling=grid.cell) / beds.FREE_M, 0, 1) if still.any() else np.ones(z.shape)
+    apart = ndimage.distance_transform_edt(~still, sampling=grid.cell) if still.any() else np.full(z.shape, FAR_OFF_M)
     reach = float(side.half.max(initial=0)) + grid.cell + beds.REACH_M
     near = np.zeros(z.shape, bool)
     at = np.round((side.xy - (grid.x0, grid.y0)) / grid.cell).astype(int)
@@ -731,18 +732,24 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
     row, column = np.nonzero(ndimage.distance_transform_edt(~near, sampling=grid.cell) < reach + grid.cell if near.any() else near)
     points = np.column_stack([grid.x0 + column * grid.cell, grid.y0 + row * grid.cell, z[row, column]])
     out = z.copy()
-    out[row, column] = side.standing(lambda xy: grid.height(z, xy), lambda xy: grid.height(free, xy)).levelled(points, free[row, column], grid.cell)
+    beside = None
+    if laid is not None and len(laid):  # as much of it as the side roads come near
+        about = np.zeros(z.shape, bool)
+        about[row, column] = True
+        i, j = (np.round((laid[..., a] - o) / grid.cell).astype(int).clip(0, grid.size - 1) for a, o in ((1, grid.y0), (0, grid.x0)))
+        beside = beds.Laid(laid[about[i, j].any(axis=1)])
+    side.standing(lambda xy: grid.height(z, xy), lambda xy: grid.height(apart, xy), beside)
+    out[row, column] = side.levelled(points, apart[row, column], grid.cell)
     down = np.minimum(out - z, 0)
     for m in (m for s in scenes for m in s.meshes if len(m.positions) and not _laid(m) and not _own(m) and not m.name.startswith((*WIDE, "WATER", "RAILWAY"))):
         at = from_ac(m.positions)
         less = np.where(np.abs(at[:, 2] - grid.height(z, at)) < STANDS_M, grid.height(down, at), 0) * grid.inside(at)
         if less.any():
             m.positions = m.positions + np.column_stack([np.zeros(len(less)), less, np.zeros(len(less))]).astype(m.positions.dtype)
-    meets = cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2), 2), axis=0)) if own and laid is not None and len(laid) else None
-    for m in own if meets is not None else ():
+    for m in own if beside is not None else ():
         at = from_ac(m.positions)
-        clear = np.clip((meets.query(at[:, :2], workers=cpus.count())[0] - TOUCHES_M) / beds.FREE_M, 0, 1)
-        up = side.levelled(at, np.minimum(clear, grid.height(free, at)) * grid.inside(at), grid.cell) - at[:, 2]
+        clear = np.maximum(beside.nearest(at[:, :2], beds.FREE_M)[0] - TOUCHES_M, 0)
+        up = side.levelled(at, np.where(grid.inside(at), np.minimum(clear, grid.height(apart, at)), 0), grid.cell) - at[:, 2]
         if up.any():
             m.positions = m.positions + np.column_stack([np.zeros(len(up)), up, np.zeros(len(up))]).astype(m.positions.dtype)
     return out
