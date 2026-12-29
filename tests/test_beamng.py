@@ -1127,6 +1127,53 @@ def test_a_side_road_s_bridge_goes_from_bank_to_bank():
     assert not side_bridges.find([dataclasses.replace(w, bridge=False) for w in ways], creek)
 
 
+def test_a_low_bridge_is_over_its_water():
+    """The ramps of a road along Brisbane's river had 0.6 m of ground in the heights, and the river stands at 1.1."""
+    ways = [a_way([(-60, 0), (-12, 0)], (1, 2)), a_way([(-12, 0), (0, 0)], (2, 3), bridge=True), a_way([(0, 0), (12, 0)], (3, 4), bridge=True),
+            a_way([(12, 0), (60, 0)], (4, 5))]
+    low = lambda xy: np.where(np.abs(np.asarray(xy, float)[:, 0]) < 10, -0.4, 0.2)  # noqa: E731
+    assert not side_bridges.find(ways, low)
+    b, = side_bridges.find(ways, low, least=lambda xy: np.where(np.abs(xy[:, 0]) < 10, 0.3, -np.inf))
+    assert b.ways == [1, 2] and np.ptp(b.line[:, 0]) >= 24
+    assert (b.top[np.abs(b.line[:, 0]) < 10] >= 0.3).all() and b.top[[0, -1]] == pytest.approx(0.2, abs=0.01)
+
+
+def test_a_ramp_that_crosses_the_route_goes_over_it_or_under_it():
+    """The heights are the ground's, 5 m under a motorway's ramps: three of Brisbane's crossed the route on its own height."""
+    s = np.arange(0.0, 201)
+    line = np.column_stack([s - 150, 0 * s])  # over the route at 150 m
+    near = shapely.MultiLineString([[(0, -50), (0, 50)]])
+
+    def crossing(top: float, road: float, layers=("2", "1"), at: float = 0.0):
+        b = side_bridges.Bridge(line + (at, 0), np.full(201, top), 4.0, np.full(201, 3.0), [0], [], shapely.Point())
+        ways = [a_way([(-150 + at, 0), (50 + at, 0)], (1, 2), bridge=True), a_way([(0, -50), (0, 50)], (3, 4))]
+        drawn = [{"id": k, "tags": {"bridge": "yes"} | ({"layer": n} if n else {})} for k, n in enumerate(layers)]
+        return b, beamng_level.Mapped(drawn, ways, {3, 4})._clear_of(b, near, lambda xy: np.full(len(xy), road))
+    b, clear = crossing(12.0, 12.5)
+    over = np.abs(b.line[:, 0]) < 3
+    assert (clear.top[over] >= 12.5 + side_bridges.OVER_M - 1e-6).all() and clear.top[[0, -1]] == pytest.approx(12.0)
+    assert np.abs(np.diff(clear.top)).max() <= side_bridges.STEEPEST and clear.gap == pytest.approx(clear.top - 9)
+    for top, road, layers, at in ((20.0, 12.0, ("1", "1"), 0), (6.0, 12.5, ("1", "2"), 0), (6.0, 12.5, ("2", "1"), -45),  # room for it as it is
+                                  (12.0, 12.5, ("2", "1"), 160)):  # and nowhere near the route
+        b, clear = crossing(top, road, layers, at)
+        assert clear is b
+    assert crossing(12.0, 12.5, ("1", "2"))[1] is None and crossing(12.0, 12.5, ("", "x"))[1] is None  # it isn't the higher one
+    assert crossing(12.0, 12.5, at=-45)[1] is None  # its end is 5 m past the route: too steep
+
+
+def test_a_road_on_the_ground_lies_over_the_water_it_is_mapped_in():
+    grid = ground.Grid(0.0, 0.0, 1.0, 101)
+    x, y = grid.points()
+    road = np.abs(y - 50) < 4
+    z = np.select([x < 20, x < 40, x < 60, x < 80], [5.0, -0.2, 1.4, -9.0], 5.0).astype(np.float32)
+    water_ = np.where((x >= 40) & (x < 80), 1.0, np.nan)  # a creek with a road over its culvert, and a lake that drowned a road
+    on, up = ground.causeways(z, water_, 0.0, x != 50, lambda some: road[some])
+    assert np.array_equal(on, road & (x >= 20) & (x < 60) & (x != 50))
+    assert up[on & (x < 40)] == pytest.approx(0.3) and up[on & (x >= 40)] == pytest.approx(1.4) and np.array_equal(up[~on], z[~on])
+    assert ground.under_water(z, water_, 0.0)[50, [0, 30, 50, 70, 90]] == pytest.approx([np.nan, 0, 1, 1, np.nan], nan_ok=True)
+    assert np.array_equal(ground.under_water(z, water_, None), water_, equal_nan=True)
+
+
 def test_no_barrier_of_a_side_road_s_bridge_stands_on_the_route_s_lanes():
     """A bridge that leaves a road along x at a flat angle, over a creek."""
     s = np.arange(-100.0, 101)
@@ -2168,6 +2215,7 @@ def test_a_lake_leaves_the_roads_on_the_ground_dry():
     across, bridge = (side_bridges.Way(np.array([[0.0, y], [100.0, y]]), (1, 2), 6.0, up) for y, up in ((0.0, False), (50.0, True)))
     dry = beamng_level.Mapped([], [across, bridge], set()).on_land(5.0)
     assert shapely.contains_xy(dry, [50, 50, 50], [7.9, 8.1, 50.0]).tolist() == [True, False, False]
+    assert beamng_level.Mapped([{"tags": {"ford": "yes"}}, {"tags": {}}], [across, bridge], set()).on_land(5.0).is_empty
 
 
 def test_a_lake_wider_than_the_game_makes_a_ribbon_is_several():
@@ -2185,6 +2233,24 @@ def test_a_lake_wider_than_the_game_makes_a_ribbon_is_several():
 def sheet(name, x0, x1, z, material="m"):  # AC's axes: east, up, south
     pos = np.array([[x0, z, 0], [x1, z, 0], [x1, z, -300], [x0, z, -300]], np.float32)
     return Mesh(name, material, pos, np.tile([0, 1, 0], (4, 1)).astype(np.float32), pos[:, [0, 2]], np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+def test_the_track_s_own_ground_rises_with_a_side_road_out_of_the_water(tmp_path):
+    """On a coarse terrain it lies over that beside the route: a street under Brisbane's expressway had its bed dry and the river's
+    bank over it, which was not."""
+    grid, x, y = ground.Grid(0.0, 0.0, 2.0, 256), *(v.ravel() for v in np.meshgrid(np.arange(0.0, 301, 5), np.arange(0.0, 301, 5)))
+    at = np.arange(len(x)).reshape(61, 61)
+    a, b, c, d = (at[i:i + 60, j:j + 60].ravel() for i, j in ((0, 0), (0, 1), (1, 1), (1, 0)))
+    pos = np.column_stack([x, np.zeros(len(x)), -y]).astype(np.float32)
+    bank = Mesh("1GRASS_T0", "terrain", pos, np.tile([0, 1, 0], (len(pos), 1)).astype(np.float32), pos[:, [0, 2]],
+                np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, d])]))
+    scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 198, 0.5), sheet("1ROAD_0", 200, 210, 0.02), bank])
+    land = beamng_level._terrain(beamng_level.Level("x", tmp_path), grid, None, scene, Scene(scene.frame, []),
+                                 on_land=lambda m: shapely.box(0, 150 - 3 - m, 300, 150 + 3 + m))
+    up = bank.positions[:, 1].reshape(61, 61)
+    assert up[30, 30:39] == pytest.approx(0.8, abs=0.01) and not up[:28].any() and not up[33:].any()
+    assert not up[:, 40:].any() and land.top[75, 80] == pytest.approx(0.8, abs=0.01)  # the road and what's beside it stay
+    assert np.isnan(land.water[75, 80]) and land.water[60, 80] == pytest.approx(0.5) and land.top[60, 80] < 0.1
 
 
 @pytest.mark.parametrize("road, past, stands", [(3.0, -1.0, 0.4), (3.0, 0.5, 0.65), (0.5, -1.0, None)])

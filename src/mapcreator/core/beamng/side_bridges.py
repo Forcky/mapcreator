@@ -37,6 +37,7 @@ LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
 DEPTH_M = 0.8  # an estimate, as the spans are
+OVER_M, STEEPEST, CREST_M = DEPTH_M + 4.6, 1 / 6, 75.0  # a deck lifted over the route: by so much, no steeper, and how tight its crest is
 PIER_EVERY_M, PIER_GAP_M, PIER_OFF_M = 20.0, 2.5, 1.5  # columns this far apart, where the ground is so far below, and off a road
 
 
@@ -106,6 +107,18 @@ def tight(s: np.ndarray, z: np.ndarray) -> np.ndarray:
     return np.interp(s, s[kept], z[kept])
 
 
+def lifted(b: Bridge, over: np.ndarray, road_z: np.ndarray) -> Bridge | None:
+    """The bridge with its deck clear above a road of the heights `road_z` at its points `over`, its ends where they are. None where
+    that's too steep: the heights, or the map's layers, are wrong there."""
+    crest = (road_z + OVER_M)[:, None] - (b.s - b.s[over][:, None]) ** 2 / (2 * CREST_M)
+    need = np.maximum(b.top, crest.max(axis=0))
+    need[[0, -1]] = b.top[[0, -1]]
+    top = tight(b.s, need)
+    if (np.abs(np.diff(top)) > STEEPEST * np.diff(b.s)).any():
+        return None
+    return replace(b, top=top, gap=b.gap + top - b.top)
+
+
 def _outward(way: Way, node: int) -> np.ndarray:
     return way.line if way.nodes[0] == node else way.line[::-1]
 
@@ -144,9 +157,10 @@ def _past_the_lip(z: np.ndarray, t: np.ndarray, first: int, slope: float) -> flo
     return float(t[first + int((bend + LIP_COST * 0.5 * np.arange(len(bend))).argmin())])
 
 
-def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: dict[int, tuple[float, float]] | None = None) -> list[Bridge]:
+def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: dict[int, tuple[float, float]] | None = None,
+         least: Callable[[np.ndarray], np.ndarray] | None = None) -> list[Bridge]:
     """The decks that the bridges among `ways` need over ground of this `height`. `held`: the height and half the width of the road
-    at the nodes where a way meets one that isn't among them."""
+    at the nodes where a way meets one that isn't among them. `least`: how low a deck may be over water, and -inf where there's none."""
     held, used = held or {}, Counter(n for w in ways for n in set(w.nodes))
     ending: dict[int, list[int]] = {}
     for i, w in enumerate(ways):
@@ -190,9 +204,10 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
     hung = sorted({nodes[end] for _, nodes, _, _ in found for end in (0, -1) if nodes[end] not in held
                    and len(ending[nodes[end]]) > 1 and all(ways[i].bridge for i in ending[nodes[end]])})
     pull, known = np.zeros((len(hung), len(hung))), np.zeros(len(hung))
-    tops = []
+    tops, grounds = [], []
     for _, nodes, line, _ in found:
-        z = np.array(height(line), float)
+        grounds.append(np.array(height(line), float))
+        z = grounds[-1].copy() if least is None else np.maximum(grounds[-1], least(line))
         for end in (0, -1):
             z[end] = held[nodes[end]][0] if nodes[end] in held else z[end]
         tops.append(z)
@@ -208,12 +223,14 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
     up = dict(zip(hung, np.linalg.lstsq(pull, known, rcond=None)[0])) if hung else {}
 
     out = []
-    for (chain, nodes, line, onto), z in zip(found, tops):
-        s, ground = _along(line), z.copy()
+    for (chain, nodes, line, onto), z, ground in zip(found, tops, grounds):
+        s, wet = _along(line), bool((z[1:-1] > ground[1:-1]).any())
+        for end in (0, -1):
+            ground[end] = z[end]
         for end in (0, -1):
             z[end] = max(z[end], up.get(nodes[end], -np.inf))
         top = tight(s, z)
-        if (top - ground).max() < LEAST_GAP_M:
+        if (top - ground).max() < LEAST_GAP_M and not wet:
             continue
         met = [shapely.buffer(shapely.LineString(w.line), w.width / 2) for i, w in enumerate(ways)
                if i not in chain and i not in onto and {nodes[0], nodes[-1]} & set(w.nodes)]

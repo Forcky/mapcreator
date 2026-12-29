@@ -53,7 +53,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
 | Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
-| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through one stays dry. No grass grows on its bed. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through any water stays dry: it lies 0.3 m over it at least, and so does its bridge. Only a ford is wet, and an old road that a lake drowned more than 3 m deep. No grass grows on its bed. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
@@ -374,6 +374,10 @@ how the game's own levels do it.
     face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
   - It ends past the lip of its bank, or a car hits the ground's edge as a step.
   - The route's own bridges are the track's, and get no second deck.
+  - Over water it's drawn however low it is, and lies at least 0.3 m above it: ramps along Brisbane's river dipped into it.
+  - A motorway's ramps are far above the ground that the heights have, so one that crosses the route can come out at the route's own
+    height. One that the map has over the route is lifted 4.6 m clear of it, no steeper than 1 in 6. One with no room over it or
+    under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass

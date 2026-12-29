@@ -23,6 +23,7 @@ UNDER_M = 0.03, 0.15, 0.3
 # The meshes' ground, cut and built up for the road, gives way to the height data over these distances from the road.
 MESH_TO_M, DATA_FROM_M = 40.0, 90.0
 HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past its edge
+DRY_M, SUNK_M = 0.3, 3.0  # a side road lies this far over the water it's mapped in, but for one so far under it: an old road that a lake drowned
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
 LAKE_FLAT, LAKE_OFF_M, LAKE_GAP = 0.01, 0.3, 4  # a lake in the height data: its slope, how far off the track's level, and posts between
 # A lake of the far ground: the least there is, how level its heights are, and how far off the track's level where the two are one.
@@ -174,6 +175,22 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
         z = data
     wet = np.isfinite(water) & ~on
     return dug(grid, z, water, wet).astype(np.float32)
+
+
+def under_water(z: np.ndarray, water: np.ndarray, sea: float | None) -> np.ndarray:
+    """How high the water stands at every post it's mapped at or that's lower than the `sea`; NaN elsewhere."""
+    return water if sea is None else np.fmax(water, np.where(z < sea, np.float32(sea), np.float32(np.nan)))
+
+
+def causeways(z: np.ndarray, water: np.ndarray, sea: float | None, free: np.ndarray, road_at: Callable[[np.ndarray], np.ndarray]
+              ) -> tuple[np.ndarray, np.ndarray]:
+    """The posts under a side road that would be under water, and how high it lies there. `road_at` tells which of some posts have a
+    road on the ground, and the `free` ones have nothing of the track's. The map has a wharf's road in the sea and a creek's
+    culvert as the creek, and the height data has a road by the shore a little under it."""
+    over = under_water(z, water, sea)
+    on = np.isfinite(over) & free & (z > over - SUNK_M)
+    on[on] = road_at(on)
+    return on, np.where(on, np.maximum(z, np.nan_to_num(over) + DRY_M), z)
 
 
 def dug(grid: Grid, z: np.ndarray, water: np.ndarray, wet: np.ndarray) -> np.ndarray:
