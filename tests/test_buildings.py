@@ -569,3 +569,12 @@ def test_the_ground_beside_a_road_on_a_bank_is_the_road_s_easing_down():
     ground = mesh.beside_road(xy, np.full(n, 1.5), np.zeros(n), sec, None, lambda e, m: np.zeros(np.shape(e)))
     h = ground(np.full(4, 50.0), np.array([5.0, 8.0, 12.0, 30.0]))
     assert h[0] == pytest.approx(1.38, abs=0.02) and h[0] > h[1] > h[2] > 0 and h[3] == 0
+
+
+def test_two_meshes_can_be_made_of_one_builder_s_faces_until_it_lets_go():
+    b = B._Builder()
+    for i in range(200):  # past SETTLE, so some faces are in arrays already and some aren't
+        b.quad((i, 0, 0), (i + 1, 0, 0), (i + 1, 3, 0), (i, 3, 0), (0, 0, 2.0), [(0, 1), (1, 1), (1, 0), (0, 0)])
+    drawn, solid = b.mesh("PIT_WALL", "walls"), b.mesh("1WALL_PITWALL", "walls", renderable=False, last=True)
+    assert np.array_equal(drawn.positions, solid.positions) and np.array_equal(drawn.triangles, solid.triangles)
+    assert np.array_equal(drawn.normals, solid.normals) and len(drawn.triangles) == 400 and not b.done

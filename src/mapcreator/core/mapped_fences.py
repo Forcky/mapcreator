@@ -263,8 +263,13 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
     clear = {}  # the ground kept clear, for each thickness of fence
     if keep_out is not None:
         for thick in {THICK_M.get(f.look, 0.0) for f in found}:
-            clear[thick] = keep_out.buffer(thick / 2 + CLEAR_M)
-            shapely.prepare(clear[thick])
+            clear[thick] = shapely.STRtree(shapely.buffer(shapely.get_parts(keep_out), thick / 2 + CLEAR_M))
+
+    def outside(run, tree):
+        """The run less the kept ground, asked of the pieces of ground it touches: a city's has tens of thousands (its
+        houses), which took 4 minutes all together for a 54 km road through London."""
+        met = np.sort(tree.query(run, predicate="intersects"))
+        return run.difference(shapely.union_all(tree.geometries[met])) if len(met) else run
     for f in found:
         line = shapely.segmentize(shapely.simplify(f.line, 0.05), 2.0)
         xy = shapely.get_coordinates(line)
@@ -292,7 +297,7 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
             if not good or b - a < 2:
                 continue
             run = shapely.LineString(xy[a:b])
-            for part in shapely.get_parts(run.difference(clear[THICK_M.get(f.look, 0.0)]) if clear else run):
+            for part in shapely.get_parts(outside(run, clear[THICK_M.get(f.look, 0.0)]) if clear else run):
                 if part.geom_type != "LineString" or part.length < SHORTEST_M:
                     continue
                 q = shapely.get_coordinates(shapely.simplify(part, 0.03))
