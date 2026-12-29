@@ -20,7 +20,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from mapcreator.core import ai_line, canopies, damp, kn5, signals, street_lights
+from mapcreator.core import ai_line, canopies, damp, kn5, signals, street_lights, turn_over
 from mapcreator.core.beamng import from_ac, traffic_lights
 from mapcreator.core.race import layouts as race_layouts
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
@@ -81,11 +81,15 @@ def _own_road(line: ai_line.AiLine) -> np.ndarray:
     return CubicSpline(s, rows, bc_type="periodic")(np.linspace(0, s[-1], round(s[-1]) + 1))
 
 
-def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[Scene, list[Way]]:
+def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path, right: bool = False) -> tuple[Scene, list[Way]]:
     """What the track stage added, its pictures in the folder `out`, and each way the road is driven: the main layout forward,
     then the other way round, then a race track's other layouts. Not the meshes in `known`, and where the ways have boards of
-    their own, only the first's."""
-    folder, several = _folder(work), _layouts(work)
+    their own, only the first's. `right`: the finished track was turned over, and is read as it was built."""
+    with turn_over.as_built(_folder(work), right) as folder:
+        return _read(folder, _layouts(work), frame, known, out)
+
+
+def _read(folder: Path, several: list, frame: LocalFrame, known: set[str], out: Path) -> tuple[Scene, list[Way]]:
     backwards = ("_reverse", race_layouts.REVERSE)
 
     def which(path: Path) -> tuple[str, bool, int]:

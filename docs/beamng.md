@@ -43,7 +43,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
 | Bridges | The route's own and the ones over it, as on the ordinary track. A side road's bridge is there too, over a creek, a railway or another road: its deck and barriers are solid, and the game's traffic drives over it. |
-| Traffic | The route and the side roads carry their lanes and speed limits, and are as wide as they're mapped, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
+| Traffic | The route and the side roads carry their lanes and speed limits, and are as wide as they're mapped, for the game's own traffic. Cars keep left, or right where they do, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
 | Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
@@ -146,6 +146,13 @@ nearest to it, by the joined track's own rules, and the level is then made of al
   map and its traffic have them as one network;
 - a place to start at each road's start, and for each a run against the clock, a rally stage and a race, from its start to its
   finish. The other way round isn't there yet.
+
+## Where cars drive on the right
+
+Such a road is built in a mirror, as one that's driven on the left ([alps.md](alps.md)). `core/beamng/turn_over.py` turns each file
+of its level over as it's written: x of every place, the way each thing faces, each triangle's corners, the terrain's rows, and the
+lanes to the left and right of a road. A tree's shape stays as it is, turned the other way about its trunk. A new list of numbers
+in a level's files has to be told there whether it's a place, or the build stops.
 
 ## Seasons
 

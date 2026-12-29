@@ -788,11 +788,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:
-            region = check_region([w for road in (body.job, *(body.job.joined or ())) for w in road.waypoints])
+            check_region([w for road in (body.job, *(body.job.joined or ())) for w in road.waypoints])
         except OutOfArea as e:
             raise HTTPException(422, str(e)) from None
-        if body.job.beamng and region.mirrored:  # the level's writer refuses it, after a whole build
-            raise HTTPException(422, "Maps for BeamNG.drive can't be made yet where cars drive on the right.")
 
         # The road the preview showed, for the build to follow (`routing.guide`); only ever ours, never the page's.
         job = body.job.model_copy(update={"guide": None})

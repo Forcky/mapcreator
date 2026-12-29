@@ -21,8 +21,9 @@ from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, ma
 from mapcreator import config
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
+from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
@@ -403,9 +404,10 @@ def test_leaves_turn_go_or_take_snow(name):
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, **more):
     with pytest.MonkeyPatch.context() as m:
         region = made_up_region(ROUTE.waypoints)
+        region = dataclasses.replace(region, rules=dataclasses.replace(region.rules, right=right))
         m.setattr(ground, "CELLS_M", cells)
         m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
@@ -1585,6 +1587,46 @@ def test_it_s_a_summer_morning_however_the_level_is_started(level):
     info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
     assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
+
+
+def test_a_country_that_drives_on_the_right_gets_the_level_turned_over(level, built, tmp_path):  # noqa: F811
+    out, stats, work = level
+    there = tmp_path / "work"
+    shutil.copytree(work.root, there / work.root.name)
+    track, = (p.parent for p in there.rglob("ATTRIBUTION.txt") if p.parent.parent.name == "05_track")
+    turn_track_over(track)  # as the build leaves such a country's
+    assert a_level(WorkDir(there / work.root.name), tmp_path, right=True) | {"zip_mb": 0} == stats | {"zip_mb": 0}
+    was, now = out / "levels" / "the_block", tmp_path / "levels" / "the_block"
+    assert check.problems(now) == []
+
+    size = len(formats.read_ter((was / "theTerrain.ter").read_bytes())[0])
+    block, = (o for o in check.objects(was) if o["class"] == "TerrainBlock")
+    across = (size - 1) * block["squareSize"]
+    names = {p.relative_to(out / "levels") for p in was.rglob("*") if p.is_file()}
+    assert names == {p.relative_to(tmp_path / "levels") for p in now.rglob("*") if p.is_file()}
+    for path in (f"levels/{n}" for n in sorted(names)):
+        local = path.removeprefix("levels/the_block/")
+        before, after = (out / path).read_bytes(), (tmp_path / path).read_bytes()
+        if local.endswith(".dae"):
+            a, b = (formats.read_dae(t.decode()) for t in (before, after))
+            trees = local.startswith("art/shapes/trees/")
+            for name in a:
+                assert np.allclose(b[name].pos, a[name].pos if trees else a[name].pos * (-1, 1, 1), atol=0.002), local
+                assert np.allclose(np.cross(*(b[name].pos[b[name].tri][:, k] - b[name].pos[b[name].tri][:, 0] for k in (1, 2)))[:, 2],
+                                   np.cross(*(a[name].pos[a[name].tri][:, k] - a[name].pos[a[name].tri][:, 0] for k in (1, 2)))[:, 2], atol=0.05), local
+        elif local.endswith((".json", ".ter")):
+            before, after = (d if local.endswith(".ter") else d.decode() for d in (before, after))
+            assert turn_over.turned(local, before, across) == after, local
+    # The first post is where the last one was, and the driver sits on the other side of the road.
+    (h, _, _), (g, _, _) = (formats.read_ter((r / "theTerrain.ter").read_bytes()) for r in (was, now))
+    turned, = (o for o in check.objects(now) if o["class"] == "TerrainBlock")
+    assert (g == h[:, ::-1]).all() and turned["position"][0] == pytest.approx(-(block["position"][0] + across))
+    assert json.loads((now / "info.json").read_text())["roadRules"]["rightHandDrive"] is False
+
+
+def test_an_unknown_list_of_numbers_isn_t_turned_over_in_silence():
+    with pytest.raises(ValueError, match="whereabouts"):
+        turn_over.turned("main/items.level.json", '{"class": "Thing", "whereabouts": [1, 2, 3]}')
 
 
 @pytest.fixture(scope="module")

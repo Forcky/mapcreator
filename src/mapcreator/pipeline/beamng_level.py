@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -138,17 +138,19 @@ class Level:
     materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
     pictures: dict[str, str] = field(default_factory=dict)
     look: seasons.Look = seasons.Look(seasons.Season.SUMMER)
+    mirrored: bool = False  # it's made in a mirror, and each file of it turned over (`core.beamng.turn_over`)
+    across: float = 0.0  # from its terrain's first post to its last (m)
 
     def path(self, local: str) -> str:
         return f"/levels/{self.name}/{local}"
 
     def put(self, local: str, data: bytes | str) -> None:
-        formats.write(self.root / local, data)
+        formats.write(self.root / local, turn_over.turned(local, data, self.across) if self.mirrored else data)
         self.files.add(local)
 
     def beside(self, path: str, data: bytes | str) -> None:
         """A file beside the level, by its whole path in the zip."""
-        formats.write(self.root.parent.parent / path, data)
+        formats.write(self.root.parent.parent / path, turn_over.turned(path, data) if self.mirrored else data)
         self.others.add(path)
 
     def picture(self, name: str, im: Image.Image, folder: str = "art/textures", kind: str = "color") -> str:
@@ -669,7 +671,8 @@ def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.L
     """Sealed or gravel ground under each side road, so that a car feels one there and no grass comes up through it: in the
     terrain's squares with their middle in it, where they aren't paved already. Any other square that it touches is `MOWN`, where
     grass grows in this `look`."""
-    stored, layers, called = formats.read_ter((level.root / TERRAIN).read_bytes())
+    made = (level.root / TERRAIN).read_bytes()
+    stored, layers, called = formats.read_ter(turn_over.turned(TERRAIN, made) if level.mirrored else made)
     names, grid = land.names, land.grid
     soft = np.array([_feels(n) in SOFT_MODELS for n in names] + [False] * (256 - len(names)))
     strips, under = [np.zeros((0, 3, 3))], []
@@ -1205,7 +1208,8 @@ class OneRoad:
         scratch.mkdir(parents=True, exist_ok=True)
         both, stats = [self.scene, self.far], {}
         self.tree_ground = track_stage._tree_ground(self.work, self.scene)
-        self.added, self.ways = beamng_track.read(self.work, self.scene.frame, {m.name for s in both for m in s.meshes}, scratch)
+        self.added, self.ways = beamng_track.read(self.work, self.scene.frame, {m.name for s in both for m in s.meshes}, scratch,
+                                                 track_stage.built_as_a_mirror(region_of(self.work), self.work))
         self.no_trees = [(d["x"], d["z"]) for d in track_stage._drop_colliders_on_road(both) if d["what"] == "tree"]
         self.no_trees += track_stage._trees_crowding_signs(self.work, both)
         farms = track_stage._FarmGround(self.work, self.c, self.scene)
@@ -1557,9 +1561,6 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu. A
     hillclimb is known by the job's `waypoints`; `lighter` is the job's lighter trees; `joined` are the roads of a track that's
     several, each in its own work folder. Returns what it holds."""
-    if region_of(joined[0].work if joined else work).mirrored:
-        raise ValueError("a road that's driven on the right has no BeamNG level yet: it's built in a mirror, and only the "
-                         "finished files of an Assetto Corsa track are turned over")
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
     for old in (level.root, out / "gameplay"):
@@ -1569,6 +1570,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     first, frame = roads[0], roads[0].scene.frame
     c = {k: np.concatenate([r.c[k] for r in roads]) for k in ("xy", "z")}
     region = region_of(first.work)
+    level.mirrored = region.mirrored
     lon, lat = region.to_lonlat().transform(*c["xy"].mean(axis=0))
     for r in roads:
         r.title = track_stage._title(r.work.read_json("01_route", "runs.json"), name, race_track.venue(r.work), waypoints)
@@ -1586,6 +1588,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             beamng_network.share_out(roads, joined)
         scene, far = (_as_one([getattr(r, which) for r in roads]) for which in ("scene", "far"))
         grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
+        level.across = (grid.size - 1) * grid.cell
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
         land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far)
         waters, as_water = _waters(scene, land)
@@ -1667,8 +1670,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
-        "country": {"nz": "New Zealand", "gb": "United Kingdom"}.get(region.key, "Australia"),
-        "region": "europe" if region.key == "gb" else "asiaPacific",  # by which the game picks its traffic's cars
+        "country": "United Kingdom" if region.key == "gb" else region.country,
+        "region": "europe" if region.north else "asiaPacific",  # by which the game picks its traffic's cars
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1))
     level.put("ATTRIBUTION.txt", _notes(work, title))
