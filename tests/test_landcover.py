@@ -775,3 +775,14 @@ def test_dry_looks_throw_pale_dirt_of_their_own_earth():
     assert wet == textures.tyre_dirt_colours()  # elsewhere nothing changes
     light = lambda c: sum(int(c[i:i + 2], 16) for i in (1, 3, 5))  # noqa: E731
     assert light(dry["DIRT_COLOR_B"]) > 0.75 * light(dry["DIRT_COLOR_A"]) > light(wet["DIRT_COLOR_B"])
+
+
+def test_a_european_road_mostly_over_moor_has_a_tawny_verge():
+    from mapcreator.core import grass
+
+    beside = [grass.HEATH, grass.TUSSOCK, grass.MOOR, grass.PASTURE, grass.PASTURE]
+    moor = grass.on_moor(grass.EUROPE, beside)
+    assert moor.verge == "verge_moor" and moor.texture(grass.BY_KEY[grass.PASTURE]) == grass.EUROPE.texture(
+        grass.BY_KEY[grass.PASTURE])  # its fields stay green
+    assert grass.on_moor(grass.EUROPE, beside[2:]) is grass.EUROPE
+    assert grass.on_moor(grass.TASMANIA, beside) is grass.TASMANIA and grass.on_moor(grass.ALPS, beside) is grass.ALPS

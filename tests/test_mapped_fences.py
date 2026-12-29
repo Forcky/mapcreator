@@ -171,6 +171,21 @@ def test_a_fence_follows_the_ground_and_stops_where_there_is_none():
     assert built.stats["built_m"] == pytest.approx(50, abs=2)
 
 
+@pytest.mark.parametrize("look", [mf.HEDGE, mf.DRYSTONE, mf.TIMBER])
+def test_one_on_a_bank_shows_no_daylight_under_its_lower_side(look):
+    def bank(e, n):
+        return 20 + 0.6 * (np.asarray(n) - N0)
+
+    got, _ = placed(fence((100, 12), (160, 12), look=look, height=1.5))
+    built = mf.build(got, FRAME, bank)
+    for m in built.meshes:
+        e, n, h = FRAME.from_ac(m.positions)
+        over = h - bank(e, n)
+        feet = over < 0.7
+        assert feet.any() and over[feet].max() < -0.1
+        assert over[~feet].max() == pytest.approx(1.5 + 0.6 * mf.THICK_M[look] / 2, abs=0.03)  # its top is level
+
+
 def test_a_car_stops_at_one_near_the_road_but_not_at_rails_or_one_far_off():
     def solid(y, look):
         built = mf.build(placed(fence((100, y), (160, y), look=look, height=mf.HEIGHT_M[look]))[0], FRAME, flat())
