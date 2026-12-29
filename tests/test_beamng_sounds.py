@@ -42,10 +42,11 @@ def test_the_open_sea_is_heard_along_its_shore_and_not_up_a_dock_or_round_a_rock
     x, y = grid.points()
     top = np.where((y < 0) | (np.abs(x) < 40) & (y < 600), -3.0, 2.0)  # the sea to the south, with a dock 80 m wide
     top[(np.abs(x + 300) < 50) & (np.abs(y + 100) < 50)] = 1.0  # a rock
-    line, other = sorted(sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 100), (600, 100)]).buffer(sounds.HEARD_M)), key=lambda at: at[0, 0])
-    for at, (west, east) in ((line, (-990, -40)), (other, (40, 990))):
-        assert at[:, 1].min() > -10 and at[:, 1].max() < sounds.COVE_M + 10 and at[:, 0].min() == pytest.approx(west, abs=30) and at[:, 0].max() == pytest.approx(east, abs=30)
+    line, = sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 100), (600, 100)]).buffer(sounds.HEARD_M))  # on past the dock's mouth
+    assert -10 < line[:, 1].min() and 90 < line[:, 1].max() < sounds.COVE_M + 10 and sorted(line[[0, -1], 0]) == pytest.approx([-990, 990], abs=30)
     assert not sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 1000), (600, 1000)]).buffer(sounds.HEARD_M))
+    top[(np.abs(x) < 80) & (y < 600)] = -3.0  # one twice as wide is two shores
+    assert len(sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 100), (600, 100)]).buffer(sounds.HEARD_M))) == 2
     assert not sounds.shores(grid, top + 9, -0.5, shapely.box(-1000, -500, 1000, 1500))
     _, heard = map(json.loads, sounds.waters("here", water.river("water_1", np.array([[0, 0, 5, 8], [0, 30, 4, 8]]), water.RIVER), [line], -0.5).splitlines())
     n = np.array([[p["x"], p["y"], p["z"]] for p in heard["nodes"]])

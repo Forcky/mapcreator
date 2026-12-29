@@ -39,6 +39,7 @@ HEARD_M = 400.0  # the game plays nothing from further away
 OPEN_SEA_M = 250.0  # there are waves where the water is twice as wide as this: not in a dock or a creek
 SHORE_CELL_M, SHORE_WIDE_M, SHORE_LEAST_M = 8.0, 15.0, 100.0
 COVE_M, ISLAND_M2 = 100.0, 20_000.0  # a shore is heard this far into a cove, and round an island of this size, not a rock
+JOIN_M = 100.0  # and on past a creek's mouth as wide as this
 
 
 def country(look: str, trees: Mapping[str, int], hectares: float) -> str:
@@ -76,7 +77,25 @@ def shores(grid: ground.Grid, top: np.ndarray, sea: float, near: shapely.Geometr
     where = shapely.intersection_all([near, water_s.buffer(-OPEN_SEA_M).buffer(OPEN_SEA_M + COVE_M),
                                       shapely.box(grid.x0, grid.y0, grid.x0 + side, grid.y0 + side)])
     lines = shapely.line_merge(shapely.intersection(shapely.boundary(water_s), where))
-    return [shapely.get_coordinates(line) for line in shapely.get_parts(shapely.simplify(lines, cell)) if line.length >= SHORE_LEAST_M]
+    joined = _joined([shapely.get_coordinates(line) for line in shapely.get_parts(shapely.simplify(lines, cell))])
+    return [line for line in joined if np.hypot(*np.diff(line, axis=0).T).sum() >= SHORE_LEAST_M]
+
+
+def _joined(lines: list[np.ndarray]) -> list[np.ndarray]:
+    """Lines whose ends are near each other as one, the nearest first."""
+    lines = [line for line in lines if len(line) > 1]
+    while len(lines) > 1:
+        ends = np.array([line[[0, -1]] for line in lines]).reshape(-1, 2)
+        apart = np.hypot(*(ends[:, None] - ends[None]).transpose(2, 0, 1))
+        of = np.arange(len(ends)) // 2
+        apart[of[:, None] == of[None]] = np.inf
+        a, b = np.unravel_index(apart.argmin(), apart.shape)
+        if apart[a, b] > JOIN_M:
+            break
+        first, then = lines[a // 2], lines[b // 2]
+        first, then = first if a % 2 else first[::-1], then[::-1] if b % 2 else then
+        lines = [line for k, line in enumerate(lines) if k not in (a // 2, b // 2)] + [np.concatenate([first, then[int(apart[a, b] == 0):]])]
+    return lines
 
 
 def _ribbon(level: str, kind: str, name: str, line: np.ndarray, every: float, sound: str) -> dict:
