@@ -62,6 +62,54 @@ def test_a_main_road_nobody_has_said_is_sealed_is_taken_to_be_if_some_of_it_is_m
     assert maker.find(ways({}, "unclassified"), Counter(), BIG) == []
 
 
+def test_in_britain_a_road_is_sealed_unless_the_map_says_otherwise():
+    def ways(**tags):
+        both = road(highway="unclassified")
+        for way in both:
+            way[1].pop("surface")
+            way[1].update(tags)
+        return both
+
+    assert maker.find(ways(), Counter(), BIG) == []
+    assert len(maker.find(ways(), Counter(), BIG, british=True)) == 1
+    assert maker.find(ways(surface="gravel"), Counter(), BIG, british=True) == []
+
+
+ROADS = """<?xml version="1.0"?><osm version="0.6">
+<node id="1" lat="53.4" lon="-1.8"/><node id="2" lat="53.41" lon="-1.8"/><node id="3" lat="53.42" lon="-1.8"/>
+<way id="11"><nd ref="1"/><nd ref="2"/><tag k="highway" v="trunk"/><tag k="ref" v="A57"/><tag k="name" v="Snake Road"/></way>
+<way id="12"><nd ref="2"/><nd ref="3"/><tag k="highway" v="trunk"/><tag k="ref" v="A624;A57"/></way>
+<way id="13"><nd ref="2"/><nd ref="3"/><tag k="highway" v="tertiary"/><tag k="name" v="Mill Lane"/><tag k="ref" v="C12"/></way>
+<way id="14"><nd ref="1"/><nd ref="3"/><tag k="highway" v="tertiary"/></way></osm>"""
+
+
+@pytest.mark.parametrize("lon, lat, ours", [(-1.8, 53.4, True), (147.3, -42.8, True), (170.5, -45.8, True), (124.5, -10.2, False),
+                                            (2.35, 48.85, False)])
+def test_where_a_road_can_be_built(lon, lat, ours):
+    """In the Peak District, Hobart and Dunedin, and not on Timor or in Paris."""
+    assert finder.is_ours(lon, lat) is ours
+
+
+def test_a_british_main_road_goes_by_its_number(tmp_path):
+    pytest.importorskip("osmium")
+    path = tmp_path / "small.osm"
+    path.write_text(ROADS, encoding="utf-8")
+    ways, _ = finder.read(str(path), maker.make_place_names.NUMBER)
+    assert [(w[0], w[1]["name"], w[1].get("called")) for w in ways] == \
+        [(11, "A57", "Snake Road"), (12, "A624", ""), (13, "Mill Lane", None)]
+    assert [(w[0], w[1]["name"]) for w in finder.read(str(path))[0]] == [(11, "Snake Road"), (13, "Mill Lane")]
+
+
+@pytest.mark.parametrize("called, name", [(("Snake Road", "Snake Road"), "Snake Road (A57)"), (("", ""), "A57"),
+                                          (("Snake Road", ""), "Snake Road (A57)")])
+def test_a_numbered_road_has_its_name_too_where_much_of_it_is_called_that(called, name):
+    ways = road(name="A57")
+    for way, its in zip(ways, called):
+        way[1]["called"] = its
+    (got,) = maker.find(ways, Counter(), BIG)
+    assert got["name"] == name
+
+
 def test_a_road_left_out_by_hand_is_known_by_its_name_and_place(monkeypatch):
     monkeypatch.setattr(maker, "LEFT_OUT", (("Bend Road", 146.0, -37.0, "why"),))
     assert maker.find(road(), Counter(), BIG) == []
@@ -170,6 +218,27 @@ console.log(JSON.stringify(process.argv.slice(3).map((text) => page.find(roads, 
                     str(tmp_path / "roads.json"), "bend", "beeton victoria", "ohara", "otaki", "new zealand", "road", "bend otaki")
     both = ["Bend Road", "O'Hara Road"]
     assert found == [["Bend Road"], ["Bend Road"], ["O'Hara Road"], ["O'Hara Road"], ["O'Hara Road"], both, []]
+
+
+def test_the_page_offers_the_countries_the_service_builds_in():
+    boxes = {"australia": [112, -44, 154, -10], "tasmania": [143.5, -44, 149, -39], "new zealand": [166, -47.5, 179, -34],
+             "britain": [-8.7, 49.8, 1.8, 60.9]}
+    code = """const boxes = JSON.parse(process.argv[2]);
+const all = page.offered(boxes);
+console.log(JSON.stringify([all.map((c) => c.name), [...new Set(all.map((c) => c.file))].length,
+  page.nearest(all, -3, 40).name, page.nearest(all, 172, -43).name, page.nearest(all, 134, -25).name]));"""
+    shut = [boxes[k] for k in ("tasmania", "australia", "new zealand")]
+    assert in_node(code, json.dumps(shut)) == [["Australia", "New Zealand"], 1, "Australia", "New Zealand", "Australia"]
+    assert in_node(code, json.dumps([*shut, boxes["britain"]])) == \
+        [["Australia", "New Zealand", "Britain"], 2, "Britain", "New Zealand", "Australia"]
+
+
+def test_the_roads_of_several_files_are_one_list():
+    row = ["Bend Road", "Aton VIC", 300, 9, 5, 5, [14600000, -3700000], [1460000, -370000]]
+    files = [{"roads": [row, [*row[:2], 150, *row[3:]]]}, {"roads": [["Snake Road (A57)", "Bamford, Derbyshire", 200, *row[3:]]]}]
+    got = in_node("console.log(JSON.stringify(page.read(...JSON.parse(process.argv[2])).map((r) => [r.i, r.score, r.where])))",
+                  json.dumps(files))
+    assert got == [[0, 300, "Aton VIC"], [1, 200, "Bamford, Derbyshire"], [2, 150, "Aton VIC"]]
 
 
 def test_the_page_has_what_the_script_looks_for_and_the_key_has_the_maps_colours():
