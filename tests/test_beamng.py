@@ -1117,6 +1117,12 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert all(np.hypot(*(drawn - at).T).min() < 5 for at in ((100, 0), (210, -100))) and np.hypot(*(drawn - (180, 0)).T).min() > 30
 
 
+def test_a_town_street_s_usual_limit_is_a_whole_number_on_its_country_s_signs():
+    street = {"highway": "residential"}
+    assert beamng_level._limit(street, False) == 50 and beamng_level._limit(street, True) == pytest.approx(30 * 1.609344)
+    assert beamng_level._limit(street | {"maxspeed": "20 mph"}, True) == pytest.approx(20 * 1.609344) and not beamng_level._limit({"highway": "tertiary"}, True)
+
+
 @pytest.mark.parametrize("tags, is_", [
     ({"highway": "residential"}, (5.8, False, (1, 1))),
     ({"highway": "tertiary", "width": "3.5", "lanes": "2"}, (3.5, False, (1, 1))),

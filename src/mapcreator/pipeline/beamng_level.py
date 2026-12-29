@@ -112,7 +112,7 @@ ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 LAYOUT_APART_M = 1.5  # a race track's other layout has left a road when its middle is this far from that road's
 LAYOUT_LEAST_M = 15  # and a shorter way round something is the same road (its places are 1 m apart)
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
-TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
+TOWN_KMH, TOWN_MPH = 50.0, 30.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
 LAMP_CD, LAMP_DEG = {"main": 20_000, "local": 7_700}, (60, 140)
@@ -911,9 +911,10 @@ def _over_a_mesh(land: Land, nodes: np.ndarray, width: float) -> bool:
     return bool(land.covered[at[:, 1], at[:, 0]].any())
 
 
-def _limit(tags: dict) -> float:
+def _limit(tags: dict, mph: bool) -> float:
     """A side road's speed limit in km/h: what's mapped, or a town street's usual one."""
-    return usual_roads.limit_kmh(tags) or (TOWN_KMH if tags.get("highway") == "residential" else 0.0)
+    town = TOWN_MPH * usual_roads.MILE_KM if mph else TOWN_KMH
+    return usual_roads.limit_kmh(tags) or (town if tags.get("highway") == "residential" else 0.0)
 
 
 def _lanes(tags: dict, width: float, along: bool = True) -> tuple[int, int]:
@@ -1205,7 +1206,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
                         routes[k].interpolate(joins[k][-1]))[0], axis=0)
             out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, heights(nodes), width, unseen if on_bridge else loose if gravel else seal, used,
-                                   lanes=lanes, limit=_limit(tags), over_objects=on_bridge or _over_a_mesh(land, nodes, width)))
+                                   lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width)))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
@@ -1584,7 +1585,7 @@ def _road_names(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
     tags = {str(way["id"]): way["tags"] for way in mapped.drawn}
     for o in drivable:
         if (way := re.fullmatch(r"road_(\d+)_\d+", o["name"])) and way[1] in tags:
-            nodes, limit = np.array(o["nodes"]), _limit(tags[way[1]])
+            nodes, limit = np.array(o["nodes"]), _limit(tags[way[1]], mph)
             found.append(road_app.Road(*road_guide.named(tags[way[1]]), nodes[:, :3], float(nodes[0, 3]), limit, limit))
     level.put(road_app.FILE, road_app.names(found, mph))
     for path, data in road_app.app().items():
