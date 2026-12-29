@@ -270,6 +270,26 @@ def test_the_page_offers_another_road_only_where_one_can_be_added():
     assert "innerHTML" not in (STATIC / "joined.js").read_text(encoding="utf-8")
 
 
+def _function(script, name):
+    body = script[script.index(f"function {name}("):]
+    return body[:body.index("\n  }\n")]
+
+
+def test_opening_a_link_to_joined_roads_leaves_it_in_the_address():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    share = _function(script, "updateShare")
+    assert share.index("if (state.loadingRoads)") < share.index("return;") < share.index("setHash(")
+    load = _function(script, "loadRoads")
+    assert load.index("state.loadingRoads = loading") < load.index("setRoute([], false)")  # which clears the points
+    assert "setHash(" not in load and "setHash(roadsHash(roads))" in _function(script, "removeRoad")
+    assert "joined.all().length > 0" in share  # with no other road begun, too
+
+
+def test_the_total_counts_the_road_being_drawn():
+    assert "joined.total(state.routeUsable ? state.routeM : null)" in (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "roads.length + (drawingM === null ? 0 : 1)" in (STATIC / "joined.js").read_text(encoding="utf-8")
+
+
 def test_the_about_page_says_what_ai_cars_and_timing_do_on_joined_roads():
     html = (STATIC / "about.html").read_text(encoding="utf-8")
     assert 'id="joined-roads"' in html
