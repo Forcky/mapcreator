@@ -376,7 +376,7 @@ What their roads are built from (`docs/europe.md`), where it isn't what a Britis
 
 | Need | Dataset | Licence | Notes |
 |---|---|---|---|
-| Elevation (in use) | [LiDAR HD, MNT](https://www.data.gouv.fr/datasets/mnt-lidar-hd), 0.5 m, on 86% of the country, and [RGE ALTI](https://geoservices.ign.fr/rgealti), 1 m, on the rest, in Mapterhorn's tiles | [Licence Ouverte 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0): free to use, change and pass on, commercially too, with the owner named and the data's date, or a link to the data | Still without LiDAR HD: central and eastern Brittany, the Cotentin, the Ardennes and Champagne down to the Saône |
+| Elevation (in use) | [LiDAR HD, MNT](https://www.data.gouv.fr/datasets/mnt-lidar-hd), 0.5 m, on 86% of the country, and [RGE ALTI](https://geoservices.ign.fr/rgealti), 1 m, on the rest, in Mapterhorn's tiles | [Licence Ouverte 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0): free to use, change and pass on, commercially too, with the owner named and the data's date, or a link to the data | LiDAR HD's tiles run on over Monaco, which is built from them too: they're one dataset under one licence. Still without LiDAR HD: central and eastern Brittany, the Cotentin, the Ardennes and Champagne down to the Saône |
 | Lines, posts and signs | The State's instruction on road signs, parts [1](https://equipementsdelaroute.cerema.fr/IMG/pdf/iisr_1epartie_vc_20250904.pdf) and [7](https://equipementsdelaroute.cerema.fr/IMG/pdf/iisr_7epartie_vc_20250404.pdf) | Facts and sizes only | Every sign and line is drawn here |
 
 ## Portugal, Denmark, Sweden, Estonia and Poland

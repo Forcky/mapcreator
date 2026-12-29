@@ -56,7 +56,7 @@ def main() -> int:
         lap = LAPS[track.key] if keep else router.preview(track.waypoints, circuit=not track.climb)
         # The road's name, which a track has of its own, and what kinds of road a run starts and ends on.
         lap = {k: v for k, v in lap.items() if k not in ("name", "ends")}
-        may = {*KEPT, *ON_THE_WAY} if track.climb else set(KEPT)
+        may = {*KEPT, *ON_THE_WAY} if track.climb else {*KEPT, "tunnels"}  # Monaco goes through one
         wrong = lap.keys() - may or (set() if track.climb else {"race_track"} - lap.keys())
         if wrong:
             print(f"{track.key}: not a plain lap of a race track ({', '.join(sorted(wrong))})", file=sys.stderr)

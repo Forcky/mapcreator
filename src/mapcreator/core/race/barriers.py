@@ -441,8 +441,8 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
              karts: bool = False) -> list[dict]:
     """Rail, and tyres in front of it, along each side of the road that has no barrier of its own. One that stands close
     round a corner (`close`) guards only what's behind it: the rule goes on beside it, round a trap for one. A `street`
-    circuit (the `street_walls` fact) has concrete walls instead, close by on both sides and inside its corners too. One
-    for `karts` has nothing inside the lap."""
+    circuit (the `street_walls` fact) has concrete walls instead, or rails where the fact's `kind` says so, close by on
+    both sides and inside its corners too. One for `karts` has nothing inside the lap."""
     straight, corner = ((street["straight_m"], street["corner_m"]) if street else
                         (KART_M, KART_M) if karts else (STRAIGHT_M, CORNER_M))
     clear = min(RULE_CLEAR_M, straight / 2)
@@ -518,14 +518,14 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
                         if piece.length >= MIN_RULE_PIECE_M:
                             got = _up_to_the_brow(shapely.get_coordinates(piece), ctx, traps, closed=keep.all())
                             out.append(shapely.get_coordinates(shapely.simplify(shapely.LineString(got), 0.05)))
-    recs, wall = [], "concrete" if street else "rail"
+    recs, wall = [], street.get("kind", "concrete") if street else "rail"
     common = {"source": "rule", "licence": None, "estimated": True}
     for k, (line, tyres) in enumerate(run for runs in _tyre_runs(ctx, out, links) for run in runs):
         recs.append(_record(f"rule{k:03d}", "tyre" if tyres else wall, line, rows=TYRE_ROWS, backing=wall,
                             **common))
     lines, mapped = [r["xy"] for r in recs], [np.asarray(k, float) for k in known]
-    ended = [_finished(r["xy"], lines[:k] + lines[k + 1:], mapped, road, ctx) if r["kind"] == "rail" else r["xy"]
-             for k, r in enumerate(recs)]
+    ended = [_finished(r["xy"], lines[:k] + lines[k + 1:], mapped, road, ctx) if r["kind"] == "rail" and not street
+             else r["xy"] for k, r in enumerate(recs)]
     return [{**r, "xy": xy} for r, xy in zip(recs, ended)]
 
 

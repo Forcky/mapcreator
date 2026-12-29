@@ -10,7 +10,7 @@ Ninety-five roads were built on 29 Dec 2026 and pass their checks: nine in Norwa
 | Belgium | the laser surveys of Flanders with Brussels, and of Wallonia, 1 m apart, over all of it |
 | Luxembourg | the land registry's laser survey of 2019, half a metre apart, over all of it |
 | Slovakia | the mapping authority's laser survey, 1 m apart, over all of it |
-| France, with Corsica | IGN's laser survey, half a metre apart, over 86% of it, and its older 1 m model over the rest. Not its lands overseas |
+| France, with Corsica and Monaco | IGN's laser survey, half a metre apart, over 86% of it, and its older 1 m model over the rest. Not its lands overseas |
 | Portugal's mainland | the State's laser survey, half a metre apart, over 82% of it. Not offered where it hasn't been: the north-east, strips along the border by Elvas and Barrancos, and pieces round Porto and Braga |
 | Denmark, with Bornholm | the State's laser survey, 0.4 m apart, over all but a strip along the German border with Tønder in it, which isn't offered |
 | Sweden, with Gotland | the mapping authority's laser survey, 1 m apart, over all of it |
@@ -24,7 +24,7 @@ Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A ro
 
 ## Race tracks
 
-Fifty-nine are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+Sixty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
 
 | | |
 |---|---|
@@ -34,6 +34,7 @@ Fifty-nine are in the catalogue by name (`providers/venues/catalogue.py`, `docs/
 | Slovakia | Slovakia Ring (5.93 km) |
 | Germany | The Nürburgring's Grand Prix circuit (5.12 km, and its sprint circuit), the Nordschleife (20.78 km) and the 24 hours' lap over both (25.35 km), the Hockenheimring (4.57 km, with its short and national circuits), the Sachsenring (3.66 km), the Lausitzring (4.60 km) and its oval (3.25 km), Oschersleben (3.67 km), Bilster Berg (4.19 km), the Norisring (2.25 km), Schleiz's Dreieck (3.82 km), Solitude's old lap (11.38 km) and Wackersdorf's kart track (1.20 km) |
 | France | Le Mans' 24 hours' circuit (13.63 km) and the Bugatti circuit (4.17 km), Paul Ricard (5.77 km, its short circuit, and the lap with the chicane on the Mistral straight, 5.86 km), Magny-Cours (4.46 km), Dijon-Prenois (3.73 km, and its short circuit), Pau's streets (2.80 km), Nogaro (3.52 km), Lédenon (3.15 km), the Val de Vienne (3.79 km), Albi (3.57 km), Charade (3.95 km) and its old lap round the Puy de Gravenoire (7.96 km), Croix-en-Ternois (1.81 km), Carole (2.07 km), the Anneau du Rhin (3.49 km), Pau-Arnos (2.97 km), Folembray (2.03 km), Montlhéry's banked bowl of 1924 (2.55 km), Reims' lap of 1952 (7.03 km) and Rouen-Les-Essarts' first lap on public roads, of 1950 to 1954 (5.10 km) |
+| Monaco | The Grand Prix's circuit (3.33 km, where 3.337 is published), with its tunnel, between steel rails |
 | Portugal | Portimão (4.64 km, and the lap with the chicane), Estoril (4.19 km, and the lap round the Tanque corner) and Vila Real's streets (4.76 km) |
 | Denmark | Jyllandsringen (2.27 km, and the short lap) and Ring Djursland (1.74 km) |
 | Sweden | Anderstorp (4.03 km), Mantorp Park (3.11 km), Karlskoga's Gelleråsen (2.35 km), Ring Knutstorp (2.07 km), Kinnekulle Ring (2.06 km) and Falkenberg (1.84 km) |

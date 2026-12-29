@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures
+from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures, tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
@@ -48,6 +48,7 @@ MEETS_M = 0.5  # a node this near the route's line is on it
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
 # The roads under and over the route (`core.crossing_roads`), and the kerbs of its own bridges, with parapets already.
 CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X", "1ROAD_BK")
+TUNNEL_WALL_M = 1.0  # what a tunnel's wall and its portal take beyond the ground inside it
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
@@ -440,6 +441,12 @@ def venue(work: WorkDir) -> race.Venue | None:
     return race.Venue.from_json(work.read_json(ROUTE_STAGE, VENUE)) if path.exists() else None
 
 
+def on_streets(work: WorkDir) -> bool:
+    """Whether the route is a street circuit between walls of its own (the `street_walls` fact)."""
+    place = venue(work)
+    return place is not None and "street_walls" in place.facts
+
+
 def pits(place: race.Venue) -> shapely.Geometry | None:
     """The ground round a race track's pits, PITS_REACH_M from its pit lane and the pit buildings its facts name: its
     paddock, more or less. None where neither is mapped."""
@@ -561,13 +568,17 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
 
 
 def _crossing(meshes: list, frame) -> shapely.Geometry | None:
-    """The outline of the roads drawn under or over the route, and of its own bridges' kerbs (`CROSSING_ROADS`)."""
-    found = []
-    for m in meshes:
-        if m.name.startswith(CROSSING_ROADS):
-            e, n, _ = frame.from_ac(m.positions.astype(float))
-            found.append(shapely.polygons(np.column_stack([e, n])[m.triangles]))
-    return shapely.union_all(shapely.make_valid(np.concatenate(found))) if found else None
+    """The outline of the roads drawn under or over the route, of its own bridges' kerbs (`CROSSING_ROADS`), and of its
+    tunnels with TUNNEL_WALL_M round them: a tunnel's own walls stand where a barrier would."""
+    def outline(ms):
+        tri = [np.column_stack(frame.from_ac(m.positions.astype(float))[:2])[m.triangles] for m in ms]
+        return shapely.union_all(shapely.make_valid(shapely.polygons(np.concatenate(tri))))
+
+    inside = set(tunnels.inside_meshes([m.name for m in meshes]))
+    roads = [m for m in meshes if m.name.startswith(CROSSING_ROADS)]
+    boxes = [m for m in meshes if m.name in inside]
+    found = ([outline(roads)] if roads else []) + ([outline(boxes).buffer(TUNNEL_WALL_M)] if boxes else [])
+    return shapely.union_all(found) if found else None
 
 
 def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:

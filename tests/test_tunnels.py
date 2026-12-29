@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core import bridges, mesh, package, section, tunnels, validate
 from mapcreator.core.scene import LocalFrame
@@ -443,3 +444,14 @@ def test_a_tunnel_left_open_is_a_build_warning(tmp_path, monkeypatch):
     (note,) = validate_stage.tunnel_notes(work)
     assert note == ("Test Road at 0.20 km (4 m) is built as an open cutting, not a covered tunnel: it's shorter than "
                     "6 m.")
+
+
+def test_no_barrier_of_a_race_track_stands_inside_its_tunnel_or_in_its_walls():
+    from mapcreator.pipeline import race_track
+
+    *_, meshes, box, _ = built()
+    taken = race_track._crossing([*meshes, *box], FRAME)
+    beside = HALF + tunnels.KERB_M
+    assert taken.contains(shapely.box(172, -beside, 228, beside))  # rows 170 to 230 are the tunnel
+    assert taken.contains(shapely.box(172, beside, 228, beside + 0.8))
+    assert not taken.intersects(shapely.box(0, -20, 165, 20))
