@@ -333,7 +333,7 @@ def test_two_countries_indexes_join_into_what_one_of_both_would_be(tmp_path):
     forget(au, "land_cover")
     assert index.join_indexes(au, nz, joined)["land_cover"] == 1
     assert len(features.query(joined, "land_cover", boxes[2193], 2193)) == 1
-    with pytest.raises(ValueError, match="overlap"):
+    with pytest.raises(ValueError, match="same place"):
         index.join_indexes(nz, nz, joined)
     forget(nz, "water")
     with pytest.raises(index.IndexUnavailable, match=r"\(water\)"):
