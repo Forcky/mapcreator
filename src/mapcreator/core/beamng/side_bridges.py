@@ -283,7 +283,8 @@ def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[in
                 meets = own.keys() & set(ways[i].nodes)
                 for p in [shapely.Point(own[n]) for n in meets] or shapely.get_parts(shapely.intersection(lines[i], line)):
                     at = float(shapely.line_locate_point(line, p))
-                    if p.geom_type != "Point" or (min(at, b.s[-1] - at) < EASE_M if meets else layers[min(b.ways, key=lambda j: lines[j].distance(p))] <= layers[i]):
+                    over = i not in up or layers[min(b.ways, key=lambda j: lines[j].distance(p))] > layers[i]  # what's no bridge of ours is on the ground
+                    if p.geom_type != "Point" or (min(at, b.s[-1] - at) < EASE_M if meets else not over):
                         continue
                     xy = np.array([[p.x, p.y]])
                     z = float((done[i].height(xy, 3.0) if i in up else height(xy))[0])

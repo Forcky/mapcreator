@@ -1184,7 +1184,8 @@ def test_an_overpass_has_room_for_what_goes_under_it():
         assert b.top[[0, -1]] == pytest.approx(1.0) and np.abs(slope).max() <= side_bridges.STEEPEST + 1e-6
         assert np.abs(np.diff(slope)).max() < 0.03 and b.gap == pytest.approx(b.top - 0.1)  # a curve at its foot and at its crest
     assert side_bridges.over_roads(found, ways, [1, 2, 0, 0, 0, 0, 0], level, {0, 1}) == found  # the route's own track has those
-    assert all(np.array_equal(a.top, b.top) for a, b in zip(found, side_bridges.over_roads(found, ways, [0] * 7, level, set())))
+    low, high = side_bridges.over_roads(found, ways, [0, 0, *[3] * 5], level, set())  # which of two bridges is higher isn't known, but the rest is on the ground
+    assert at(low, 80, 0) >= 4.6 - 0.05 and at(high, 150, 60) >= 4.6 - 0.05 and at(high, 150, 0) < 4.6 + side_bridges.DEPTH_M
 
 
 def test_where_an_overpass_has_no_length_to_be_lifted_it_is_level_with_what_it_crosses():
