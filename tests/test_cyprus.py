@@ -7,7 +7,7 @@ import pytest
 from pyproj import Transformer
 
 from mapcreator import config, regions
-from mapcreator.core import furniture, grass, houses, species, usual_roads, woods
+from mapcreator.core import buildings, furniture, grass, houses, keep_right, species, usual_roads, woods
 from mapcreator.core.road_rules import CYPRUS as RULES
 from mapcreator.providers.mapterhorn import TILES
 from mapcreator.regions import cyprus
@@ -31,9 +31,10 @@ def test_it_goes_as_far_as_the_survey_did():
                "north Nicosia": (33.36, 35.2), "north of Athienou": (33.47, 35.03), "Lebanon": (35.5, 33.9)}
     assert [k for k, p in inside.items() if not cyprus.CYPRUS.contains(*p)] == []
     assert [k for k, p in outside.items() if cyprus.CYPRUS.contains(*p)] == []
-    survey, = cyprus._fine(config.load())
-    to = Transformer.from_crs(4326, cyprus.EPSG, always_xy=True)
-    assert survey.cover(*to.transform(*np.array([NICOSIA, outside["Kyrenia"]]).T)).tolist() == [True, False]
+    for epsg in (cyprus.EPSG, keep_right.plan(cyprus.EPSG)):  # and as one that drove on the right would be built
+        survey, = cyprus._fine(config.load(), epsg)
+        to = Transformer.from_crs(4326, epsg, always_xy=True)
+        assert survey.cover(*to.transform(*np.array([NICOSIA, outside["Kyrenia"]]).T)).tolist() == [True, False]
     assert survey.attributions == (cyprus.SURVEY, TILES)
     assert cyprus.SURVEY.licence == "CC BY 4.0"
 
@@ -58,3 +59,10 @@ def test_its_houses_are_rendered_under_flat_roofs_or_red_tiles():
     style = cyprus.CYPRUS.houses(np.array([[500_000.0, 3_860_000.0]]))
     assert {name for name, _ in style.walls} <= set(houses.WALLS) and style.roofs == (("tiles_terracotta", 1.0),)
     assert 0.3 < style.flat < 0.8
+    assert {name for name, _ in style.offices} < set(buildings.OFFICE_WALLS) and "office_brick" not in dict(style.offices)
+
+
+def test_palms_grow_by_the_coast_and_not_in_the_hills():
+    coast, hills = cyprus._planting((32.42, 34.78)), cyprus._planting((32.87, 34.92))  # Paphos, and under Mount Olympus
+    assert woods.PALM in coast.families[woods.TOWN[0]] and coast.wild == hills.wild
+    assert not any(woods.PALM in families for families in hills.families.values())

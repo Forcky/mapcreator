@@ -17,7 +17,7 @@ import shapely
 
 from mapcreator import regions
 from mapcreator.config import Settings
-from mapcreator.core import grass, woods
+from mapcreator.core import grass, keep_right, woods
 from mapcreator.core.houses import Houses, rows
 from mapcreator.core.lcdb import TUSSOCK_FROM_M, Planting
 from mapcreator.core.road_rules import RoadRules
@@ -32,16 +32,16 @@ log = logging.getLogger(__name__)
 class Country:
     key: str
     name: str
-    epsg: int
+    epsg: int  # a UTM zone's
     bbox: tuple[float, float, float, float]  # west, south, east, north (lon/lat)
     # Its own heights, the best first, as `NationalElevation` takes them; that credits the ones a road used.
-    fine: Callable[[Settings], list]
+    fine: Callable[[Settings, int | str], list]  # ...given the CRS the road is built in
     rules: RoadRules
-    planting: Planting
+    planting: Callable[[tuple[float, float]], Planting]  # what grows round a road whose middle is at a longitude and latitude
     height_datum: str
     rough_from_m: float = TUSSOCK_FROM_M  # open land no map says anything of is farmed below this and wild from it
     rail_rise_m: float = 0.76  # a platform's height above the rails
-    canopy: Callable[[Settings], object] | None = None
+    canopy: Callable[[Settings, int | str], object] | None = None  # likewise
     drystone: bool = False  # whether a field's walls are of stone laid with no mortar
     houses: Callable[[tuple[float, float]], Houses] | None = None  # how houses look at a longitude and latitude
     look: grass.Look = field(default=grass.EUROPE, hash=False)
@@ -52,6 +52,8 @@ class Country:
 
 
 def region(country: Country) -> regions.Region:
+    if country.rules.right:
+        country = replace(country, epsg=keep_right.plan(country.epsg))
     epsg = country.epsg
     r = regions
     return r.Region(**{
@@ -61,8 +63,9 @@ def region(country: Country) -> regions.Region:
             elevation=lambda settings: _elevation(country, settings), attributions=(OSM,),
             far_heights=lambda settings, epsg, overview: (glo30.Glo30(settings.cache_dir, epsg, overview=overview),
                                                           glo30.ATTRIBUTION),
-            canopy=country.canopy, building_records=lambda bbox, settings: _building_records(country, bbox, settings),
-            houses=(lambda xy: _houses(country, xy)) if country.houses else None,
+            canopy=(lambda settings: country.canopy(settings, epsg)) if country.canopy else None,
+            building_records=lambda bbox, settings: _building_records(country, bbox, settings),
+            houses=(lambda xy: country.houses(_middle(country, xy))) if country.houses else None,
             buildings=lambda bbox, settings: _footprints(country, bbox, settings), buildings_attribution=OSM_BUILDINGS,
             petrol_stations=r._osm_petrol_stations(epsg), car_parks=r._osm_car_parks(epsg),
             sports_grounds=r._osm_sports_grounds(epsg), playgrounds=r._osm_playgrounds(epsg), sand=r._osm_sand(epsg),
@@ -84,19 +87,19 @@ def region(country: Country) -> regions.Region:
 def _elevation(country: Country, settings: Settings):
     from mapcreator.providers.ga.dem_5m import NationalElevation
 
-    return NationalElevation(settings.cache_dir, country.epsg, fines=country.fine(settings),
+    return NationalElevation(settings.cache_dir, country.epsg, fines=country.fine(settings, country.epsg),
                              coarse=glo30.Glo30(settings.cache_dir, country.epsg), coarse_credit=glo30.ATTRIBUTION)
 
 
-def _houses(country: Country, xy: np.ndarray) -> Houses:
-    """How houses look at the middle of a route."""
-    return _houses_at(country, *np.asarray(xy, float)[len(xy) // 2, :2])
-
-
-def _houses_at(country: Country, x: float, y: float) -> Houses:
+def _lonlat(country: Country, x: float, y: float) -> tuple[float, float]:
     from pyproj import Transformer
 
-    return country.houses(Transformer.from_crs(country.epsg, 4326, always_xy=True).transform(x, y))
+    return Transformer.from_crs(country.epsg, 4326, always_xy=True).transform(x, y)
+
+
+def _middle(country: Country, route_xy) -> tuple[float, float]:
+    """The longitude and latitude of a road's middle, for what differs from one end of a country to the other."""
+    return _lonlat(country, *np.asarray(route_xy, float)[len(route_xy) // 2, :2])
 
 
 def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
@@ -104,7 +107,7 @@ def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
 
     drystone, stone_towns = DRYSTONE if country.drystone else "", False
     if country.drystone and country.houses:
-        walls = _houses_at(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2).walls
+        walls = country.houses(_lonlat(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)).walls
         stone, brick = (sum(share for look, share in walls if look.startswith(of)) for of in ("stone", "brick"))
         stone_towns = stone > brick
         if stone_towns and dict(walls).get("stone_buff", 0.0) > stone / 2:
@@ -186,7 +189,8 @@ def _vegetation(country: Country, centre_xy, settings: Settings):
     from mapcreator.core.lcdb import PASTURE_CODE, LcdbMap
 
     found = _land_cover(country, centre_xy, settings)
-    return LcdbMap(found or [], (OSM_LAND_COVER,) if found else (), elsewhere=PASTURE_CODE, planting=country.planting)
+    return LcdbMap(found or [], (OSM_LAND_COVER,) if found else (), elsewhere=PASTURE_CODE,
+                   planting=country.planting(_middle(country, centre_xy)))
 
 
 def _farms(country: Country, centre_xy, reach_m: float, settings: Settings):

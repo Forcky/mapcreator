@@ -16,7 +16,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, bridges, dem_age, junctions, rail_and_paths, scenery, stubs, tunnels, validate
+from mapcreator.core import ai_line, bridges, dem_age, junctions, rail_and_paths, scenery, stubs, tunnels, turn_over, validate
 from mapcreator.core import crossing_roads as crossing_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import ramps as ramps_core
@@ -425,11 +425,13 @@ def board_counts(work: WorkDir) -> dict[str, int] | None:
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ring_checks, ring_exits = roundabout_checks(job, work)
-    rep = validate.track_folder(work.root / track_stage.STAGE / job.track_id, allow_tight_bends=job.allow_tight_bends,
-                                road_radius=road_radius(job, work),
-                                junctions=junction_checks(job, work) + ring_exits + ramp_checks(job, work),
-                                roundabouts=ring_checks, crossing=crossing_check(work), bridges=bridge_checks(work),
-                                signed_decks=signed_decks(work), board_counts=board_counts(work))
+    with turn_over.as_built(work.root / track_stage.STAGE / job.track_id,
+                            track_stage.built_as_a_mirror(job_region(job.waypoints), work)) as folder:
+        rep = validate.track_folder(folder, allow_tight_bends=job.allow_tight_bends,
+                                    road_radius=road_radius(job, work),
+                                    junctions=junction_checks(job, work) + ring_exits + ramp_checks(job, work),
+                                    roundabouts=ring_checks, crossing=crossing_check(work), bridges=bridge_checks(work),
+                                    signed_decks=signed_decks(work), board_counts=board_counts(work))
     rings = _roundabouts(job, work)
     if rings:
         rep.warnings.append(f"The route passes {len(rings)} roundabout{'s' if len(rings) != 1 else ''} "

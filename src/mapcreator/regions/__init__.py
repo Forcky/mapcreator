@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib import import_module
@@ -44,6 +45,7 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
+from mapcreator.core import keep_right, latin, usual_roads
 from mapcreator.core.road_rules import AUSTRALIA as AUSTRALIAN_RULES
 from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
@@ -60,7 +62,7 @@ FINE_DEM_M = 5.0
 class Region:
     key: str
     name: str
-    epsg: int  # metric CRS the pipeline works in
+    epsg: int | str  # metric CRS the pipeline works in; in PROJ's words where it's one in a mirror (`core.keep_right.plan`)
     bbox: tuple[float, float, float, float]  # west, south, east, north (WGS84)
     elevation: Callable[[Settings], object]
     attributions: tuple[Attribution, ...]
@@ -245,6 +247,20 @@ class Region:
     def north(self) -> bool:
         """Whether it's north of the equator, where autumn comes in October."""
         return self.bbox[1] > 0
+
+    @property
+    def mirrored(self) -> bool:
+        """Whether its roads are built in a mirror, for a country that drives on the right (`core.keep_right`)."""
+        return self.rules.right
+
+    def read(self, data: dict) -> dict:
+        """Roads as OpenStreetMap has them (`providers.osm.roads`), with the tags the build goes by: its left and right
+        in this region's plan, names in letters a sign can have, and what's usual there (`core.usual_roads`)."""
+        return usual_roads.on(keep_right.read(latin.names(data), self.epsg), self.rules.usual)
+
+    def faces(self, texture: str, image, cells: Mapping[str, tuple[float, float, float, float]]):
+        """A picture for its signs, with the words back to front in a mirror (`core.keep_right.faces`)."""
+        return keep_right.faces(texture, image, cells) if self.mirrored else image
 
     def to_xy(self) -> Transformer:
         return Transformer.from_crs(LONLAT_CRS, self.epsg, always_xy=True)

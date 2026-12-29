@@ -5,7 +5,7 @@ from __future__ import annotations
 import shapely
 from pyproj import Transformer
 
-from mapcreator.core import section, streets, usual_roads
+from mapcreator.core import keep_right, section, streets, usual_roads
 from mapcreator.core.junctions import driveway_width
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import roads
@@ -25,7 +25,7 @@ def _read(settings, bbox, epsg: int, sources, make) -> list[streets.Street]:
     box = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform_bounds(*bbox, densify_pts=21)
     to_xy = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
     out = []
-    for data in (source(box, settings) for source in sources):
+    for data in (keep_right.read(source(box, settings), epsg) for source in sources):
         nodes = [e for e in data["elements"] if e["type"] == "node"]
         if not nodes:
             continue

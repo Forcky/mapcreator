@@ -24,6 +24,7 @@ import numpy as np
 import shapely
 from pyproj import Transformer
 
+from mapcreator.core import keep_right
 from mapcreator.providers.base import LONLAT_CRS
 
 POINT, LINE, AREA = "point", "line", "area"
@@ -350,5 +351,6 @@ def query(index_path, kind: str, bbox: tuple[float, float, float, float], epsg: 
         g = shapely.transform(shapely.from_wkb(blob), lambda c: np.column_stack(to_xy.transform(*c.T)))
         g = g if g.is_valid else shapely.make_valid(g)
         if g.intersects(box):
-            out.append(Feature(json.loads(tags_json), g, osm_type, osm_id))
+            tags = json.loads(tags_json)
+            out.append(Feature(keep_right.tags(tags) if keep_right.is_plan(epsg) else tags, g, osm_type, osm_id))
     return out

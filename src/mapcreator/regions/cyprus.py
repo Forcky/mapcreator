@@ -55,22 +55,32 @@ _SEA = (
 SURVEYED = shapely.Polygon(_line(_EDGE) + _line(_SEA)).difference(shapely.box(33.438, 35.01, 33.494, 35.05))
 
 
-def _surveyed(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+def _fine(settings: Settings, epsg: int | str) -> list:
     from pyproj import Transformer
 
-    return shapely.contains_xy(SURVEYED, *Transformer.from_crs(EPSG, 4326, always_xy=True).transform(x, y))
+    def surveyed(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return shapely.contains_xy(SURVEYED, *lonlat.transform(x, y))
 
-
-def _fine(settings: Settings) -> list:
-    return [Mapterhorn(settings.cache_dir, EPSG, name="cyprus_1m", zoom=16, credit=SURVEY, cover=_surveyed,
+    lonlat = Transformer.from_crs(epsg, 4326, always_xy=True)
+    return [Mapterhorn(settings.cache_dir, epsg, name="cyprus_1m", zoom=16, credit=SURVEY, cover=surveyed,
                        user_agent=settings.user_agent)]
 
 
 # Rendered blocks and stone walls, under flat roofs or red tiles (estimates).
 HOUSES = Houses((("harling", 0.75), ("stone_buff", 0.25)), (("tiles_terracotta", 1.0),), pitch_deg=(18.0, 26.0), two_floors=0.6,
-                gabled=0.4, flat=0.55, overhang_m=0.35, chimneys=0.25)
+                gabled=0.4, flat=0.55, overhang_m=0.35, chimneys=0.25,
+                offices=(("office_render", 0.85), ("office_glass", 0.1), ("office_sandstone", 0.05)))
+
+
+# The Troodos hills from about 400 m up, where a village's gardens have no palms.
+HILLS = shapely.Polygon([(32.45, 35.09), (32.48, 34.87), (32.72, 34.8), (33.0, 34.8), (33.3, 34.86), (33.3, 34.98), (33.0, 35.06)])
+
+
+def _planting(lonlat: tuple[float, float]):
+    return woods.MEDITERRANEAN_HILLS if HILLS.contains(shapely.Point(lonlat)) else woods.MEDITERRANEAN
+
 
 CYPRUS = region(Country(
     key="cy", name="Cyprus", epsg=EPSG, bbox=tuple(SURVEYED.bounds), outline=SURVEYED, fine=_fine, rules=RULES,
-    planting=woods.MEDITERRANEAN, rough_from_m=600.0, houses=lambda lonlat: HOUSES, height_datum="MSL",
+    planting=_planting, rough_from_m=600.0, houses=lambda lonlat: HOUSES, height_datum="MSL",
     ground_of=woods.DRY_GROUND_OF, look=grass.MEDITERRANEAN, bushes=woods.DRY_BUSHES))

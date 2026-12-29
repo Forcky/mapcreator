@@ -8,6 +8,8 @@ moor, are round figures of our own: the map doesn't say.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from mapcreator.core import shrubs, species
@@ -41,15 +43,17 @@ def planting(wood: tuple[str, ...], planted: tuple[str, ...] = (C, C, C, P)) -> 
 
 
 # Round the Mediterranean. Pine forest (Aleppo, Calabrian and black pine) as `species.PINE`; golden and holm oak, olive and
-# carob as `species.EVERGREEN`; in towns pines, palms and planes as well. Its grass is straw from May to October, and so is
+# carob as `species.EVERGREEN`; in towns pines, planes and, by the coast, palms as well. Its grass is straw from May to October, and so is
 # the ground here: fields, verges and hillsides alike. Low thorny scrub stands thick where the map says scrub, and through
 # the heath the map calls garrigue.
 E, PALM = species.EVERGREEN, species.PALM_DATE
-MEDITERRANEAN = Planting(
-    families={**dict.fromkeys(TOWN, (E, E, E, species.DECIDUOUS, P, PALM)),
+MEDITERRANEAN_HILLS = Planting(
+    families={**dict.fromkeys(TOWN, (E, E, E, species.DECIDUOUS, P)),
               **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), (E,)), WOOD: (P, P, P, P, E), BROADLEAVED: (E,),
               NEEDLELEAVED: (P,), MARSH: (W,), SALTMARSH: (E,), BOG: (P,)},
     wild=(P, P, P, P, E), scrub=(E,), tall_m={E: 12.0}, tall=P, street=E)
+MEDITERRANEAN = replace(MEDITERRANEAN_HILLS, families={
+    **MEDITERRANEAN_HILLS.families, **dict.fromkeys(TOWN, (E, E, E, species.DECIDUOUS, P, PALM))})
 DRY_GROUND_OF = {**GROUND_OF, GRAZED: PASTURE_DRY, WILD_GRASS: PASTURE_DRY, GREEN_CROP: CROP, SCRUB: HEATH}
 DRY_BUSHES = {HEATH: (0.3, 1.3, shrubs.BUSH), PASTURE_DRY: (0.02, 1.0, shrubs.BUSH)}
 

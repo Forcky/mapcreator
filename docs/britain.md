@@ -63,14 +63,28 @@ Left out, because each was measured in Australian streets or follows an Australi
 
 ## Another country
 
-Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look. Read the surveys' own licences first. A country that drives on the right needs more than that: nothing here mirrors a road yet.
+Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look. Read the surveys' own licences first. Names in Greek are put in the Latin letters the signs there have as well (`core/latin.py`).
+
+### Driving on the right
+
+Set `right=True` in the country's `RoadRules` and give it a UTM zone; the rest follows.
+
+The builder only knows how to make a road that's driven on the left. A road driven on the right is one of those in a mirror, so it's built as one, and the finished files are turned over at the end:
+
+- `core/keep_right.plan` is the UTM zone with its eastings running west. Every stage works in it as in any other plan. `Country.fine` and `Country.canopy` are given it, and a source must use the one it's given, not the country's own.
+- What the map says of left and right (`sidewalk:left`, `turn:lanes`, `direction`) is changed over as it's read: `Region.read` for roads, `keep_right.tags` for anything else.
+- Words on signs are drawn back to front (`Region.faces`), so they read the right way at the end. **A new sign with words on it has to be added to `keep_right.WORDED`.**
+- `core/turn_over.py` turns over the models, the AI lines, the map, the trees, the cameras, the guide and the lists beside the track. **A new file with places in it has to be added there.**
+- The checks turn a copy back and hold that against what was planned.
+
+Two Cypriot roads were built both ways on 29 Dec 2026 to try it, from the same heights. The ground, the rails and the houses stand in the same places, the lanes and signs are on the other side, and both pass their checks. Neither has been driven in the game. BeamNG levels aren't turned over yet, so `pipeline/beamng_level.py` refuses such a road.
 
 ## Hosting it
 
 What a service needs before it can offer Britain.
 
 1. **The router** needs Britain's roads.
-2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use. A country's neighbours join the same way (`docs/deploy.md`).
+2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use. Britain's took 58 minutes and 6.4 GB of memory, and is 10.7 GB. A country's neighbours join the same way (`docs/deploy.md`).
 3. **The worker's allowlist** needs three more hosts, each of which serves the one thing: `download.mapterhorn.com` (heights), `srsp-open-data.s3.eu-west-2.amazonaws.com` (Scotland's newer heights, and its trees) and `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` (30 m heights).
 4. **The switch** is `COUNTRIES` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
 5. **The map page's names and twisty roads.** Each is in a folder of Britain's own under `service/static/vendor/`, which the page reads only where the service offers Britain, so nobody else's search gets slower. With osmium's Python package (`pip install -e ".[osm]"`), from Britain's extract:

@@ -29,12 +29,12 @@ OUTLINE = shapely.Polygon([
     (-6.6, 49.8), (0.3, 49.8), (0.5, 50.3), (0.9, 50.6), (1.4, 51.0), (1.55, 51.1), (1.85, 51.35), (1.85, 60.95)])
 
 
-def _fine(settings: Settings) -> list:
+def _fine(settings: Settings, epsg: int | str) -> list:
     return [heights.ground(settings.cache_dir, settings.user_agent)]
 
 
-def _canopy(settings: Settings):
-    return scotland.Canopy(settings.cache_dir, grid.EPSG, user_agent=settings.user_agent)
+def _canopy(settings: Settings, epsg: int | str):
+    return scotland.Canopy(settings.cache_dir, epsg, user_agent=settings.user_agent)
 
 
 # The houses, by what's quarried or fired nearby (estimates): shares of the walls and of the roofs.
@@ -67,8 +67,9 @@ def _houses(lonlat: tuple[float, float]) -> Houses:
     return WHITE if lon < -3.2 and lat <= 51.3 else BRICK
 
 
+WOODS = woods.planting(wood=(woods.D, woods.D, woods.D, woods.D, woods.D, woods.C))
 BRITAIN = region(Country(
     key="gb", name="Britain", epsg=grid.EPSG, bbox=BBOX, outline=OUTLINE, fine=_fine, rules=RULES,
-    planting=woods.planting(wood=(woods.D, woods.D, woods.D, woods.D, woods.D, woods.C)), rough_from_m=300.0,
+    planting=lambda lonlat: WOODS, rough_from_m=300.0,
     canopy=_canopy, drystone=True, houses=_houses, rail_rise_m=0.915, height_datum="ODN",
     more={"asphalt_footpaths": True}))

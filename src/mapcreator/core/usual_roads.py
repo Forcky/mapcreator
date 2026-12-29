@@ -102,4 +102,9 @@ BRITAIN = UsualRoads(
               "residential": 3.6, "living_street": 3.2, "road": 3.0},
     unsaid_m={"motorway": 7.3, "trunk": 7.3, "primary": 6.7, "secondary": 6.1, "tertiary": 5.0, "unclassified": 3.5,
               "residential": 5.5, "living_street": 5.0, "road": 3.5})
-CYPRUS = BRITAIN  # until its own are measured
+# Few Cypriot roads have a width mapped (560, 21 Dec 2026): streets 6 to 8 m, the middle of two-lane ones 6, minor roads 4 to 5.
+# The B and E roads', most of which are mapped with two lanes, are estimates.
+CYPRUS = UsualRoads(
+    lane_m={**BRITAIN.lane_m, "primary": 3.5, "tertiary": 2.75}, single_m=BRITAIN.single_m,
+    unsaid_m={"motorway": 7.3, "trunk": 7.3, "primary": 7.0, "secondary": 6.2, "tertiary": 5.5, "unclassified": 4.5,
+              "residential": 6.5, "living_street": 5.0, "road": 4.5})

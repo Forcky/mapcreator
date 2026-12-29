@@ -46,6 +46,7 @@ class Houses:
     overhang_m: float = 0.25
     chimneys: float = 0.8
     least_m2: float = 34.0  # in a town, an outline nobody named is a shed under this
+    offices: tuple[tuple[str, float], ...] = ()  # of `buildings.OFFICE_WALLS`, tall blocks of flats' too; none: Australia's
 
 
 def pick(u: float, shares: Sequence[tuple[str, float]]) -> str:

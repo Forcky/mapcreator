@@ -37,6 +37,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, playgrounds, sports_grounds, street_items
+from mapcreator.core import closures as closures_core
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -2322,7 +2323,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     textures = {}
     if furn:
         textures[furniture.MATERIAL] = str(out / "furniture.png")
-        atlas.image.save(textures[furniture.MATERIAL])
+        region.faces(furniture.MATERIAL, atlas.image, atlas.cells).save(textures[furniture.MATERIAL])
     # Traffic signals and street-name blades (`core.signals`), at the corners of the junctions, clear of the mouths
     # the furniture keeps out of; but a lay-by, a bus lane or another service way running beside the route, whose
     # "mouth" is its whole length, doesn't keep a junction's corner post away (`signals.ALONGSIDE_MOUTH_M`).
@@ -2342,7 +2343,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, SIGNALS, {"version": signals.FORMAT_VERSION, "drawn": sig.records})
     if sig.atlas is not None:
         textures[signals.TEXTURE] = str(out / f"{signals.TEXTURE}.png")
-        sig.atlas.image.save(textures[signals.TEXTURE])
+        region.faces(signals.TEXTURE, sig.atlas.image, sig.atlas.cells).save(textures[signals.TEXTURE])
     # Regulatory signs and zebra crossings (`core.signs`): GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY
     # from `oneway`, pedestrian crossings' signs and stripes; kept out of the same mouths as the signals' posts.
     # And the signs the road authority records one by one (`core.sign_boards`), which stand instead where it has all.
@@ -2368,7 +2369,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, SIGNS, {"version": signs_core.FORMAT_VERSION, "drawn": sgn.records})
     if sgn.atlas is not None:
         textures[signs_core.TEXTURE] = str(out / f"{signs_core.TEXTURE}.png")
-        sgn.atlas.image.save(textures[signs_core.TEXTURE])
+        region.faces(signs_core.TEXTURE, sgn.atlas.image, sgn.atlas.cells).save(textures[signs_core.TEXTURE])
     (out / SIGN_BOARDS).unlink(missing_ok=True)
     if names:
         ids = {q.sign.id for q in names}
@@ -2409,7 +2410,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, BUS_STOPS, {"version": bus_core.FORMAT_VERSION, **bus.stats, "drawn": bus.records})
     if bus.atlas is not None:
         textures[bus_core.TEXTURE] = str(out / f"{bus_core.TEXTURE}.png")
-        bus.atlas.image.save(textures[bus_core.TEXTURE])
+        region.faces(bus_core.TEXTURE, bus.atlas.image, bus.atlas.cells).save(textures[bus_core.TEXTURE])
     # Lane arrows (`core.lane_marks`) where OSM maps the lanes one by one, and the lines of three lanes or more.
     (out / LANES).unlink(missing_ok=True)
     in_mouth = mouths["L"] | mouths["R"] if mouths is not None else np.zeros(len(c["s"]), bool)
@@ -2526,14 +2527,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                           "drawn": level.records})
     if level.atlas is not None:
         textures[railways.TEXTURE] = str(out / f"{railways.TEXTURE}.png")
-        level.atlas.image.save(textures[railways.TEXTURE])
+        region.faces(railways.TEXTURE, level.atlas.image, level.atlas.cells).save(textures[railways.TEXTURE])
     # The closures placed and checked above, last, as before.
     (out / CLOSURES).unlink(missing_ok=True)
     if closed is not None:
         meshes += closed.meshes
         for name, image in closed.textures.items():
             textures[name] = str(out / f"{name}.png")
-            image.save(textures[name])
+            region.faces(name, image, closures_core.atlas().cells).save(textures[name])
         work.write_json(STAGE, CLOSURES, {"version": 1, "closures": closed.records})
         junction_stats["closures"] = closed.stats
 
@@ -2682,7 +2683,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes += taped.meshes
         for name, image in taped.textures.items():
             textures[name] = str(out / f"{name}.png")
-            image.save(textures[name])
+            region.faces(name, image, closures_core.atlas().cells).save(textures[name])
         work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
         junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 

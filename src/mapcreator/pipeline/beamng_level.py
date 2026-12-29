@@ -919,7 +919,7 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
     lonlat, to_xy = region.to_lonlat(), region.to_xy()
     cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
     lon, lat = lonlat.transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
-    data = usual_roads.on(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings), region.rules.usual)
+    data = region.read(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings))
     at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
     near = route.simplify(0.1)  # a route has a point every metre: too many to measure to
@@ -1320,6 +1320,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
           season: seasons.Season = seasons.Season.SUMMER, lighter: bool = False) -> dict:
     """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu.
     `lighter` is a job's lighter trees. Returns what it holds."""
+    if region_of(work).mirrored:
+        raise ValueError("a road that's driven on the right has no BeamNG level yet: it's built in a mirror, and only the "
+                         "finished files of an Assetto Corsa track are turned over")
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
     for old in (level.root, out / "gameplay"):

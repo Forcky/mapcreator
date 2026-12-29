@@ -499,7 +499,8 @@ def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = No
     elif kind == "parking":
         wall = street_wall = CAR_PARK_WALL
     else:
-        wall = OFFICE_WALLS[_pick(u[4], OFFICE_WALL_P["city" if dense else "country" if rural else "town"])]
+        wall = (houses.pick(u[4], style.offices) if style and style.offices else
+                OFFICE_WALLS[_pick(u[4], OFFICE_WALL_P["city" if dense else "country" if rural else "town"])])
         street_wall = SHOPFRONT if kind == "commercial" or dense else wall
     if roof == "flat":
         roof_material = FLAT_ROOF if parapet >= PARAPET_M else "zincalume"

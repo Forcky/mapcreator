@@ -650,7 +650,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     materials = {"walls": Material("walls", "walls")}
     for name in buildings_core.materials_used(meshes):
         textures[name] = out / f"{name}.png"
-        buildings_core.texture(name).save(textures[name])
+        region.faces(name, buildings_core.texture(name), canopies.PATCHES).save(textures[name])
         materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes + landmark_meshes}):
         materials[name] = landmarks.material(name)

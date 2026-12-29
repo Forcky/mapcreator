@@ -79,7 +79,8 @@ Geofabrik extract (.osm.pbf) ──build once (pyosmium)──▶ index (SQLite)
 src/mapcreator/
   core/        centreline, circuit, start_line, profile, section, mesh, scene, scenery, sprites, textures, roadside, kn5, ai_line,
                layout, package, validate, grass, grassfx, junctions, stubs, roundabouts, closures, police_car,
-               stub_closures, stage_boards and network; race/: what stands beside a race track, a module per item
+               stub_closures, stage_boards and network; keep_right and turn_over: countries that drive on the right
+               (`docs/britain.md`); race/: what stands beside a race track, a module per item
                (data-agnostic: arrays and geometry in, meshes and files out)
   providers/   one package per source; each declares its licence and attribution
                base, raster (windowed reads and tile cache)

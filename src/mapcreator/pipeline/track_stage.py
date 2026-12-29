@@ -39,13 +39,13 @@ from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, distance_signs, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, online, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines,
                              signals, signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
-                             school_zones, snow, stub_closures, stubs, textures, town_names, tram_wires, treefx, validate)
+                             school_zones, snow, stub_closures, stubs, textures, town_names, tram_wires, treefx, turn_over, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_EDGE_M, Layout, RaceGrid, RoadModel,
                                     gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
                                     logic_dummies, queue_m, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, name_from_id
-from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
+from mapcreator.pipeline import (drawn_once, joins, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
                                  section_stage, winter)
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -293,6 +293,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     place = race_track.venue(work)
     title = _title(runs, job.track_id, place, job.waypoints)
     lonlat = region.to_lonlat()
+    east = -1.0 if region.mirrored else 1.0  # times an easting of the plan's
     state = police_car.state_name(region, list(zip(*lonlat.transform(c["xy"][::50, 0], c["xy"][::50, 1]))))
 
     out_root = work.stage(STAGE)
@@ -452,7 +453,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         board_scene = Scene(scene.frame, materials=start_line.materials(), textures={start_line.TEXTURE: str(path)})
     else:
         boards = _stage_boards(logic, scene, work)
-        board_scene = _board_scene(boards, scene.frame, out_root)
+        board_scene = _board_scene(boards, scene.frame, out_root, region)
     # Spectators beside the stage (`core.spectators`), where every layout's cars leave them room.
     keep_off = [iv for ivs in (
         rb_core.layout_intervals(rings, c["s"], layouts[0].reverse) if rings else [],
@@ -661,11 +662,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
         if job.circuit:
-            direction = package.turning(road.e, road.n)
+            direction = package.turning(east * road.e, road.n)
             what = title if title.lower().endswith(("circuit", "track")) else f"{title} circuit"
             what, run_as = f"{what}, {direction}, a {road.length / 1000:.1f} km lap", direction
         else:
-            direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
+            direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], east * (road.e[-1] - road.e[0]))))
             what, run_as = f"{title}, {direction}bound", "point-to-point"
         told = ", ".join(x for x in (direction if multi else "", condition) if x)
         name = f"{title} ({told})" if told else title
@@ -709,7 +710,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         } | ({"gates_m": {k: round(d, 1) for k, d in gates.items()},
               "pits_off_road": len(boxes) if len(boxes) >= 2 else 0} if job.circuit else {}) | ({"gates_moved_m": moved} if moved else {})
 
-    _write_text(track_dir / online.FILE, online.notes(title, job.track_id, hosts, off_road=off_road), encoding="utf-8")
+    _write_text(track_dir / online.FILE, online.notes(title, job.track_id, hosts, off_road=off_road, right=region.mirrored), encoding="utf-8")
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():
         shutil.copyfile(power_geo, track_dir / "power.geojson")
@@ -831,6 +832,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 
+    if built_as_a_mirror(region, work):
+        turn_over.track(track_dir)
+
     zip_path = out_root / f"{job.track_id}.zip"
     # Level 3: the same size as the default 6 on a KN5 (83%), in a quarter of the time (1.9 s against 7.2 s
     # for a 90 MB KN5).
@@ -841,6 +845,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     summary["zip_mb"] = round(zip_path.stat().st_size / 1e6, 1)
     summary["kn5_mb"] = round(sum(p.stat().st_size for p in track_dir.glob("*.kn5")) / 1e6, 1)
     return summary
+
+
+def built_as_a_mirror(region, work: WorkDir) -> bool:
+    """Whether a road's finished track is turned over (`core.turn_over`). One road of several is left as it's built, and
+    the joined track is turned over as a whole (`pipeline.network_track`)."""
+    return region.mirrored and joins.load(work) is None
 
 
 def _differing(a: list, b: list) -> tuple[list, list]:
@@ -1008,13 +1018,13 @@ def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_b
     return out
 
 
-def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root) -> Scene | None:
+def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root, region) -> Scene | None:
     """The stage boards' materials and atlas as a scene with no meshes of its own (each layout's go in its KN5 alone),
     for the KN5s' materials and textures and ext_config.ini's night values; None with no boards at all."""
     if not any(b.meshes for b in boards.values()):
         return None
     path = out_root / STAGE_BOARDS_PNG
-    stage_boards.atlas().save(path)
+    region.faces(stage_boards.TEXTURE, stage_boards.atlas(), stage_boards.shares()).save(path)
     return Scene(frame, materials=stage_boards.materials(), textures={stage_boards.TEXTURE: str(path)})
 
 

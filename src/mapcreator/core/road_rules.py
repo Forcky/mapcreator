@@ -91,6 +91,9 @@ class RoadRules:
     give_way: GiveWay = GiveWay()
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
+    # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
+    # everything else here is as it is in the mirror: `post_left` is the post on the driver's own side.
+    right: bool = False
 
 
 AUSTRALIA = RoadRules()
