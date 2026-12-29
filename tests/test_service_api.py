@@ -2,10 +2,12 @@ import json
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mapcreator.service import api
 from mapcreator.service.api import create_app
 from mapcreator.service.db import STALE_ERROR
 from mapcreator.service.routing import NoRoute, RouterUnavailable, check_region
@@ -200,6 +202,30 @@ def test_lighter_trees_are_a_job_of_their_own_under_the_same_track_name(client):
     assert submit(client, job(width="plus_15")).status_code == 201
     other = client.post("/api/worker/claim", headers=AUTH, json={"builds": []}).json()["job"]
     assert other["track_id"] != jobs[0]["track_id"]
+
+
+def test_a_map_for_beamng_is_a_job_of_its_own_and_waits_for_a_worker_that_makes_them(client):
+    assert client.get("/api/config").json()["beamng"] is False
+    refused = submit(client, job(beamng=True))
+    assert refused.status_code == 503 and "BeamNG.drive" in refused.json()["detail"]
+    client.post("/api/worker/claim", headers=AUTH, json={"builds": ["beamng"]})
+    assert client.get("/api/config").json()["beamng"] is True
+    track, level = submit(client, job()), submit(client, job(beamng=True))
+    assert track.status_code == level.status_code == 201 and track.json()["id"] != level.json()["id"]
+    jobs = [client.post("/api/worker/claim", headers=AUTH, json={"builds": ["beamng"]}).json()["job"] for _ in range(2)]
+    assert [j.get("beamng", False) for j in jobs] == [False, True]
+    assert jobs[0]["track_id"] != jobs[1]["track_id"]  # so neither download is taken for the other
+    assert submit(client, job(beamng=True, season="winter")).json()["id"] not in (track.json()["id"], level.json()["id"])
+    assert submit(client, job(beamng=True, season="summer")).json()["id"] == level.json()["id"]
+    assert submit(client, job(season="winter")).status_code == 422  # a track follows the game's date
+
+
+def test_no_beamng_map_yet_where_cars_drive_on_the_right(client, monkeypatch):
+    client.post("/api/worker/claim", headers=AUTH, json={"builds": ["beamng"]})
+    monkeypatch.setattr(api, "check_region", lambda waypoints: SimpleNamespace(mirrored=True))
+    refused = submit(client, job(beamng=True))
+    assert refused.status_code == 422 and "on the right" in refused.json()["detail"]
+    assert submit(client, job()).status_code == 201
 
 
 def test_a_road_built_by_older_code_is_built_again(client):

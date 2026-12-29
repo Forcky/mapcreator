@@ -22,7 +22,7 @@ from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, g
                              snow, sports_grounds, street_lights, textures, treefx)
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, Season
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -337,6 +337,10 @@ def test_every_look_has_grass_to_grow():
 # -- seasons -----------------------------------------------------------------------------------------------------------------
 
 LINE = snow.Line((None,) * 4 + (1900, 1500, 1400, 1400, 1500, 1800, None, None), 140.0)
+
+
+def test_a_job_can_ask_for_each_season():
+    assert list(Season) == list(seasons.Season)
 
 
 def test_snow_lies_as_high_as_in_the_season_s_month():
@@ -1616,6 +1620,26 @@ def test_lighter_trees_leave_out_some_away_from_the_road(level, winter, built): 
 
     all_of_them, fewer = trees(level[0]), trees(winter[0])
     assert len(fewer) == sum(winter[1]["trees"].values()) < len(all_of_them) and fewer.sum() == all_of_them.sum()
+
+
+def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level, tmp_path, monkeypatch):
+    out, _, work = level
+    copy = WorkDir(tmp_path / "the_block")
+
+    def made(work, settings, to, name, season, waypoints, lighter):
+        assert not lighter and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
+        shutil.copytree(out / "levels" / name, to / "levels" / name)
+        shutil.copy(out / f"{name}.zip", to)
+        return {"zip_mb": 1.0}
+
+    monkeypatch.setattr(beamng_level, "build", made)
+    job = ROUTE.model_copy(update={"track_id": "the_block", "beamng": True, "season": Season.WINTER})
+    got = beamng_level.run(job, None, copy)
+    assert (copy.root / got["zip"]).is_file() and got["zip_mb"] == 1.0
+    assert [p.name for p in (copy.root / beamng_level.STAGE).iterdir()] == ["the_block.zip"]
+    monkeypatch.setattr(check, "problems", lambda root: ["there's no road"])
+    with pytest.raises(ValueError, match="no road"):
+        beamng_level.run(job, None, copy)
 
 
 def test_the_check_finds_what_s_wrong(level, tmp_path):

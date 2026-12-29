@@ -762,6 +762,25 @@ input[type="radio"] {
   margin: 0;
 }
 
+/* How to install it, for one game or the other. */
+#ac-install,
+#beamng-install {
+  flex-basis: 100%;
+}
+
+#ac-install .hint + .hint {
+  margin-top: 0.5rem;
+}
+
+.steps {
+  margin: 0;
+  padding-left: 1.4rem;
+}
+
+.steps li + li {
+  margin-top: 0.35rem;
+}
+
 .summary {
   display: grid;
   grid-template-columns: auto 1fr;

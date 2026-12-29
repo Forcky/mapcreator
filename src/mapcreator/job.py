@@ -89,6 +89,10 @@ def check_circuit(waypoints: list[Waypoint]) -> None:
         raise ValueError(f"a circuit needs at least {MIN_CIRCUIT_POINTS} different points round the loop")
 
 
+class Season(StrEnum):
+    SUMMER, AUTUMN, WINTER, SPRING = "summer", "autumn", "winter", "spring"
+
+
 def check_guide(waypoints: list[Waypoint], guide: list[list[Waypoint]] | None) -> None:
     """Raise ValueError unless a guide goes with its road's waypoints."""
     if guide is not None:
@@ -147,6 +151,12 @@ class Job(BaseModel):
     # Lighter trees, for VR and older PCs: fewer away from the road (`treefx.thinned`). Only the tree list differs: the road
     # and everything a car can hit are the same, so are lap times, and a server takes players with either.
     lighter_trees: bool = False
+    # A map for BeamNG.drive (`pipeline.beamng_level`) in place of the Assetto Corsa track. That track is built and checked
+    # first all the same: the map is made from it.
+    beamng: bool = False
+    # The season that map is drawn in (`core.beamng.seasons`): that game has none of its own. A track's grass, leaves and snow
+    # follow the date set in the game instead, so it takes no season.
+    season: Season = Season.SUMMER
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
@@ -175,6 +185,12 @@ class Job(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _season_for_beamng(self) -> Job:
+        if self.season != Season.SUMMER and not self.beamng:
+            raise ValueError("only a map for BeamNG.drive has a season")
+        return self
+
+    @model_validator(mode="after")
     def _guide_fits(self) -> Job:
         check_guide(self.waypoints, self.guide)
         return self
@@ -185,6 +201,8 @@ class Job(BaseModel):
             return self
         if self.circuit or self.follow_road:
             raise ValueError("a circuit, or a road moved onto the height model's, can't have others joined to it")
+        if self.beamng:
+            raise ValueError("a map for BeamNG.drive has one road: it can't have others joined to it")
         if self.layouts != Layouts.FORWARD:
             raise ValueError("joined roads are each driven one way: layouts is forward")
         roads = [self.waypoints, *(r.waypoints for r in self.joined)]
