@@ -10,8 +10,9 @@ as that: bits of it showed in the road as dark wedges (McRobies Road, Tasmania, 
 
 **What's drawn** (`Opening`). In plan, the side road's strip there with its two corners rounded, as kerbs are (`outline`). Its
 heights are a skin stretched over that outline (`skin`): at its rim it's as high as what's there, the road's edge, the footpath, the
-ground, so there's no gap and no step anywhere round it, and in between it's as even as that allows. What lay there is cut away by
-whoever draws it (`cut`)."""
+ground, so there's no step anywhere round it, and in between it's as even as that allows. A narrow `hem` goes on from its rim under what's
+round it: a road's edge isn't quite where the outline has it, and without one there was a slit a few centimetres wide between the
+two, as deep as the ground is under the road. What lay there is cut away by whoever draws it (`cut`)."""
 
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ RIM_M, GRID_M = 0.5, 0.75  # how far apart its points are, round it and inside
 STEEP = 0.35  # one that's mostly steeper than this is against a bank, and no way in
 OVER_M = 0.03  # and how far over the ground they are at least
 CUT_IN_M, FINE_M = 0.1, 0.2  # what's round it goes on this far under its rim, and is cut this finely
+HEM_M, UNDER_M = 0.12, 0.015  # and its hem goes on this far past the rim, this far under what's there
 
 
 @dataclass(eq=False)
@@ -91,13 +93,15 @@ def outline(line: np.ndarray, a: float, b: float, width: float, road: shapely.Ge
     return max(parts, key=lambda p: p.area) if parts else None
 
 
-def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], floor: Callable[[np.ndarray], np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """Its points and triangles: at the `height` of what's round it along its rim, and stretched between, over the `floor`."""
+def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], floor: Callable[[np.ndarray], np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Its points and triangles: at the `height` of what's round it along its rim, and stretched between, over the `floor`. Then
+    which way is out at each point of the rim, which come first, and the next one along."""
     rim, tips = [], []
     for ring in (shape.exterior, *shape.interiors):
         n = max(int(np.ceil(ring.length / RIM_M)), 3)
         rim.append(shapely.get_coordinates(shapely.line_interpolate_point(ring, np.arange(n) * ring.length / n)))
         tips.append(np.roll(rim[-1], -1, axis=0) - np.roll(rim[-1], 1, axis=0))
+    after = np.concatenate([np.roll(np.arange(len(q)), -1) + sum(len(p) for p in rim[:i]) for i, q in enumerate(rim)])
     rim, tips = np.concatenate(rim), np.concatenate(tips)
     out = np.column_stack([tips[:, 1], -tips[:, 0]]) / np.maximum(np.linalg.norm(tips, axis=1, keepdims=True), 1e-6)
     shapely.prepare(shape)
@@ -124,12 +128,26 @@ def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], flo
         free = (sparse.diags(np.asarray(near.sum(axis=1)).ravel() + 1e-9) - near).tocsr()[m:]
         z[m:] = spsolve(free[:, m:].tocsc(), -free[:, :m] @ z[:m])
         z[m:] = np.maximum(z[m:], np.max([floor(xy[m:] + off) for off in GRID_M / 2 * np.array([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)])], axis=0) + OVER_M)
-    return np.column_stack([xy, z]), tri
+    return np.column_stack([xy, z]), tri, out, after
+
+
+def hem(pos: np.ndarray, out: np.ndarray, after: np.ndarray, height: Callable[[np.ndarray], np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """The points and triangles of a skin's hem: from its rim, the first of its points `pos`, `out` under what's there."""
+    m = len(out)
+    xy = pos[:m, :2] + HEM_M * out
+    there = height(xy)
+    z = np.where(np.isfinite(there), np.minimum(there, pos[:m, 2]), pos[:m, 2]) - UNDER_M
+    i, k = np.arange(m), len(pos)
+    tri = np.concatenate([np.column_stack([i, k + i, after]), np.column_stack([after, k + i, k + after])])
+    whole = np.concatenate([pos, np.column_stack([xy, z])])
+    a, b, c = (whole[tri[:, j], :2] for j in range(3))
+    down = (b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0] < 0
+    return whole[k:], np.where(down[:, None], tri[:, ::-1], tri)
 
 
 def opening(shape: shapely.Polygon, road: shapely.Geometry, height: Callable, floor: Callable) -> Opening | None:
     """What's drawn in an outline beside the `road`. `height` is of whatever is there now, and `floor` of the ground."""
-    pos, tri = skin(shape, height, floor)
+    pos, tri, out, after = skin(shape, height, floor)
     if not len(tri):
         return None
     up = np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]])
@@ -137,7 +155,8 @@ def opening(shape: shapely.Polygon, road: shapely.Geometry, height: Callable, fl
         return None
     beside = shapely.intersection(road, shapely.buffer(shape, 1.0))
     cut = shapely.intersection(shapely.buffer(shapely.union(shapely.buffer(shape, 0.02), beside), -CUT_IN_M - 0.02), shapely.buffer(shape, 0.3))
-    return Opening(shape, cut, pos, tri)
+    more, edge = hem(pos, out, after, height)
+    return Opening(shape, cut, np.concatenate([pos, more]), np.concatenate([tri, edge]))
 
 
 def standing_clear(part: formats.Part, away: shapely.Geometry) -> formats.Part | None:

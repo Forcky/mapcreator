@@ -250,6 +250,17 @@ def under_decks(laid: np.ndarray, built: np.ndarray) -> np.ndarray:
     return np.where(np.isfinite(built) & (laid - np.nan_to_num(built) > DECK_M), np.nan, laid)
 
 
+def under_spans(grid: Grid, laid: np.ndarray, tri: np.ndarray, spans: np.ndarray, built: np.ndarray) -> np.ndarray:
+    """`laid`, the top of the triangles `tri`, with what's laid under a bridge in place of its deck, and nothing where there's
+    only the deck. `spans`: the undersides of the bridges' open parts; `built`: the track's own ground."""
+    under = np.isfinite(rasterise(grid, spans)[0])
+    if not under.any():
+        return laid
+    low = -rasterise(grid, tri * (1, 1, -1))[0]
+    out = np.where(ndimage.binary_dilation(under, np.ones((3, 3), bool)) & (laid - low > DECK_M), low, laid)
+    return np.where(under & (out == laid) & ~np.isfinite(built), np.nan, out)
+
+
 def spread(values: np.ndarray, on: np.ndarray) -> np.ndarray:
     """`values` where they're known (`on`), and between and past them a smooth surface through them, broader the further they are:
     each place takes what it's missing from a picture half as fine, down to one of a single number."""

@@ -2,8 +2,11 @@
 
 import dataclasses
 import io
+import itertools
 import json
+import math
 import os
+import re
 import shutil
 import struct
 import zipfile
@@ -206,6 +209,24 @@ def test_ground_under_a_bridge_is_the_ground_and_not_its_deck():
     laid[1], built_[3] = 6.0, np.nan
     got = ground.under_decks(laid, built_)
     assert np.isnan(got[1]).all() and np.isfinite(got[[0, 2, 3]]).all()
+
+
+def test_what_s_laid_under_a_bridge_is_the_ground_there_and_not_its_deck():
+    """A deck 8 m wide along y, 6 m up, over a road along x whose own ground stops beside it, in ground known everywhere else."""
+    grid = ground.Grid(-32.0, -32.0, 1.0, 65)
+
+    def slab(x0, y0, x1, y1, z):
+        return np.array([[(x0, y0, z), (x1, y0, z), (x1, y1, z)], [(x0, y0, z), (x1, y1, z), (x0, y1, z)]], float)
+    tri = np.concatenate([slab(-4, -30, 4, 30, 6.0), slab(-30, -5, 30, 5, 0.1)])
+    x, y = grid.points()
+    built_ = np.where(np.abs(y) <= 8, np.nan, np.where(np.abs(y) > 20, 5.9, 0.0))
+    laid = ground.rasterise(grid, tri)[0]
+    got = ground.under_spans(grid, laid, tri, slab(-3.5, -20, 3.5, 20, 5.2), built_)
+    under = np.abs(x) <= 3
+    assert np.allclose(got[(np.abs(y) <= 5) & (np.abs(x) <= 30)], 0.1)  # the road, all the way
+    assert np.isnan(got[under & (np.abs(y) > 5) & (np.abs(y) <= 8)]).all()  # nothing's known there but the deck
+    assert np.allclose(got[under & (np.abs(y) > 21) & (np.abs(y) <= 30)], 6.0)  # and past its open part it's on the ground
+    assert np.array_equal(ground.under_spans(grid, laid, tri, np.zeros((0, 3, 3)), built_), laid, equal_nan=True)
 
 
 def test_far_land_takes_over_from_the_track_s_own_without_a_step():
@@ -1329,7 +1350,12 @@ def test_a_side_road_the_track_has_no_opening_for_gets_one():
     assert np.abs(at[rim, 2] - beside[rim]).max() < 0.16 and at[rim][at[rim][:, 1] < 4.02][:, 2] == pytest.approx(0, abs=0.01)
     x, y, z = at[made.tri].transpose(2, 0, 1)
     up = np.cross(at[made.tri][:, 1] - at[made.tri][:, 0], at[made.tri][:, 2] - at[made.tri][:, 0])
-    assert (up[:, 2] > 0).all() and up[:, 2].sum() / 2 == pytest.approx(made.outline.area, rel=0.03)
+    assert (up[:, 2] > 0).all()
+    past = ~shapely.contains_xy(shapely.buffer(made.outline, 0.02), *at[:, :2].T)  # its hem, under what's round it
+    assert up[~past[made.tri].any(axis=1), 2].sum() / 2 == pytest.approx(made.outline.area, rel=0.03)
+    assert np.abs(shapely.distance(made.outline, shapely.points(at[past, :2])) - openings.HEM_M).max() < 0.04
+    assert (at[past, 2] < beside[past]).all() and (at[past, 2] > beside[past] - 0.2).all()
+    assert past.sum() == rim.sum() and shapely.union_all(shapely.polygons(at[made.tri][:, :, :2])).buffer(0.001).contains(shapely.LineString([(-2, 4), (6, 4)]))
     way = shapely.get_coordinates(shapely.line_interpolate_point(shapely.LineString(line), np.arange(a, b, 0.25)))
     along = validate._Cover(at[made.tri][:, :, [0, 2, 1]]).top(way)
     assert np.isfinite(along[1:-1]).all() and np.nanmax(np.abs(np.diff(along))) < 0.05  # no kerb in the middle of it
@@ -1360,6 +1386,46 @@ def test_an_opening_goes_on_as_far_as_the_footpath_is_under_the_roads_edge():
     (a, b), = openings.runs(beside, shut, on_road, 6.0)
     (_, middle), = openings.runs(beside, shut, on_road)
     assert middle + 6 < b < middle + openings.ALONG_M + 1
+
+
+def test_a_long_side_road_is_drawn_in_pieces():
+    """The game drew the first 11,000 m2 of one and then no more of it."""
+    x = np.arange(0, 3001, 12.0)
+    xy = np.column_stack([x, 40 * np.sin(x / 90)])
+    road = beamng_level._decal_road(None, "road_7_0", xy, x / 50, 7.0, "level_side_road", 0.8, lanes=(1, 0))
+    for cell, most in ((1.0, 2000), (2.0, 6000), (8.0, 6000)):
+        got = beamng_level._in_pieces(road, cell)
+        assert [o["name"] for o in got] == ["road_7_0", *(f"road_7_0_{k}" for k in range(1, len(got)))]
+        assert got[0]["nodes"] + [n for o in got[1:] for n in o["nodes"][1:]] == road["nodes"]
+        assert all(a["nodes"][-1] == b["nodes"][0] == [*b["position"], 7.0] for a, b in itertools.pairwise(got))
+        area = [7 * shapely.LineString(np.array(o["nodes"])[:, :2]).length for o in got]
+        assert max(area) <= most + 1 and len(got) < 2.2 * sum(area) / most + 1
+        turns = [math.atan2(*(np.subtract(o["nodes"][1], o["nodes"][0])[1::-1])) - math.atan2(*(np.subtract(p["nodes"][-1], p["nodes"][-2])[1::-1]))
+                 for p, o in itertools.pairwise(got)]
+        assert np.abs(turns).max() < math.radians(3)  # where it's nearly straight
+    assert beamng_level._in_pieces(road | {"material": "level_unseen"}, 1.0) == [road | {"material": "level_unseen"}]
+    far = beamng_level._decal_road(None, "road_8_0", np.array([[0.0, 0], [900, 0], [1800, 0]]), np.zeros(3), 7.0, "level_side_road", 0.8)
+    assert len(beamng_level._in_pieces(far, 1.0)) == 2
+
+
+def test_a_city_s_furthest_side_roads_are_left_out():
+    route = np.array([[0.0, 0], [1000, 0]])
+    lines = [np.array([[0.0, y], [500, y]]) for y in (900, 20, 300, -40, -2000)]
+    assert beamng_level._nearest_roads(lines, [route], 5000) == [0, 1, 2, 3, 4]
+    assert beamng_level._nearest_roads(lines, [route], 1600) == [1, 2, 3]
+    assert beamng_level._nearest_roads(lines, [route, route + (0, 900)], 1600) == [0, 1, 3]
+    assert beamng_level._nearest_roads([], [route], 1600) == []
+
+
+def test_side_roads_lie_the_same_with_their_places_further_apart():
+    """As on a coarser grid: a road over a hump 2 m high, 60 m long, with another that ends on it."""
+    height = lambda xy: 0.05 * xy[:, 0] + 2 * np.exp(-((xy[:, 0] - 150) / 20) ** 2) + 0.2 * np.sin(xy[:, 0] / 2)  # noqa: E731
+    lines = [(np.array([[0.0, 0], [300, 0]]), 6.0), (np.array([[150.0, 0], [150, 100]]), 5.0)]
+    x, y = np.meshgrid(np.arange(10.0, 290, 2), np.arange(-12.0, 90, 2))
+    points = np.column_stack([x.ravel(), y.ravel(), height(np.column_stack([x.ravel(), y.ravel()]))])
+    made = [beds.Beds.of(lines, every).standing(height).levelled(points, np.full(len(points), 100.0)) for every in (1.0, 2.0, 4.0)]
+    assert np.abs(made[0] - points[:, 2]).max() > 0.2
+    assert np.abs(made[1] - made[0]).max() < 0.1 and np.abs(made[2] - made[0]).max() < 0.2
 
 
 def test_only_the_signs_that_stand_in_an_opening_go():
@@ -2344,7 +2410,7 @@ def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, w
     objects = check.objects(root)
     assert not any(t["layer"].endswith("_snow3") for o in objects if o["class"] == "GroundCover" for t in o["Types"])
     day, info = next(o for o in objects if o["class"] == "TimeOfDay"), json.loads((root / "info.json").read_text())
-    assert (day["month"], info["defaultDate"]["month"]) == (7, 7) and info["title"].endswith(" in winter")
+    assert (day["month"], info["defaultDate"]["month"]) == (7, 7) and re.search(r" in winter, \d+\.\d km$", info["title"])
     summer = level[0] / "levels" / "the_block"
     assert not any("snow" in str(p.name) for p in summer.rglob("*"))
     for name in ("shapes", "roads", "timed_runs"):

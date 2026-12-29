@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 import shapely
@@ -26,7 +27,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus
 
-EVERY_M = 1.0
+EVERY_M = 1.0  # how far apart the places on a road are, or half a square of a coarser grid: a city's roads are 3,000 km
+EVERY_AT_MOST_M = 4.0
 CAMBER = 0.06  # how much a road may lean, to either side
 BANK = 1.0  # and how steep its bank may be, up or down (m a metre)
 REACH_M = 10.0  # its bank ends no further than this past the road's edge
@@ -81,26 +83,27 @@ class Beds:
     first: np.ndarray  # where a road begins, and where one ends
     last: np.ndarray
     road: np.ndarray  # which one it is
+    every: float = EVERY_M
     z: np.ndarray | None = None
 
     @classmethod
-    def of(cls, lines: Sequence[tuple[np.ndarray, float]]) -> Beds:
+    def of(cls, lines: Sequence[tuple[np.ndarray, float]], every: float = EVERY_M) -> Beds:
         """`lines`: each road's middle in plan, and its width."""
         xy, along, half, first, last, road = ([np.zeros(s, t)] for s, t in (
             ((0, 2), float), ((0, 2), float), (0, float), (0, bool), (0, bool), (0, int)))
         for k, (line, width) in enumerate(lines):
             line = shapely.LineString(line)
-            n = max(int(np.ceil(line.length / EVERY_M)), 1) + 1
+            n = max(int(np.ceil(line.length / every)), 1) + 1
             at = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, n)))
             step = np.gradient(at, axis=0)
             size = np.linalg.norm(step, axis=1, keepdims=True)
-            if line.length < EVERY_M or not size.all():
+            if line.length < min(every, EVERY_M) or not size.all():
                 continue
             ends = np.arange(n)
             for to, value in zip((xy, along, half, first, last, road),
                                  (at, step / size, np.full(n, width / 2), ends == 0, ends == n - 1, np.full(n, k))):
                 to.append(value)
-        return cls(*(np.concatenate(a) for a in (xy, along, half, first, last, road)))
+        return cls(*(np.concatenate(a) for a in (xy, along, half, first, last, road)), every)
 
     def standing(self, height, apart=None, laid: Laid | None = None) -> Beds:
         """The same with their middles at the ground's `height` (of points in plan), smoothed. `apart`: how far (m) each point is
@@ -126,7 +129,7 @@ class Beds:
         if not known.any():
             return self.z
         # Places where roads meet are one, as far as this goes.
-        near = cKDTree(self.xy).query_ball_point(self.xy[ends], JOINED_M, workers=cpus.count())
+        near = self._places.query_ball_point(self.xy[ends], JOINED_M, workers=cpus.count())
         i, j = np.repeat(ends, [len(n) for n in near]), np.concatenate([np.asarray(n, int) for n in near])
         other = (self.road[i] != self.road[j]) | (np.abs(i - j) > 2)  # or where one comes back to itself
         n = len(self.z)
@@ -152,7 +155,7 @@ class Beds:
         weight = np.where(known, weight, 1e-6)
         total = np.bincount(node, weight, count)
         raw = np.bincount(node, weight * np.where(known, self.z, 0), count)
-        smooth = spsolve((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 * (bend.T @ bend)).tocsc(), raw)
+        smooth = spsolve((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc(), raw)
         return np.where(known, smooth[node], np.nan)
 
     def _run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -165,17 +168,21 @@ class Beds:
         if not len(self.xy) or not len(points):
             return out
         most = float(self.half.max()) + wider + REACH_M
-        off, i = cKDTree(self.xy).query(points[:, :2], distance_upper_bound=most, workers=cpus.count())
+        off, i = self._places.query(points[:, :2], distance_upper_bound=most, workers=cpus.count())
         at = np.flatnonzero((apart > 0) & np.isfinite(out) & np.isfinite(off))
         at = at[np.isfinite(self.z[i[at]])]
         off, i = off[at], i[at]
         edge = self.half[i] + wider
         on = np.einsum("ij,ij->i", points[at, :2] - self.xy[i], self.along[i])
-        middle = self.z[i] + self.grade[i] * np.clip(on, -EVERY_M, EVERY_M)
+        middle = self.z[i] + self.grade[i] * np.clip(on, -self.every, self.every)
         room = CAMBER * np.minimum(off, edge) + BANK * np.maximum(off - edge, 0)
         now = middle + np.clip(out[at] - middle, -room, room)
         out[at] += np.clip((edge + REACH_M - off) / (REACH_M / 2), 0, 1) * share(apart[at], off - edge) * (now - out[at])
         return out
+
+    @cached_property
+    def _places(self) -> cKDTree:
+        return cKDTree(self.xy)
 
     @property
     def grade(self) -> np.ndarray:

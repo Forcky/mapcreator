@@ -82,6 +82,7 @@ Past them its heights come from the track's far ground, so a long road needs no 
 | Central Hobart | 2.3 km | 37 s | 1.1 GB | 45 MB |
 | Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
 | Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
+| Old Windsor Road, Sydney, with 2,700 km of side roads | 17.9 km | 343 s | 3.3 GB | 127 MB |
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
 their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
@@ -375,6 +376,9 @@ how the game's own levels do it.
     another, and not beside the route or a bridge, which keep their heights.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+  - It's worked out at a place every metre along each road, or every 2 m or 4 m where the terrain's posts are 4 m or further apart.
+    Round a long road through a city there are thousands of kilometres of them: with a place every metre, 2,700 km took 3 GB. Only
+    the 3,000 km nearest to the route are in a level (`MOST_KM`).
   - What's laid stays as it is, and so does the ground's own edge there. The road's ground comes to its level within a metre of it.
     That was 6 m, and a car fell into a hole 0.9 m deep on the low side of an opening's end (Turnip Fields Road, Tasmania) †. A road
     that leaves a street at a narrow angle lies about as high as the street does while the two are side by side, and comes to the
@@ -384,9 +388,15 @@ how the game's own levels do it.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
   at its rim as whatever is round it. Where the road leaves at a flat angle that goes on for as long as the footpath is under its
   edge: a footpath doesn't show a `DecalRoad`, and its corners looked like dark wedges in the asphalt (McRobies Road, Tasmania) †.
+  A hem 12 cm wide goes on from its rim just under what's round it. Without one there was a slit a few centimetres wide at the
+  road's edge, up to 0.3 m deep, at about one opening in two.
 - **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
   `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
+- **A long side road is in pieces** (`_in_pieces`). The game draws the first 11,000 m2 or so of a `DecalRoad` and then no more of it,
+  without a word in its log: where the terrain's posts are 2 m apart, one 6.8 m wide was bare ground from 1.6 km on, with its white
+  lines and its place on the traffic's map †. So none is over 6,000 m2, or 2,000 where the posts are 1 m apart. They meet at a point
+  they share, where the road is straightest.
 - **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
   one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
   roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle
@@ -416,6 +426,9 @@ how the game's own levels do it.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
   under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
   if there's 4.6 m under it, and otherwise the side road stops on both sides.
+  - The heights under a bridge of the route's are those of what's laid under it, or of the ground there (`ground.under_spans`), not
+    the deck's. With the deck's, a motorway under a bridge in Sydney stopped at both sides of it, its last few metres climbing to the
+    deck, and the game's traffic had no way through.
 - **The way the game's drivers take** goes by length, and by how good the ground is under a road, out of sight or not †. So the
   terrain has asphalt or gravel under the route too: with grass there, they counted it as 1.6 times its length and took side roads.
 - **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
