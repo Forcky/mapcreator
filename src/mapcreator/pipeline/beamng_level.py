@@ -850,17 +850,30 @@ def _nodes(line: shapely.LineString, every: float = NODE_EVERY_M) -> np.ndarray:
 
 def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: float, material: str, drivability: float, *,
                 lanes: tuple[int, int] = (1, 1), limit: float = 0, over_objects: bool = False, priority: int = 10,
-                looped: bool = False) -> dict:
+                looped: bool = False, subdivided: bool = False) -> dict:
     """One road the game's traffic knows. `width` is one for all of it or one a point, `lanes` how many there are its own way
     and the other (none: it's one way), and `limit` its speed limit in km/h, 0 for the game to make one up. Where cars keep left,
-    as in every country we have, the lanes on the left go the road's own way, also on a one-way street."""
+    as in every country we have, the lanes on the left go the road's own way, also on a one-way street. `subdivided`: the game's
+    cars go by the curve the game draws through the points, whose width it measures on the ground, and not by the points and
+    `width`. That's for a road with a flat one of its own under it: where the ground is a metre higher on both sides, it finds
+    no edge, takes the road to be endless, and loses every other road on its map in it."""
     nodes = np.column_stack([xy, z, np.broadcast_to(width, len(xy))])
     return {"class": "DecalRoad", "name": name, "position": formats.rounded(nodes[0, :3]), "material": material,
             "nodes": [formats.rounded(n) for n in nodes], "textureLength": 12, "breakAngle": 3, "renderPriority": priority,
-            "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "drivability": drivability,
+            "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "useSubdivisions": subdivided, "drivability": drivability,
             "autoLanes": False, "lanesLeft": lanes[0], "lanesRight": lanes[1], "oneWay": not lanes[1],
             "speedLimit": f"{limit / 3.6:.2f}",  # as text: the game passes over a number
             "startEndFade": [0, 0], "distanceFade": [0, 0], "looped": looped}
+
+
+def _over_a_mesh(land: Land, nodes: np.ndarray, width: float) -> bool:
+    """Whether a side road runs over any of the track's own ground that lies over the terrain."""
+    if not land.over:
+        return False
+    line = shapely.segmentize(shapely.LineString(nodes), land.grid.cell / 2)
+    xy = np.concatenate([shapely.get_coordinates(line if not off else shapely.offset_curve(line, off)) for off in (0, -width / 2, width / 2)])
+    at = np.floor((xy - (land.grid.x0, land.grid.y0)) / land.grid.cell).astype(int).clip(0, land.grid.size - 1)
+    return bool(land.covered[at[:, 1], at[:, 0]].any())
 
 
 def _limit(tags: dict) -> float:
@@ -918,7 +931,7 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
             continue
         out.append(_decal_road(level, name if not out else f"{name}_{len(out) + 1}", xy[i], c["z"][i] - frame.h0,
                                np.round(width[i], 1), material, 1.0,
-                               lanes=lanes[c["run"][a]], limit=limit[a], over_objects=True, priority=1, looped=looped))
+                               lanes=lanes[c["run"][a]], limit=limit[a], over_objects=True, priority=1, looped=looped, subdivided=True))
     return out
 
 
@@ -1126,7 +1139,7 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
                         routes[k].interpolate(joins[k][-1]))[0], axis=0)
             out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, heights(nodes), width, unseen if on_bridge else loose if gravel else seal, used,
-                                   lanes=lanes, limit=_limit(tags), over_objects=on_bridge or bool(land.over)))
+                                   lanes=lanes, limit=_limit(tags), over_objects=on_bridge or _over_a_mesh(land, nodes, width)))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
