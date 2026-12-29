@@ -190,7 +190,7 @@ def _raised(b: Bridge, over: np.ndarray, z: float, down: Sequence[Crossed]) -> B
     return b
 
 
-def _clear(b: Bridge, others: Sequence[Crossed]) -> tuple[Bridge, list[Crossed]]:
+def _clear(b: Bridge, others: Sequence[Crossed], lift: bool = True) -> tuple[Bridge, list[Crossed]]:
     """The bridge with room for a car under it at each road that it crosses, or level with it: lifted where that can be, and else
     down on the ground, where a car gets over what it would wedge under. Returns the roads on the ground that it's level with too."""
     def room(of: Bridge, c: Crossed) -> float:
@@ -203,7 +203,7 @@ def _clear(b: Bridge, others: Sequence[Crossed]) -> tuple[Bridge, list[Crossed]]
         over = np.abs(of.s - c.s) < c.half
         return room(of, c) < WEDGED_M + DEPTH_M and bool((of.top[over] - (of.floor[over] if c.ground else c.z) > MEETS_M).any())
 
-    todo, left, down, base = [c for c in others if not c.meets], list(others), [], b
+    todo, left, down, base = [c for c in others if lift and not c.meets], list(others), [], b
     while True:
         up = base
         for c in sorted(todo, key=lambda c: -min(c.s, b.s[-1] - c.s)):
@@ -226,10 +226,11 @@ def _clear(b: Bridge, others: Sequence[Crossed]) -> tuple[Bridge, list[Crossed]]
 
 
 def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[int], height: Callable[[np.ndarray], np.ndarray],
-               left: set[int]) -> list[Bridge]:
+               left: set[int], lift: bool = True) -> list[Bridge]:
     """The bridges, each lifted clear of the other `ways` that it crosses, on ground of this `height` or on a bridge of a lower
     layer, or level with them where there's no length for that. The heights are the ground's, with neither a cutting nor a viaduct in
-    them: 58 of Brisbane's 83 such crossings had no room for a truck, and 30 none for a car. `left`: the ways that aren't looked at."""
+    them: 58 of Brisbane's 83 such crossings had no room for a truck, and 30 none for a car. `left`: the ways that aren't looked at.
+    Without `lift` they're level with what they'd have to be lifted over."""
     lines = np.array([shapely.LineString(w.line) for w in ways], dtype=object)
     tree, done, out = shapely.STRtree(lines), {}, list(found)
     up = {i for b in found for i in b.ways}
@@ -249,7 +250,7 @@ def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[in
                     z = float((done[i].height(xy, 3.0) if i in up else height(xy))[0])
                     if np.isfinite(z):
                         others.append(Crossed(at, ways[i].width / 2 + 1, z, i, i not in up, bool(meets)))
-            out[k], level = _clear(b, others)
+            out[k], level = _clear(b, others, lift)
             if level:
                 out[k] = replace(out[k], open_to=shapely.union_all([b.open_to, *(shapely.buffer(lines[c.way], c.half) for c in level)]))
         done |= dict.fromkeys(found[k].ways, out[k])
