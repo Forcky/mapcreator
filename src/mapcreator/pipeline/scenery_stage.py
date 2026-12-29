@@ -397,7 +397,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if race_area is None:
         fences = mesh_stage.mapped_fences(region, settings, c, sec)[0]
         fenced = [f.line for f in fences] + section_stage.yard_fences(work)
-        fenced += mesh_stage.court_fences(region, settings, c, fences)
+        fenced += mesh_stage.court_fences(region, settings, c, fences) + mesh_stage.field_edge_lines(work)
         fenced += [shapely.Point(b.xy) for b in section_stage.letterboxes(work)]
     yards_zone = _with(yards_zone, shapely.union_all(fenced).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
