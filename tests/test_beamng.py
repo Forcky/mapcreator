@@ -1722,7 +1722,17 @@ def test_a_level_s_drift_zones_have_paint_at_both_ends(level):
     zones = sorted(p.name for p in (root / drift_zones.FOLDER).glob("*"))
     assert len(zones) == stats["drift_zones"] >= 1
     paint = [o for o in check.objects(root) if o.get("__parent") == drift_zones.FOLDER]
-    assert len(paint) == 4 * len(zones) and all(o["drivability"] < 0 and o["overObjects"] for o in paint)  # no road for the game's traffic
+    assert len(paint) == 2 * len(zones) and all(o["class"] == "TSStatic" and o["collisionType"] == "None" for o in paint)
+    route = np.array(next(o for o in check.objects(root) if o["name"] == "route")["nodes"])
+    for o in paint:
+        part, = formats.read_dae((root / o["shapeName"].split("/the_block/")[1]).read_text(encoding="utf-8")).values()
+        at = part.pos + o["position"]
+        width = route[np.hypot(*(route[:, :2] - o["position"][:2]).T).argmin(), 3]
+        assert width - 1 < np.hypot(*np.ptp(at[:, :2], axis=0)) < width + 1  # right across it
+        near = np.hypot(*(at[:, None, :2] - route[None, :, :2]).transpose(2, 0, 1)).argmin(axis=1)
+        assert np.abs(at[:, 2] - route[near, 2]).max() < 0.35 and np.ptp(at[:, 2]) > 0.02  # and on it, with its camber
+        a, b, c = part.pos[part.tri].transpose(1, 0, 2)
+        assert (np.cross(b - a, c - a)[:, 2] > 0).all()
 
 
 def test_a_drift_zone_s_files_agree_with_each_other(tmp_path):

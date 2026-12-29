@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
+from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
 from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, road_app, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Waypoint
@@ -52,6 +52,7 @@ LEFT_OUT = ("1WALL", "CLOSURE", "POLICE", "TRACKTAPE", "TRACKMOUTH", "WATER")
 OWN, LID = "1GRASS_T", "1GRASS_TUNNEL"  # the track's own ground, and what lies over a tunnel's box
 FAR = ("FARGROUND", "HORIZON")  # the scenery stage's country past the track's own ground
 WIDE = (OWN, *FAR)  # ground the terrain takes the place of, but for what's outside it
+ROAD_MESH = re.compile(r"\dROAD_")  # what a track's road is made of
 # Drawn, and driven through: thin or small things, whose shapes would cost the game more to feel than they're worth.
 NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGSI", "POWER_WIRES", "LANDMARK_FAR", "TRAMWIRE",
             "RAILWIRE", "STREET_ITEMS", "PIT_BOARDS", "BRAKEBOARD", "MARSHAL", "SPORTS_SHEET", "FARM", "STAGEBOARD", "SPECTATORS",
@@ -127,6 +128,7 @@ LEAST_WEDGE_M, MOST_BEND = 0.3, math.radians(120)  # the gap at the outside of a
 SIDE_BRIDGE = "road_side_bridge"  # the asphalt on a side road's own bridge
 DRIFT_LINE_M, DRIFT_LINES_M, DRIFT_COLOUR = 0.3, 0.6, (226, 92, 34)  # the paint at a drift zone's ends: how wide, and from line to line
 BUS_M = 13.0  # a bus stands at least this far from the road's end
+LINE_PIECE_M, LINE_PICTURE_M, LINE_UP_M = 0.4, 2.0, 0.015  # in pieces that follow the road, how long its picture is, and how far over the road
 PAINT_OFF_M = 0.3  # it stops this far inside the road's edge
 STANDS_M = 1.0  # what's no further than this over the ground or under it stands on it
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
@@ -1215,7 +1217,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     joins[0] += at
     out = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")] + layouts + out
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
-    return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets)),
+    return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets[1:], streets[0])),
             _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")]))
 
 
@@ -1627,21 +1629,22 @@ def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[li
     found = [(r, k + 1, a, b) for r in roads for k, (a, b) in enumerate(drift_zones.find(r.route.s, r.c["heading"]))]
     if not found:
         return [], 0
-    folder, painted, made = "art/road", [], _pictures(picture)["preview.jpg"]
-    colour, opacity = (level.picture(f"drift_line{end}", im, folder, kind) for end, im, kind in zip(("", "_o"), _spray(), ("color", "data")))
-    paint = level.material(folder, formats.material(f"{level.name}_drift_line", colour, opacity=opacity, blend=True))
+    shapes, painted, made = "art/shapes/drift_zones", [], _pictures(picture)["preview.jpg"]
+    colour, opacity = (level.picture(f"drift_line{end}", im, shapes, kind) for end, im, kind in zip(("", "_o"), _spray(), ("color", "data")))
+    paint = level.material(shapes, formats.material(f"{level.name}_drift_line", colour, opacity=opacity, blend=True))
+    tops = {r.key: _road_top(r.scene) for r in roads if any(r is one for one, *_ in found)}
     for r, k, a, b in found:
         route, key = r.route, f"drift_zone_{k}{r.key}"
         at = np.linspace(a, b, max(round((b - a) / drift_zones.GATE_EVERY_M), 2) + 1)
         gates = [route.gate(f"Gate {i + 1}", route.at_station(s), False) for i, s in enumerate(at)]
         marks = []
         for gate, end in ((gates[0], "one"), (gates[-1], "two")):
-            across = np.array([-gate.along[1], gate.along[0]])
-            marks.append([f"{key}_line_{end}_{side}" for side in "ab"])
-            for called, aside in zip(marks[-1], (-DRIFT_LINES_M / 2, DRIFT_LINES_M / 2)):
-                xy = gate.at[:2] + aside * gate.along[:2] + (gate.half - PAINT_OFF_M) * np.outer((-1, 0, 1), across)
-                painted.append(_decal_road(level, called, xy, np.full(3, gate.at[2]), DRIFT_LINE_M, paint, -1.0, over_objects=True)
-                               | {"textureLength": 2, "startEndFade": [0.3, 0.3], "renderPriority": 5})
+            called = f"{key}_line_{end}"
+            marks.append([called])
+            level.put(f"{shapes}/{called}.dae", formats.dae([(1, [_two_lines(gate, tops[r.key], paint)])]))
+            painted.append({"class": "TSStatic", "name": called, "shapeName": level.path(f"{shapes}/{called}.dae"),
+                            "position": formats.rounded(gate.at), "rotationMatrix": formats.turned(0), "scale": [1, 1, 1],
+                            "collisionType": "None", "decalType": "None"})
         whole = (route.s >= a - drift_zones.PAST_M) & (route.s <= b + drift_zones.PAST_M)
         files = drift_zones.files(f"{r.title}: drift zone {k}", gates, route.gate("Approach", route.at_station(a - drift_zones.APPROACH_M), False),
                                   np.column_stack([route.xy, route.z])[whole], marks, level.path(f"{drift_zones.FOLDER}/{key}"))
@@ -1649,6 +1652,32 @@ def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[li
             level.put(f"{drift_zones.FOLDER}/{key}/{file}", json.dumps(doc, indent=1))
         level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", made)
     return painted, len(found)
+
+
+def _road_top(scene: Scene) -> Callable:
+    """How high a track's road is at points in the level's plan, NaN where there's none."""
+    tri = [np.asarray(m.positions, float)[m.triangles] for m in scene.meshes if ROAD_MESH.match(m.name) and len(m.triangles)]
+    cover = validate._Cover(np.concatenate(tri))
+    return lambda xy: cover.top(np.asarray(xy)[:, :2] * (1, -1))
+
+
+def _two_lines(gate: timed_runs.Gate, top: Callable, paint: str) -> formats.Part:
+    """Two lines right across the road, a little over it. A line drawn as a road of the game's own doesn't show on a shape."""
+    half, along = gate.half - PAINT_OFF_M, np.asarray(gate.along[:2])
+    across = np.array([-along[1], along[0]])
+    at = np.linspace(-half, half, max(int(np.ceil(2 * half / LINE_PIECE_M)), 2) + 1)
+    pos, uv, tri = [], [], []
+    for aside in (-DRIFT_LINES_M / 2, DRIFT_LINES_M / 2):
+        for v, edge in ((0.0, aside + DRIFT_LINE_M / 2), (1.0, aside - DRIFT_LINE_M / 2)):
+            xy = gate.at[:2] + edge * along + np.outer(at, across)
+            z = top(xy)
+            pos.append(np.column_stack([xy, np.where(np.isfinite(z), z, gate.at[2]) + LINE_UP_M]) - gate.at)
+            uv.append(np.column_stack([at / LINE_PICTURE_M, np.full(len(at), v)]))
+        a = np.arange(len(at) - 1) + (len(pos) - 2) * len(at)
+        b = a + len(at)
+        tri += [np.column_stack([a, a + 1, b]), np.column_stack([a + 1, b + 1, b])]
+    pos = np.concatenate(pos)
+    return formats.Part(paint, pos, np.tile([0.0, 0.0, 1.0], (len(pos), 1)), np.concatenate(uv), np.concatenate(tri))
 
 
 def _spray() -> tuple[Image.Image, Image.Image]:

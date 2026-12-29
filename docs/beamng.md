@@ -279,7 +279,9 @@ how the game's own levels do it.
 - **Drift zones** are folders in `driftSpots/`, each with `spot.driftSpot.json` (the two lines, and where the game's map puts a car),
   `race.race.json` (the way through), `bounds.sites.json` (what a car mustn't leave), `info.json` and a picture. A line's `scl` is half
   the size of its box. The game divides by it before it turns the box, so ours lie square with the map and are as long as they're
-  wide †. `startDir` is the way in, and `markerObjects` names what in the level shows the line.
+  wide †. `startDir` is the way in, and `markerObjects` names what in the level shows the line. Ours
+  is painted as the lanes' lines are, on a thin shape a little over the road (`_two_lines`): a `DecalRoad` shows on a shape only where
+  the shape's `decalType` lets it, even with `overObjects`, and ours let none, or the side roads would be drawn over the route's own †.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
