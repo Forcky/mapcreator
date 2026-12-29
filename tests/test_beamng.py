@@ -20,8 +20,8 @@ from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, ma
 
 from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
-                             snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+                             snow, sports_grounds, street_lights, textures, treefx, validate)
+from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, openings, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season, Waypoint
@@ -1148,6 +1148,43 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     lying.append(mapped.beds(grid, z, [road]))
     at = np.array([210 + E0 - scene.frame.e0, N0 - scene.frame.n0 - 100])
     assert [np.hypot(*(b.xy - at).T).min() < 2 for b in lying] == [False, True] and not mapped.ways[-2].bridge
+
+
+def test_a_side_road_the_track_has_no_opening_for_gets_one():
+    """A road 8 m wide along x, with a kerb and a footpath 15 cm up along it to y = 7, and ground that climbs past them."""
+    road = shapely.box(-60, -4, 60, 4)
+    on_road = lambda xy: np.abs(xy[:, 1]) <= 4  # noqa: E731
+    shut = lambda xy: (xy[:, 1] > 4) & (xy[:, 1] < 7)  # noqa: E731
+    height = lambda xy: np.where(on_road(xy), 0.0, np.where(shut(xy), 0.15, 0.15 + 0.1 * (xy[:, 1] - 7)))  # noqa: E731
+    line = np.array([[0.0, 0], [30, 60]])
+    (a, b), = openings.runs(line, shut, on_road)
+    assert line[1] / np.linalg.norm(line[1]) @ [0, 1] * np.array([a, b]) == pytest.approx([4, 7.5], abs=0.4)
+    made = openings.opening(line, a, b, 6.0, road, height, lambda xy: height(xy) - 0.2)
+    at = made.pos
+    assert made.outline.contains(shapely.Point(2.5, 5)) and shapely.intersection(made.outline, road).area < 0.1
+    assert made.outline.intersection(shapely.box(-60, 4, 60, 4.1)).area / 0.1 > 6 / 0.89 + 3  # wider at the road, with round corners
+    rim = shapely.distance(made.outline.exterior, shapely.points(at[:, :2])) < 0.01
+    beside = height(at[:, :2])
+    assert np.abs(at[rim, 2] - beside[rim]).max() < 0.16 and at[rim][at[rim][:, 1] < 4.02][:, 2] == pytest.approx(0, abs=0.01)
+    x, y, z = at[made.tri].transpose(2, 0, 1)
+    up = np.cross(at[made.tri][:, 1] - at[made.tri][:, 0], at[made.tri][:, 2] - at[made.tri][:, 0])
+    assert (up[:, 2] > 0).all() and up[:, 2].sum() / 2 == pytest.approx(made.outline.area, rel=0.03)
+    way = shapely.get_coordinates(shapely.line_interpolate_point(shapely.LineString(line), np.arange(a, b, 0.25)))
+    along = validate._Cover(at[made.tri][:, :, [0, 2, 1]]).top(way)
+    assert np.isfinite(along[1:-1]).all() and np.nanmax(np.abs(np.diff(along))) < 0.05  # no kerb in the middle of it
+    assert made.cut.contains(shapely.Point(2.3, 4.05)) and not made.cut.intersects(shapely.Point(20, 5))
+    assert not openings.runs(line, lambda xy: np.zeros(len(xy), bool), on_road) and not openings.runs(line, lambda xy: xy[:, 1] > 4, on_road)
+
+
+def test_only_the_signs_that_stand_in_an_opening_go():
+    sign = np.array([[0, 0, 0], [0.1, 0, 0], [0, 0, 2.0], [0.6, 0, 2.0]])
+    pos = np.concatenate([sign, sign + [5.0, 0, 0]])
+    tri = np.array([[0, 1, 2], [1, 3, 2]])
+    part = formats.Part("signs", pos, np.zeros_like(pos), np.arange(16.0).reshape(-1, 2), np.concatenate([tri, tri + 4]))
+    left = openings.standing_clear(part, shapely.box(-1, -1, 0.5, 1))  # the first one's top reaches past it
+    assert left.pos == pytest.approx(pos[4:]) and left.tri.tolist() == tri.tolist() and left.uv == pytest.approx(part.uv[4:])
+    assert openings.standing_clear(part, shapely.box(5.5, -1, 9, 1)).tri.shape == (4, 3)  # only a top
+    assert openings.standing_clear(part, shapely.box(-1, -1, 9, 1)) is None and openings.standing_clear(part, shapely.box(20, 0, 21, 1)) is part
 
 
 def test_a_town_street_s_usual_limit_is_a_whole_number_on_its_country_s_signs():

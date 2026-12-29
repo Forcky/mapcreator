@@ -326,6 +326,13 @@ how the game's own levels do it.
     another, and not beside the route or a bridge, which keep their heights.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+- **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
+  road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
+  Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
+  at its rim as whatever is round it.
+- **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
+  `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
+  asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
   about a metre higher on both sides it found neither edge, took the road to be endless, and lost every other road of the level in it:
