@@ -20,6 +20,7 @@ import argparse
 import heapq
 import json
 import math
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -31,7 +32,8 @@ import shapely
 
 from mapcreator.core.twistiness import Bends, bends, best_stretch
 from mapcreator.providers.osm.graph import ACCESS_KEYS, access_value, one_way
-from mapcreator.regions import OutOfArea, region_for
+from mapcreator.job import Waypoint
+from mapcreator.regions import OutOfArea, job_region
 
 ROADS = frozenset({"trunk", "primary", "secondary", "tertiary", "unclassified", "residential"})
 STREETS = frozenset({"residential", "living_street"})
@@ -47,11 +49,14 @@ MOST_ONE_WAY = 0.03
 POINT_EVERY_M = 3000.0  # a job's points along the road: near enough together that no other road is a shorter way
 POINT_INSET_M = 80.0  # and its ends this far in, clear of the junctions there
 LINE_WITHIN_M = 25.0  # the drawing's line keeps this close to the road's
+CALLED = 0.4  # a numbered road has a name as well where this share of it does
 EARTH_M = 111_195.0  # metres in a degree of latitude
 
 
-def read(path: str) -> tuple[list[tuple[int, dict, list[int], np.ndarray]], Counter]:
-    """Every way a road could be made of (id, tags, nodes, lon and lat), and how many streets meet at each node."""
+def read(path: str, numbered: str = "") -> tuple[list[tuple[int, dict, list[int], np.ndarray]], Counter]:
+    """Every way a road could be made of (id, tags, nodes, lon and lat), and how many streets meet at each node.
+    `numbered`: what a number looks like that a road goes by from end to end, whatever each part of it is called: Britain's
+    A57 is Snake Road for a while. Such a way has the number as its name, and its own as `called`."""
     import osmium
 
     ways, streets = [], Counter()
@@ -61,12 +66,16 @@ def read(path: str) -> tuple[list[tuple[int, dict, list[int], np.ndarray]], Coun
         kind = way.tags.get("highway")
         if kind in STREETS:
             streets.update({n.ref for n in way.nodes})
-        if kind not in ROADS or not way.tags.get("name"):
+        number = next((n for n in way.tags.get("ref", "").split(";") if numbered and re.fullmatch(numbered, n)), "")
+        if kind not in ROADS or not (number or way.tags.get("name")):
             continue
         nodes = [(n.ref, n.lon, n.lat) for n in way.nodes if n.location.valid()]
         if len(nodes) < 2:
             continue
-        ways.append((way.id, {k: way.tags[k] for k in KEPT if k in way.tags}, [n[0] for n in nodes],
+        tags = {k: way.tags[k] for k in KEPT if k in way.tags}
+        if number:
+            tags = {**tags, "name": number, "called": tags.get("name", "")}
+        ways.append((way.id, tags, [n[0] for n in nodes],
                      np.array([n[1:] for n in nodes])))
     return ways, streets
 
@@ -150,13 +159,13 @@ def drawn_line(lonlat: np.ndarray, xy: np.ndarray) -> str:
     return " ".join(str(v) for v in np.concatenate([whole[:1], np.diff(whole, axis=0)]).ravel())
 
 
-def in_australia(lon: float, lat: float) -> bool:
-    """An extract's box round Australia has some of its neighbours in it, and so has the region's own, in the south of Sumba
-    and Timor."""
-    if lon < 129.0 and lat > -11.2:
+def is_ours(lon: float, lat: float) -> bool:
+    """Whether a road can be built there. An extract's box round Australia has some of its neighbours in it, and so has the
+    region's own, in the south of Sumba and Timor."""
+    if lon < 129.0 and -11.2 < lat < 0:
         return False
     try:
-        region_for(lon, lat)
+        job_region([Waypoint(lon=lon, lat=lat)])
     except OutOfArea:
         return False
     return True
@@ -188,7 +197,7 @@ def follow(ways: list) -> Followed | None:
     for _, _, nodes, at in ways:
         where.update(zip(nodes, at))
     lonlat = np.array([where[n] for n in line])
-    if len(line) < 10 or not in_australia(*lonlat[len(lonlat) // 2]):
+    if len(line) < 10 or not is_ours(*lonlat[len(lonlat) // 2]):
         return None
     xy = (lonlat - lonlat[0]) * [math.cos(math.radians(lonlat[len(lonlat) // 2, 1])) * EARTH_M, EARTH_M]
     along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
@@ -208,11 +217,18 @@ def describe(road: Followed, streets: Counter, start: float, end: float) -> dict
         return float(sum(d for d, t in zip(step, tags) if test(t)) / length)
 
     b = road.bends.between(along[i], along[j])
+    name = max(((d, t["name"]) for d, t in zip(step, tags)))[1]
+    called = Counter()
+    for d, t in zip(step, tags):
+        called[t.get("called", "")] += d
+    called = max((kv for kv in called.items() if kv[0]), key=lambda kv: kv[1], default=("", 0.0))
+    if called[1] >= CALLED * length:
+        name = f"{called[0]} ({name})"
     kinds = Counter()
     for d, t in zip(step, tags):
         kinds[t.get("maxspeed", "?")] += d
     return {
-        "name": max(((d, t["name"]) for d, t in zip(step, tags)))[1], "score": round(b.per_km), "bends": len(b.turn_deg),
+        "name": name, "score": round(b.per_km), "bends": len(b.turn_deg),
         "km": round(length / 1000, 2), "whole_km": round(along[-1] / 1000, 1),
         "sealed": round(share(lambda t: t.get("surface", "").split(":")[0] in SEALED), 3),
         "closed": round(share(closed), 3), "one_way": round(share(one_way), 3),

@@ -3,22 +3,29 @@
  *
  * The names are plain files on this site (vendor/osm-names, written by scripts/make_place_names.py), so no search
  * company sees what people look up. They're in order of the words in the names, like the volumes of an encyclopaedia,
- * and index.json has the first word of each: a search fetches the few that hold the words typed.
+ * and index.json has the first word of each: a search fetches the few that hold the words typed. A part of the world has a
+ * folder of its own (`SETS`), so that nobody fetches another's.
  */
 "use strict";
 
 const placeNames = (() => {
-  const FOLDER = "vendor/osm-names/";
+  // The files, and the box they're for: [west, south, east, north].
+  const SETS = [
+    { folder: "vendor/osm-names/", box: [112, -48, 179, -9] },
+    { folder: "vendor/osm-names-gb/", box: [-8.7, 49.8, 1.8, 60.9], village: "Village" },
+  ];
   const MAX_FILES = 3; // for one word: the rest come as more of it is typed
   const MAX_WORDS = 8;
   const LONG_ROAD = 20; // hundreds of metres from its middle to its end: past this it's "Torquay to Lorne"
   // As `PLACES` in the script that writes the files, the most important first.
   const KINDS = ["City", "Town", "Town", "Suburb", "Place", "Place"];
+  const VILLAGE = 2;
   // What people write short, or OpenStreetMap does.
   const SHORT = {
     ave: ["avenue"], av: ["avenue"], bch: ["beach"], blvd: ["boulevard"], bvd: ["boulevard"], cct: ["circuit"],
     ck: ["creek"], cl: ["close"], cr: ["crescent"], cres: ["crescent"], crt: ["court"], ct: ["court"], dr: ["drive"],
-    e: ["east"], esp: ["esplanade"], fwy: ["freeway"], gr: ["grove"], hts: ["heights"], hwy: ["highway"], ln: ["lane"],
+    e: ["east"], esp: ["esplanade"], fwy: ["freeway"], gdns: ["gardens"], gr: ["grove"], hts: ["heights"],
+    hwy: ["highway"], ln: ["lane"],
     mt: ["mount"], mtn: ["mountain"], mwy: ["motorway"], n: ["north"], nth: ["north"], pde: ["parade"],
     pkwy: ["parkway"], pl: ["place"], pt: ["point", "port"], rd: ["road"], s: ["south"], sq: ["square"],
     st: ["street", "saint"], sth: ["south"], tce: ["terrace"], tk: ["track"], trk: ["track"], w: ["west"],
@@ -27,54 +34,82 @@ const placeNames = (() => {
   const STATES = [["new south wales", "nsw"], ["western australia", "wa"], ["south australia", "sa"],
     ["northern territory", "nt"], ["australian capital territory", "act"], ["new zealand", "nz"]];
 
-  let index = null; // the promise of index.json
-  const files = new Map(); // number -> the promise of its rows
+  let offered = SETS.slice(0, 1); // those for the places the service builds in (`offer`)
 
   // The same rule as `words` in the script that writes the files.
   function words(text) {
     return text.normalize("NFKD").replace(/[\u0300-\u036f'’‘`]/g, "").toLowerCase().match(/[a-z0-9]+/g) || [];
   }
 
+  function meet(a, b) {
+    return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  }
+
+  // Say where the service builds roads, as boxes: nothing is looked up anywhere else.
+  function offer(boxes) {
+    offered = SETS.filter((set) => boxes.some((box) => meet(box, set.box)));
+  }
+
+  // The sets for what's on the map (a box, or null for anywhere), and the others.
+  function sorted(view) {
+    const seen = offered.filter((set) => !view || meet(view, set.box));
+    return seen.length ? [seen, offered.filter((set) => !seen.includes(set))] : [offered, []];
+  }
+
   async function fetchJson(name) {
-    const response = await fetch(FOLDER + name);
+    const response = await fetch(name);
     if (!response.ok) throw new Error(`${name}: ${response.status}`);
     return response.json();
   }
 
-  // Fetch the index ahead of the first search, or again after it failed.
-  function open() {
-    if (!index) {
-      index = fetchJson("index.json").then((data) => (
+  // Fetch a set's index: the promise of it, asked for again after it failed.
+  function openSet(set) {
+    if (!set.index) {
+      set.files = new Map(); // number -> the promise of its rows
+      set.index = fetchJson(`${set.folder}index.json`).then((data) => (
         { first: data.first, suburbs: data.suburbs.map(([label, city]) => (
           { label, words: words(label), city: city === undefined ? [] : words(data.cities[city]) })) }));
-      index.catch(() => { index = null; });
+      set.index.catch(() => { set.index = null; });
     }
-    return index;
+    return set.index;
   }
 
-  function openFile(i, suburbs) {
-    if (!files.has(i)) {
-      const rows = fetchJson(`${String(i).padStart(3, "0")}.json`).then((data) => readRows(data, suburbs));
-      files.set(i, rows);
-      rows.catch(() => files.delete(i));
-    }
-    return files.get(i);
+  // Ahead of the first search.
+  function open(view) {
+    return Promise.all(sorted(view)[0].map(openSet));
   }
 
-  // A road's suburbs in words: "Launceston TAS", "Fitzroy, Carlton VIC", "Torquay to Lorne VIC", "Albury NSW to Wodonga VIC".
+  function openFile(set, i, suburbs) {
+    if (!set.files.has(i)) {
+      const rows = fetchJson(`${set.folder}${String(i).padStart(3, "0")}.json`).then((data) => readRows(data, suburbs, set));
+      set.files.set(i, rows);
+      rows.catch(() => set.files.delete(i));
+    }
+    return set.files.get(i);
+  }
+
+  // A suburb's label in two: its name, and its state's code, or its county after a comma.
+  function parts(label) {
+    const comma = label.lastIndexOf(", ");
+    const space = label.lastIndexOf(" ");
+    return comma > 0 ? [label.slice(0, comma), label.slice(comma + 2)] : [label.slice(0, space), label.slice(space + 1)];
+  }
+
+  // A road's suburbs in words: "Launceston TAS", "Fitzroy, Carlton VIC", "Torquay to Lorne VIC", "Albury NSW to Wodonga VIC",
+  // "Glossop to Bamford, Derbyshire".
   function roadWhere(suburbs, reach) {
     const long = reach >= LONG_ROAD && suburbs.length > 1;
     const shown = suburbs.slice(0, long ? 2 : 3).map((s) => s.label);
-    const state = (label) => label.slice(label.lastIndexOf(" ") + 1);
-    const same = shown.every((label) => state(label) === state(shown[0]));
-    return shown.map((label, i) => (same && i < shown.length - 1 ? label.slice(0, label.lastIndexOf(" ")) : label))
+    const same = shown.every((label) => parts(label)[1] === parts(shown[0])[1]);
+    return shown.map((label, i) => (same && i < shown.length - 1 ? parts(label)[0] : label))
       .join(long ? " to " : ", ");
   }
 
-  function readRows(data, suburbs) {
+  function readRows(data, suburbs, set) {
+    const kinds = KINDS.map((kind, i) => ((i === VILLAGE && set.village) || kind));
     const rows = data.places.map(([name, kind, lon, lat, reach, state, near]) => (
       { name, words: words(name), road: false, kind, lon: lon / 1e4, lat: lat / 1e4, reach_m: reach * 100,
-        where: `${KINDS[kind]}${near ? ` near ${near}` : ""}, ${state}`, near: [words(`${near} ${state}`)], city: [] }));
+        where: `${kinds[kind]}${near ? ` near ${near}` : ""}, ${state}`, near: [words(`${near} ${state}`)], city: [] }));
     for (const [name, ...roads] of data.roads) {
       const its = words(name);
       for (const [lon, lat, reach, ...passes] of roads) {
@@ -132,9 +167,21 @@ const placeNames = (() => {
   }
 
   // What's called that, the best first. `inView(row)` says whether a place is on the map as it stands: of two that fit
-  // as well, that one comes first. `more` means that there may be others once more is typed.
-  async function search(text, inView) {
-    const { first, suburbs } = await open();
+  // as well, that one comes first. `view` is what's on the map, as a box: another part of the world is looked in only
+  // where nothing here fits. `more` means that there may be others once more is typed.
+  async function search(text, inView, view) {
+    const found = new Map(); // what has two of the words is in two files
+    let more = false;
+    for (const sets of sorted(view)) {
+      if (found.size || more) break;
+      for (const held of await Promise.all(sets.map((set) => look(set, text, inView, found)))) more = more || held;
+    }
+    return { rows: [...found.values()].sort(compare).map((f) => f.row), more };
+  }
+
+  // Put what a set has of that in `found`; whether it may have more.
+  async function look(set, text, inView, found) {
+    const { first, suburbs } = await openSet(set);
     let plain = ` ${words(text).join(" ")} `;
     for (const [state, code] of STATES) plain = plain.replace(` ${state} `, ` ${code} `);
     const typed = plain.trim().split(" ").filter(Boolean).slice(0, MAX_WORDS);
@@ -148,17 +195,16 @@ const placeNames = (() => {
       few.forEach((i) => wanted.add(i));
     }
     const asked = typed.map((word) => [word, ...(SHORT[word] || [])]);
-    const found = new Map(); // what has two of the words is in two files
-    for (const rows of await Promise.all([...wanted].map((i) => openFile(i, suburbs)))) {
+    for (const rows of await Promise.all([...wanted].map((i) => openFile(set, i, suburbs)))) {
       for (const row of rows) {
         const how = fit(row, asked, inView);
         if (how) found.set(`${row.name}|${row.kind}|${row.lon}|${row.lat}`, { row, fit: how });
       }
     }
-    return { rows: [...found.values()].sort(compare).map((f) => f.row), more };
+    return more;
   }
 
-  return { open, search, words };
+  return { offer, open, search, words };
 })();
 
 if (typeof module !== "undefined") module.exports = placeNames; // for tests/test_place_names.py

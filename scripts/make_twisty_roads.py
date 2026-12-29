@@ -5,8 +5,9 @@ turns enough, with its place, its bends and the points that build it.
     python scripts/make_twisty_roads.py australia-latest.osm.pbf new-zealand-latest.osm.pbf
 
 It takes about four minutes and 8 GB of memory for Australia, and a minute for New Zealand, and writes
-`src/mapcreator/service/static/vendor/osm-twisty/`. Commit what it writes. Run it again when the roads' names are
-refreshed (`make_place_names.py`), then preview every road with the router, route it as a build does, and build a sample.
+`src/mapcreator/service/static/vendor/osm-twisty/`. Britain's are a file of their own, which the page reads only where the
+service offers Britain (docs/britain.md, "Hosting it"): `--britain`, with `--out`. Commit what it writes. Run it again when
+the roads' names are refreshed (`make_place_names.py`), then preview every road with the router, route it as a build does, and build a sample.
 
 **Which roads.** Those `find_twisty_roads.py` finds, ranked by the same score (`core/twistiness.py`), with a wider net:
 the road of the week is checked by hand, and this is a map to look round. So roads of 3 km count, a long road may be here
@@ -123,10 +124,13 @@ def reached(path: str) -> dict[int, int]:
     return dict(zip(ids.tolist(), whole.astype(int).tolist()))
 
 
-def sealed(road: dict, tags: dict[int, dict]) -> bool:
+def sealed(road: dict, tags: dict[int, dict], unless_said: bool = False) -> bool:
+    """`unless_said`: in a country whose public roads are sealed, one is where nobody has said otherwise."""
     if road["sealed"] >= finder.MIN_SEALED:
         return True
     ways = [tags[w] for w in road["ways"]]
+    if unless_said:
+        return all(t.get("surface", "asphalt").split(":")[0] in finder.SEALED for t in ways)
     return (road["sealed"] >= SOME_SEALED and all(t["highway"] in MAIN for t in ways)
             and all(t.get("surface", "asphalt").split(":")[0] in finder.SEALED for t in ways))
 
@@ -173,7 +177,7 @@ def two_way_points(road: finder.Followed, start: float, end: float) -> list[list
     return [[round(float(np.interp(s, road.along, road.lonlat[:, k])), 6) for k in (0, 1)] for s in at]
 
 
-def find(ways: list, streets: Counter, networks: dict[int, int]) -> list[dict]:
+def find(ways: list, streets: Counter, networks: dict[int, int], british: bool = False) -> list[dict]:
     """Every stretch that belongs on the map, as `finder.describe` gives it, twistiest first."""
     tags = {way[0]: way[1] for way in ways}
     found = []
@@ -186,7 +190,8 @@ def find(ways: list, streets: Counter, networks: dict[int, int]) -> list[dict]:
             start, end = whole_road(road, start, end)
             got = finder.describe(road, streets, start, end)
             if (got is not None and got["km"] * 1000 >= SHORTEST_M and got["score"] >= LEAST
-                    and got["closed"] == 0 and sealed(got, tags) and got["one_way"] <= MOST_ONE_WAY and got["street"] <= MOST_STREET
+                    and got["closed"] == 0 and sealed(got, tags, british)
+                    and got["one_way"] <= MOST_ONE_WAY and got["street"] <= MOST_STREET
                     and got["streets_per_km"] <= MOST_STREETS_PER_KM
                     and min(networks.get(w, 0) for w in got["ways"]) >= NETWORK_NODES and not left_out(got)):
                 found.append(got | {"points": two_way_points(road, start, end)})
@@ -208,9 +213,10 @@ class Where:
         """A road's place in words, as the page's search has it: "Palmwoods to Montville QLD"."""
         (a, state), (b, other) = self.at(*points[0]), self.at(*points[-1])
         a, b = a or b, b or a
+        label = make_place_names.label
         if a == b:
-            return f"{a} {state}".strip()
-        return f"{a} to {b} {state}" if state == other else f"{a} {state} to {b} {other}"
+            return label(a, state)
+        return f"{a} to {label(b, state)}" if state == other else f"{label(a, state)} to {label(b, other)}"
 
 
 def steps(points: list, unit: float) -> list[int]:
@@ -225,11 +231,11 @@ def row(road: dict, where: str) -> list:
             steps(road["points"], 1e-5), [int(v) for v in road["line"].split()]]
 
 
-def country(path: str) -> list[list]:
+def country(path: str, british: bool = False) -> list[list]:
     with ProcessPoolExecutor(1) as apart:  # what each step reads is freed as its process ends
         networks = apart.submit(reached, path).result()
-    ways, streets = finder.read(path)
-    roads = find(ways, streets, networks)
+    ways, streets = finder.read(path, make_place_names.NUMBER if british else "")
+    roads = find(ways, streets, networks, british)
     del ways, streets, networks
     where = Where(make_place_names.read(path))
     return [row(r, where.of(r["points"])) for r in roads]
@@ -238,15 +244,18 @@ def country(path: str) -> list[list]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("extract", nargs="+", help="OpenStreetMap's extract for Australia (.osm.pbf), and New Zealand's")
+    ap.add_argument("--britain", action="store_true", help="the extract is Britain's: its roads go by their numbers, and "
+                    "all are sealed unless the map says otherwise")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--source", help="what to call the extracts in LICENCE.txt, if not by their files' names and dates")
     args = ap.parse_args(argv)
-    rows = sorted((r for path in args.extract for r in country(path)), key=lambda r: (-r[2], r[0], r[1]))
+    rows = sorted((r for path in args.extract for r in country(path, args.britain)), key=lambda r: (-r[2], r[0], r[1]))
     args.out.mkdir(parents=True, exist_ok=True)
     lines = ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows)
     (args.out / "roads.json").write_text(f'{{"roads":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
     here = {r[1].endswith("NZ") for r in rows}
-    countries = " and ".join(name for name, nz in (("Australia", False), ("New Zealand", True)) if nz in here)
+    countries = "Britain" if args.britain else " and ".join(
+        name for name, nz in (("Australia", False), ("New Zealand", True)) if nz in here)
     (args.out / "LICENCE.txt").write_text(NOTICE.format(
         countries=countries, source=args.source or " and ".join(map(make_place_names.source, args.extract))),
         encoding="utf-8", newline="\n")

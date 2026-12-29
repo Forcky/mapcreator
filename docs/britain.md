@@ -73,5 +73,14 @@ What a service needs before it can offer Britain.
 2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use.
 3. **The worker's allowlist** needs three more hosts, each of which serves the one thing: `download.mapterhorn.com` (heights), `srsp-open-data.s3.eu-west-2.amazonaws.com` (Scotland's newer heights, and its trees) and `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` (30 m heights).
 4. **The switch** is `BRITAIN_OPEN` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
-5. **The map page's names, twisty roads and words** (`service/static/`), made again with Britain's extract as New Zealand's were (`docs/new-zealand.md`, "Hosting it", item 6).
+5. **The map page's names and twisty roads.** Each is in a folder of Britain's own under `service/static/vendor/`, which the page reads only where the service offers Britain, so nobody else's search gets slower. With osmium's Python package (`pip install -e ".[osm]"`), from Britain's extract:
+
+   ```
+   python scripts/make_place_names.py great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-names-gb
+   python scripts/make_twisty_roads.py --britain great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-twisty-gb
+   ```
+
+   They aren't in the repository yet. When they go in, `THIRD_PARTY_NOTICES.md`, `docs/data-sources.md` ("OpenStreetMap") and `docs/data-flows.md` have to say so, and so do the page's words that name the countries.
+
+   Two places of one name are told apart by county, as people there do. Main roads are listed under their numbers as well as their names, because many have no other name: the twisty roads list calls one "Snake Road (A57)".
 6. **Roads driven in the game.**

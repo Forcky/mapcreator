@@ -1,9 +1,9 @@
 /*
- * The map of twisty roads: every road in Australia and New Zealand that turns enough to be worth driving. Click one and
+ * The map of twisty roads: every road in the countries we build that turns enough to be worth driving. Click one and
  * its points go on the map, ready to build. Loaded before app.js, which makes one of these.
  *
- * The roads are a plain file on this site (vendor/osm-twisty, written by scripts/make_twisty_roads.py), fetched when the
- * map of them is first opened. A road's score is the degrees it turns in its bends in each kilometre.
+ * The roads are plain files on this site (`COUNTRIES`, written by scripts/make_twisty_roads.py), fetched when the map of
+ * them is first opened, and only those of countries the service offers. A road's score is the degrees it turns in its bends in each kilometre.
  */
 "use strict";
 
@@ -16,6 +16,26 @@ const twistyFile = (() => {
   ];
   const STATES = { NSW: "New South Wales", VIC: "Victoria", QLD: "Queensland", TAS: "Tasmania", SA: "South Australia",
     WA: "Western Australia", ACT: "Australian Capital Territory", NT: "Northern Territory", NZ: "New Zealand" };
+  const COUNTRIES = [
+    { name: "Australia", box: [[112.5, -44], [154, -10]], file: "vendor/osm-twisty/roads.json" },
+    { name: "New Zealand", box: [[166.2, -47.4], [178.7, -34.3]], file: "vendor/osm-twisty/roads.json" },
+    { name: "Britain", box: [[-8.7, 49.8], [1.8, 60.9]], file: "vendor/osm-twisty-gb/roads.json" },
+  ];
+
+  function inside([[west, south], [east, north]], lon, lat) {
+    return lon >= west && lon <= east && lat >= south && lat <= north;
+  }
+
+  // The countries that a region of the service's (its box is [west, south, east, north]) is in.
+  function offered(boxes) {
+    return COUNTRIES.filter(({ box }) => boxes.some(([w, s, e, n]) => inside(box, (w + e) / 2, (s + n) / 2)));
+  }
+
+  // The one of them a spot on the map is in, or else the nearest to it.
+  function nearest(countries, lon, lat) {
+    const away = ({ box: [[w, s], [e, n]] }) => Math.hypot(Math.max(w - lon, 0, lon - e), Math.max(s - lat, 0, lat - n));
+    return countries.reduce((best, country) => (away(country) < away(best) ? country : best));
+  }
 
   // Whole numbers of a small part of a degree, the first point in full and then steps, as [[lon, lat], ...].
   function readLine(numbers, perDegree) {
@@ -35,9 +55,11 @@ const twistyFile = (() => {
     return text.normalize("NFKD").replace(/[\u0300-\u036f'’‘`]/g, "").toLowerCase().match(/[a-z0-9]+/g) || [];
   }
 
-  // The file's rows, the twistiest first, as the page uses them.
-  function read(data) {
-    return data.roads.map(([name, where, score, bends, km, wholeKm, points, line], i) => {
+  // The rows of one or more files, the twistiest first, as the page uses them.
+  function read(...files) {
+    const rows = files.flatMap((data) => data.roads);
+    if (files.length > 1) rows.sort((a, b) => b[2] - a[2]);
+    return rows.map(([name, where, score, bends, km, wholeKm, points, line], i) => {
       const states = where.split(" ").map((word) => STATES[word] || "").join(" ");
       return { i, name, where, score, bends, km, wholeKm, points: readLine(points, 1e5), line: readLine(line, 1e4),
         level: LEVELS.findIndex((level) => score >= level.least), words: words(`${name} ${where} ${states}`) };
@@ -59,7 +81,7 @@ const twistyFile = (() => {
     return `${road.where} · ${formatKm(road.km)} · ${road.bends}\u00a0bends`;
   }
 
-  return { LEVELS, read, find, formatKm, about };
+  return { LEVELS, offered, nearest, read, find, formatKm, about };
 })();
 
 if (typeof module !== "undefined") module.exports = twistyFile; // for tests/test_make_twisty_roads.py
@@ -68,8 +90,6 @@ if (typeof module !== "undefined") module.exports = twistyFile; // for tests/tes
  * The map and list of them on the page. `choose(road)` puts a road's points on the map; `listItem` makes a row of a list.
  */
 if (typeof window !== "undefined") window.twistyRoads = ({ state, listItem, choose }) => {
-  const FILE = "vendor/osm-twisty/roads.json";
-  const COUNTRIES = { au: [[112.5, -44], [154, -10]], nz: [[166.2, -47.4], [178.7, -34.3]] };
   const DOTS_TO = 9.5; // zoomed in further than this a road is its line alone
   const LINES_FROM = 7;
   const NEAR_PX = 9; // a click this near a road is on it
@@ -97,16 +117,23 @@ if (typeof window !== "undefined") window.twistyRoads = ({ state, listItem, choo
   let view = null; // the map as it was when a road was chosen, for the way back
   let popup = null;
 
-  // ----- the file -----
+  // ----- the files -----
+
+  function countries() {
+    return twistyFile.offered(state.config.regions.map((region) => region.bbox));
+  }
 
   function load() {
     if (!loading) {
       loading = (async () => {
-        const response = await fetch(FILE);
-        if (!response.ok) throw new Error(`${FILE}: ${response.status}`);
-        const offered = state.config.regions.map((region) => region.bbox);
-        roads = twistyFile.read(await response.json()).filter((road) => road.points.every(([lon, lat]) => (
-          offered.some(([west, south, east, north]) => lon >= west && lon <= east && lat >= south && lat <= north))));
+        const files = await Promise.all([...new Set(countries().map((country) => country.file))].map(async (file) => {
+          const response = await fetch(file);
+          if (!response.ok) throw new Error(`${file}: ${response.status}`);
+          return response.json();
+        }));
+        const boxes = state.config.regions.map((region) => region.bbox);
+        roads = twistyFile.read(...files).filter((road) => road.points.every(([lon, lat]) => (
+          boxes.some(([west, south, east, north]) => lon >= west && lon <= east && lat >= south && lat <= north))));
       })();
       loading.catch(() => { loading = null; });
     }
@@ -264,8 +291,21 @@ if (typeof window !== "undefined") window.twistyRoads = ({ state, listItem, choo
     choose(road);
   }
 
-  function showCountry(key, animate) {
-    state.map.fitBounds(COUNTRIES[key], { padding: 16, animate });
+  function showCountry(country, animate) {
+    state.map.fitBounds(country.box, { padding: 16, animate });
+  }
+
+  function countryButtons() {
+    const all = countries();
+    el.countries.hidden = all.length < 2;
+    el.countries.replaceChildren(...all.map((country) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button button-small button-quiet";
+      button.textContent = `Show ${country.name}`;
+      button.addEventListener("click", () => showCountry(country, true));
+      return button;
+    }));
   }
 
   // Show the roads. `again` goes back to the map as it was when one was chosen.
@@ -273,7 +313,7 @@ if (typeof window !== "undefined") window.twistyRoads = ({ state, listItem, choo
     active = true;
     el.panel.hidden = false;
     el.map.classList.add("map-twisty");
-    el.countries.hidden = !state.config.regions.some((region) => region.bbox[0] > 160);
+    countryButtons();
     if (again && view) state.map.jumpTo(view);
     el.status.textContent = "Fetching the roads…";
     try {
@@ -285,7 +325,8 @@ if (typeof window !== "undefined") window.twistyRoads = ({ state, listItem, choo
     if (!active) return;
     draw();
     if (!(again && view) && (state.map.getZoom() < ONE_PLACE || !onTheMap().length)) {
-      showCountry(!el.countries.hidden && state.map.getCenter().lng > 160 ? "nz" : "au", false);
+      const { lng, lat } = state.map.getCenter();
+      showCountry(twistyFile.nearest(countries(), lng, lat), false);
     }
     render();
   }
@@ -311,9 +352,6 @@ if (typeof window !== "undefined") window.twistyRoads = ({ state, listItem, choo
       item.append(dot, name, `: ${level.about}`);
       return item;
     }));
-    for (const button of el.countries.querySelectorAll("button")) {
-      button.addEventListener("click", () => showCountry(button.value, true));
-    }
     el.search.addEventListener("input", render);
     el.search.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
