@@ -112,6 +112,7 @@ LINES_SEEN_M = [200, 50]  # how far off a side road's lines begin to fade, and o
 LINE_CLEAR = 215  # how much of a painted line there is, of 255: the asphalt shows through a little
 LINES_OFF_M = 3.0  # how far from the edge of a route its lines end, where its mouth's own ground is
 DRAWN_M2 = 4000.0, 6000.0  # as much of a road as is drawn as one, on a ground with a post every metre and on a coarser one
+OF_ONE_M2 = 0.6e6, 1.2e6  # and as much as is drawn of one material in a level
 # A road drawn on the ground lies over those with a greater `renderPriority`: lines over all, and gravel under the asphalt it ends at.
 LINES_OVER, SEAL_OVER, LOOSE_OVER = 2, 10, 11
 LEAST_LANE_M = 2.7
@@ -1084,6 +1085,28 @@ def _in_pieces(road: dict, cell: float) -> list[dict]:
             break
     return [road | {"name": road["name"] + (f"_{k}" if k else ""), "position": road["nodes"][a][:3], "nodes": road["nodes"][a:b + 1]}
             for k, (a, b) in enumerate(zip(cuts, [*cuts[1:], len(nodes) - 1]))]
+
+
+def _shared_out(level: Level, pieces: list[dict], cell: float) -> list[dict]:
+    """The same pieces of road, with no more of one material than the game draws of it in a level (`OF_ONE_M2`): from there on
+    they have the next copy of it, under a name of its own."""
+    most = OF_ONE_M2[0] if cell < 2 else OF_ONE_M2[1]
+    laid: dict[str, float] = {}
+    out = []
+    for o in pieces:
+        name = o["material"]
+        if not name.endswith("_unseen"):
+            nodes = np.array(o["nodes"])
+            area = float((np.hypot(*np.diff(nodes[:, :2], axis=0).T) * (nodes[:-1, 3] + nodes[1:, 3]) / 2).sum())
+            before = laid.get(name, 0.0)
+            laid[name] = before + area
+            if copy := int((before + area) // most):
+                made = level.materials["art/road"][name]
+                name = f"{name}_{copy + 1}"
+                if name not in level.materials["art/road"]:
+                    level.material("art/road", made | {"name": name, "mapTo": name, "persistentId": formats.persistent_id("material", name)})
+        out.append(o | {"material": name})
+    return out
 
 
 def _over_a_mesh(land: Land, nodes: np.ndarray, width: float) -> bool:
@@ -2351,7 +2374,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.objects(loose.GROUP, _loose(level, fallen, kinds, fences, lambda part: _lying(level, strung_in[0], part, strung_in[1], wire_fences.POSTS)))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
     level.objects("water", waters)
-    level.objects("roads", [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted + on_bridges)
+    level.objects("roads", _shared_out(level, [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted, grid.cell) + on_bridges)
     level.objects("street_lights", _street_lights(level, lamps))
     junctions = [j for r in roads for j in beamng_track.junctions(r.work, r.scene, r.route) if r.holds(j.at[None])[0]]
     level.objects("traffic_lights", _traffic_lights(level, _on_the_roads([replace(j, number=k) for k, j in enumerate(junctions)], drivable)))
