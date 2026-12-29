@@ -36,7 +36,7 @@ from mapcreator.core import signs as signs_core
 from mapcreator.core import school_zones, speed_humps
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
-from mapcreator.pipeline import follow_road, race_track
+from mapcreator.pipeline import follow_road, joins, race_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.base import OSM, OSM_LINES
@@ -986,6 +986,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         elif moved is not None:
             moved, followed = None, {"left": "the route is another one once its road is moved"}
         log.info("route: following the road in the height model: %s", followed)
+    joined = joins.load(work)
+    if joined is not None:  # one road of a network: from where the others' junctions end (`pipeline.joins`)
+        route = joined.trimmed(route)
     length = float(cumulative(route.xy)[-1])
 
     sharp = sharp_turns(route.xy)

@@ -707,11 +707,11 @@ def test_a_stub_whose_throat_can_t_be_triangulated_is_left_out_not_the_build(mon
     c, sec, plan, rb, _ = built([junction(300.0, 90.0, jid=0), junction(600.0, 90.0, jid=1)], dem_h=GROUND - 0.4)
     real, bad = stubs._triangulate, []
 
-    def refuse(boundary, inner):
+    def refuse(boundary, inner, keep=False):
         if boundary[:, 0].mean() < boundary_split:
             bad.append(1)
             raise ValueError("throat could not be triangulated")
-        return real(boundary, inner)
+        return real(boundary, inner, keep)
 
     boundary_split = float(c["xy"][450, 0])
     monkeypatch.setattr(stubs, "_triangulate", refuse)
@@ -1065,8 +1065,8 @@ def _throat_uv_error(js, monkeypatch):
     rec = {}
     tri_of, uv_of = stubs._triangulate, stubs._throat_uv
 
-    def tri_(b, i):
-        rec["tri"] = tri_of(b, i)
+    def tri_(b, i, keep=False):
+        rec["tri"] = tri_of(b, i, keep)
         return rec["tri"]
 
     def uv_(pts, leg):

@@ -370,6 +370,19 @@ The route stage finds the real side roads that meet the route; each gets its fir
   - Most of a small road's growth is the two textures: the closures' atlas (0.35 MB) and, with a car, the jurisdiction's (0.7 MB). The rest is geometry, about 550 vertices a closure and 560 a car.
   - With the stubs, Mount Dandenong Tourist Road comes to 431,150 → 510,779 mesh-stage vertices (+18%) and 30.6 → 36.5 MB, under the research's estimate (+22%, 5-7 MB).
 
+## Several joined roads in one track
+
+`docs/joined-roads.md` says how they're built. `examples/networks/fern_tree.json` was driven in the game on 29 December 2026:
+
+- **The four joints** have no gap, no step and nowhere to fall through, both ways, at 30 and at 38 to 59 km/h, and no wheel reads grass on them. The strongest jolt was 0.43 g, but for one of 0.49 g going up Hillborough Road from Cascade Road at 47 km/h, a street of 1 in 5: from a crest right at the joint, eased since. Worked out from the model, that crest is 0.11 g where it was 0.28 g.
+- **Off the layout's own road:** a 12.3 km loop over four of its junctions wasn't a cut, kept the lap valid and wasn't sent to the pits, with no "wrong way" even when driving backwards. The clock ran on. What it does when the finish is crossed after a loop hasn't been tried.
+- **AI cars:** six of six finished on Huon Road and on Strickland Avenue, past every open side road.
+- **The frame rate** was 97 a second against 107 for Huon Road on its own, at the same place.
+- A junction isn't the same with a council's kerb lines as without them: they make Huon Road 3 m wider at Hillborough Road's mouth. Check a network with the data the server has.
+- The road's surface changes its look a little at a joint: the stub has a side road's worn look, and the wheel tracks start past it.
+- A footpath starts square where the joining road takes over, because side roads' stubs have none.
+- Where two roads run side by side at different heights, the ground between them can be steep along the line half way.
+
 ## Driveways' mouths
 
 Guard rails, guide posts, curve markers and signs keep out of the mouths of driveways, other service roads, tracks and private roads, and trees off their first 30 m (`docs/ac-format.md`, "Driveways' mouths"). No stub, no closure.

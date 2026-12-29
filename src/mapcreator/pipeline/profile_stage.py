@@ -17,7 +17,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import profile as pf
 from mapcreator.core import section as sec
 from mapcreator.job import Job
-from mapcreator.pipeline import race_track, route_stage
+from mapcreator.pipeline import joins, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import FINE_DEM_M, job_region
 
@@ -77,6 +77,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
     line = cl.smooth(route["xy"], closed=job.circuit, ease=True)
+    joined = joins.load(work)
+    if joined is not None:
+        line = joined.line(line)
     if not job.circuit and line.s[-1] < layout.MIN_LENGTH_M:
         # Long enough as mapped (`route_stage.refusal`), but smoothing took too much off its bends: 137 m of a winding
         # street came out at 107 m, and only the track stage said so, as an internal error.
@@ -172,6 +175,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if strip is not None:
         strip = pf.RoadStrip(*(wrap.back(a) for a in (strip.z, strip.off_road, strip.coarse, strip.strip_offset)))
     prof = _oval(job, place, line, wrap, width * job.width.factor / 2, dem, prof)
+    if joined is not None:
+        prof.z, prof.grade, prof.vertical_curvature = joined.height(line.s, prof.z, prof.grade,
+                                                                    prof.vertical_curvature)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
 
