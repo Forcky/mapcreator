@@ -151,6 +151,8 @@ OTHER_LAPS: dict[int, tuple[frozenset[int], frozenset[int]]] = {
                            686705515, 686705517, 1209342418, 686705519, 23463089, 1282557464, 1282552677,
                            686700676, 686700678, 686700682, 686700685, 686700689, 1568166487, 229454180}),
                 frozenset({1568166487, 229454180})),
+    # Lausitzring's two-mile oval, Germany: the Superspeedway, on the straights the Grand Prix lap shares.
+    766115999: (frozenset({766115999, 115077605, 766116408, 115077607, 907565349}), frozenset({766116408, 115077607})),
     # The Nürburgring's lap for the 24 hours, Germany: the Grand Prix circuit without its first loop, and the Nordschleife.
     26543901: (frozenset({1149161210, 1149161208, 1443047846, 1443047847, 1079809244, 820679447, 820679448, 820679446, 1113009623,
                           820679445, 820330155, 820330154, 1113009624, 820330153, 820330152, 1079809245, 1443047845, 1443047844,

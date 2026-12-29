@@ -6400,7 +6400,7 @@ LAPS = {
     },
     "lausitzring-oval": {
         "length_m": 3251.2,
-        "race_track": {'layouts': [], 'one_way': True, 'message': 'Lausitzring is built as a race track.'},
+        "race_track": {'layouts': [], 'one_way': True, 'message': 'Lausitzring: Superspeedway is built as a race track.'},
         "coordinates": [
             [13.92634, 51.534745], [13.923477, 51.534212], [13.923425, 51.534199], [13.9232, 51.534152],
             [13.922613, 51.534029], [13.922503, 51.534006], [13.922219, 51.533931], [13.922033, 51.53387],
