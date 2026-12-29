@@ -54,7 +54,7 @@ def test_a_road_across_two_zones_is_in_the_one_its_middle_is_nearest():
 
 
 def test_once_it_s_open_it_s_one_country(monkeypatch):
-    monkeypatch.setitem(regions.COUNTRIES, "usa", True)
+    monkeypatch.setattr(regions, "COUNTRIES", {k: k in ("new_zealand", "usa") for k in regions.COUNTRIES})
     assert regions.supported() == "Australia, New Zealand and the United States"
     assert regions.same_region([(-84.3, 35.4), (-83.5, 35.6)]).key == "us17"
     assert regions.same_region([(147.3, -42.9)]).key == "tas"

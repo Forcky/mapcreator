@@ -77,6 +77,12 @@ LEFT_OUT: tuple[tuple[str, float, float, str], ...] = (
     ("Nullaki Drive", 117.4, -35.0, "inside an estate"),
     ("Tidbinbilla Reserve Road", 148.9, -35.5, "inside a nature reserve that shuts at night, and one way in parts"),
     ("Kate Valley Landfill Road", 172.8, -43.1, "a landfill's own road"),
+    # Britain's: the points the page would send make a route that turns back on itself, or goes over 5% further or less far.
+    *((name, lon, lat, "the route from its points goes another way") for name, lon, lat in (
+        ("Moor Road", -2.58, 53.64), ("Stannington Road (B6076)", -1.57, 53.41), ("Eglwysilan Road", -3.31, 51.61),
+        ("Fairlie Moor Road", -4.86, 55.74), ("A544", -3.53, 53.15), ("Awre Road", -2.47, 51.76), ("Cot Lane", -0.88, 50.84),
+        ("Coldharbour Road", -2.65, 51.73), ("The Avenue", -2.61, 57.1), ("Catterton Lane", -1.23, 53.89),
+        ("Mill Lane", -1.03, 51.32), ("Western Perimeter Road", -0.5, 51.48))),
 )
 LEFT_OUT_DEG = 0.5
 
