@@ -758,22 +758,23 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
         those = np.flatnonzero(keep)
         keep[those[~track_stage._lighter_trees(work, scene.frame, {k: p[k][those] for k in ("pos", "model", "size")},
                                                np.array([treefx.model(n).box[0] for n in names]))]] = False
-    definitions, count, materials = {}, {}, set()
+    definitions, count, pictures = {}, {}, {}
     for k, kind in enumerate(names):
         mine = np.flatnonzero(keep & (p["model"] == k))
         if not len(mine):
             continue
         model, has, folder = treefx.model(kind), level.look.leaves(kind, pos[mine]), "art/shapes/trees"
         for leaves in np.unique(has):
-            own, these = {}, mine[has == leaves]
+            own, look, these = {}, {}, mine[has == leaves]
             for m in sorted({m for lod in model.lods for m in lod}):
                 cut = m in plants.CUT_OUT
                 called = f"{m}_{leaves}" if cut and leaves else m
                 own[m] = f"{level.name}_{called}"
-                if called in materials:
+                if called in pictures:
+                    look[m] = pictures[called]
                     continue
-                materials.add(called)
                 im = seasons.leaves(m, plants.PICTURES[m](), leaves) if called != m else plants.PICTURES[m]()
+                look[m] = pictures[called] = im
                 colour, opacity = level.cut_out(called, im, folder) if cut else (level.picture(called, im, folder), "")
                 level.material(folder, formats.material(
                     own[m], colour, opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
@@ -781,6 +782,8 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
             shape = f"{folder}/{kind}{leaves and '_' + leaves}.dae"
             name = f"{level.name}_{Path(shape).stem}"
             level.put(shape, plants.shape(model, own))
+            for ending, picture in plants.far_pictures(model, look).items():
+                level.put(shape + ending, picture)
             definitions[name] = plants.definition(name, level.path(shape), model) | {"persistentId": persistent_id("tree", name)}
             level.put(f"forest/{name}.forest4.json", formats.lines(
                 {"type": name, "pos": formats.rounded(pos[i]), "rotationMatrix": formats.turned(p["angle"][i]),

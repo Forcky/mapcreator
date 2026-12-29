@@ -3,9 +3,11 @@
 import dataclasses
 import io
 import json
+import os
 import shutil
 import struct
 import zipfile
+from pathlib import Path
 from xml.etree import ElementTree
 
 import numpy as np
@@ -1575,12 +1577,16 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     (root / "art/terrains/white.data.png").unlink()
     Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
     (root / "art/road/side_road.color.dds").write_bytes(b"")
+    first, other = sorted((root / "art/shapes/trees").glob("*.dae"))[:2]
+    os.utime(f"{first}.imposter.dds", (0, 0))
+    Path(f"{other}.asset.json").unlink()
     path = root / "main/MissionGroup/roads/items.level.json"
     road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone", "speedLimit": 13.9, "oneWay": True, "lanesRight": 1}
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
-    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
+    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
+                  f"{other.name}.asset.json, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
                   "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "two materials are called the_block_texture_set"):
         assert words in found

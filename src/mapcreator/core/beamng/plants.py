@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 from PIL import Image
 
 from mapcreator.core import grass, grassfx, sprites, street_models, treefx
-from mapcreator.core.beamng import formats, from_ac
+from mapcreator.core.beamng import billboards, formats, from_ac
 
 # The least height on screen, in pixels, each of a model's three details is drawn at: about where Tree FX changes them on
 # a screen 1080 pixels high (at a third, two thirds and the whole of ten tree heights), but the last held for longer.
@@ -57,6 +59,15 @@ def shape(model: treefx.TreeModel, materials: dict[str, str]) -> str:
                for px, lod in zip(DETAIL_PX, written, strict=True)]
     return formats.dae(details, trunk(model, materials["bark"] if "bark" in materials else next(iter(materials.values()))),
                        BILLBOARD_PX)
+
+
+def far_pictures(model: treefx.TreeModel, pictures: Mapping[str, Image.Image]) -> dict[str, bytes]:
+    """The files beside a tree's own that the game draws it from where it's far off, by their ending. `pictures`: of the
+    model's materials, as the level has them. Without these it takes its own, badly (`billboards`)."""
+    details = [[formats.Part(m, from_ac(g.pos), from_ac(g.nrm), g.uv, g.tri) for m, g in lod.items() if len(g.tri)]
+               for lod in treefx.written(model)]
+    pos = np.concatenate([p.pos for d in details for p in d])
+    return billboards.files(details[0], pictures, pos.min(axis=0), pos.max(axis=0))
 
 
 def definition(name: str, shape_file: str, model: treefx.TreeModel) -> dict:
