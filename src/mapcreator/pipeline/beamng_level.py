@@ -84,6 +84,7 @@ VERGE_LIKE_GROUND, GROUND_SHADE = 0.75, 0.93
 GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough", "terrain_forest", "terrain_bracken")
 ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
              ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
+SHINY = 0.3  # under this roughness what's see-through shines however clear it is, as water does
 METALLIC = (("rail", 0.8), ("power_metal", 0.6))
 BOTH_SIDES = ("fence", "power_cable", "farm")
 
@@ -224,7 +225,7 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", sn
     colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, _in_the_sun(im)), "")
     return level.material("art/shapes/world", formats.material(
         name, colour, opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
-        metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend",
+        metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend", shiny=_first(ROUGHNESS, mat.name, 0.9) < SHINY,
         both_sides=cut or mat.name.startswith(BOTH_SIDES), retro=mat.name.endswith(RETRO),
         ground=DAMP_MODELS.get(damp_step) or _first(GROUND_MODELS, mat.name, "")))
 

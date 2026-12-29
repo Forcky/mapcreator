@@ -230,6 +230,9 @@ how the game's own levels do it.
   over lower land, as below a dam's wall, the pond is a level river with its own outline. The sea is a plane only where the road
   is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
   pictures are the game's own, by name, from folders any level may use †.
+- **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
+  `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
+  low sun. Water keeps that.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
   against the sun †.
 

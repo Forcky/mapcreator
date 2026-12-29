@@ -225,9 +225,10 @@ def turned(degrees: float) -> list[float]:
 
 def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9, metallic: float = 0.0,
              alpha_ref: int = 0, blend: bool = False, both_sides: bool = False, ground: str = "",
-             leaf: bool = False, retro: bool = False) -> dict:
+             leaf: bool = False, retro: bool = False, shiny: bool = False) -> dict:
     """A mesh or decal material. `colour`, `opacity` and `normal` are texture paths; `alpha_ref` (1 to 255) cuts the
-    opacity out there, `blend` fades by it. `ground`: how it feels under a tyre, one of the game's own ground models.
+    opacity out there, `blend` fades by it, and its shine too unless it's `shiny`, as water and glass are, which shine however
+    clear they are. `ground`: how it feels under a tyre, one of the game's own ground models.
     `leaf`: light comes through it. Without that, grass seen against the sun is nearly black. `retro`: it sends headlights
     back to where they came from, as a road sign does."""
     stage = {"baseColorMap": colour, "roughnessFactor": roughness, "metallicFactor": metallic}
@@ -242,7 +243,7 @@ def material(name: str, colour: str, *, opacity: str = "", normal: str = "", rou
     if alpha_ref:
         out |= {"alphaTest": True, "alphaRef": alpha_ref}
     if blend:
-        out |= {"translucent": True, "translucentBlendOp": "PreMulAlpha", "translucentZWrite": False}
+        out |= {"translucent": True, "translucentBlendOp": "PreMulAlpha" if shiny else "LerpAlpha", "translucentZWrite": False}
     if both_sides:
         out["doubleSided"] = True
     if leaf:
