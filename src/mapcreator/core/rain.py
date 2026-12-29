@@ -59,7 +59,7 @@ KINDS = {
     **dict.fromkeys(("track_concrete", "rail_rust"), PLAIN),
     **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal",
                      "road_hump", *cobbles.MATERIALS.values()), SEAL),
-    **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
+    **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "lane_yellow", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
                      "road_wear", "paddock_concrete", "hump_paint"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
                      "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
