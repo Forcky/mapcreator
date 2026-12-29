@@ -329,9 +329,9 @@ def _bands(material: str) -> dict[tuple[str, int], tuple[float, float]]:
 TONES = {look: tones for bands in BANDS.values() for look, tones, _ in bands}
 
 
-def _stand(xy: np.ndarray, ground) -> list[tuple[np.ndarray, np.ndarray]]:
+def _stand(xy: np.ndarray, ground, thick: float = 0.0) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """A fence's line with the ground's height along it, cut where there's none or it's too steep, with only the points it
-    needs to follow the ground."""
+    needs to follow the ground; and the lowest ground under each: a hedge on a bank has less under its lower side."""
     q = decks.stations(xy, STEP_M / 2)
     z = np.asarray(ground(q[:, 0], q[:, 1]), float)
     gap = np.hypot(*np.diff(q, axis=0).T)
@@ -344,13 +344,20 @@ def _stand(xy: np.ndarray, ground) -> list[tuple[np.ndarray, np.ndarray]]:
         line = shapely.LineString(np.column_stack([np.r_[0.0, np.cumsum(gap[a:b])], z[a:b + 1]]))
         keep = np.isin(line.xy[0], shapely.get_coordinates(shapely.simplify(line, BEND_M))[:, 0])
         keep |= np.isin(np.round(q[a:b + 1], 6).view(complex).ravel(), np.round(xy, 6).view(complex).ravel())
-        out.append((q[a:b + 1][keep], z[a:b + 1][keep]))
+        on, high = q[a:b + 1][keep], z[a:b + 1][keep]
+        low = high
+        if thick:
+            _, left = decks.frames(on)
+            for side in (0.5 * thick, -0.5 * thick):
+                low = np.fmin(low, np.asarray(ground(*(on + left * side).T), float))
+        out.append((on, high, np.maximum(low, high - MAX_GRADE * thick)))
     return out
 
 
-def _faces(xy: np.ndarray, z: np.ndarray, thick: float, top: float, v: tuple[float, float], scaled: float | None,
+def _faces(xy: np.ndarray, z: np.ndarray, low: np.ndarray, thick: float, top: float, v: tuple[float, float], scaled: float | None,
            leafy: bool = False) -> decks.Piece:
-    """A fence `top` high on its line: two sides, a top and two ends; one side seen both ways where it has no thickness.
+    """A fence `top` high on its line, down to the ground at `low`: two sides, a top and two ends; one side seen both ways where
+    it has no thickness.
     `leafy`: its top is as its sides are, not a wall's capping."""
     n = len(xy)
     _, left = decks.frames(xy)
@@ -371,14 +378,14 @@ def _faces(xy: np.ndarray, z: np.ndarray, thick: float, top: float, v: tuple[flo
     for sign in (1.0, -1.0):
         a = xy + sign * left * thick / 2
         # Seen from its left, a line's quads (low, low, high) turn one way; from its right the other.
-        strip(a, z - SINK_M, a, z + top, sign * side, foot, v[0], sign > 0)
+        strip(a, low - SINK_M, a, z + top, sign * side, foot, v[0], sign > 0)
     if thick:
         band = v[0] + (thick / scaled if leafy and scaled else 0.02) * (v[1] - v[0])
         up = np.tile([0.0, 0.0, 1.0], (n, 1))
         strip(xy + left * thick / 2, z + top, xy - left * thick / 2, z + top, up, v[0], band, True)
         for k, sign in ((0, -1.0), (n - 1, 1.0)):
             t = np.array([left[k][1], -left[k][0]]) * sign / max(np.hypot(*left[k]), 1e-9)
-            c4 = np.array([[*(xy[k] + left[k] * thick / 2), z[k] - SINK_M], [*(xy[k] - left[k] * thick / 2), z[k] - SINK_M],
+            c4 = np.array([[*(xy[k] + left[k] * thick / 2), low[k] - SINK_M], [*(xy[k] - left[k] * thick / 2), low[k] - SINK_M],
                            [*(xy[k] - left[k] * thick / 2), z[k] + top], [*(xy[k] + left[k] * thick / 2), z[k] + top]])
             two = np.array([[0, 1, 2], [0, 2, 3]])
             if np.cross(c4[1] - c4[0], c4[2] - c4[0]) @ np.r_[t, 0.0] < 0:
@@ -402,7 +409,7 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
             continue
         material = DRY_LOOKS[f.look] if f.look in DRY_LOOKS else SHUT if f.look in THICK_M else OPEN
         chunk = int(f.s // CHUNK_M)
-        for xy, z in _stand(f.xy, ground):
+        for xy, z, low in _stand(f.xy, ground, THICK_M.get(f.look, 0.0)):
             count += 1
             metres[f.look] = metres.get(f.look, 0.0) + float(np.hypot(*np.diff(xy, axis=0).T).sum())
             if not f.made_up:
@@ -411,11 +418,11 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
             else:
                 made += float(np.hypot(*np.diff(xy, axis=0).T).sum())
             parts.setdefault((material, chunk), []).append(
-                _faces(xy, z, THICK_M.get(f.look, 0.0), f.height_m, bands[material][(f.look, f.tone % TONES[f.look])],
+                _faces(xy, z, low, THICK_M.get(f.look, 0.0), f.height_m, bands[material][(f.look, f.tone % TONES[f.look])],
                        SCALED_M.get(f.look), f.look == HEDGE))
             if f.edge_m <= SOLID_M and f.height_m >= SOLID_LEAST_M and f.look != RAILS:
                 solid.setdefault(chunk, []).append(
-                    _faces(xy, z, max(THICK_M.get(f.look, 0.0), 0.1), max(f.height_m, SOLID_TOP_M), (0.0, 1.0), None))
+                    _faces(xy, z, low, max(THICK_M.get(f.look, 0.0), 0.1), max(f.height_m, SOLID_TOP_M), (0.0, 1.0), None))
     for (material, chunk), pieces in sorted(parts.items()):
         for m in decks.meshes(f"{NAMES[material]}_{chunk:03d}", material, pieces, frame):
             m.lod_out_m = OPEN_LOD_M if material == OPEN else LOD_M
