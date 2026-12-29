@@ -960,7 +960,7 @@ def _layout_roads(level: Level, route: Route, ways: list[beamng_track.Way], mate
                 joins += [lap.project(p) * route.s[-1] / lap.length] if road is lap else []
             i = np.unique(np.linspace(0, len(part) - 1, round(len(part) / 5) + 1).round().astype(int))  # near enough together for a chicane
             out.append(_decal_road(level, f"route_layout_{len(out) + 1}", xy[i], part[i, 2], np.round(part[i, 3] + part[i, 4], 1), material, 1.0,
-                                   lanes=(1, 0), over_objects=True, priority=1))
+                                   lanes=(1, 0), over_objects=True, priority=1, subdivided=True))
             known.append(shapely.LineString(xy))
     laps = [w.road[:-1, :2] for w in ways if w.road is not None]
     return [o | ({"lanesRight": 1, "oneWay": False} if any(_against(line, lap) for lap in laps) else {})
