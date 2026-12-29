@@ -1322,6 +1322,15 @@ def _hold_lines(work: WorkDir, job: Job, found, plan, rings, c, sec, rb, frame: 
     return hold_lines.build(legs, top, frame, give_way)
 
 
+def _no_cams(rings, c, sec, rules) -> dict:
+    """Where no curve markers stand, as `furniture.furniture` takes it: on a roundabout, and in some countries on a road
+    with no centre line."""
+    off = [rb_core.cam_mask(rings, c["s"])] if rings else []
+    if not rules.chevrons_unlined and "own_lines" in sec:
+        off.append(sec["own_lines"] == usual_roads.KINDS.index(usual_roads.NONE))
+    return {"no_cams": np.logical_or.reduce(off)} if off else {}
+
+
 def _no_edges(sec) -> np.ndarray:
     """The stations with no painted edge lines: on streets with no lines at all, and where the country's rules have a
     centre line alone."""
@@ -1336,7 +1345,7 @@ def _centre_lines(work: WorkDir, region, c, sec, runs, rb, frame: LocalFrame, no
     """The country's own centre lines (`core.centre_lines`), but where lanes are painted one by one and where nothing is
     (`no_lines`)."""
     (work.stage(STAGE) / centre_lines.FILE).unlink(missing_ok=True)
-    rules = getattr(region.rules, "centre", None)
+    rules = getattr(region, "rules", AUSTRALIA).centre
     if rules is None or limits is None or "own_lines" not in sec:
         return centre_lines.Built([])
     marked = np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in (usual_roads.CENTRE, usual_roads.EDGED)])
@@ -2293,7 +2302,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         unsealed=sec["unsealed"] if "unsealed" in sec else None,
         mouth_l=furn_mouths["L"] if furn_mouths is not None else None,
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
-        **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
+        **_no_cams(rings, c, sec, rules),
         kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back, shoulder=shoulder,
         ramps=ramp_zone, rules=rules,
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
@@ -2439,7 +2448,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, SIGNAL_LINES, {"version": signal_lines.FORMAT_VERSION, **sig_lines.stats,
                                               "drawn": sig_lines.records})
     # The give way and stop lines elsewhere: at roundabouts, and where a sign is mapped (`core.hold_lines`).
-    held = _hold_lines(work, job, found, plan, rings, c, sec, rb, frame, meshes, runs, region.rules.give_way)
+    held = _hold_lines(work, job, found, plan, rings, c, sec, rb, frame, meshes, runs,
+                       getattr(region, "rules", AUSTRALIA).give_way)
     meshes += held.meshes
     (out / HOLD_LINES).unlink(missing_ok=True)
     if held.records:
@@ -2694,6 +2704,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Kerbs and footpaths as built (`core.kerbs`): their crossings at driveways, and the returns at side roads.
     (out / KERBS).unlink(missing_ok=True)
     kerb_stats = None
+    if not rules.channels:
+        meshes = kerbs_core.without_channels(meshes)
     if kerb is not None:
         returns = built.stats.get("kerb_returns", 0) if built is not None else 0
         kerb_stats = {**kerb.stats, "returns": returns,

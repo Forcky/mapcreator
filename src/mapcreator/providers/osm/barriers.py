@@ -7,6 +7,7 @@ them. The rest say it in whatever words the mapper chose: `KINDS` has those seen
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import shapely
 
@@ -71,8 +72,17 @@ def fence(line: shapely.LineString, tags: dict) -> mf.Mapped | None:
     return mf.Mapped(line, look, height_m(tags.get("height")))
 
 
-def fences(settings, bbox: tuple[float, float, float, float], epsg: int) -> list[mf.Mapped]:
+def fences(settings, bbox: tuple[float, float, float, float], epsg: int, *, drystone: bool = False) -> list[mf.Mapped]:
     """The fences, walls and hedges crossing `bbox` (EPSG:`epsg`). An index from before they were kept raises
-    `index.IndexUnavailable` (`features.query`)."""
+    `index.IndexUnavailable` (`features.query`). `drystone`: in a country whose fields have dry stone walls, a wall of
+    stone, or nobody has said what of, is one out of town."""
+    found = _fences(settings, bbox, epsg)
+    return found if not drystone else [replace(f, look=DRY[f.look]) if f.look in DRY else f for f in found]
+
+
+DRY = {mf.WALL: mf.FIELD_WALL, mf.STONE: mf.DRYSTONE}
+
+
+def _fences(settings, bbox, epsg: int) -> list[mf.Mapped]:
     return [f for r in features.query(settings.osm_index, "barrier", bbox, epsg)
             if r.shape.geom_type == "LineString" and (f := fence(r.shape, r.tags)) is not None]

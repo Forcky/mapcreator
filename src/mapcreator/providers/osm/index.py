@@ -433,8 +433,8 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
     """Put two indexes of places apart (two countries') together in a new file: what `build_index` makes of the two
     extracts joined, but for the features' own numbers. Neither index is changed. Returns the counts, summed.
 
-    Both must keep the same things (`IndexUnavailable` otherwise), except a kind of feature kept for one part of the
-    world only (`features.Kind.within`), which an index with no road there may lack."""
+    Both must keep the same things (`IndexUnavailable` otherwise), except a kind of feature kept for some parts of the
+    world only (`features.Kind.within`), which an index with no road in a part may lack there."""
     first, second, dst = Path(first), Path(second), Path(out)
     metas = [metadata(p) for p in (first, second)]
     if any(m.get("schema") != SCHEMA_VERSION for m in metas):
@@ -444,14 +444,15 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
     differ = sorted(k for k in (metas[0].keys() | metas[1].keys()) - _OWN_META - counted
                     if metas[0].get(k) != metas[1].get(k))
     kinds = [json.loads(m.get("feature_kinds", "{}")) for m in metas]
+    both = {}
     for kind in sorted(kinds[0].keys() | kinds[1].keys()):
         has = [k.get(kind) for k in kinds]
-        if None not in has:
-            if has[0] != has[1]:
-                differ.append(kind)
-            continue
-        within = (has[0] or has[1]).get("within")
-        if within is None or _roads_in((first, second)[has.index(None)], within):
+        within = [[] if h is None else _boxes(h) for h in has]
+        rules = [{k: v for k, v in h.items() if k != "within"} for h in has if h is not None]
+        both[kind] = rules[0] | ({} if None in within else {"within": sorted({*within[0], *within[1]})})
+        if rules[0] != rules[-1] or (None in within and within[0] != within[1]) or None not in within and any(
+                _roads_in(path, box) for path, own, other in ((first, *within), (second, *within[::-1]))
+                for box in set(other) - set(own)):
             differ.append(kind)
     if differ:
         raise IndexUnavailable(f"the two indexes were built with different rules ({', '.join(differ)}); rebuild the "
@@ -462,7 +463,7 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
         "source": " + ".join(m.get("source", "") for m in metas),
         "osm_timestamp": min(times),  # the older one's, and "" where one has none
         "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "feature_kinds": json.dumps(kinds[0] | kinds[1], separators=(",", ":")),
+        "feature_kinds": json.dumps(both, separators=(",", ":")),
         **{k: str(v) for k, v in counts.items()}}
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".partial")
@@ -492,6 +493,14 @@ def join_indexes(first: str | os.PathLike, second: str | os.PathLike, out: str |
         tmp.unlink(missing_ok=True)
         raise
     return counts
+
+
+def _boxes(kind: dict) -> list[tuple[float, ...]] | None:
+    """Where in the world an index kept a kind of feature, from its own record of it; None for everywhere."""
+    within = kind.get("within")
+    if within is None:
+        return None
+    return [tuple(b) for b in (within if isinstance(within[0], list) else [within])]  # one box alone before Dec 2026
 
 
 def _roads_in(index_path: Path, box) -> bool:

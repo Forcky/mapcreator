@@ -472,7 +472,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
                                          dem.sample), boards=boards,
                                      doors=_garage_doors(region, settings, xy, section_stage.house_drives(work), footprints)
-                                     if race_area is None else None, solar=_solar_share(region, xy))
+                                     if race_area is None else None, solar=_solar_share(region, xy),
+                                     style=region.houses(xy) if getattr(region, "houses", None) else None)
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))

@@ -811,7 +811,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                     or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
         tree_seasons=treefx.seasons(tree_list[2], snowy_trees, snow.tree_lut(snow.tree_line(snow_line)[1]) if snowy_trees
-                                    else ()) if tree_list else ((), {}),
+                                    else (), north=getattr(region, "north", False)) if tree_list else ((), {}),
         tree_surfaces=[*ground, *verge],
         retro_materials=retro_materials(mat_scenes, mats),
         night_glow={name: furniture.SIGN_FACE_GLOW for name in SIGN_FACES},

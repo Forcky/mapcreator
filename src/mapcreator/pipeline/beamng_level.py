@@ -1375,7 +1375,8 @@ def _season(season: seasons.Season, region, c, scenes: list[Scene]) -> seasons.L
     """How the level looks in its season: where the snow lies, by the track's own snow line."""
     line, h0 = region.snow_line(c["xy"]) if region.snow_line is not None else None, scenes[0].frame.h0
     top = max((float(m.positions[:, 1].max()) for s in scenes for m in s.meshes if m.renderable and len(m.positions)), default=0.0)
-    return seasons.look(season, line, h0, float(np.median(c["z"])), top + h0)
+    return seasons.look(season, line, h0, float(np.median(c["z"])), top + h0,
+                        getattr(region, "north", False))
 
 
 def _month_s_grass(work: WorkDir, look: grass.Look, month: int, scenes: list[Scene]) -> grass.Look:

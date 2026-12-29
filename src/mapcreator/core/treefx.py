@@ -1011,20 +1011,24 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
 # tree by a condition. SEASON_WINTER whitens trees as snow does: only the trees above the snow line take it (`core.snow`).
 AUTUMN = "MC_AUTUMN"
 AUTUMN_LUT = ((-1, 0), (0, 0), (0.2, 0), (0.3, 0.75), (0.66, 0.75), (0.75, 0), (1, 0))
+# North of the equator the same trees turn from early October (0.77) to early November (0.85), and are green again between
+# mid-April (0.28) and mid-May (0.36): estimates too, for Britain.
+AUTUMN_LUT_NORTH = ((-1, 0), (0, 0.75), (0.28, 0.75), (0.36, 0), (0.77, 0), (0.85, 0.75), (1, 0.75))
 WINTER = "MC_WINTER"
 
 
-def seasons(names: list[str], snowy: Sequence[str] = (), winter_lut: Sequence[tuple[float, float]] = ()
+def seasons(names: list[str], snowy: Sequence[str] = (), winter_lut: Sequence[tuple[float, float]] = (), north: bool = False
             ) -> tuple[list[tuple[str, dict[str, str]]], dict[str, str]]:
     """The seasons of a track with the models `names`: the config sections to put before [TREES] and the keys to add to
     it. The deciduous ones take the autumn colour, and the `snowy` ones, those that stand above the snow line, CSP's
     winter look by `winter_lut` (`core.snow.tree_lut`); nothing on a track with neither. In the form CSP documents
     (Tracks: Trees, "Seasonal conditions"): the condition for every tree, then the models it leaves alone with 0. So every
     other model, whatever it is, is listed, each under a key of its own: CSP's page lists several in one, but CSP 0.2.11
-    takes only the first of them, and the other gums turned yellow (seen in game, Dec 2026)."""
+    takes only the first of them, and the other gums turned yellow (seen in game, Dec 2026). `north`: of the equator."""
     sections, keys = [], {}
     turning = [n for n in names if n in DECIDUOUS]
-    for season, condition, taking, curve in (("AUTUMN", AUTUMN, turning, AUTUMN_LUT), ("WINTER", WINTER, snowy, winter_lut)):
+    autumn = AUTUMN_LUT_NORTH if north else AUTUMN_LUT
+    for season, condition, taking, curve in (("AUTUMN", AUTUMN, turning, autumn), ("WINTER", WINTER, snowy, winter_lut)):
         if not taking:
             continue
         lut = "".join(f"|{x:g}={y:g}" for x, y in curve)

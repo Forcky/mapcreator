@@ -72,6 +72,8 @@ class Region:
     building_records: Callable[[tuple, Settings], list] | None = None
     # The credits of the measured outlines among them, by `Building.source` ("" is `buildings_attribution`'s).
     buildings_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # How the houses look along a route (its points, in `epsg`), as a `core.houses.Houses`, or None: Australia's.
+    houses: Callable[[np.ndarray], object] | None = None
     # Petrol stations by bbox (`shapely` points, or the ground or building of each), or None (`core.canopies`).
     petrol_stations: Callable[[tuple, Settings], list] | None = None
     # Car parks by bbox (`core.car_parks.CarPark`s), or None.
@@ -232,6 +234,11 @@ class Region:
     def contains(self, lon: float, lat: float) -> bool:
         w, s, e, n = self.bbox
         return w <= lon <= e and s <= lat <= n
+
+    @property
+    def north(self) -> bool:
+        """Whether it's north of the equator, where autumn comes in October."""
+        return self.bbox[1] > 0
 
     def to_xy(self) -> Transformer:
         return Transformer.from_crs(LONLAT_CRS, self.epsg, always_xy=True)
@@ -1059,9 +1066,9 @@ def _paths_attributions() -> dict[str, list[Attribution]]:
     return ATTRIBUTIONS
 
 
-def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
+def _osm_fences(epsg: int, **more) -> Callable[[tuple, Settings], list]:
     """OSM's fences, walls and hedges in a box, from the local index. None without an index, or from one built before they
-    were indexed."""
+    were indexed. `more` goes to `providers.osm.barriers.fences`."""
 
     def fences(bbox: tuple, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1070,7 +1077,7 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers.osm.roads import INDEX_ERRORS
 
         try:
-            return barriers.fences(settings, bbox, epsg)
+            return barriers.fences(settings, bbox, epsg, **more)
         except INDEX_ERRORS as e:
             log.warning("OSM's fences and walls unavailable: %s", e)
             return []

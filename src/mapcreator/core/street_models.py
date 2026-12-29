@@ -274,12 +274,13 @@ class Spire:
     rise: float = -4.0  # degrees above level the lowest branches leave the trunk at
     bend: float = -0.35  # radians a branch turns down along its length; below 0, up
     fold: float = -0.2
+    lift: float = 38.0  # degrees more that the highest leave it at
 
 
 SPIRES = {
     "norfolk_pine": Spire(),
     # A plantation's spruce: a full, narrow cone from near the ground, its branches hanging and turned up at their ends.
-    "spruce": Spire(16, ((6, 2), (5, 1), (4, 1)), 18.0, 0.185, 0.2, 0.09, 1.05, -44.0, -0.45, 0.2),
+    "spruce": Spire(18, ((5, 2), (4, 1), (4, 1)), 18.0, 0.185, 0.2, 0.06, 1.25, -42.0, -0.35, 0.2, 14.0),
 }
 
 
@@ -302,7 +303,7 @@ def _tiers(name: str, spire: Spire, seed: int) -> TreeModel:
             turn = rng.uniform(0, 2 * np.pi)
             for k in range(branches):
                 _strip(np.array([0, y, 0]), turn + 2 * np.pi * k / branches + rng.normal(0, 0.08),
-                       np.radians(spire.rise + 38 * f ** 2 + rng.normal(0, 3)), spire.bend, reach * rng.uniform(0.94, 1.06),
+                       np.radians(spire.rise + spire.lift * f ** 2 + rng.normal(0, 3)), spire.bend, reach * rng.uniform(0.94, 1.06),
                        reach * spire.wide * (spire.branches[0][0] / branches) ** 0.7, segments, spire.fold if lod < 2 else 0.0, TIER,
                        leaves)
         for a in (0.0, np.pi / 2, np.pi, 1.5 * np.pi)[:4 if lod == 0 else 2]:  # the leader's upright tip

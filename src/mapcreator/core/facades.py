@@ -18,8 +18,8 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
-from mapcreator.core import garage_doors
-from mapcreator.core.textures import tileable_noise
+from mapcreator.core import garage_doors, houses
+from mapcreator.core.textures import masonry, tileable_noise
 
 SIZE = 256
 
@@ -108,6 +108,30 @@ def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0, window: bool
         img = _canvas((222, 218, 208), 0.04, 14)
     if window:
         _window(img, bay_m, storey_m, 1.8, 0.95, 2.15, frame=(238, 238, 234), bars=1)
+    return _finish(img)
+
+
+# Other countries' walls (`core.houses`): the brick's colour and its mortar's, or the stone of `textures.MASONRY`, or a
+# coat's colour and how rough it is.
+WALLS = {"brick_orange": ((164, 92, 62), (188, 176, 158)), "brick_brown": ((122, 78, 60), (160, 148, 132)),
+         "stone_buff": "stone_buff", "stone_grey": "stone_grey", "harling": ((226, 223, 214), 0.05),
+         "pebbledash": ((176, 166, 148), 0.16)}
+
+
+def wall(look: str, bay_m: float, storey_m: float, window: bool = True) -> Image.Image:
+    """A storey of a house: a pair of casements in white frames, with a stone or brick lintel over them."""
+    what = WALLS[look]
+    if isinstance(what, str):
+        img = np.asarray(masonry(what, 1024).resize((SIZE, SIZE), Image.Resampling.LANCZOS), float).copy()
+        lintel = tuple(img.mean(axis=(0, 1)) * 1.1)
+    elif isinstance(what[1], tuple):
+        img, lintel = _brick_base(*what, storey_m, bay_m, 61), tuple(np.array(what[0]) * 0.8)
+    else:
+        img, lintel = _canvas(what[0], what[1], 67), None
+        if look == "pebbledash":
+            img *= 1.0 + 0.16 * (tileable_noise(SIZE, 0.1, 68)[..., None] - 0.5)
+    if window:
+        _window(img, bay_m, storey_m, 1.2, 0.85, 2.05, frame=(240, 240, 238), bars=1, frame_m=0.06, lintel=lintel)
     return _finish(img)
 
 
@@ -231,6 +255,20 @@ def roof_tiles(colour) -> Image.Image:
     return _finish(img)
 
 
+def roof_slates(colour, vary: float, wide: int, courses: int) -> Image.Image:
+    """Flat slates or plain tiles: courses across the fall, each lapped half a slate along from the one above, and each slate
+    its own shade."""
+    rng = np.random.default_rng(71)
+    y = np.arange(SIZE) * courses / SIZE
+    row, down = y.astype(int), y % 1.0
+    x = (np.arange(SIZE)[None, :] * wide / SIZE + 0.5 * (row[:, None] % 2)) % wide
+    tone = 1.0 + vary * rng.uniform(-1, 1, (courses, wide))[row[:, None], x.astype(int)]
+    tone = np.where(x % 1.0 < 1.2 * wide / SIZE, tone * 0.72, tone) * np.where(down < 0.14, 0.7, 1.0)[:, None]
+    img = np.asarray(colour, float)[None, None, :] * tone[..., None]
+    img *= tileable_noise(SIZE, 2.0, 72)[..., None] * 0.2 + 0.9
+    return _finish(img)
+
+
 def membrane() -> Image.Image:
     img = _canvas((150, 150, 146), 0.10, 47)
     return _finish(img)
@@ -242,6 +280,10 @@ def plain(colour, seed: int = 53) -> Image.Image:
 
 ROOF_SHEETS = {"zincalume": (176, 180, 182), "red": (128, 52, 44), "green": (66, 92, 70), "charcoal": (64, 66, 70)}
 ROOF_TILES = {"tiles_terracotta": (164, 82, 56), "tiles_charcoal": (78, 78, 80)}
+# Colour, how much one slate differs from the next, slates across a tile of the texture (4 m), and courses down it: an even
+# number, so it repeats.
+ROOF_SLATES = {"slate": ((84, 89, 98), 0.16, 13, 18), "stone_slate": ((132, 122, 102), 0.18, 10, 16),
+               "tiles_plain": ((134, 80, 62), 0.16, 16, 24), "tiles_brown": ((98, 80, 70), 0.1, 12, 14)}
 SHED_WALLS = {"shed_zincalume": (178, 182, 184), "shed_green": (82, 106, 84), "shed_cream": (216, 208, 186)}
 
 
@@ -250,6 +292,8 @@ def draw(material: str, bay_m: float) -> Image.Image:
     look, window = material.removeprefix("plain_"), not material.startswith("plain_")
     if look in ("weatherboard", "brick_red", "brick_cream", "render"):
         return house(look, bay_m, window=window)
+    if look in WALLS:
+        return wall(look, bay_m, houses.STOREY_M, window)
     if material == "base_brick":
         return base(bay_m)
     if material in SHED_WALLS:
@@ -266,6 +310,8 @@ def draw(material: str, bay_m: float) -> Image.Image:
         return carpark(bay_m, window=window)
     if material in ROOF_SHEETS:
         return roof_sheet(ROOF_SHEETS[material])
+    if material in ROOF_SLATES:
+        return roof_slates(*ROOF_SLATES[material])
     if material in ROOF_TILES:
         return roof_tiles(ROOF_TILES[material])
     if material == "membrane":

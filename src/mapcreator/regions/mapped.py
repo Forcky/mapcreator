@@ -17,6 +17,7 @@ import shapely
 
 from mapcreator import regions
 from mapcreator.config import Settings
+from mapcreator.core.houses import Houses, rows
 from mapcreator.core.lcdb import TUSSOCK_FROM_M, Planting
 from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (OSM, OSM_BUILDINGS, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
@@ -40,6 +41,8 @@ class Country:
     rough_from_m: float = TUSSOCK_FROM_M  # open land no map says anything of is farmed below this and wild from it
     rail_rise_m: float = 0.76  # a platform's height above the rails
     canopy: Callable[[Settings], object] | None = None
+    drystone: bool = False  # whether a field's walls are of stone laid with no mortar
+    houses: Callable[[tuple[float, float]], Houses] | None = None  # how houses look at a longitude and latitude
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
 
 
@@ -53,12 +56,13 @@ def region(country: Country) -> regions.Region:
             elevation=lambda settings: _elevation(country, settings), attributions=(OSM, *country.credits),
             far_heights=lambda settings, epsg, overview: (glo30.Glo30(settings.cache_dir, epsg, overview=overview),
                                                           glo30.ATTRIBUTION),
-            canopy=country.canopy, building_records=lambda bbox, settings: _building_records(bbox, epsg, settings),
-            buildings=lambda bbox, settings: _footprints(bbox, epsg, settings), buildings_attribution=OSM_BUILDINGS,
+            canopy=country.canopy, building_records=lambda bbox, settings: _building_records(country, bbox, settings),
+            houses=(lambda xy: _houses(country, xy)) if country.houses else None,
+            buildings=lambda bbox, settings: _footprints(country, bbox, settings), buildings_attribution=OSM_BUILDINGS,
             petrol_stations=r._osm_petrol_stations(epsg), car_parks=r._osm_car_parks(epsg),
             sports_grounds=r._osm_sports_grounds(epsg), playgrounds=r._osm_playgrounds(epsg), sand=r._osm_sand(epsg),
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
-            streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg), fences=r._osm_fences(epsg),
+            streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg), fences=r._osm_fences(epsg, drystone=country.drystone),
             road_barriers=r._osm_road_barriers(epsg), mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),
@@ -76,20 +80,29 @@ def _elevation(country: Country, settings: Settings):
                              coarse=glo30.Glo30(settings.cache_dir, country.epsg), coarse_credit=glo30.ATTRIBUTION)
 
 
-def _building_records(bbox: tuple, epsg: int, settings: Settings) -> list:
+def _houses(country: Country, xy: np.ndarray) -> Houses:
+    """How houses look at the middle of a route."""
+    from pyproj import Transformer
+
+    x, y = np.asarray(xy, float)[len(xy) // 2, :2]
+    return country.houses(Transformer.from_crs(country.epsg, 4326, always_xy=True).transform(x, y))
+
+
+def _building_records(country: Country, bbox: tuple, settings: Settings) -> list:
     if not settings.osm_index:
         return []
     from mapcreator.core import measured_buildings
     from mapcreator.providers.osm import index
 
-    return [replace(b, source="") for b in
-            measured_buildings.combine([], index.building_records(settings.osm_index, bbox, epsg))]
+    found = [replace(b, source="") for b in
+             measured_buildings.combine([], index.building_records(settings.osm_index, bbox, country.epsg))]
+    return rows(found) if country.houses else found
 
 
-def _footprints(bbox: tuple, epsg: int, settings: Settings) -> list:
+def _footprints(country: Country, bbox: tuple, settings: Settings) -> list:
     from mapcreator.core.buildings import Footprints
 
-    return Footprints(_building_records(bbox, epsg, settings))
+    return Footprints(_building_records(country, bbox, settings))
 
 
 def _land_cover(country: Country, centre_xy, settings: Settings) -> list | None:

@@ -85,6 +85,8 @@ class RoadRules:
     usual: UsualRoads | None = None
     centre: LineRules | None = None  # its own centre lines (`core.centre_lines`)
     give_way: GiveWay = GiveWay()
+    channels: bool = True  # whether a kerb has a concrete channel along its foot
+    chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
 
 
 AUSTRALIA = RoadRules()
@@ -99,4 +101,5 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         warn_m=((49.0, 115.0), (65.0, 160.0), (81.0, 195.0), (97.0, 240.0), (999.0, 275.0)),
                         solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
                         solid_from_m=6.1, solid_from_kmh=80.0),
-                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True))
+                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), channels=False,
+                    chevrons_unlined=False)
