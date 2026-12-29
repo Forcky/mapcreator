@@ -585,9 +585,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             gates = dict(zip(("start", "finish"), placed))
             usual_places = (road.start_m, road.finish)
         extra = race_built.get(lay.key)
+        if job.circuit and road.race_grid is not None:
+            spots = race_track.standing(spots, line, solid)
         if extra is not None:
-            dummies = race_track.with_dummies(dummies, extra.dummies, race_track.standing(spots, line, solid),
-                                              extra.ai_lines.get("pit_lane.ai"))
+            dummies = race_track.with_dummies(dummies, extra.dummies, spots, extra.ai_lines.get("pit_lane.ai"))
+        if job.circuit and road.race_grid is not None:
+            dummies = race_track.matched(dummies, spots)
         moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), usual_places)
                  if abs(d - usual) > 1e-6}
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))

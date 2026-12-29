@@ -826,6 +826,18 @@ def standing(whole: Sequence, line: ai_line.AiLine, solid: cKDTree | None) -> li
     return out
 
 
+def matched(dummies: list, grid: Sequence) -> list:
+    """The dummies with as many of the `grid`'s spots as there are pit boxes, and no more boxes than spots: the game
+    offers a car for every box, and one without a spot has nowhere to start."""
+    boxes = [d for d in dummies if d.name.startswith("AC_PIT_")]
+    n = min(len(boxes), len(grid))
+    if not n:
+        return dummies
+    kept = {f"AC_PIT_{k}" for k in range(n)}
+    return [*grid[:n], *(d for d in dummies if not d.name.startswith("AC_START_")
+                         and (not d.name.startswith("AC_PIT_") or d.name in kept))]
+
+
 def with_dummies(dummies: list, own: list, whole: Sequence = (), lane: ai_line.AiLine | None = None) -> list:
     """The layout's dummies with the items' `own` in place of those of the same kind (every AC_PIT_, say). The game takes
     no more cars than there are pit boxes. So where the pit lane has fewer than the grid has spots, the layout's own
