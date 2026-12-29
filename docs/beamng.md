@@ -429,6 +429,7 @@ how the game's own levels do it.
   cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes.
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
   Burbury, a reservoir. `ground.far_lakes` takes the near one for all of it, and raises any shore that would lie under it.
+  A broad river's far part is level as well, up to a fall of 4 m: round a bend it would be grass otherwise, as in Brisbane.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
   low sun. Water keeps that.

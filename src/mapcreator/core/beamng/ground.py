@@ -26,6 +26,8 @@ WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), a
 LAKE_FLAT, LAKE_OFF_M, LAKE_GAP = 0.01, 0.3, 4  # a lake in the height data: its slope, how far off the track's level, and posts between
 # A lake of the far ground: the least there is, how level its heights are, and how far off the track's level where the two are one.
 LAKE_M2, LAKE_LEVEL_M, LAKE_OFF_AT_MOST_M = 10_000.0, 1.5, 8.0
+RIVER_FALL_M, RIVER_JOIN_M = 4.0, 40.0  # a river that falls no more than this is a lake too, and joins the track's where it's so broad
+INSIDE_M = 20.0  # this far in from its shore, what stands up isn't its bank
 SHORE_M, SHORE_UP_M = 40.0, 0.3  # as far round one no ground is lower than so much over it
 # The game's largest terrain with every feature of it working, in posts a side, and how far apart its posts may be (m).
 MOST, CELLS_M = 4096, (1.0, 2.0, 4.0, 8.0, 16.0)
@@ -209,8 +211,9 @@ def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray
     `water` with them, `data` with no shore lower than its lake, and which lake each post is in, by number.
 
     One that goes on from a level water of the track's (`level`) is as high as that. The far heights come from another survey, and
-    a reservoir is seldom as full twice: Lake Burbury is 3.4 m lower in the one than in the other. `own`: where the track's own
-    ground is, which stays as it is. What's as high as the `sea` is part of that already. `dry`: where a road is, which the land cover
+    a reservoir is seldom as full twice: Lake Burbury is 3.4 m lower in the one than in the other. So is a broad river that goes on
+    from the track's, and one that falls so little that nobody sees it is level: the Swan in Perth, the Brisbane River. `own`: where
+    the track's own ground is, which stays as it is. What's as high as the `sea` is part of that already. `dry`: where a road is, which the land cover
     is too coarse to show on a causeway: it's land, and as high as the shore."""
     names, _ = ndimage.label(far & ~np.isfinite(water) & ~own & (True if dry is None else ~dry), np.ones((3, 3)))
     was, lakes, number = water, np.zeros(water.shape, np.int32), 0
@@ -220,10 +223,14 @@ def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray
         where = tuple(slice(max(s.start - room, 0), s.stop + room) for s in (rows, cols))
         here, height = names[where] == k, data[where]
         low, top, high = np.percentile(height[here], (10, 50, 90))
-        if here.sum() * grid.cell**2 < LAKE_M2 or high - low > LAKE_LEVEL_M or sea is not None and abs(top - sea) <= LAKE_LEVEL_M:
+        if here.sum() * grid.cell**2 < LAKE_M2 or high - low > RIVER_FALL_M or sea is not None and abs(top - sea) <= LAKE_LEVEL_M:
             continue  # a pond nobody sees from the road, a river, or the sea
-        here &= height <= top + LAKE_LEVEL_M  # the land cover's shore is a little out, and may be up its bank
-        track_s = ndimage.binary_dilation(here, iterations=LAKE_GAP) & np.isfinite(was[where]) & level[where]
+        # The land cover's shore is a little out, and may be up its bank. Well inside, what stands up is a bridge.
+        here &= (height <= top + LAKE_LEVEL_M) | ndimage.binary_erosion(here, iterations=max(1, round(INSIDE_M / grid.cell)))
+        beside = ndimage.binary_dilation(here, iterations=LAKE_GAP) & np.isfinite(was[where])
+        track_s = beside & level[where]
+        if not track_s.any() and beside.sum() * grid.cell / LAKE_GAP >= RIVER_JOIN_M:
+            track_s = beside
         if track_s.any() and abs((joined := float(np.median(was[where][track_s]))) - top) <= LAKE_OFF_AT_MOST_M:
             top = joined
             here |= ndimage.binary_dilation(here, iterations=LAKE_GAP) & ndimage.binary_dilation(track_s, iterations=LAKE_GAP) & ~own[where]

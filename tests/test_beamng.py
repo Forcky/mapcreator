@@ -1856,6 +1856,23 @@ def test_the_far_ground_s_lakes_are_water_too():
     assert ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, sea=7.5)[2].max() == 1
 
 
+def test_a_slow_river_goes_on_past_the_track_s_as_a_lake_does():
+    """Round Kangaroo Point in Brisbane, and at Burswood in Perth, the river was grass: its heights there differ by 3 to 4 m."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 160)
+    x, y = grid.points()
+    river = np.abs(y - 800) < 60
+    data = np.where(river, 3.0 - x / 400, 8.0).astype(np.float32)  # falls 3 m from x = 400 on
+    data[river & (np.abs(x - 1000) < 15)] = 9.0  # and a bridge that's in the heights
+    own = x < 400
+    seen = np.where(river & own, 3.0 - x / 400, np.nan)  # the track's own part falls too, to 2 m
+    water_, _, lakes = ground.far_lakes(grid, data, seen, np.zeros(own.shape, bool), river, own)
+    there = river & ~own
+    assert lakes.max() == 1 and np.isfinite(water_[there & (np.abs(y - 800) < 30)]).all()  # under the bridge too
+    assert np.nanmax(water_[there]) == np.nanmin(water_[there]) == pytest.approx(2, abs=0.1)
+    steep = np.where(river, 9.0 - x / 160, 12.0).astype(np.float32)  # one that falls 7 m isn't level
+    assert ground.far_lakes(grid, steep, np.full_like(seen, np.nan), np.zeros(own.shape, bool), river, own)[2].max() == 0
+
+
 def test_a_lake_leaves_the_roads_on_the_ground_dry():
     across, bridge = (side_bridges.Way(np.array([[0.0, y], [100.0, y]]), (1, 2), 6.0, up) for y, up in ((0.0, False), (50.0, True)))
     dry = beamng_level.Mapped([], [across, bridge], set()).on_land(5.0)
