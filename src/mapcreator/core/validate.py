@@ -35,6 +35,7 @@ from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPT
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.landmarks import COLLIDER as LANDMARK_COLLIDER
 from mapcreator.core.landmarks import ROTOR
+from mapcreator.core.layout import SPAWN_WHEEL_ACROSS_M, SPAWN_WHEEL_ALONG_M
 from mapcreator.core.power import POWER_COLLIDER
 from mapcreator.core.scenery import TRUNK_MESH
 
@@ -60,7 +61,8 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
 OVERHEAD_DECKS = ("FOOTBRIDGE_", "RAILBRIDGE_")
 OVERHEAD_CLEARANCE_M = 4.6
 OVERHEAD_TOLERANCE_M = 0.01  # float32 vertices
-SPAWN_HEIGHT = (0.15, 0.5)
+SPAWN_HEIGHT = (0.15, 0.8)  # over the road under its middle: the most is on a steep road (`layout.SPAWN_WHEEL_CLEAR_M`)
+SPAWN_WHEEL_HEIGHT = (0.0, 0.5)  # and over the road under the lowest of a car's wheels
 AI_HEIGHT = (0.3, 0.5)
 # A gate must reach past both road edges; any span is fine as long as it does. This floor only catches
 # a degenerate gate (both ends in one place).
@@ -786,6 +788,20 @@ def numbering_checks(rep: Report, label: str, names) -> None:
         rep.check(numbers == list(range(len(numbers))), f"{label}: {kind}0 to {len(numbers) - 1}, with no number missing")
 
 
+def wheel_height(road: RoadSurface, matrix: np.ndarray) -> float | None:
+    """How far over the road the lowest of a car's wheels is, with the car placed at a spawn's `matrix`: under zero, that
+    wheel is under the road, and the game throws the car. None with no road under any of them."""
+    across, _up, along, at = np.asarray(matrix, float)[:4, :3]
+    found = []
+    for a in (-SPAWN_WHEEL_ALONG_M, SPAWN_WHEEL_ALONG_M):
+        for b in (-SPAWN_WHEEL_ACROSS_M, SPAWN_WHEEL_ACROSS_M):
+            x, y, z = at + a * along + b * across
+            h = road.height(x, z, below=y + 1.0)
+            if h is not None:
+                found.append(y - h)
+    return min(found) if found else None
+
+
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
                    allow_tight_bends: bool = False, road_radius: tuple[np.ndarray, np.ndarray] | None = None,
                    signed_decks: dict[str, float] | None = None) -> None:
@@ -808,6 +824,9 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         h = road.height(x, z, below=y + 1.0)  # the road under it, not one under the route's bridge
         ok = h is not None and SPAWN_HEIGHT[0] <= y - h <= SPAWN_HEIGHT[1]
         rep.check(ok, f"{label}: {name} sits {('%.2f m' % (y - h)) if h is not None else 'off the road'} above the road")
+        least = wheel_height(road, dummies[name]["matrix"])
+        if ok and least is not None and not SPAWN_WHEEL_HEIGHT[0] <= least <= SPAWN_WHEEL_HEIGHT[1]:
+            rep.check(False, f"{label}: a car at {name} has a wheel {least:.2f} m above the road, on its slope there")
     numbering_checks(rep, label, dummies)
     starts = np.array([d["matrix"][3, :3] for n, d in sorted(dummies.items()) if re.fullmatch(r"AC_START_\d+", n)])
     if len(starts) > 1:
