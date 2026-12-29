@@ -172,7 +172,7 @@ class CoverGround(GroundMap):
             out[nowhere] = [self.ground_of.get(int(k), UNKNOWN) for k in self.unmapped(xy[nowhere])]
         open_land = np.flatnonzero(out == UNKNOWN) if self.elevation is not None else ()
         if len(open_land):
-            high = self.elevation(*xy[open_land].T) >= self.rough_from_m
+            high = np.isfinite(self.rough_from_m) and self.elevation(*xy[open_land].T) >= self.rough_from_m
             out[open_land] = np.where(high, self.rough, PASTURE)
         if self.grown is None:
             return out

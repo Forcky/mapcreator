@@ -201,8 +201,6 @@ class Job(BaseModel):
             return self
         if self.circuit or self.follow_road:
             raise ValueError("a circuit, or a road moved onto the height model's, can't have others joined to it")
-        if self.beamng:
-            raise ValueError("a map for BeamNG.drive has one road: it can't have others joined to it")
         if self.layouts != Layouts.FORWARD:
             raise ValueError("joined roads are each driven one way: layouts is forward")
         roads = [self.waypoints, *(r.waypoints for r in self.joined)]

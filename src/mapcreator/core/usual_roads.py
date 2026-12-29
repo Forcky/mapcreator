@@ -18,11 +18,12 @@ written out as OpenStreetMap's.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 WIDTH = "mapcreator:width"  # metres, as `width` would be
 LINES = "mapcreator:lines"  # NONE, CENTRE, EDGED or BROKEN
-TAGS = (WIDTH, LINES)
+PAVING = "mapcreator:paving"  # one of `cobbles.KINDS`, where a country's `surface` means something else by it
+TAGS = (WIDTH, LINES, PAVING)
 NONE, CENTRE, EDGED = "none", "centre", "edged"
 BROKEN = "broken"  # broken edge lines and nothing down the middle, as on narrow roads in Norway and Slovakia
 KINDS = ("", NONE, CENTRE, EDGED, BROKEN)  # in section.npz, by number; "": the road's texture has its lines
@@ -47,6 +48,16 @@ class UsualRoads:
     # A road whose `lane_markings` say it has no lines, by class, where mappers say it of the narrower ones. With one of these a
     # road that has lines is taken for two lanes too, whether or not they're counted.
     unlined_m: Mapping[str, float] | None = None
+    # Where the lines say what the limit is, as in the Netherlands: what holds instead on a road signed at 60 km/h, an
+    # `open_road`, which has broken edge lines or none; and up to which limit no road has any.
+    slow: UsualRoads | None = None
+    open_road: bool = False
+    bare_to_kmh: float = 0.0
+    stones: str = ""  # what its `paving_stones` are, of `cobbles.KINDS`: "" for the blocks they are elsewhere
+
+    def at(self, tags: Mapping[str, str]) -> UsualRoads:
+        limit = limit_kmh(tags) if self.slow is not None else None
+        return self.slow if limit is not None and 55.0 < limit < 65.0 else self
 
     def width(self, tags: Mapping[str, str]) -> float:
         base = tags.get("highway", "").removesuffix("_link")
@@ -69,9 +80,14 @@ class UsualRoads:
     def lines(self, tags: Mapping[str, str], width_m: float) -> str:
         base, said = tags.get("highway", "").removesuffix("_link"), tags.get("lane_markings")
         narrow = str(tags.get("lanes") or "") == "1" and tags.get("oneway") not in ONE_WAY
+        if self.bare_to_kmh and (limit_kmh(tags) or 1e3) <= self.bare_to_kmh and said != "yes":
+            return NONE
+        if self.open_road:
+            return BROKEN if base in self.broken and said != "no" and width_m >= self.broken_from_m else NONE
+        outside = out_of_town(tags)
         if said == "no" or narrow or said is None and (base in LOCAL or width_m < self.line_from_m):
-            return BROKEN if base in self.broken and width_m >= self.broken_from_m and out_of_town(tags) else NONE
-        return EDGED if base in self.edged and width_m >= self.edged_from_m and out_of_town(tags) else CENTRE
+            return BROKEN if base in self.broken and width_m >= self.broken_from_m and outside else NONE
+        return EDGED if base in self.edged and width_m >= self.edged_from_m and outside else CENTRE
 
 
 def out_of_town(tags: Mapping[str, str]) -> bool:
@@ -98,10 +114,12 @@ def with_usual(tags: dict[str, str], usual: UsualRoads | None) -> dict[str, str]
         return tags
     if section.loose(section.surface_class(tags)):
         return tags
+    usual, stones = usual.at(tags), usual.stones
     mapped = section._parse_metres(tags.get("width"))
     ok = mapped is not None and 0 < mapped <= section.MAX_WIDTH
     width = max(mapped if ok else usual.width(tags), section.MIN_WIDTH)
-    return {**tags, **({} if ok else {WIDTH: f"{width:g}"}), LINES: usual.lines(tags, width)}
+    paved = str(tags.get("surface") or "").partition(":")[0] == "paving_stones" and stones
+    return {**tags, **({} if ok else {WIDTH: f"{width:g}"}), LINES: usual.lines(tags, width), **({PAVING: stones} if paved else {})}
 
 
 def on(data: dict, usual: UsualRoads | None) -> dict:
@@ -295,3 +313,33 @@ USA = UsualRoads(
     unsaid_m={"motorway": 7.3, "trunk": 7.2, "primary": 7.0, "secondary": 6.7, "tertiary": 6.1, "unclassified": 5.2,
               "residential": 7.2, "living_street": 5.4, "road": 5.2}, line_from_m=5.5,
     edged=("motorway", "trunk", "primary", "secondary", "tertiary"))
+# Canada's say as little (nineteen areas, 21 Dec 2026: 800, nearly all of town streets, 7.3 to 10 m wide). A lane is 3.6 m on
+# British Columbia's main roads and 3.25 to 3.6 on its quiet ones; in Québec 3.3 to 3.7 on national roads, 3.0 to 3.5 on regional
+# ones and 3.0 to 3.3 on the rest, the first of each under 500 vehicles a day (both provinces' design guides). Those are for new
+# roads, so these are a little under them. Country roads there are often mapped as `residential`, from the government's own map.
+CANADA = replace(
+    USA, line_from_m=5.9, edged=("motorway", "trunk", "primary", "secondary"),
+    lane_m={**USA.lane_m, "motorway": 3.7, "secondary": 3.4, "tertiary": 3.15, "residential": 3.4},
+    unsaid_m={**USA.unsaid_m, "secondary": 6.8, "tertiary": 6.3, "residential": 6.8})
+QUEBEC = replace(
+    CANADA, lane_m={**CANADA.lane_m, "primary": 3.4, "secondary": 3.2, "tertiary": 3.0},
+    unsaid_m={**CANADA.unsaid_m, "primary": 6.8, "secondary": 6.4, "tertiary": 6.0})
+# The Netherlands' lines go by the limit, which the map has nearly everywhere. A main road out of town is signed at 80 and has 7 to 7.5 m,
+# with two lines down the middle; one at 60 has none, and broken lines along its edges from 4.5 m; and so has none a street signed at 30.
+# Hardly a width is mapped: these are from its designers' tables (Delft's, Noord-Brabant's, Rheden's). Streets are of brick.
+NETHERLANDS = UsualRoads(
+    lane_m={"motorway": 3.5, "trunk": 3.6, "primary": 3.6, "secondary": 3.5, "tertiary": 3.2, "unclassified": 2.8,
+            "residential": 2.6, "living_street": 2.5, "road": 2.6},
+    single_m={"motorway": 4.2, "trunk": 4.2, "primary": 4.0, "secondary": 3.8, "tertiary": 3.6, "unclassified": 3.2,
+              "residential": 3.6, "living_street": 3.4, "road": 3.2},
+    unsaid_m={"motorway": 7.5, "trunk": 7.3, "primary": 7.2, "secondary": 7.0, "tertiary": 6.2, "unclassified": 5.0,
+              "residential": 5.0, "living_street": 4.8, "road": 4.5}, line_from_m=5.8,
+    edged=("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"), bare_to_kmh=30.0, stones="bricks",
+    slow=UsualRoads(
+        lane_m={"motorway": 3.5, "trunk": 3.1, "primary": 3.1, "secondary": 3.0, "tertiary": 2.9, "unclassified": 2.6,
+                "residential": 2.5, "living_street": 2.4, "road": 2.4},
+        single_m={"motorway": 4.2, "trunk": 4.0, "primary": 3.8, "secondary": 3.6, "tertiary": 3.4, "unclassified": 3.0,
+                  "residential": 3.0, "living_street": 3.0, "road": 3.0},
+        unsaid_m={"motorway": 7.0, "trunk": 6.2, "primary": 6.2, "secondary": 6.0, "tertiary": 5.6, "unclassified": 3.6,
+                  "residential": 3.6, "living_street": 3.6, "road": 3.5},
+        broken=("trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "road"), broken_from_m=4.5, open_road=True))

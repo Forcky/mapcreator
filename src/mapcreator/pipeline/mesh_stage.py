@@ -1373,10 +1373,10 @@ def _no_cams(rings, c, sec, rules) -> dict:
 
 def _no_posts(c, runs, rules) -> np.ndarray | None:
     """The stations on roads too minor for marker posts, where a country puts them on some classes only."""
-    if not rules.post_roads:
+    if not rules.post_roads and not rules.posts_from_kmh:
         return None
-    return np.array([str(r["tags"].get("highway") or "").removesuffix("_link") not in rules.post_roads
-                     for r in runs])[c["run"]]
+    return np.array([bool(rules.post_roads) and str(r["tags"].get("highway") or "").removesuffix("_link") not in rules.post_roads
+                     or (usual_roads.limit_kmh(r["tags"]) or 1e3) < rules.posts_from_kmh for r in runs])[c["run"]]
 
 
 def _no_edges(sec, rules) -> np.ndarray:
@@ -1989,7 +1989,7 @@ class _TopNear:
             a, b = corners.min(axis=0), corners.max(axis=0)
             near = np.flatnonzero((self.lo <= b).all(axis=1) & (self.hi >= a).all(axis=1))
             self.blocks[block] = stub_closures.TopSurface([self.meshes[i] for i in near], self.frame, [box],
-                                                          self.prefixes)
+                                                          self.prefixes, only_inside=True)
         return self.blocks[block]
 
 

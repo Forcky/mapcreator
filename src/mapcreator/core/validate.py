@@ -1117,6 +1117,44 @@ def ground_checks(rep: Report, label: str, data: dict) -> None:
               f"edges looked beyond){where}")
 
 
+# Ground over the route's own lanes (`ground_over_road`), this far above them: less is a verge lapping an edge, more is a
+# hill over a tunnel, or another leg of the route on its bank above this one.
+BURIED_M = (0.3, 3.0)
+
+
+def ground_over_road(data: dict) -> np.ndarray:
+    """Where ground lies over the route's own road, as (AC x, z, metres above it): looked for at the middle of each of its
+    triangles. On the Furka Pass (Dec 2026) the bank below a hairpin's upper leg covered the lower leg's lane for 105 m, up
+    to 3.9 m high, and a car hit it at 52 km/h."""
+    drawn = [nd for nd in data["nodes"] if nd["class"] == 2]
+    road = [nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)].mean(axis=1) for nd in drawn
+            if is_mainline_road(nd["name"])]
+    if not road:
+        return np.zeros((0, 3))
+    at = np.concatenate(road)
+    beside, near = cKDTree(at[:, [0, 2]]), [np.zeros((0, 3, 3))]
+    for nd in drawn:
+        if not is_ground_mesh(nd["name"]) or is_road_mesh(nd["name"]):
+            continue
+        tri = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
+        middle = tri.mean(axis=1)
+        reach = np.hypot(*(tri - middle[:, None, :])[:, :, [0, 2]].transpose(2, 0, 1)).max(axis=1)
+        near.append(tri[beside.query(middle[:, [0, 2]], workers=cpus.count())[0] <= reach])
+    above = _Cover(np.concatenate(near)).top(at[:, [0, 2]]) - at[:, 1]
+    bad = (above > BURIED_M[0]) & (above < BURIED_M[1])
+    return np.column_stack([at[bad][:, [0, 2]], above[bad]])
+
+
+def buried_checks(rep: Report, label: str, data: dict) -> None:
+    """No ground lies over the route's lanes (`ground_over_road`): a failure, since a car would drive into it."""
+    over = ground_over_road(data)
+    where = ""
+    if len(over):
+        spots = over[np.unique(np.floor(over[:, :2] / 20.0).astype(np.int64), axis=0, return_index=True)[1]]
+        where = (f": up to {over[:, 2].max():.1f} m above it, at x/z " + "; ".join(f"{x:.0f} {z:.0f}" for x, z, _ in spots[:5]))
+    rep.check(not len(over), f"{label}: no ground over the route's lanes{where}")
+
+
 SEAM_OFFSET_M = 0.05  # the seam checks sample this far either side of where a stub's road meets another's
 # What `stub_failures` finds wrong with a stub, and how the report says it.
 STUB_FAULTS = {"not_drawn": "drawn as road along their centrelines", "seam": "joined to the road with no gap or step "
@@ -1744,6 +1782,7 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
                 roundabout_checks(rep, label, merged, roundabouts or [])
                 crossing_checks(rep, label, merged, crossing, signed_decks)
                 ground_checks(rep, label, merged)
+                buried_checks(rep, label, merged)
                 bridge_checks(rep, label, merged, bridges or [])
     for rel in ("ATTRIBUTION.txt", "centreline.geojson", "extension/ext_config.ini"):
         rep.check((track_dir / rel).exists(), f"{rel} present")

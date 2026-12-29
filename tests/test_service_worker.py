@@ -560,6 +560,11 @@ def test_joined_roads_are_built_as_one_track(monkeypatch, tmp_path):
                            "layouts": [{"name": "Main Road", "length_m": 2000.0}, {"name": "Side Road", "length_m": 1000.0}],
                            "build": buildinfo.version()}
 
+    monkeypatch.setattr(network, "run", lambda *a, **k: run(*a, **k) | {"beamng": {"zip": "07_beamng/test_road.zip", "zip_mb": 45.0}})
+    out = run_pipeline(job.model_copy(update={"beamng": True, "season": "autumn"}), tmp_path, stages.append)
+    assert out.zip_path == tmp_path / "test_road" / "07_beamng" / "test_road.zip"
+    assert (out.summary["game"], out.summary["season"], out.summary["zip_mb"], out.summary["roads"]) == ("beamng", "autumn", 45.0, 2)
+
 
 def test_the_page_can_tell_whether_a_builder_is_online(env):
     _, client, _, store = env

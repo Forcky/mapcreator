@@ -132,6 +132,31 @@ and chapters 2B and 2C, read 29 Dec 2026. States add to it, and theirs aren't in
 - **Posts:** only motorways must have them. Other roads have none here.
 - **Curve boards:** black on yellow, as all its warnings.
 - **Street names:** white on green. **Post boxes:** blue, from memory.
+
+THE NETHERLANDS drive on the right. From its road owners' guidelines (CROW's of 2024, "Richtlijnen voor de bebakening en
+markering van wegen", and its design manual) and what quotes them, read 29 Dec 2026:
+- **Limits:** 50 km/h in towns, where many streets are signed 30, 80 outside and 60 on small roads there.
+- **The lines say which.** At 80 there are two down the middle, 15 cm wide: unbroken where nobody may pass, 9 m dashes and 3 m gaps
+  where they may. They're 0.45 m apart here, of the 0.2 to 1.1 found. The edges have 3 m dashes and 3 m gaps. At 60 nothing's in
+  the middle, and the edges have 1 m dashes and 3 m gaps, 10 cm wide, on a road wide enough. In towns one line of 1 m dashes and 3 m
+  gaps on main streets, and none at 30.
+- **Give way:** triangles 0.5 to 0.7 m long.
+- **Posts** every 50 m on roads signed 80, red on the driver's own side and white on the other.
+- **Curve boards:** white on red, from memory. **Street names:** white on blue. **Post boxes:** orange (Wikipedia, "Post box").
+
+CANADA drives on the right, in kilometres an hour. Each province has a manual of its own, all close to a national one that's sold.
+From Ontario's (book 11), Alberta's (its pavement marking guide of 2003 and its design guide, table B-2-5a) and Québec's
+("Manuel technique de marquage routier"), read 29 Dec 2026:
+- **Limits:** 50 km/h in towns, 80 outside, 90 in Manitoba and Québec. MAXIMUM over the number, black on white, 0.6 by 0.75 m, from
+  memory. Only mapped ones are drawn.
+- **Lines** as in the United States, but with dashes of 3 m and gaps of 6. One is unbroken where drivers see less than 240 m at
+  70 km/h to 475 from 100; for less than 70 it's the United States' figure. Two such stretches less than 100 m apart are one.
+  Which roads have a centre line goes by traffic: from 5 to 6 m in Ontario if they're busy, from 6 in British Columbia and
+  from 7 in Alberta's counties. Here it's 5.9.
+- **Québec's** lines are 12 cm wide, not 10. Drivers must see 350 m at 90 km/h there (from one road's study).
+- **Side roads stop,** by the same guess. **Posts:** none.
+- **Curve boards:** black on yellow, and white on red in Québec.
+- **Street names:** white on green, by eye.
 """
 
 from __future__ import annotations
@@ -189,6 +214,10 @@ class LineRules:
     edges_broken: bool = False
     minor_too: bool = False  # whether the lesser roads with a line have two where nobody may pass (`centre_lines.major`)
     lanes_twin: bool = False  # whether the line between the two ways has another beside it on a road of three lanes or more
+    twin: bool = False  # whether a broken line over `slow_to_kmh` is two side by side, as an unbroken one is
+    # The broken edge lines beside a centre line, and their width, where they aren't `edge`'s.
+    lined_edge: tuple[float, float] | None = None
+    lined_edge_width_m: float = 0.15
     least_m: float = 60.0  # two unbroken lines closer than this are joined, and none is under half as long
 
 
@@ -207,6 +236,7 @@ class RoadRules:
     both_sides: bool = False  # whether a new limit's sign stands on the right as well
     posts: bool = True  # whether marker posts stand along a road at all
     post_roads: tuple[str, ...] = ()  # the classes of road they stand along; () for every one
+    posts_from_kmh: float = 0.0  # and none on a road signed lower than this
     bollards: bool = False  # whether they stand on the outside of bends alone, thick and with a band round them (`furniture.BOLLARD`)
     mph: bool = False  # whether limits are in miles an hour
     # Limits (as signed) that the sign for the country's own limit stands for, a white disc with a black stripe, unless the
@@ -363,3 +393,25 @@ USA = RoadRules(
                      warn_m=((999.0, 0.0),), solid_m=_AMERICAN_SIGHT, solid_from_m=4.9, solid_from_kmh=0.0, by_bends=True,
                      colour="yellow", minor_too=True, lanes_twin=True, least_m=122.0),
     give_way=GiveWay(0.68, 0.45, 0.2, everywhere=True, triangles=True, stop=True))
+
+_CANADIAN_SIGHT = (*((v, far) for v, far in _AMERICAN_SIGHT if v < 70.0), (71.0, 240.0), (81.0, 275.0), (91.0, 330.0), (999.0, 475.0))
+_CANADIAN_DASHES = ((3.0, 6.0), (3.0, 6.0))
+CANADA = replace(
+    USA, signs="canadian", mph=False, limit_words=("MAXIMUM",), limit_board_m=(0.6, 0.75), usual=usual_roads.CANADA, street_paints=(),
+    centre=replace(USA.centre, ordinary=_CANADIAN_DASHES, warning=_CANADIAN_DASHES, lane=_CANADIAN_DASHES, solid_m=_CANADIAN_SIGHT,
+                   solid_from_m=5.9, least_m=100.0))
+QUEBEC = replace(
+    CANADA, signs="quebec", chevron=((196, 24, 32), (246, 246, 242)), bus_words=(), usual=usual_roads.QUEBEC,
+    centre=replace(CANADA.centre, solid_m=tuple((v, 350.0 if v == 91.0 else far) for v, far in _CANADIAN_SIGHT), width_m=0.12,
+                   apart_m=0.12, edge_width_m=0.12))
+# Where passing is allowed is settled for a whole road there, not bend by bend: hence so long a `least_m`. How far drivers must
+# see is Germany's.
+NETHERLANDS = replace(
+    BELGIUM, usual=usual_roads.NETHERLANDS, chevron=((200, 24, 32), (250, 250, 250)), posts_from_kmh=75.0,
+    street_paints=(("red", (236, 112, 28)), ("slot", (236, 112, 28))), post_left=_RED, post_right=("post", "reflector_white"),
+    post_roads=("motorway", "trunk", "primary", "secondary", "tertiary"),
+    centre=LineRules(slow_to_kmh=55.0, ordinary=((1.0, 3.0), (9.0, 3.0)), warning=((1.0, 3.0), (9.0, 3.0)),
+                     lane=((1.0, 3.0), (3.0, 9.0)), warn_m=((999.0, 0.0),), solid_m=_GERMAN_SIGHT, solid_from_m=5.8, solid_from_kmh=60.0,
+                     width_m=0.15, apart_m=0.3, twin=True, minor_too=True, edge=(1.0, 3.0), edge_width_m=0.10, edges_broken=True,
+                     lined_edge=(3.0, 3.0), lined_edge_width_m=0.15, least_m=1000.0),
+    give_way=GiveWay(0.6, 0.5, 0.25, everywhere=True, triangles=True, lower_only=True))

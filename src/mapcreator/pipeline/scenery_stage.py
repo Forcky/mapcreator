@@ -564,7 +564,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         narrowed = (trees.is_measured, edge - scenery.LANE_CLEAR_M[1], c["z"][station] - ground)
     fx, trunk_r, folded, hanging = _tree_fx(trees, ground, frame, rng, out, families, keep=keep_trees,
                                    street_families=street_fam, street_rng=street_rng, gardens=gardens,
-                                    garden_rng=garden_rng, settings=settings, narrowed=narrowed)
+                                   garden_rng=garden_rng, settings=settings, narrowed=narrowed,
+                                   north=getattr(region, "north", False))
     if hanging is not None:
         town_trees["over_the_road"] = int(hanging.sum())
         keep_trees = ~hanging if keep_trees is None else keep_trees & ~hanging
@@ -1191,7 +1192,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
              street_families: np.ndarray | None = None,
              street_rng: np.random.Generator | None = None, gardens: np.ndarray | None = None,
              garden_rng: np.random.Generator | None = None,
-             settings: Settings | None = None, narrowed: tuple | None = None
+             settings: Settings | None = None, narrowed: tuple | None = None, north: bool = False
              ) -> tuple[list[str], np.ndarray, dict[str, str], np.ndarray | None]:
     """3D models for Tree FX and a placement for every tree: a model that suits its family (when the region
     has a vegetation map) and its height, scaled to it. A model few trees would draw folds into a similar one
@@ -1207,7 +1208,9 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
 
     `narrowed`: for each tree, whether its crown is kept out of the space over the road (`scenery.LANE_CLEAR_M`), its
     distance from that space, and the road's height above its base. One that would reach in is drawn narrower, or left out
-    where CROWN_NARROWEST isn't narrow enough; None: no tree is looked at, and None is returned for those left out."""
+    where CROWN_NARROWEST isn't narrow enough; None: no tree is looked at, and None is returned for those left out.
+
+    `north`: whether the track is north of the equator, where some models are lighter."""
     fx = out / "treefx"
     if fx.exists():
         for old in fx.iterdir():
@@ -1246,7 +1249,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
     model = np.searchsorted(used, model).astype(np.int64)
-    models = {name: drawn_once.tree(settings, name) for name in names}
+    models = {name: drawn_once.tree(settings, name, north) for name in names}
     for name in names:
         (fx / f"{name}.bin").write_bytes(models[name].data)
     own_height = np.array([models[name].box[0] for name in names])

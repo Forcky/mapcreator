@@ -133,6 +133,32 @@ def test_britain_s_counties_are_the_ones_people_know():
     assert [name for name, _ in make_place_names.counties(areas)] == ["Powys", "Derbyshire", "Norfolk"]
 
 
+def test_other_countries_places_are_told_apart_by_their_region():
+    def area(level, name, **tags):
+        return {"boundary": "administrative", "admin_level": level, "name": name} | {
+            k.replace("_", "-").replace("ISO", "ISO3166-"): v for k, v in tags.items()}
+
+    region = make_place_names._region
+    assert region(area("4", "Uri", ISO2="CH-UR")) == ("region CH", "Uri")
+    assert region(area("5", "Επαρχία Πάφου", ISO2="CY-05") | {"name:en": "Paphos District"}) == ("region CY", "Paphos")
+    assert region(area("6", "Canton Echternach", ISO2="LU-EC")) == ("region LU", "Echternach")
+    assert region(area("2", "Liechtenstein", ISO1="LI")) == ("region LI", "Liechtenstein")
+    for other in (area("2", "Schweiz", ISO1="CH"), area("6", "Trento", ISO2="IT-TN"), area("8", "Bern", ISO2="CH-BE"),
+                  area("4", "Tasmania", ISO2="AU-TAS"), area("4", "Uri"),
+                  {"boundary": "administrative", "name": "Uri"}):
+        assert region(other) == ("", "")
+    square = shapely.box(8, 46, 9, 47)
+    assert make_place_names.counties([("region CH", "Uri", square)]) == [("Uri", square)]
+    assert make_place_names.countries({"Uri", "Paphos"}, ["Switzerland", "Cyprus"]) == "Cyprus and Switzerland"
+
+
+def test_other_countries_road_numbers():
+    for number in ("B 500", "D 902", "US 129", "F617", "S-10", "B500a"):
+        assert re.fullmatch(make_place_names.NUMBER_ABROAD, number)
+    for number in ("63", "Autobahn 8", "B 500 Süd"):
+        assert not re.fullmatch(make_place_names.NUMBER_ABROAD, number)
+
+
 def test_a_british_main_road_s_number():
     for number, is_one in (("A57", True), ("B6105", True), ("M6", True), ("A1(M)", True), ("C12", False), ("A57 East", False)):
         assert bool(re.fullmatch(make_place_names.NUMBER, number)) is is_one
@@ -219,6 +245,35 @@ def test_a_road_is_found_by_its_rarest_words():
                                 **{f"Old {c}{d}x Road": 1 for c in "abcdefghijklmnopqrst" for d in "abcdefghijklmnopqrstuvw"}})
     keys = make_place_names.road_keys(many)
     assert keys["George Street"] == ["george"] and keys["Old Creek Road"] == ["creek"] and keys["Ox Lane"] == ["lane"]
+
+
+NAMES_ABROAD = {
+    "Møllehusene": ["mollehusene"], "Vesterfælledvej": ["vesterfaelledvej"], "Kaiserstraße": ["kaiserstrasse"],
+    "Route du Crève-Cœur": ["route", "du", "creve", "coeur"], "Ulica Łódzka": ["ulica", "lodzka"],
+    "Λεωφόρος Καρύων": ["λεωφοροσ", "καρυων"], "ΟΔΟΣ 1ης Απριλίου": ["οδοσ", "1ησ", "απριλιου"]}
+
+
+def test_letters_other_than_english_ones():
+    for name, want in NAMES_ABROAD.items():
+        assert make_place_names.words(name) == want
+
+
+def test_the_page_splits_names_the_same_way():
+    if shutil.which("node") is None:
+        pytest.skip("node isn't installed")
+    names = [*NAMES_ABROAD, "O’Connell Close", "St Émile Track", "A1(M)", "İstanbul Yolu"]
+    script = "const [f, ...names] = process.argv.slice(1); console.log(JSON.stringify(names.map(require(f).words)))"
+    done = subprocess.run(["node", "-e", script, str(STATIC / "names.js"), *names], capture_output=True, text=True,
+                          encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [make_place_names.words(n) for n in names]
+
+
+def test_a_greek_road_is_found_by_its_english_name_too():
+    names = make_place_names.all_names
+    assert names({"name": "Σωτήρας", "name:en": "Sotiras"}) == ["Σωτήρας", "Sotiras"]
+    assert names({"name": "Black Spur", "alt_name": "Maroondah Highway;Black Spur", "name:en": "Another"}) == [
+        "Black Spur", "Maroondah Highway"]
 
 
 def search(folder, *queries):

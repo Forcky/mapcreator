@@ -31,6 +31,9 @@ The example was driven in the game on 29 December 2026 (`known-issues.md`, "Seve
 - **Where some road has damp stretches** ("Damp road", `ac-format.md`), each road has a damp and a dry layout.
 - **Still missing:** the reverse direction of each road, the road names app (`road_guide.json`), and an AI line that goes round a loop of several roads.
 
+In a map for BeamNG.drive (`"beamng": true`) the roads are one network for the game's traffic too: [beamng.md](beamng.md), "Joined
+roads".
+
 ## How it's built
 
 ```
