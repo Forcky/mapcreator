@@ -176,8 +176,8 @@ def joins(way_id: int) -> list[dict]:
 
 
 def beside(way_id: int) -> list[dict]:
-    """The other roads that come with a circuit OpenStreetMap hasn't got, each as `joins` has them: its pit lane, and the
-    public roads that end at its walls. From its module's `JOINS` too."""
+    """The other roads that come with a circuit where OpenStreetMap hasn't got them, each as `joins` has them: its pit
+    lane, and the public roads that end at its walls. From its module's `JOINS` too."""
     return _joins(way_id).get("beside", [])
 
 

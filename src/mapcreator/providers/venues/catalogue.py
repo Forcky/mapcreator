@@ -7,7 +7,8 @@ index (docs/deploy.md), which the car router's previews need for any other circu
 A hillclimb (`climb`) runs from its foot to its top, so its points don't come round to the first again. One with a road
 of its own is built as a race track; one on a public road is built as that road, closed.
 
-To add a track: an entry here, then run the script. Build it and look at it first.
+To add a track: an entry here, then run the script. Build it and look at it first. One in a country the service doesn't
+build in yet (`regions.COUNTRIES`) stays off the page until it does.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ import shapely
 
 from mapcreator.job import Waypoint
 from mapcreator.providers.venues.laps import LAPS
+from mapcreator.regions import COUNTRIES
 
+AUSTRALIA = "australia"
 SIMPLER_DEG = 0.00001  # about a metre: the lap as the page draws it before the track is chosen
 
 NOT_DRIVEN = "We haven't driven this one in the game yet."
@@ -43,12 +46,18 @@ class Track:
     key: str  # names it in the page's address (#track=baskerville): never changed once published
     name: str
     place: str
-    state: str
+    state: str  # or the country, outside Australia
     points: tuple[tuple[float, float], ...]  # longitude and latitude, in the order it's raced, without the first again
     also: tuple[str, ...] = ()  # other names people look for it by
     note: str = ""  # what to know before building it
     climb: bool = False  # a hillclimb, bottom to top, rather than a lap
     kart: bool = False  # a kart track
+    country: str = AUSTRALIA  # else a key of `regions.COUNTRIES`
+
+    @property
+    def offered(self) -> bool:
+        """Whether the service builds in its country."""
+        return self.country == AUSTRALIA or COUNTRIES[self.country]
 
     @property
     def waypoints(self) -> list[Waypoint]:
@@ -71,7 +80,7 @@ class Track:
                 "waypoints": [w.model_dump() for w in self.waypoints], "lap": [list(p) for p in line.coords]}
 
 
-TRACKS: tuple[Track, ...] = (
+EVERY: tuple[Track, ...] = (
     Track("baskerville", "Baskerville Raceway", "near Hobart", "Tasmania", (
         (147.2956068, -42.7455124), (147.2971522, -42.7460962), (147.2973051, -42.7470899), (147.2975799, -42.7438498),
     )),
@@ -556,7 +565,7 @@ TRACKS: tuple[Track, ...] = (
         (152.7001449, -26.2278484), (152.7009397, -26.2274389), (152.700418, -26.2279794), (152.7003946, -26.2287217),
         (152.7005436, -26.2282352), (152.7011998, -26.2281304), (152.7009332, -26.2288723), (152.7001849, -26.2289161),
         (152.6994565, -26.2284816),
-    ), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    ), kart=True, note=f"{KARTS} {WAY_UNKNOWN}"),
     Track("bolivar-karts", "Bolivar Raceway (karts)", "Bolivar, Adelaide", "South Australia", (
         (138.5773051, -34.7423539), (138.5780498, -34.7422243), (138.5784587, -34.7418173), (138.5784384, -34.7422754),
         (138.5790473, -34.7419894), (138.5786601, -34.7415372), (138.5778275, -34.741702), (138.5770911, -34.7417291),
@@ -592,11 +601,49 @@ TRACKS: tuple[Track, ...] = (
         (147.4961358, -42.7051987), (147.4952682, -42.7047614), (147.4944974, -42.7045904), (147.4935566, -42.704262),
         (147.4931744, -42.7041408),
     ), also=("Hobart", "Southern Tasmanian Kart Club"), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("hampton-downs", "Hampton Downs Motorsport Park", "between Auckland and Hamilton", "New Zealand", (
+        (175.0771061, -37.3572327), (175.0753909, -37.3574914), (175.0741127, -37.3558172), (175.0753441, -37.3546218),
+        (175.0756192, -37.3527181), (175.0768693, -37.3542963), (175.0771503, -37.3536916), (175.076332, -37.3518432),
+        (175.0765899, -37.3502393), (175.0780287, -37.3515547), (175.0783627, -37.3534949), (175.0780511, -37.3554241),
+    ), country="new_zealand", also=("Hampton Downs Raceway",), note=NOT_DRIVEN),
+    Track("taupo", "Taupō International Motorsport Park", "Taupō", "New Zealand", (
+        (176.1454199, -38.6617064), (176.145481, -38.6623682), (176.1459352, -38.6647227), (176.1443296, -38.6644414),
+        (176.1437891, -38.663058), (176.1436878, -38.6653087), (176.1427615, -38.6674765), (176.1402896, -38.6690904),
+        (176.1416884, -38.6690771), (176.1439456, -38.6672403), (176.1462128, -38.665411), (176.1477562, -38.6634734),
+    ), country="new_zealand", also=("Taupo", "Bruce McLaren Motorsport Park", "Centennial Park"), note=NOT_DRIVEN),
+    Track("manfeild", "Manfeild: Circuit Chris Amon", "Feilding, near Palmerston North", "New Zealand", (
+        (175.5598852, -40.2364829), (175.5618675, -40.237771), (175.5593331, -40.2376349), (175.5579042, -40.2361135),
+        (175.555403, -40.235743), (175.5572039, -40.2371363), (175.5595251, -40.2382276), (175.5598267, -40.2393619),
+        (175.5575744, -40.2382773), (175.555699, -40.2367656), (175.554979, -40.2350004), (175.5575714, -40.2353825),
+    ), country="new_zealand", also=("Manfield",), note=NOT_DRIVEN),
+    Track("ruapuna", "Euromarque Motorsport Park", "Ruapuna, Christchurch", "New Zealand", (
+        (172.4805366, -43.5304044), (172.4776836, -43.5290749), (172.4747562, -43.5289413), (172.476119, -43.5311858),
+        (172.4785391, -43.5325704), (172.479791, -43.5325161), (172.4774501, -43.5311369), (172.4761494, -43.529365),
+        (172.4791971, -43.5301334), (172.4803326, -43.5320857), (172.4835001, -43.5329617), (172.4833915, -43.5317317),
+    ), country="new_zealand", also=("Ruapuna Park", "Mike Pero Motorsport Park", "Powerbuilt Raceway"), note=NOT_DRIVEN),
+    Track("teretonga", "Teretonga Park", "Invercargill", "New Zealand", (
+        (168.2629698, -46.4413852), (168.2634811, -46.4394497), (168.2639852, -46.4375133), (168.2624297, -46.4362439),
+        (168.2613755, -46.4377417), (168.2625804, -46.4395205), (168.2609469, -46.4407558), (168.2592987, -46.4423153),
+        (168.2577889, -46.4434764), (168.2596511, -46.4449118), (168.2619366, -46.4452547), (168.2624522, -46.4433198),
+    ), country="new_zealand", also=("Teretonga Raceway",), note=NOT_DRIVEN),
+    Track("timaru", "Timaru International Motor Raceway", "Levels, near Timaru", "New Zealand", (
+        (171.2023608, -44.2976798), (171.2018198, -44.2991195), (171.2029575, -44.2978256), (171.2033286, -44.2960434),
+        (171.2036997, -44.2942613), (171.2040098, -44.2924751), (171.2021341, -44.2916271), (171.2003761, -44.2924082),
+        (171.2020342, -44.2922252), (171.2024957, -44.2926273), (171.2028951, -44.294197), (171.2029906, -44.2959409),
+    ), country="new_zealand", also=("Levels Raceway",), note=NOT_DRIVEN),
+    Track("pukekohe", "Pukekohe Park Raceway (to 2023)", "south of Auckland", "New Zealand", (
+        (174.9163561, -37.2167325), (174.9155164, -37.214649), (174.9154911, -37.2125422), (174.9171224, -37.2108827),
+        (174.9190238, -37.2121427), (174.9207304, -37.2138569), (174.9223031, -37.2156433), (174.9226827, -37.2176108),
+        (174.9235193, -37.2192643), (174.9226625, -37.2196978), (174.9203485, -37.2186454), (174.9177116, -37.2186091),
+    ), country="new_zealand", also=("Counties",), note=f"It closed to motor racing in April 2023. {NOT_DRIVEN}"),
 )
+
+# The ones the map page offers. A job file can ask for any.
+TRACKS = tuple(t for t in EVERY if t.offered)
 
 
 def climb_between(waypoints: Sequence[Waypoint]) -> Track | None:
     """The hillclimb a job's waypoints are, bottom to top or top to bottom; None once a point has been moved. One on a
     public road is built as that road, which knows nothing of the climb."""
     points = tuple((w.lon, w.lat) for w in waypoints)
-    return next((t for t in TRACKS if t.climb and points in (t.points, t.points[::-1])), None)
+    return next((t for t in EVERY if t.climb and points in (t.points, t.points[::-1])), None)

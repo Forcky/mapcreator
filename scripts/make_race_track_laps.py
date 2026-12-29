@@ -42,14 +42,15 @@ def main() -> int:
     if not OUT.exists():
         sys.modules["mapcreator.providers.venues.laps"] = types.SimpleNamespace(LAPS={})
     from mapcreator import config
-    from mapcreator.providers.venues.catalogue import LAPS, TRACKS
+    from mapcreator.providers.venues.catalogue import EVERY, LAPS
     from mapcreator.service.routing import DevRouter
 
     router = DevRouter(dataclasses.replace(config.load(), osm_index=str(args.index)))
     lines = [HEAD, "LAPS = {\n"]
-    for track in TRACKS:
+    for track in EVERY:
         keep = args.keys and track.key not in args.keys
         lap = LAPS[track.key] if keep else router.preview(track.waypoints, circuit=not track.climb)
+        lap = {k: v for k, v in lap.items() if k != "name"}  # the road's: a track has its own
         wrong = lap.keys() - set(KEPT) or (set() if track.climb else {"race_track"} - lap.keys())
         if wrong:
             print(f"{track.key}: not a plain lap of a race track ({', '.join(sorted(wrong))})", file=sys.stderr)

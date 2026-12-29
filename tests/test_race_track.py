@@ -653,6 +653,23 @@ def test_a_planned_circuit_has_its_own_pits_and_none_of_today_s_barriers(monkeyp
     assert [w["id"] for w in v.ways] == [1, 2]  # the third isn't there any more
 
 
+def test_a_pit_lane_the_venue_draws_comes_with_a_circuit_that_is_mapped(monkeypatch, tmp_path):
+    region = regions.region_for(147.0, -42.0)
+    drawn = np.array([LOOP[0], LOOP[0] + (0.0, 12.0), LOOP[4] + (0.0, 12.0), LOOP[4]]) + (E0, N0)
+    lon, lat = region.to_lonlat().transform(*drawn.T)
+    lane = {"way": 9, "nodes": list(zip(range(901, 905), lon, lat)), "tags": {"name": "Pit lane", "oneway": "yes"}}
+    monkeypatch.setattr(venues, "_joins", lambda way: {"beside": [lane]} if way == 1 else {})
+    monkeypatch.setattr(venues, "load", lambda way, to_xy=None: {"pit_lane": {"ways": [9]}})
+    for ask in ("service_ways_for_bbox", "railways_and_paths_for_bbox"):
+        monkeypatch.setattr(osm_roads, ask, lambda box, settings: EMPTY)
+    route = graph.Route(xy=LOOP + (E0, N0), seg_way=np.zeros(len(LOOP) - 1, dtype=int),
+                        ways=[{"id": 1, "tags": RACEWAY}], retraced_m=0.0)
+    work = WorkDir(tmp_path)
+    race_track.write_venue(1, (osm((LOOP, RACEWAY)),), route, region, None, work)
+    ways = {w["id"]: w for w in race_track.venue(work).ways}
+    assert ways[9]["role"] == "pit_lane" and [m["node"] for m in ways[9]["meets"]] == [901, 904]
+
+
 @pytest.mark.parametrize("key", [4053959731, 4053959732])
 def test_adelaide_from_2027_is_credited_to_the_map_it_s_traced_from(key):
     assert venues.attributions(venues.load(key)) == [venues.ADELAIDE_MAP]
