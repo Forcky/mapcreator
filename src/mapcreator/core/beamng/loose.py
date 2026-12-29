@@ -434,15 +434,22 @@ local function sound(x, y, z, speed, which)
   Engine.Audio.playOnce("AudioGui", which, {position = vec3(x, y, z + 0.5), volume = min(0.8, 0.2 + speed * 0.02), pitch = 1})
 end
 
--- A post goes over towards (dx, dy).
+-- A post goes over towards (dx, dy), and what's thick over the nearest of its own four sides, or it would lie on a corner.
 local function fall(post, dx, dy, speed)
+  if post.takes and post.takes > 0 then
+    local along, across = post.ax * dx + post.ay * dy, post.ax * dy - post.ay * dx
+    if abs(along) >= abs(across) then
+      local side = along < 0 and -1 or 1
+      dx, dy, post.edge = side * post.ax, side * post.ay, post.long
+    else
+      local side = across < 0 and -1 or 1
+      dx, dy, post.edge = -side * post.ay, side * post.ax, post.wide
+    end
+  end
   post.fell, post.dx, post.dy = true, dx, dy
   local rise = max(STEEPEST, -(post.nx * post.dx + post.ny * post.dy) / post.nz)
   post.last = math.pi / 2 - math.atan(rise) - PROPPED
   post.rate = min(MOST_TURN, max(LEAST_TURN, speed / BUMPER))
-  if post.takes and post.takes > 0 then
-    post.edge = post.long * abs(post.ax * dx + post.ay * dy) + post.wide * abs(post.ax * dy - post.ay * dx)
-  end
   table.insert(going, post)
   table.insert(down, post)
 end

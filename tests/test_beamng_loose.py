@@ -183,9 +183,12 @@ def test_a_bin_goes_over_its_edge_and_slows_the_car():
     game.mod.onVehicleResetted(1)
     assert game.top(0, 0) == pytest.approx([0, 0, 0]) and game.top(0) == pytest.approx([0, 0, 1])
     game.drive(1, (0, 20), (0, 60), 20)
-    assert game.top(1, 0)[2] == pytest.approx(0.33 * 2 ** 0.5, abs=0.03)  # corner first
+    x, y, z = game.top(1, 0)
+    assert z == pytest.approx(0.33, abs=0.03) and abs(x) == pytest.approx(y - 40) == pytest.approx(0.33 / 2 ** 0.5, abs=0.03)  # on its side too
+    game.drive(1, (0, 60), (0, 85), 20)
+    assert game.top(2, 0)[2] == pytest.approx(0.05 + 0.9, abs=0.03)  # and the table over its end, from 5 cm up
     game.drive(1, (0, 100), (0, 140), 20)
-    assert game.top(3, 0) == pytest.approx([0, 120, 0]) and len(game.lua.globals().pushes) == 2
+    assert game.top(3, 0) == pytest.approx([0, 120, 0]) and len(game.lua.globals().pushes) == 3
 
 
 def test_a_sign_is_as_wide_as_its_legs(row):
