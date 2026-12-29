@@ -64,6 +64,7 @@ SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come 
 # only drawn on the ground, and it's the ground a car feels there), and the bed of any water.
 UNDER, UNDER_SEAL, UNDER_GRAVEL, UNDER_WATER = "under_road", "under_side_road", "under_side_road_gravel", "under_water"
 FEELS = {UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL", UNDER_WATER: "DIRT"}
+MOWN = "_mown"  # what a material's name ends with beside a side road: the same ground with no grass, whose tufts would reach over it
 SOFT_MODELS = ("GRASS", "DIRT", "SAND", "SNOW")  # what such a road is painted over: the rest is paved
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal", "ASPHALT"), ("paddock_concrete", "CONCRETE"),
@@ -113,6 +114,7 @@ LAMP_CD, LAMP_DEG = {"main": 20_000, "local": 7_700}, (60, 140)
 LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and how brightly it glows, as the game's own do
 LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
+TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first trunk
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -566,8 +568,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
 
     stored, low, span = ground.stored(z)
     called = [_layer(level, n) for n in names]
-    level.put(TERRAIN, formats.ter(stored, layers, called))
-    level.put("theTerrain.terrain.json", json.dumps(formats.ter_json(level.name, TERRAIN, grid.size, called), indent=1))
+    _put_terrain(level, stored, layers, called)
     _terrain_materials(level, scene, names)
     block = {"class": "TerrainBlock", "name": "theTerrain", "position": formats.rounded([grid.x0, grid.y0, low]),
              "terrainFile": level.path(TERRAIN), "materialTextureSet": f"{level.name}_texture_set", "squareSize": grid.cell,
@@ -575,6 +576,11 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
     return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea))
+
+
+def _put_terrain(level: Level, stored: np.ndarray, layers: np.ndarray, called: list[str]) -> None:
+    level.put(TERRAIN, formats.ter(stored, layers, called))
+    level.put("theTerrain.terrain.json", json.dumps(formats.ter_json(level.name, TERRAIN, len(stored), called), indent=1))
 
 
 def _snow_on(at: seasons.Look, grid: ground.Grid, z: np.ndarray, layers: np.ndarray, names: list[str]) -> None:
@@ -609,6 +615,7 @@ def _layer(level: Level, name: str) -> str:
 
 def _source(layer: str) -> tuple[str, int]:
     """Which of our ground's materials a layer of the terrain looks like, and the state of the snow on it."""
+    layer = layer.removesuffix(MOWN)
     plain = snow.base(layer)
     looks = "terrain_bare" if plain == UNDER_WATER else "terrain" if plain in (UNDER, *FEELS) else plain
     return looks, int(layer.rpartition(snow.SUFFIX)[2]) if plain != layer else snow.BARE
@@ -619,9 +626,10 @@ def _feels(layer: str) -> str:
     return FEELS.get(layer) or _ground_model(*_source(layer), "GRASS")
 
 
-def _under_side_roads(level: Level, land: Land, roads: list[dict]) -> None:
+def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.Look) -> None:
     """Sealed or gravel ground under each side road, so that a car feels one there and no grass comes up through it: in the
-    terrain's squares with their middle in it, where they aren't paved already."""
+    terrain's squares with their middle in it, where they aren't paved already. Any other square that it touches is `MOWN`, where
+    grass grows in this `look`."""
     stored, layers, called = formats.read_ter((level.root / TERRAIN).read_bytes())
     names, grid = land.names, land.grid
     soft = np.array([_feels(n) in SOFT_MODELS for n in names] + [False] * (256 - len(names)))
@@ -632,7 +640,15 @@ def _under_side_roads(level: Level, land: Land, roads: list[dict]) -> None:
             strips.append(ground.strip(nodes[:, :2], max(float(nodes[0, 3]), grid.cell) / 2, float(sealed)))  # asphalt goes over gravel
             under += [names.index(UNDER_SEAL if sealed else UNDER_GRAVEL)] * len(strips[-1])
     found = ground.middles(grid, np.concatenate(strips), np.array(under, np.uint8))
-    level.put(TERRAIN, formats.ter(stored, np.where((found < 255) & soft[layers], found, layers).astype(np.uint8), called))
+    beside, now = ground.squares(grid, np.concatenate(strips)) & (found == 255), layers.copy()
+    made = {m.get("internalName"): m for m in level.materials.get("art/terrains", {}).values()}
+    for k in np.unique(layers[beside & (layers < len(names))]):
+        if _tufts(look, names[k]):
+            now[beside & (layers == k)] = len(names)
+            names.append(names[k] + MOWN)
+            called.append(called[k] + MOWN)
+            level.material("art/terrains", formats.terrain_material_as(made[called[k]], called[-1]))
+    _put_terrain(level, stored, np.where((found < 255) & soft[layers], found, now).astype(np.uint8), called)
 
 
 def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
@@ -678,9 +694,19 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
 
 # -- trees and grass -------------------------------------------------------------------
 
-def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list[tuple[float, float]], lighter: bool = False) -> dict[str, int]:
-    """The trees, stood on the ground this level has, less those at `without` (our x and z), and with `lighter` less those that
-    the ordinary track's lighter trees leave out. Returns how many of each kind."""
+def _on_side_roads(roads: list[dict], at: np.ndarray) -> np.ndarray:
+    """Which places are on a side road, or so near that a tree there would reach over it. An ordinary track has only the start of
+    each, so its trees keep off no more than that."""
+    drawn = [r for r in roads if r["name"].startswith("road_")]
+    clear = shapely.union_all([shapely.buffer(shapely.LineString(np.array(r["nodes"])[:, :2]), r["nodes"][0][3] / 2 + TREES_OFF_M) for r in drawn])
+    shapely.prepare(clear)
+    return shapely.contains_xy(clear, at[:, 0], at[:, 1])
+
+
+def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list[tuple[float, float]], roads: list[dict],
+            lighter: bool = False) -> dict[str, int]:
+    """The trees, stood on the ground this level has, less those at `without` (our x and z) and on the side `roads`, and with
+    `lighter` less those that the ordinary track's lighter trees leave out. Returns how many of each kind."""
     placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
     if not placement.exists():
         return {}
@@ -695,6 +721,7 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
         stand = built(pos[:, [0, 2]])
         pos[:, 1] = np.where(np.isfinite(stand), stand, pos[:, 1])
     pos, grid = from_ac(pos), land.grid
+    keep &= ~_on_side_roads(roads, pos)
     on_terrain = grid.inside(pos)  # and not on the track's own ground laid over it
     at = np.floor((pos[on_terrain, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int)
     on_terrain[on_terrain] = ~land.covered[at[:, 1], at[:, 0]]
@@ -741,14 +768,20 @@ def grass_atlas(look: grass.Look) -> str:
     return look.plants or look.key
 
 
+def _tufts(look: grass.Look, layer: str) -> grass.GroundClass | None:
+    """The class of a layer of the terrain that grass grows on, or None."""
+    ground_class = grass.BY_MATERIAL.get(snow.base(layer))
+    bare = layer.endswith((_snowy(snow.FULL), MOWN)) or ground_class is None or look.config(ground_class)[0] is None
+    return None if bare else ground_class
+
+
 def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> list[dict]:
     out = []
     atlas = grassfx.atlas(look=grass_atlas(look))
     folder = "art/shapes/groundcover"
     for layer in names:
-        name = snow.base(layer)
-        ground_class = grass.BY_MATERIAL.get(name)
-        if layer.endswith(_snowy(snow.FULL)) or ground_class is None or look.config(ground_class)[0] is None:
+        name, ground_class = snow.base(layer), _tufts(look, layer)
+        if ground_class is None:
             continue
         texture = scene.materials[name].texture if name in scene.materials else ground_class.texture
         im = plants.tinted(atlas, textures.mean_colour(_picture_of(scene, texture).convert("RGB")))
@@ -1344,10 +1377,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else
                                 _lying(level, s, part, s.materials[m.material], m.name))
     roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
-    _under_side_roads(level, land, roads)
+    _under_side_roads(level, land, roads, look)
     if (bays := _bays(work, frame, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
-    trees = _forest(level, work, scene, land, no_trees, lighter)
+    trees = _forest(level, work, scene, land, no_trees, roads, lighter)
     cover = _grass(level, scene, look, land.names)
     route = Route(c, sec, frame)
     spawns = _spawns(route, title, ways, any(m.name.startswith("1PITLANE") for m in scene.meshes))

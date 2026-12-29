@@ -57,6 +57,7 @@ def test_its_sources_are_credited_and_may_be_shared():
     credits = [*r.attributions, heights.ENGLAND, heights.WALES, scotland.ATTRIBUTION, grid.ATTRIBUTION]
     assert all(a.licence and a.licence_url.startswith("https://") for a in credits)
     assert heights.ENGLAND.licence == heights.WALES.licence == "Open Government Licence v3.0"
+    assert heights.ENGLAND not in r.attributions  # a road in Scotland has none of it: a build credits what it used
     assert r.north and not regions.TASMANIA.north and r.rules is BRITAIN
 
 
@@ -81,7 +82,8 @@ def test_a_town_s_walls_are_of_stone_where_its_houses_are(monkeypatch):
     for at in ((-0.1, 51.5), BATH, (-4.12, 53.12), GLENCOE):
         x, y = TO_WORK.transform(*at)
         assert britain.BRITAIN.fences((x - 100, y - 100, x + 100, y + 100), config.load()) == []
-    assert [a["stone_towns"] for a in asked] == [False, True, True, True] and all(a["drystone"] for a in asked)
+    assert [a["stone_towns"] for a in asked] == [False, True, True, True]
+    assert [a["drystone"] for a in asked] == ["drystone", "drystone_buff", "drystone", "drystone"]  # Bath's is limestone
 
 
 # -- where the National Grid lies ----------------------------------------------------------------------------------------

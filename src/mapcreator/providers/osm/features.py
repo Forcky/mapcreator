@@ -150,6 +150,9 @@ KINDS: dict[str, Kind] = {
     "open_land": Kind((("landuse", "farmland"), ("landuse", "meadow"), ("natural", "grassland"), ("natural", "moor"),
                        ("natural", "fell")), frozenset({AREA}), ("natural", "landuse", "crop", "meadow", "grassland"),
                       within=(EUROPE,)),
+    # Where a road with one lane is wide enough to pass (`osm.passing_places`).
+    "passing_place": Kind((("highway", "passing_place"),), frozenset({POINT}), ("highway", "passing_place", "side"),
+                          within=(EUROPE,)),
 }
 
 SCHEMA = """

@@ -220,7 +220,10 @@ how the game's own levels do it.
   `colorPaletteMap` says by its red, green and blue which lens is which †. Words for colours in a state's `lights` count for nothing but `black` †.
 - **A `DecalRoad`** is a picture on the ground, with no grip or shape of its own: a car feels the terrain's material under it, and the
   game's ground cover grows by that material too. So the makers of the game's levels paint asphalt under their sealed roads and
-  gravel or dirt under the others †. We do the same (`_under_side_roads`).
+  gravel or dirt under the others †. We do the same (`_under_side_roads`). The terrain's squares are up to 4 m across, so those that
+  a road only touches have a twin of their ground without its grass, whose tufts would stand in the road.
+- **Trees on side roads.** An ordinary track has only the first few metres of a side road, so its trees keep off no more than that.
+  Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
 - **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
   Where cars keep left (`roadRules.rightHandDrive` in `info.json`), the left ones go along the points and the right ones against
   them. So a one-way street has lanes on its left only: on its right they'd make it one way backwards †.
