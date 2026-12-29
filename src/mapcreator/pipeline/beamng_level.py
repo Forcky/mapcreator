@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_above, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -121,6 +121,7 @@ ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 LAYOUT_APART_M = 1.5  # a race track's other layout has left a road when its middle is this far from that road's
 LAYOUT_LEAST_M = 15  # and a shorter way round something is the same road (its places are 1 m apart)
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
+CHASE_MARK_M = 60.0  # and a police chase's this far
 TOWN_KMH, TOWN_MPH = 50.0, 30.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -1779,6 +1780,34 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
     return made
 
 
+def _chases(level: Level, route: Route, title: str, ways: list[beamng_track.Way], pictures: beamng_pictures.Pictures) -> int:
+    """A police chase for each way a road is driven, but for a circuit or a short road. Returns how many."""
+    made, when = 0, int(time.time())
+    for way in (w for w in ways if not w.closed):
+        back = route.backwards(way)
+        onward = -1 if back else 1
+        start, finish = (float(route.s[route.nearest(way.gates[k].mean(axis=0))]) for k in ("start", "finish"))
+        length = abs(finish - start) - escape.AHEAD_M
+        if length < escape.LEAST_M:
+            continue
+
+        def gate(name: str, on_m: float, behind_m: float = 0.0) -> timed_runs.Gate:
+            return route.gate(name, route.at_station(start + onward * on_m), back, behind_m)
+
+        first, last = gate("Start", escape.AHEAD_M, timed_runs.BEHIND_M), route.gate("Finish", route.at_station(finish), back)
+        police = [gate(f"Police {k + 1}", escape.AHEAD_M - escape.FIRST_M - k * escape.APART_M) for k in range(escape.POLICE)]
+        words = f"{length / 1000:.1f} km with {escape.POLICE} police cars behind you. Get to the other end, and stop there."
+        files = escape.files(first, police, last, gate("Mark", CHASE_MARK_M), [first, last], level.name, way.key,
+                             f"{way.title or title}: police chase", words, way.seconds * length / (length + escape.AHEAD_M), when)
+        folder = f"gameplay/missions/{level.name}/{escape.KIND}/{way.key}"
+        for file, doc in files.items():
+            level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
+        for file, data in _seen(pictures, route, way).items():
+            level.beside(f"{folder}/{file}", data)
+        made += 1
+    return made
+
+
 def _road_names(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, mph: bool) -> None:
     """The names and limits of the routes and the side roads round them, and the app that shows them."""
     found = []
@@ -2199,9 +2228,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     for folder, made in level.materials.items():
         level.put(f"{folder}/main.materials.json", formats.materials_json(made.values()))
 
-    runs, stages, against = (
+    runs, stages, against, chases = (
         sum(f(level, r.route, r.title, [replace(way, key=way.key + r.key) for way in r.ways], pictures) for r in roads)
-        for f in (_timed_runs, _rally_stages, _races))
+        for f in (_timed_runs, _rally_stages, _races, _chases))
     length = f"{sum(float(r.c['s'][-1]) for r in roads) / 1000:.1f} km of {'real roads' if joined else 'a real road'}"
     level.put("info.json", json.dumps({
         "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{length} in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
@@ -2217,7 +2246,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
-                    "rally_stages": stages, "races": against, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
+                    "rally_stages": stages, "races": against, "chases": chases, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 

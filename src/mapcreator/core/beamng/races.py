@@ -57,8 +57,6 @@ def problems(folder: Path, level: str, roads: Sequence[np.ndarray]) -> list[str]
     """What's wrong with a level's races (`folder` holds one folder for each), in plain words. `roads`: the points of each of the
     level's roads, for the computer's cars."""
     found = []
-    ends = [(r[:-1], r[1:]) for r in (np.asarray(r, float)[:, :2] for r in roads) if len(r) > 1]
-    a, b = (np.concatenate(e) for e in zip(*ends)) if ends else (np.zeros((0, 2)), np.zeros((0, 2)))
     for run in sorted(folder.glob(f"{KIND}/*")):
         missing = [n for n in timed_runs.FILES if not (run / n).is_file()]
         found += [f"the race {run.name} has no {n}" for n in missing]
@@ -75,9 +73,5 @@ def problems(folder: Path, level: str, roads: Sequence[np.ndarray]) -> list[str]
         close = [np.linalg.norm(p - q) for i, p in enumerate(places) for q in places[:i]]
         if close and min(close) < 3:
             found.append(f"{name} has two cars {min(close):.1f} m from each other")
-        for node in race["pathnodes"]:
-            p = np.array(node["pos"][:2])
-            along = np.clip(((p - a) * (b - a)).sum(axis=1) / np.maximum(((b - a) ** 2).sum(axis=1), 1e-9), 0, 1)
-            if not len(a) or np.linalg.norm(a + along[:, None] * (b - a) - p, axis=1).min() > OFF_ROAD_M:
-                found.append(f"{name}: no road leads to {node['name']}")
+        found += [f"{name}: no road leads to {n['name']}" for n in race["pathnodes"] if timed_runs.off_road(n["pos"], roads) > OFF_ROAD_M]
     return found

@@ -23,7 +23,7 @@ from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, road_app, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
@@ -943,9 +943,9 @@ def test_a_lap_can_be_driven_against_the_clock(level):
         assert "gameplay/missions/the_block/timeTrial/forward/info.json" in z.namelist()
 
 
-def straight(length=12_000.0):
+def straight(length=12_000.0, step=10.0):
     """A road 7 m wide that runs north."""
-    s = np.arange(0, length + 1, 10.0)
+    s = np.arange(0, length + 1, step)
 
     class Frame:
         e0 = n0 = h0 = 0.0
@@ -1546,6 +1546,7 @@ def test_the_game_parks_its_cars_in_the_empty_bays(tmp_path):
 def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
     folder = level[0] / "gameplay/missions/the_block"
     assert level[1]["races"] == len(list((folder / "aiRace").iterdir()))
+    assert level[1]["chases"] == len(list((folder / "evade").glob("*")))
     about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
     told = about["missionTypeData"]
     assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
@@ -1580,6 +1581,49 @@ def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
     found = "\n".join(races.problems(folder, "another", [road[:200]]))
     for words in ("another level", "places for 9 cars", "0.0 m from each other", "no road leads to Gate"):
         assert words in found
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_the_police_can_chase_a_player_from_one_end_of_a_road_to_the_other(tmp_path, back):
+    route, level = straight(3000.0, 1.0), beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    y, on = {"start": 2900.0, "finish": 100.0} if back else {"start": 100.0, "finish": 2900.0}, -1 if back else 1
+    at = (np.array([-2.0 * on, y["start"], 0.0]), np.array([0.0, on, 0.0]))
+    way = beamng_track.Way("forward", {k: np.array([[-4.0, v, 0], [4, v, 0]]) for k, v in y.items()}, at, None, seconds=100)
+    short = dataclasses.replace(way, key="short", gates=way.gates | {"finish": way.gates["start"] + (0, on * 1500.0, 0)})
+    lap = dataclasses.replace(way, key="lap", gates={"line": way.gates["start"]})
+    assert beamng_level._chases(level, route, "A road", [way, short, lap], PICTURES) == 1
+    folder = tmp_path / "gameplay/missions/a_road"
+    road = np.array([[0.0, 0.0, 0.0, 7.0], [0.0, 3000.0, 0.0, 7.0]])
+    assert escape.problems(folder, "a_road", [road]) == []
+    path = folder / "evade/forward/info.json"
+    about, race = json.loads(path.read_text()), json.loads((path.parent / escape.PLACES).read_text())
+    told = about["missionTypeData"]
+    police = [p for p in race["startPositions"] if p["name"].startswith("Police Start")]
+    cars = np.array([told["playerTransformPos"], *(p["pos"] for p in police)])
+    # The player is 50 m on from the start, the police one behind another after them, and all are in the lane on the left.
+    assert (cars[:, 1] - y["start"]) * on == pytest.approx([escape.AHEAD_M - 1, 36, 25, 14], abs=0.1)
+    assert (cars[:, 0] * on < -1).all() and len(police) == told["spawnAmount"] == escape.POLICE
+    assert told["hideoutPos"][1] == y["finish"] and told["hideoutScl"] > route.sec["half_left"][0]
+    assert told["timeGold"] < told["timeSilver"] < told["timeBronze"] and set(about["careerSetup"]["defaultStarKeys"]) < set(escape.STARS)
+    # A mission puts the player's car down by its own front, which is its -y, and the police by the way they're to drive.
+    (px, py, pz, pw), (qx, qy, qz, qw) = told["playerTransformRot"], police[0]["rot"]
+    ahead = lambda z, w: np.array([2 * z * w, 1 - 2 * z * z])  # noqa: E731 (a turn's own +y, turned clockwise from north)
+    assert ahead(qz, qw) == pytest.approx([0, on], abs=1e-5) and ahead(pz, pw) == pytest.approx([0, -on], abs=1e-5)
+
+    # Where cars drive on the right it's all turned over.
+    told["hideoutPos"], told["hideoutRot"] = [3.0, y["finish"], 0], [0, 0, 0.6, 0.8]
+    over = json.loads(turn_over.turned("info.json", json.dumps(about)))["missionTypeData"]
+    assert over["playerTransformPos"] == [-cars[0][0], *cars[0][1:]] and over["hideoutPos"][0] == -3 and over["hideoutRot"] == [0, 0, -0.6, 0.8]
+
+    told |= {"playerTransformRot": police[0]["rot"], "hideoutPos": [500, 500, 0], "spawnAmount": 5}
+    police[1]["pos"] = police[0]["pos"]
+    path.write_text(json.dumps(about))
+    (path.parent / escape.PLACES).write_text(json.dumps(race))
+    found = "\n".join(escape.problems(folder, "another", [road]))
+    for words in ("another level", "3 places for 5 police cars", "0.0 m from each other", "ends away from any road", "faces the police"):
+        assert words in found
+    (path.parent / "thumbnail.jpg").unlink()
+    assert escape.problems(folder, "a_road", [road]) == ["the chase forward has no thumbnail.jpg"]
 
 
 def test_a_narrow_road_s_cars_start_clear_of_its_edges():
