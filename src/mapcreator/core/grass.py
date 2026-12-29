@@ -600,7 +600,6 @@ EUROPE = replace(TEMPERATE, key="europe", plants="temperate",
                  configurations={**TEMPERATE.configurations, "C": {**TEMPERATE.configurations["C"], "SHAPE_SIZE": "1.5"}},
                  textures={PASTURE: "ground_meadow", TUSSOCK: "ground_hill_grass", HEATH: "ground_heather",
                            CUT: "ground_cut_grey"})
-
 # The Alps: as Europe, but the open land above the trees is a meadow as short as a grazed one, green with grey stones in it,
 # and bare ground is grey rock and scree.
 ALPS = replace(EUROPE, key="alps", configs={**EUROPE.configs, TUSSOCK: ("A", 0.8)},
@@ -620,6 +619,12 @@ ALPS = replace(EUROPE, key="alps", configs={**EUROPE.configs, TUSSOCK: ("A", 0.8
 GREEN, FADING, STRAW, DRY = range(4)
 _CURED = ("", "_fading", "_straw", "_dry")  # ends a look's name
 _FADED = {k: CONFIGURATIONS["B"][k] for k in ("MASK_MAIN_THRESHOLD", "MASK_RED_THRESHOLD", "MASK_MAX_LUMINANCE")}
+
+
+# On a European road mostly over open moor (`on_moor`) the verge is part tawny: a green one was a bright strip with a hard
+# edge against the brown (Dartmoor, in the game).
+EUROPE_MOOR = replace(EUROPE, key="europe_moor", verge="verge_moor", configurations={
+    **EUROPE.configurations, "A": {**EUROPE.configurations["A"], **_FADED}})
 
 
 def _faded_look(look: Look) -> Look:
@@ -650,7 +655,7 @@ ROCKIES = replace(_faded_look(ALPS), key="rockies", plants="temperate")
 ROCKIES = replace(ROCKIES, textures={**ROCKIES.textures, HEATH: "ground_heath"})
 RED_ROCK = replace(MEDITERRANEAN, key="red_rock", roads="_red", textures={
     **MEDITERRANEAN.textures, CUT: "ground_cut_sandstone", BARE: "ground_bare_sandstone"})
-ALL_YEAR = (EUROPE, ALPS, MEDITERRANEAN, ROCKIES, RED_ROCK)  # whose grass is as built whatever the month
+ALL_YEAR = (EUROPE, EUROPE_MOOR, ALPS, MEDITERRANEAN, ROCKIES, RED_ROCK)  # whose grass is as built whatever the month
 GREEN_LOOKS = (TASMANIA, TASMANIA_HEATH, TEMPERATE)
 _STRAW_LOOKS = (*map(_straw_look, GREEN_LOOKS), TEMPERATE_DRY)
 # A straw look on a road mostly in town: its verge is as green as the lawns behind it (`in_town`).
@@ -683,6 +688,13 @@ def in_town(look: Look, beside: Iterable[str]) -> Look:
     if look not in _STRAW_LOOKS or town < max(TOWN_SHARE * len(beside), beside.count(PASTURE_DRY), 1):
         return look
     return LOOKS[look.key + "_town"]
+
+
+def on_moor(look: Look, beside: Iterable[str]) -> Look:
+    """`look`, or Europe's for a road mostly over moor: `beside` it (as `in_town`'s) more is heather or hill grass than not."""
+    beside = list(beside)
+    moor = sum(k in (HEATH, TUSSOCK, MOOR) for k in beside)
+    return EUROPE_MOOR if look == EUROPE and 2 * moor > len(beside) else look
 
 
 def dried(areas: list[tuple[shapely.Geometry, str]], towns: Iterable[shapely.Geometry]) -> list:
