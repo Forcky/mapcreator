@@ -16,6 +16,7 @@ NOTES = "ATTRIBUTION.txt"
 SPARE_IS_FINE = (NOTES, "centreline.geojson", "side_roads.geojson", "combined_data.geojson", "power.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
 USED_MATERIAL = re.compile(r'<instance_material symbol="[^"]*" target="#([^"]+)"')
+NO_NUMBER = re.compile(r"[:\[,]\s*-?(NaN|Infinity)\b")  # Python writes these, and no reader of JSON has to know them
 
 
 def _strings(value) -> Iterator[str]:
@@ -65,6 +66,8 @@ def problems(root: Path) -> list[str]:
         return root / local
 
     everything = objects(root)
+    found += [f"{p.relative_to(root).as_posix()} has a number that isn't one ({m[1]})" for p in sorted(root.rglob("*.json"))
+              if (m := NO_NUMBER.search(p.read_text(encoding="utf-8")))]
     names = [o["name"] for o in everything]
     found += [f"two objects are called {n}" for n in sorted({n for n in names if names.count(n) > 1})]
     listed = materials(root)

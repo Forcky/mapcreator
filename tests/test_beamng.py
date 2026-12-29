@@ -2191,6 +2191,21 @@ def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
         assert beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, surface, sea, mine, lakes))[0] == made
 
 
+def test_a_large_lake_leaves_a_narrow_cutting_beside_it_dry():
+    """It's looked at in squares of several posts, and the lowest dry post in each counts."""
+    grid = ground.Grid(0.0, 0.0, 1.0, 1601)
+    x, y = grid.points()
+    lake = (x > 400 + 100 * np.sin(y / 60)) & (x < 1580) & (y > 20) & (y < 1580)
+    z = np.where(lake, -4.0, 2.0).astype(np.float32)
+    cutting = (x == 201) & (y > 300) & (y < 1300)  # as wide as the ground can have it
+    z[cutting] = -3.0
+    z[y > 1590] = -3.0
+    land = beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, np.where(lake, 0.0, np.nan), None, frozenset(), lake.astype(np.int32))
+    boxes, _ = beamng_level._waters(Scene(LocalFrame(0, 0, 0), []), land)
+    assert boxes and {b["class"] for b in boxes} == {"WaterBlock"} and all(5 < b["scale"][2] < 6 for b in boxes)
+    assert all(b["rotationMatrix"][0] == 1 and b["position"][0] - b["scale"][0] / 2 > 201 for b in boxes)
+
+
 # -- grip, and what shines back ---------------------------------------------------------
 
 def test_a_damp_stretch_of_road_has_less_grip(tmp_path):
@@ -2551,8 +2566,9 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n" + json.dumps(road | {"name": "road_1_0"}) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
+    (root / "art/broken.json").write_text(json.dumps({"scale": [1.0, float("nan")]}), encoding="utf-8")
     found = "\n".join(check.problems(root))
-    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
+    for words in ("broken.json has a number that isn't one (NaN)", "nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
                   f"{other.name}.asset.json, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
                   "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "DecalRoad road_1_0 has its width measured", "two materials are called the_block_texture_set"):
         assert words in found

@@ -614,7 +614,8 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
         if (many := int(np.ceil(near.cell / grid.cell))) > 1:
             part = tuple(slice(max(int(a.min()) - many, 0), int(a.max()) + many + 1) for a in (i, j))
             lowest = ndimage.minimum_filter(np.where(np.isfinite(land.water[part]), np.inf, land.top[part]), many)
-            round_it = np.where(wet, round_it, lowest[i - part[0].start, j - part[1].start])
+            lowest = lowest[i - part[0].start, j - part[1].start]
+            round_it = np.where(wet | ~np.isfinite(lowest), round_it, lowest)
         blocks, lines, held = water.ponds(near, np.where(wet, top, np.nan), round_it, roads)
         if held >= HELD:
             out += [water.block(f"lake_{n}_{k}", b, water.LAKE) for k, b in enumerate(blocks)]
