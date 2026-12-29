@@ -403,7 +403,7 @@ how the game's own levels do it.
   roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle
   half, unknown to the traffic. It has the smaller `renderPriority`: the documentation says that roads are drawn in descending order
   of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. In the game a line with 2 lies on asphalt
-  with 10, and one with 20 is gone. On a side road's own bridge they're thin shapes just over it.
+  with 10, and one with 20 is gone. Gravel has 11, so that it ends under the asphalt it comes to. On a side road's own bridge they're thin shapes just over it.
 - **A `DecalRoad`'s picture and material.** Its picture goes along the road from its top to its bottom, not from side to side, as the
   game showed: turned the other way, edge lines were half metre dashes. Its material (`formats.LAID`) is blended, with its depth
   written, as the game's own roads' are †. Solid asphalt tore the lines on it wherever the ground is bumpy.
@@ -451,9 +451,12 @@ how the game's own levels do it.
   is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
   pictures are the game's own, by name, from folders any level may use †. A river is at most 1 km wide, the documentation says, so a
   wider lake is several side by side, in pieces up to 50 m long. No ribbon goes over a road that's lower than its water, in a
-  cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes.
+  cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes, which go on under its shore wherever the land is
+  higher than the water: ending at the shore they left strips of dry bed behind a straight edge of water, up to 200 m wide.
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
-  Burbury, a reservoir. `ground.far_lakes` takes the near one for all of it, and raises any shore that would lie under it.
+  Burbury, a reservoir. Where the near one is lower, its bays are filled up to the lake (`ground._filled`), over all the lower land
+  round them: the near survey found Great Lake 8 m down, and its bays were ponds in pits. Not where a road would come under water,
+  nor for more than 500 m. `ground.far_lakes` then takes the near one for all of it, and raises any shore that would lie under it.
   A broad river's far part is level as well, up to a fall of 4 m: round a bend it would be grass otherwise, as in Brisbane.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
@@ -502,7 +505,10 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
   stop dead, and a race of four cars ended with nothing damaged.
 - **Mascoma Street** in Sydney, 3.3 km, with speed humps: 1.2 to 1.4 g on a hump at 20 to 40 km/h, as a real one gives. Races both ways
   against three cars, with nothing damaged.
-- **Grasstree Hill Road** again: signs fall over when a car hits them, and side roads have their lines.
+- **Grasstree Hill Road** again: signs fall over when a car hits them, side roads have their lines, and their asphalt goes on past
+  2.2 km in its pieces, with no gap between them. Three police cars start behind the player, follow the road at up to 163 km/h, ram
+  and close the road ahead; stopping at the other end gets away from them, and standing among them is an arrest.
+- **Great Lake** in Tasmania, 8.9 km: the lake is whole out to its far shore, and takes nothing off the card's speed that shows.
 
 Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
 

@@ -111,7 +111,8 @@ LINES_SEEN_M = [200, 50]  # how far off a side road's lines begin to fade, and o
 LINE_CLEAR = 215  # how much of a painted line there is, of 255: the asphalt shows through a little
 LINES_OFF_M = 3.0  # how far from the edge of a route its lines end, where its mouth's own ground is
 DRAWN_M2 = 2000.0, 6000.0  # as much of a road as is drawn as one, on a ground with a post every metre and on a coarser one
-LINES_OVER = 2  # a road drawn on the ground lies over those with a greater `renderPriority`, and a side road has 10
+# A road drawn on the ground lies over those with a greater `renderPriority`: lines over all, and gravel under the asphalt it ends at.
+LINES_OVER, SEAL_OVER, LOOSE_OVER = 2, 10, 11
 LEAST_LANE_M = 2.7
 MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
@@ -576,9 +577,13 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
 
     level_at = {m.name: float(m.positions[:, 1].mean()) for m in _ponds(scene) if _level(m)}
     meshes = [(m.name, _corners([m])) for m in _ponds(scene)]
+    bays: dict[int, set[str]] = {}  # the track's waters that were filled up to one of the far ground's lakes
     for n, tri in meshes:
         name = n.lower()
         if n in done or not grid.inside(tri).all():  # past the terrain there's only the track's own ground, with its own water
+            continue
+        if land.lakes is not None and n in level_at and (lake := land.lakes[np.isfinite(ground.rasterise(grid, tri)[0])].max(initial=0)):
+            bays.setdefault(int(lake), set()).add(n)
             continue
         if n in level_at:
             seen_to = look(tri, level_at[n])
@@ -601,10 +606,17 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
         near = water.around(np.array([[grid.x0 + c * grid.cell, grid.y0 + r * grid.cell] for r, c in ((rows.start, cols.start), (rows.stop, cols.stop))]))
         xy = np.stack(near.points(), axis=-1)
         i, j = (np.round((xy[..., a] - o) / grid.cell).astype(int).clip(0, grid.size - 1) for a, o in ((1, grid.y0), (0, grid.x0)))
-        blocks, lines, held = water.ponds(near, np.where(land.lakes[i, j] == n, top, np.nan), grid.height(land.z, xy), roads)
+        # A large one is looked at in squares many metres across, and the lowest dry land in each is what counts: a cutting is narrow.
+        wet, round_it = land.lakes[i, j] == n, grid.height(land.z, xy)
+        if (many := int(np.ceil(near.cell / grid.cell))) > 1:
+            part = tuple(slice(max(int(a.min()) - many, 0), int(a.max()) + many + 1) for a in (i, j))
+            lowest = ndimage.minimum_filter(np.where(np.isfinite(land.water[part]), np.inf, land.top[part]), many)
+            round_it = np.where(wet, round_it, lowest[i - part[0].start, j - part[1].start])
+        blocks, lines, held = water.ponds(near, np.where(wet, top, np.nan), round_it, roads)
         if held >= HELD:
             out += [water.block(f"lake_{n}_{k}", b, water.LAKE) for k, b in enumerate(blocks)]
             out += [o for k, line in enumerate(lines) for o in water.river(f"lake_{n}_r{k}", line, water.LAKE)]
+            done |= bays.get(n, set())
     return out, done
 
 
@@ -640,11 +652,15 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
         there &= ~np.isfinite(ponds) & ~np.isfinite(built)
         if not there.any():
             return ponds, data, None
+        shapely.prepare(region := shapely.Polygon() if on_land is None else on_land(max(CAUSEWAY_M, grid.cell)))
+
+        def side_road_at(on: np.ndarray) -> np.ndarray:
+            rows, cols = np.nonzero(on)
+            return shapely.contains_xy(region, grid.x0 + cols * grid.cell, grid.y0 + rows * grid.cell)
         dry = np.zeros(there.shape, bool)
-        if on_land is not None:
-            shapely.prepare(region := on_land(max(CAUSEWAY_M, grid.cell)))
-            dry[there] = shapely.contains_xy(region, *(p[there] for p in grid.points()))
-        return ground.far_lakes(grid, data, ponds, level_ones | in_sea, there, np.isfinite(built), sea, dry)
+        dry[there] = side_road_at(there)
+        return ground.far_lakes(grid, data, ponds, level_ones | in_sea, there, np.isfinite(built), sea, dry,
+                                lambda on: bool((on & np.isfinite(laid)).any() or side_road_at(on).any()))
 
     if grid.cell == 1:
         try:
@@ -1018,7 +1034,7 @@ def _nodes(line: shapely.LineString, every: float = NODE_EVERY_M) -> np.ndarray:
 
 
 def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: float, material: str, drivability: float, *,
-                lanes: tuple[int, int] = (1, 1), limit: float = 0, over_objects: bool = False, priority: int = 10,
+                lanes: tuple[int, int] = (1, 1), limit: float = 0, over_objects: bool = False, priority: int = SEAL_OVER,
                 looped: bool = False, subdivided: bool = False) -> dict:
     """One road the game's traffic knows. `width` is one for all of it or one a point, `lanes` how many there are its own way
     and the other (none: it's one way), and `limit` its speed limit in km/h, 0 for the game to make one up. Where cars keep left,
@@ -1205,9 +1221,9 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
     for road in roads:
         n = np.array(road["nodes"])
         for a, b in ((n[0], n[1]), (n[-1], n[-2])):
-            ends.setdefault((*a[:2].round(1), road["material"]), []).append((math.atan2(b[1] - a[1], b[0] - a[0]), a))
+            ends.setdefault((*a[:2].round(1), road["material"], road["renderPriority"]), []).append((math.atan2(b[1] - a[1], b[0] - a[0]), a))
     out = []
-    for (*_, material), here in ends.items():
+    for (*_, material, priority), here in ends.items():
         here.sort(key=lambda e: e[0])
         for (a, p), (b, q) in zip(here, [*here[1:], here[0]]):
             bend = (b - a) % (2 * math.pi) - math.pi  # over none, the two leave a wedge between them
@@ -1215,7 +1231,7 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
             if 0 < bend < MOST_BEND and (wedge := width * math.tan(bend / 2)) > LEAST_WEDGE_M:
                 reach = wedge / 2 + 1
                 xy = p[:2] + reach * np.array([(math.cos(a), math.sin(a)), (0, 0), (math.cos(b), math.sin(b))])
-                out.append(_decal_road(level, f"road_corner_{len(out) + 1}", xy, height(xy), width, material, -1.0))
+                out.append(_decal_road(level, f"road_corner_{len(out) + 1}", xy, height(xy), width, material, -1.0, priority=priority))
     return out
 
 
@@ -1449,7 +1465,8 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
                         routes[k].interpolate(joins[k][-1]))[0], axis=0)
             out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, heights(nodes), width, unseen if on_bridge else loose if gravel else seal, used,
-                                   lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width)))
+                                   lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width),
+                                   priority=LOOSE_OVER if gravel else SEAL_OVER))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},

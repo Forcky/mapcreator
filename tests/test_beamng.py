@@ -1310,14 +1310,15 @@ def test_the_ground_is_levelled_but_for_what_s_laid_and_a_fence_goes_down_with_i
 
 def test_the_outside_of_a_bend_between_two_side_roads_is_filled(tmp_path):
     level_ = beamng_level.Level("x", tmp_path)
-    road = lambda name, *nodes, material="seal": {"name": name, "material": material, "nodes": [[*xy, 0.0, 6.0] for xy in nodes]}  # noqa: E731
+    road = lambda name, *nodes, material="seal": {"name": name, "material": material, "renderPriority": 11,  # noqa: E731
+                                                  "nodes": [[*xy, 0.0, 6.0] for xy in nodes]}
     fill = lambda *roads: beamng_level._corners_filled(level_, list(roads), lambda xy: np.zeros(len(xy)))  # noqa: E731
     west, north = road("road_1_0", (-50, 0), (0, 0)), road("road_2_0", (0, 40), (0, 0))
     corner, = fill(west, north)
     square = shapely.union_all([shapely.LineString(np.array(r["nodes"])[:, :2]).buffer(3, cap_style="flat") for r in (west, north)])
     outside = shapely.Point(1.9, -1.9)  # nearer than the edge, and on neither
     assert not square.contains(outside) and shapely.LineString(np.array(corner["nodes"])[:, :2]).buffer(3, cap_style="flat").contains(outside)
-    assert corner["drivability"] < 0 and corner["material"] == "seal"
+    assert corner["drivability"] < 0 and corner["material"] == "seal" and corner["renderPriority"] == 11
     assert not fill(west, road("road_2_0", (0, 0), (50, 1)))  # as good as straight
     assert not fill(west, road("road_2_0", (0, 0), (50, 0)), north)  # a junction of three has no gap
     assert not fill(west, road("road_2_0", (0, 40), (0, 0), material="gravel"))
@@ -1339,7 +1340,8 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     street = block()
     data = osm((street[:25], STREET | {"bridge": "yes"}), (street[24:], STREET | {"bridge": "yes"}),
                ([(100, -60), (100, -15)], SIDE), ([(100, -15), (100, 15)], over), ([(100, 15), (100, 60)], SIDE),
-               ([(300, -60), (300, -15)], SIDE), ([(300, -15), (300, 15)], over), ([(300, 15), (300, 60)], SIDE),
+               ([(300, -60), (300, -15)], SIDE), ([(300, -15), (300, 15)], over),
+               ([(300, 15), (300, 60)], SIDE | {"surface": "gravel"}),
                ([(210, 0), (210, -90)], SIDE), ([(210, -90), (210, -110)], over), ([(210, -110), (210, -150)], SIDE))
     with pytest.MonkeyPatch.context() as m:
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: data)
@@ -1352,6 +1354,8 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert up["material"].endswith("_unseen") and up["overObjects"]
     assert min(n[2] for n in up["nodes"]) == pytest.approx(level_z + 9, abs=0.2)
     assert not by_place(300, 0) and by_place(300, -30)  # no room: it stops on both sides
+    # Gravel ends under the asphalt of a road it comes to, which it hid as far as that one's middle.
+    assert by_place(300, 40)[0]["renderPriority"] > by_place(300, -30)[0]["renderPriority"] > beamng_level.LINES_OVER
     creek_, = (r for r in by_place(210, -100) if r["material"].endswith("_unseen"))
     assert min(n[2] for n in creek_["nodes"]) == pytest.approx(level_z, abs=0.2)
     assert {m.material for m in bridges.meshes} == {"road_side_bridge", "bridge_concrete", "rail"} <= set(bridges.materials)
@@ -2029,6 +2033,23 @@ def test_no_ribbon_goes_over_a_road_that_s_lower_than_the_water():
     assert held > 0.98 and 1 < len(boxes) <= water.LAKE_EACH and all(grid.inside(water.outline(line)).all() for line in lines)
 
 
+def test_a_lake_s_boxes_go_on_under_its_shore():
+    """Great Lake's stopped up to 200 m short of it, and the bed lay dry behind a straight edge of water."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 300)
+    x, y = grid.points()
+    lake = (x > 1000 + 400 * np.sin(y / 200)) & (x < 2800) & (y > 200) & (y < 2700)  # a shore with headlands
+    valley = (x < 400) & (y > 1400)
+    land = np.where(lake, -3.0, np.where(valley, -2.0, 1.0)).astype(np.float32)
+    boxes, lines, held = water.ponds(grid, np.where(lake, 0.0, np.nan), land)
+    assert held > 0.998 and not lines and len(boxes) <= 12
+    over = np.zeros((2, *lake.shape), int)
+    for b in boxes:
+        u, v = (water._turned(np.stack([x, y], axis=-1).reshape(-1, 2) - (b.x, b.y), b.turn)).T.reshape(2, *lake.shape)
+        over += [(np.abs(u) <= b.wide / 2 - k) & (np.abs(v) <= b.long / 2 - k) for k in (0, 5)]
+    assert (over[0][lake] > 0).mean() > 0.998 and not over[0][valley].any() and over[1][lake].max() == 1  # none twice
+    assert (over[0][~lake & ~valley] > 0).any()
+
+
 def test_a_river_goes_down_and_round_its_island():
     around = shapely.LineString([(0, 0), (150, 0)]).buffer(6).union(shapely.Point(75, 0).buffer(35)).difference(shapely.Point(75, 0).buffer(25))
     flat = np.array([np.array(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(around).geoms])
@@ -2072,7 +2093,8 @@ def test_the_far_ground_s_lakes_are_water_too():
     data[20:30, 130:150] = np.where(np.arange(20) < 18, 30.0, 31.0)  # one up a hill, by itself, on a shore that's as low
     data[130:150, 20:24], data[3, 100:] = np.linspace(20, 40, 20)[:, None], 12.0  # a river that falls, and a creek
     far = (off < 505) | (data >= 30) & (y < 310) | np.isin(np.arange(160), range(20, 24)) & (y >= 1300) & (y < 1500) | (y == 30) & (x >= 1000)
-    water_, land, lakes = ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own)
+    kept = lambda on: True  # noqa: E731 (a road on the near part's bank, so it stays as low as it is)
+    water_, land, lakes = ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, road_on=kept)
     assert set(np.unique(lakes)) == {0, 1, 2}
     big, small = (lakes == lakes[at] for at in ((70, 100), (25, 135)))
     assert (water_[big] == 5).all() and big.sum() == pytest.approx(((off < 505) & ~own).sum(), abs=20)  # all of it, as high as the near part
@@ -2087,6 +2109,27 @@ def test_the_far_ground_s_lakes_are_water_too():
     # At another level altogether it's another lake, and the sea's own water has what's as high as that.
     assert ground.far_lakes(grid, data, seen - 20, np.isfinite(seen), far, own)[0][70, 100] == pytest.approx(8)
     assert ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, sea=7.5)[2].max() == 1
+
+
+def test_a_reservoir_s_bay_is_filled_up_to_the_lake():
+    """Great Lake was 8 m down when the land near the road was surveyed: its bays were ponds in pits, with a dry bed round them."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 200)
+    x, y = grid.points()
+    own = x < 800
+    off = np.hypot(x - 800, y - 1000)  # from the middle of the bay, whose bed climbs from its water to the land round it
+    bed = np.where(off < 150, -15.0, np.minimum(-15 + (off - 150) / 20, 5))
+    data = np.where(own, bed, np.where(np.abs(y - 1000) < 700, -7.0, 5.0)).astype(np.float32)
+    seen, far = np.where(own & (off < 150), -15.0, np.nan), ~own & (np.abs(y - 1000) < 700)
+    asked = []
+    water_, land, lakes = ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, road_on=lambda on: asked.append(on) or False)
+    bay = own & (off < 309)
+    assert np.array_equal(np.isfinite(water_), bay | far) and (water_[bay | far] == -7).all() and (lakes[bay | far] == 1).all()
+    assert np.array_equal(land[own], data[own]) and np.array_equal(asked[0], bay)
+    # Not over a road, nor up a valley that goes on: then the lake's as low as its bay.
+    data[99, :80] = -12.0
+    for land_, road_on in ((data, None), (np.where(own, bed, data).astype(np.float32), lambda on: True)):
+        water_ = ground.far_lakes(grid, land_, seen, np.isfinite(seen), far, own, road_on=road_on)[0]
+        assert np.array_equal(water_[own], seen[own], equal_nan=True) and water_[100, 120] == -15
 
 
 def test_a_slow_river_goes_on_past_the_track_s_as_a_lake_does():
