@@ -951,7 +951,7 @@ def test_a_broken_timed_run_is_found(level, tmp_path):
 def test_a_speed_camera_looks_at_the_cars_that_come_both_ways(tmp_path):
     work, level, route = WorkDir(tmp_path / "work"), beamng_level.Level("a_road", tmp_path / "levels" / "a_road"), straight(1000.0)
     work.write_json("04_mesh", "road_guide.json", {"limits": [[0.0, 60, 80], [600.0, 0, 0]], "cameras": [[400.0, 0], [5.0, 50], [700.0, 0]]})
-    made = beamng_level._speed_cameras(level, work, route)
+    made = beamng_level._speed_cameras(level, [SimpleNamespace(work=work, route=route)])
     traps = {o["name"]: o for o in made if o["class"] == "BeamNGTrigger"}
     ahead, back, start = traps.values()  # none measures before the road starts, and none where nobody knows the limit
     assert [round(float(t["speedLimit"]) * 3.6) for t in (ahead, back, start)] == [60, 80, 50]
@@ -966,7 +966,7 @@ def test_a_speed_camera_looks_at_the_cars_that_come_both_ways(tmp_path):
     assert len(poles) == 2 and all(o["shapeName"] == level.path("art/shapes/speed_camera/speed_camera.dae") for o in poles)
     assert freeroam.problems(level.root, made) == []
     assert len(freeroam.problems(level.root, [ahead | {"speedLimit": "0"}])) == 2
-    assert beamng_level._speed_cameras(level, WorkDir(tmp_path / "none"), route) == []
+    assert beamng_level._speed_cameras(level, [SimpleNamespace(work=WorkDir(tmp_path / "none"), route=route)]) == []
 
 
 def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
@@ -998,12 +998,16 @@ def test_the_game_parks_its_cars_in_the_empty_bays(tmp_path):
     xy = np.array([[20.0, 30], [22.6, 30], [25.2, 30], [500, 30]])
     np.savez(folder / "car_parks.npz", xy=xy + 1000, into=np.tile([0.0, -1], (4, 1)), car=[-1, 2, -1, -1])
     land = beamng_level.Land(grid, {}, np.zeros((101, 101)), [], None, np.full((101, 101), 7.0), {}, None, None, None)
-    bays = beamng_level._bays(work, LocalFrame(1000, 1000, 0), land)
+    road = SimpleNamespace(work=work, scene=Scene(LocalFrame(1000, 1000, 0)), holds=lambda at: at[:, 0] < 400)
+    bays = beamng_level._bays([road], land)
     assert [b["pos"] for b in bays] == [[20, 30, 7], [25.2, 30, 7]]  # not where one of our own stands, nor off the map
     assert all(np.allclose(np.abs(b["rot"]), (0, 0, 1, 0), atol=1e-6) for b in bays)  # facing south
     assert street_names.sites("x", [], bays)["parkingSpots"] == bays and len({b["oldId"] for b in bays}) == 2
     assert len(freeroam.bays(np.zeros((5000, 3)), np.ones((5000, 2)))) == freeroam.MOST_BAYS
-    assert beamng_level._bays(WorkDir(tmp_path / "none"), LocalFrame(0, 0, 0), land) == []
+    road.holds = lambda at: at[:, 0] < 22
+    assert len(beamng_level._bays([road], land)) == 1  # the other is a joined road's to put there
+    road.work = WorkDir(tmp_path / "none")
+    assert beamng_level._bays([road], land) == []
 
 
 # -- races against the computer's cars ------------------------------------------------------------------------------------

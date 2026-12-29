@@ -351,7 +351,14 @@ def run(network: Network, settings: Settings, told: Callable[[str], None] = lamb
     result |= {"region": job_region(roads[0].job.waypoints).key, "roads": len(roads)}
     if tight is not None:
         result["tight_bend"] = tight
-    return result | {"checks": network_track.check(network, roads, out)}
+    result["checks"] = network_track.check(network, roads, out)
+    first = roads[0].job
+    if first.beamng:
+        from mapcreator.pipeline import beamng_level
+
+        result["beamng"] = beamng_level.run(first.model_copy(update={"track_id": network.track_id}), settings,
+                                            WorkDir(settings.work_dir / network.track_id), roads)
+    return result
 
 
 def _why(road: Road, arm: joins.Arm) -> str:

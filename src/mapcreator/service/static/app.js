@@ -61,7 +61,8 @@
     lighter: $("lighter-toggle"),
     lighterChoice: $("lighter-choice"),
     gameChoice: $("game-choice"),
-    joinedGame: $("joined-game"),
+    joinedLayouts: $("joined-layouts"),
+    joinedBeamng: $("joined-beamng"),
     beamngHint: $("beamng-hint"),
     seasonChoice: $("season-choice"),
     beamngInstall: $("beamng-install"),
@@ -748,12 +749,11 @@
       : `Put the start or the finish of road ${n + 1} on a road you've already drawn, where a side street leaves it, and the other end up that street. It's cut to the junction for you.`;
     el.circuitChoice.hidden = !state.config.circuits || many;
     el.twistyOpen.hidden = Boolean(state.twisty) || !offersTwisty() || many;
-    el.gameChoice.hidden = !state.config.beamng || many; // joined roads are for Assetto Corsa alone
+    el.gameChoice.hidden = !state.config.beamng;
     showGameChoices();
     el.joinedNote.hidden = !many;
-    el.joinedGame.hidden = !state.config.beamng;
     const room = limit && limit.max_length_km * 1000 - joined.lengthM() - state.routeM;
-    el.join.hidden = !limit || isBeamng() || state.race || state.looking || el.circuit.checked || Boolean(state.raceTrack) ||
+    el.join.hidden = !limit || state.race || state.looking || el.circuit.checked || Boolean(state.raceTrack) ||
       !state.routeUsable || !state.route || n + 1 >= limit.max_roads || !(room > 0);
     el.joinAdd.textContent = many ? "Add another road" : "Add a road that joins this one";
     el.joinHint.hidden = many;
@@ -915,6 +915,8 @@
   function showGameChoices() {
     const beamng = isBeamng();
     el.beamngHint.hidden = !beamng;
+    el.joinedLayouts.hidden = beamng;
+    el.joinedBeamng.hidden = !beamng;
     el.seasonChoice.hidden = !beamng;
     el.layoutsChoice.hidden = beamng || (joined.all().length > 0 && !state.race);
     el.signalsChoice.hidden = beamng || Boolean(state.race);
@@ -1334,7 +1336,7 @@
       // them: neither choice is on show.
       job.beamng = true;
       job.season = checkedValue("season");
-      job.layouts = state.raceTrack || isClimb() ? "forward" : "both";
+      job.layouts = state.raceTrack || isClimb() || roads.length > 1 ? "forward" : "both";
       if (!state.race) job.signals = "cycling";
     }
     await send(job, el.submit, "Build my track");
@@ -1619,7 +1621,7 @@
     }
     for (const radio of document.querySelectorAll('input[name="game"]')) {
       radio.checked = radio.value === "assetto_corsa"; // a reload can keep the last choice
-      radio.addEventListener("change", updateRoads); // a map for BeamNG.drive has one road
+      radio.addEventListener("change", showGameChoices);
     }
     for (const radio of document.querySelectorAll('input[name="mode"]')) {
       radio.checked = radio.value === "road"; // as with the boxes below: a reload can keep the last choice

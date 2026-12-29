@@ -134,6 +134,18 @@ races (0.9 and 1), every car ran wide on Grasstree Hill Road, whose half is 3.2 
 at 113 km/h on average. On a road that narrow the grid's cars stand nearer the middle than the ordinary track's do, as their outer
 wheels would be over the edge line.
 
+## Joined roads
+
+Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
+onto another, and nothing ties a player to one of them. `pipeline/beamng_network.py` leaves each road with the country that's
+nearest to it, by the joined track's own rules, and the level is then made of all of them as it is of one road:
+
+- one terrain, with no seam to hide where two roads' grounds meet;
+- the mapped roads round them all, and an unseen way from the middle of each road to where the next begins, so that the game's small
+  map and its traffic have them as one network;
+- a place to start at each road's start, and for each a run against the clock, a rally stage and a race, from its start to its
+  finish. The other way round isn't there yet.
+
 ## Seasons
 
 The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`),

@@ -251,7 +251,7 @@ def test_beamng_is_offered_once_the_builder_can_build_it_and_hides_the_other_gam
     from mapcreator.job import Season
 
     html, script = INDEX.read_text(encoding="utf-8"), (STATIC / "app.js").read_text(encoding="utf-8")
-    assert '<fieldset id="game-choice" hidden>' in html and "el.gameChoice.hidden = !state.config.beamng || many;" in script
+    assert '<fieldset id="game-choice" hidden>' in html and "el.gameChoice.hidden = !state.config.beamng;" in script
     assert re.findall(r'name="game" value="([a-z_]+)"( checked)?', html) == [("assetto_corsa", " checked"), ("beamng", "")]
     sent = script[script.index("if (isBeamng()) {"):]
     sent = sent[:sent.index("\n    }\n")]
@@ -262,8 +262,8 @@ def test_beamng_is_offered_once_the_builder_can_build_it_and_hides_the_other_gam
     assert "job.beamng = true;" in sent and 'job.signals = "cycling";' in sent and "job.layouts = " in sent
     roads = script[script.index("function updateRoads("):]
     roads = roads[:roads.index("\n  }\n")]
-    assert "!limit || isBeamng()" in roads and "showGameChoices();" in roads  # a map for it has one road
-    assert '<p id="joined-game" hidden>' in html
+    assert "showGameChoices();" in roads and "roads.length > 1" in sent  # roads joined in one map are driven one way each
+    assert '<p id="joined-beamng" hidden>' in html and "el.joinedLayouts.hidden = beamng;" in script
     # What's made for one game says nothing of the other's installer.
     assert "el.contentManagerLink.hidden = el.acInstall.hidden = el.acByHand.hidden = beamng;" in script
     steps = html[html.index('<div id="beamng-install" hidden>'):html.index('<div id="ac-install">')]
