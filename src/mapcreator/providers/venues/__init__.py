@@ -169,6 +169,8 @@ OTHER_LAPS: dict[int, tuple[frozenset[int], frozenset[int]]] = {
                           799394520, 799394521, 799394522, 799394523, 799394524, 683303211, 683303210, 683303209, 683303208,
                           41792406, 1571450724, 799394494, 799394495}),
                frozenset({31010602, 26543901, 27852583})),
+    # Daytona's oval, Florida, which shares most of its road with the road course.
+    11371365: (frozenset({11371365, 352067004, 352070311, 352070309, 352070316}), frozenset({11371365})),
 }
 
 # The ways of each hillclimb with a road of its own, or one closed to cars, bottom to top, by the one its module is named

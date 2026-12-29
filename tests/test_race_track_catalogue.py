@@ -65,7 +65,8 @@ def test_a_track_says_which_country_it_is_in(track):
     if track.country == AUSTRALIA:
         assert region.key.startswith(("au", "tas"))
     else:
-        assert region is getattr(import_module(f"mapcreator.regions.{track.country}"), track.country.upper())
+        own = getattr(import_module(f"mapcreator.regions.{track.country}"), track.country.upper())
+        assert region in (own if isinstance(own, tuple) else (own,))  # the USA is ten, side by side
 
 
 def test_only_tracks_in_countries_that_are_open_are_offered():
@@ -83,6 +84,10 @@ def test_a_hillclimb_is_listed_and_answered_as_a_road_with_two_ends():
     assert roads.asked == 0
 
 
+# Indianapolis' road course goes down the front straight the other way from the oval: each has the other's line under it.
+CROSSED_BACKWARDS = {"indianapolis-gp": 588780335, "indianapolis": 588780271}
+
+
 @pytest.mark.parametrize("track", EVERY, ids=lambda t: t.key)
 def test_a_lap_goes_the_way_its_start_line_is_crossed(track):
     """A venue's start line is given driver's left first, so it says which way the track is raced."""
@@ -90,7 +95,7 @@ def test_a_lap_goes_the_way_its_start_line_is_crossed(track):
     to_xy = job_region(track.waypoints).to_xy()
     for way in (int(name[1:]) for name in MODULES):
         line = venues.load(way, to_xy).get("start_line")
-        if not line:
+        if not line or way == CROSSED_BACKWARDS.get(track.key):
             continue
         left, right = np.asarray(line["xy"])[[0, -1]]
         mid = (left + right) / 2

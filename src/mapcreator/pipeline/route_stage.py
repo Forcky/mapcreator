@@ -1000,6 +1000,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         near_it = race_track.beside(route, region, settings)
         if circuit_core.is_closed(route.xy, 0.01):
             line = race_track.between_walls(race_track.rounded(route, facts), facts, near_it[0])
+            line = race_track.on_the_bank(line, facts, region, settings)
     lon, lat = region.to_lonlat().transform(line.xy[:, 0], line.xy[:, 1])
     route_runs = runs(line, g)
     route_runs = race_track.tagged(route_runs, facts)

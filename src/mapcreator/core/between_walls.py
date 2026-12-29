@@ -80,11 +80,19 @@ def fit(xy: np.ndarray, walls: Sequence[np.ndarray], half_m: np.ndarray) -> tupl
 
     if np.abs(move).max() < 0.05:
         return xy, every, widths(s)
+    moved, seg, at = aside(xy, d, move)
+    return moved, seg, widths(at)
+
+
+def aside(xy: np.ndarray, d: np.ndarray, move: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The closed line `xy` moved to its left by `move` at the metres `d` along it; which of its segments each segment of
+    the moved line comes from; and the metres along it each point of the moved line was at."""
+    s = cumulative(xy)
     # The line's own points, and enough between them to carry the move along a straight.
     cuts = [np.linspace(a, b, max(int((b - a) // EASE_M), 1) + 1)[:-1] for a, b in zip(s, s[1:])]
-    at, seg = np.concatenate(cuts), np.repeat(every, [len(c) for c in cuts])
+    at, seg = np.concatenate(cuts), np.repeat(np.arange(len(s) - 1), [len(c) for c in cuts])
     p = np.column_stack([np.interp(at, s, xy[:, k]) for k in (0, 1)])
     way = np.roll(p, -1, axis=0) - np.roll(p, 1, axis=0)
     way /= np.maximum(np.hypot(*way.T), 1e-9)[:, None]
     p += np.column_stack([-way[:, 1], way[:, 0]]) * np.interp(at, d, move, period=s[-1])[:, None]
-    return np.vstack([p, p[:1]]), seg, widths(np.append(at, s[-1]))
+    return np.vstack([p, p[:1]]), seg, np.append(at, s[-1])

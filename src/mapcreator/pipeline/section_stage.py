@@ -159,6 +159,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     cell_m = getattr(dem, "resolution_m", 2.0)
     as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
     read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
+    # A speedway's banking is steeper than any other track's, and 1 m heights show it as it is. It comes and goes as
+    # quickly as it was built to: Daytona's 28 degrees in 200 m.
+    steep = read_across and "steep_banks" in place.facts
+    if steep:
+        most = max(most, float(np.tan(np.radians(place.facts["steep_banks"]["most_deg"]))))
 
     xy = c["xy"]  # once: every look in the file unpacks the array again
 
@@ -201,7 +206,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
     speed = None  # where the tilt is kept steady
-    if read_across or not as_it_is:
+    if (read_across or not as_it_is) and not steep:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)

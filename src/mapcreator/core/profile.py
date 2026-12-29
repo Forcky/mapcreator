@@ -691,6 +691,12 @@ class RoadStrip:
     coarse: np.ndarray  # off-road stations with no strip to use: profile them like a coarse DEM
     strip_offset: np.ndarray  # metres to the strip (+ = left), NaN where none was used
 
+    @classmethod
+    def own(cls, z: np.ndarray) -> RoadStrip:
+        """The line's own heights all along."""
+        n = len(z)
+        return cls(np.asarray(z, dtype=float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
+
 
 def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sample, z_raw: np.ndarray,
                        fine: np.ndarray, width: np.ndarray | None = None,
@@ -732,7 +738,7 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
        terrace into a pit 6.6 m deep, under a new street that climbs to the route's end.
     """
     n = len(s)
-    out = RoadStrip(z_raw.astype(float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
+    out = RoadStrip.own(z_raw)
     roofed = np.zeros(n, bool) if roofed is None else np.asarray(roofed, bool)
     fine = fine & ~roofed
     bridge = np.zeros(n, bool) if bridge is None else np.asarray(bridge, bool)

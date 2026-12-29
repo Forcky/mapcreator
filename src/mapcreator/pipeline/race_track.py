@@ -23,6 +23,7 @@ from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core import between_walls as walls_core
+from mapcreator.core import on_the_bank as bank_core
 from mapcreator.core import rounded as rounded_core
 from mapcreator.core.race import pit_lane
 from mapcreator.core.scene import Z_SIGN, in_pieces
@@ -288,6 +289,22 @@ def between_walls(route: osm_graph.Route, facts: dict, near: Sequence[dict]) -> 
                 ways.append({**ways[key[0]], "tags": {**ways[key[0]]["tags"], "width": key[1]}})
             seg_way[on] = own[key]
     return osm_graph.Route(xy=xy, seg_way=seg_way, ways=ways, retraced_m=route.retraced_m)
+
+
+def on_the_bank(route: osm_graph.Route, facts: dict, region, settings: Settings) -> osm_graph.Route:
+    """A speedway's lap (the fact `steep_banks`) moved to the middle of its banking (`core.on_the_bank`), where the heights
+    show it; any other as it is."""
+    if "steep_banks" not in facts:
+        return route
+    dem = region.elevation(settings)
+    dem.load_corridor(route.xy, bank_core.REACH_M)
+    if getattr(dem, "resolution_m", 2.0) > section.RACE_READ_ACROSS_M:
+        return route
+    usual = (facts.get("width") or {}).get("value_m")
+    widths = [section.width_from_tags(t)[0] if "width" in t or not usual else usual
+              for t in (route.ways[int(w)]["tags"] for w in route.seg_way)]
+    xy, seg = bank_core.fit(route.xy, dem.sample, float(np.median(widths)) / 2)
+    return osm_graph.Route(xy=xy, seg_way=route.seg_way[seg].copy(), ways=route.ways, retraced_m=route.retraced_m)
 
 
 def _box(route: osm_graph.Route, region) -> tuple[float, float, float, float]:
