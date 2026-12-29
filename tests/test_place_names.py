@@ -221,6 +221,35 @@ def test_a_road_is_found_by_its_rarest_words():
     assert keys["George Street"] == ["george"] and keys["Old Creek Road"] == ["creek"] and keys["Ox Lane"] == ["lane"]
 
 
+NAMES_ABROAD = {
+    "Møllehusene": ["mollehusene"], "Vesterfælledvej": ["vesterfaelledvej"], "Kaiserstraße": ["kaiserstrasse"],
+    "Route du Crève-Cœur": ["route", "du", "creve", "coeur"], "Ulica Łódzka": ["ulica", "lodzka"],
+    "Λεωφόρος Καρύων": ["λεωφοροσ", "καρυων"], "ΟΔΟΣ 1ης Απριλίου": ["οδοσ", "1ησ", "απριλιου"]}
+
+
+def test_letters_other_than_english_ones():
+    for name, want in NAMES_ABROAD.items():
+        assert make_place_names.words(name) == want
+
+
+def test_the_page_splits_names_the_same_way():
+    if shutil.which("node") is None:
+        pytest.skip("node isn't installed")
+    names = [*NAMES_ABROAD, "O’Connell Close", "St Émile Track", "A1(M)", "İstanbul Yolu"]
+    script = "const [f, ...names] = process.argv.slice(1); console.log(JSON.stringify(names.map(require(f).words)))"
+    done = subprocess.run(["node", "-e", script, str(STATIC / "names.js"), *names], capture_output=True, text=True,
+                          encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [make_place_names.words(n) for n in names]
+
+
+def test_a_greek_road_is_found_by_its_english_name_too():
+    names = make_place_names.all_names
+    assert names({"name": "Σωτήρας", "name:en": "Sotiras"}) == ["Σωτήρας", "Sotiras"]
+    assert names({"name": "Black Spur", "alt_name": "Maroondah Highway;Black Spur", "name:en": "Another"}) == [
+        "Black Spur", "Maroondah Highway"]
+
+
 def search(folder, *queries):
     """What names.js finds, its files read from `folder`."""
     if shutil.which("node") is None:
