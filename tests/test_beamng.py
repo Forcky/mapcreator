@@ -710,6 +710,33 @@ def test_a_level_does_without_height_data_past_the_track_s_own_ground(level):
     assert np.abs(land.z - before)[near].mean() < 0.5  # the same beside the road
 
 
+def test_a_town_past_the_track_s_own_ground_is_yards_and_not_asphalt(level):
+    """It was all one grey street between the houses, whose streets are drawn as side roads."""
+    class Flat:
+        resolution_m = 5.0
+
+        def load_corridor(self, xy, reach_m):
+            pass
+
+        def sample(self, x, y):
+            return np.zeros(np.shape(x))
+
+    work = level[2]
+    scene, grid = Scene.load(work.root / "04_mesh"), land_of(level[0] / "levels" / "the_block")[0]
+    x0, y0, side = grid.x0, grid.y0, grid.side
+    town = Mesh("FARGROUND_0", far_ground.TOWN, np.array([[x0, 0, -y0], [x0 + side, 0, -y0], [x0, 0, -y0 - side]], np.float32),
+                np.tile([0, 1, 0], (3, 1)).astype(np.float32), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    made = beamng_level.Level("town", level[0] / "town")
+    land = beamng_level._terrain(made, grid, Flat(), scene, Scene(scene.frame, [town]))
+    k = land.names.index(beamng_level.YARDS)
+    own, there = (np.isfinite(ground.rasterise(grid, beamng_level._corners(some))[0]) for some in ([m for m in scene.meshes if beamng_level._own(m)], [town]))
+    assert (land.beside[there & ~own] == k).all() and (land.beside[own] != k).all() and (there & ~own).any()
+    assert beamng_level._feels(land.names[k]) == "GRASS"
+    assert beamng_level._tufts(grass.TASMANIA, beamng_level.YARDS) is None is not beamng_level._tufts(grass.TASMANIA, "terrain")
+    for name in (beamng_level.YARDS, "terrain_snow2_mown", "terrain_mown_snow2"):  # beside a side road, and under snow
+        assert beamng_level._source(name)[0] == "terrain" and beamng_level._tufts(grass.TASMANIA, name) is None
+
+
 def test_marks_on_the_road_are_drawn_and_never_felt(level):
     root, scene = level[0] / "levels" / "the_block", Scene.load(level[2].root / "04_mesh")
     assert any(m.name.startswith(beamng_level.MARKS) for m in scene.meshes)

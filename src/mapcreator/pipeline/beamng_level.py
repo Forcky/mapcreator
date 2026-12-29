@@ -74,7 +74,8 @@ SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come 
 UNDER, UNDER_LOOSE, UNDER_SEAL, UNDER_GRAVEL, UNDER_WATER = (
     "under_road", "under_road_gravel", "under_side_road", "under_side_road_gravel", "under_water")
 FEELS = {UNDER: "ASPHALT", UNDER_LOOSE: "GRAVEL", UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL", UNDER_WATER: "DIRT"}
-MOWN = "_mown"  # what a material's name ends with beside a side road: the same ground with no grass, whose tufts would reach over it
+MOWN = "_mown"  # in a material's name: the same ground with no grass, as it is beside a side road, whose tufts would reach over it
+YARDS = "terrain" + MOWN  # the ground between a town's houses past the track's own: its streets are the side roads
 SOFT_MODELS = ("GRASS", "DIRT", "SAND", "SNOW")  # what such a road is painted over: the rest is paved
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal", "ASPHALT"), ("paddock_concrete", "CONCRETE"),
@@ -675,10 +676,10 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
 
     # What it's covered in: our ground's classes, and past them the far ground's.
     like = {far_ground.OPEN: far.materials[far_ground.OPEN].texture if far_ground.OPEN in far.materials else "",
-            far_ground.TREES: "ground_canopy", far_ground.TOWN: "ground_street", far_ground.WATER: "ground_wet"}
+            far_ground.TREES: "ground_canopy", far_ground.WATER: "ground_wet"}
     by_texture = {m.texture: m.name for m in scene.materials.values() if m.name in grass.BY_MATERIAL}
-    wide = [(m, m.material) for m in own] + [(m, by_texture.get(like.get(m.material, ""), "terrain")) for m in far.meshes
-                                             if m.name.startswith(FAR)]
+    wide = [(m, m.material) for m in own] + [
+        (m, YARDS if m.material == far_ground.TOWN else by_texture.get(like.get(m.material, ""), "terrain")) for m in far.meshes if m.name.startswith(FAR)]
     names = sorted({name for _, name in wide})
     # The track's own ground wins over the far ground where they meet: rasterised last.
     layers = np.full((grid.size, grid.size), 255, np.uint8)
@@ -775,7 +776,7 @@ def _snow_on(at: seasons.Look, grid: ground.Grid, z: np.ndarray, layers: np.ndar
         state, these = seasons.states(at, x[0], y[:, 0], z[rows], steep), layers[rows]
         was = these.copy()
         for k, s in np.unique(np.stack([was[state > 0], state[state > 0]]), axis=1).T:
-            if k < plain and seasons.shows(names[k], s):
+            if k < plain and seasons.shows(_source(names[k])[0], s):
                 called = f"{names[k]}{_snowy(s)}"
                 if called not in names:
                     names.append(called)
@@ -796,7 +797,7 @@ def _layer(level: Level, name: str) -> str:
 
 def _source(layer: str) -> tuple[str, int]:
     """Which of our ground's materials a layer of the terrain looks like, and the state of the snow on it."""
-    layer = layer.removesuffix(MOWN)
+    layer = layer.replace(MOWN, "")
     plain = snow.base(layer)
     looks = "terrain_bare" if plain == UNDER_WATER else "terrain" if plain in FEELS else plain
     return looks, int(layer.rpartition(snow.SUFFIX)[2]) if plain != layer else snow.BARE
@@ -978,7 +979,7 @@ def grass_atlas(look: grass.Look) -> str:
 def _tufts(look: grass.Look, layer: str) -> grass.GroundClass | None:
     """The class of a layer of the terrain that grass grows on, or None."""
     ground_class = grass.BY_MATERIAL.get(snow.base(layer))
-    bare = layer.endswith((_snowy(snow.FULL), MOWN)) or ground_class is None or look.config(ground_class)[0] is None
+    bare = layer.endswith(_snowy(snow.FULL)) or MOWN in layer or ground_class is None or look.config(ground_class)[0] is None
     return None if bare else ground_class
 
 
@@ -2165,6 +2166,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         if joined:
             beamng_network.share_out(roads, joined)
         scene, far = (_as_one([getattr(r, which) for r in roads]) for which in ("scene", "far"))
+        scene.materials.setdefault("terrain", Material("terrain", first.look.texture(grass.BY_MATERIAL["terrain"])))  # what a town's yards are
         grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
         level.across = (grid.size - 1) * grid.cell
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)

@@ -359,6 +359,8 @@ how the game's own levels do it.
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
+- **Towns past the track's own ground** are lawn between the houses, with no tufts in it, and their streets are the side roads. The
+  far ground knows only that a place is built up, and that was asphalt here from house to house †.
 - **Bends between side roads.** A `DecalRoad`'s picture ends square, so two that go on from each other at a bend leave a wedge of
   grass at its outside. A short third one goes round it (`_corners_filled`), with a `drivability` under 0, which keeps it off the
   traffic's map †.
@@ -372,6 +374,10 @@ how the game's own levels do it.
     another, and not beside the route or a bridge, which keep their heights.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+  - What's laid stays as it is, and so does the ground's own edge there. The road's ground comes to its level within a metre of it.
+    That was 6 m, and a car fell into a hole 0.9 m deep on the low side of an opening's end (Turnip Fields Road, Tasmania) †. A road
+    that leaves a street at a narrow angle lies as high as the street does while the two are side by side, and goes down to the ground
+    from there: one leaned 38 % along the foot of the street's bank.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
