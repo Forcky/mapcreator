@@ -47,3 +47,11 @@ def land(country: str) -> shapely.Polygon:
     from mapcreator.regions.border_lines import LINES
 
     return shapely.Polygon(unpacked("".join(LINES[country].split())))
+
+
+@lru_cache(maxsize=None)
+def gaps(country: str) -> shapely.Geometry:
+    """Where in a country its fine heights were never surveyed (`survey_gaps`, by `scripts/make_survey_gaps.py`), to 270 m."""
+    from mapcreator.regions.survey_gaps import GAPS
+
+    return shapely.union_all([shapely.make_valid(shapely.Polygon(unpacked("".join(p.split())))) for p in GAPS[country]])

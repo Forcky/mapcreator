@@ -96,6 +96,28 @@ lines (4 April 2025), part 1 for posts and boards (September 2025):
 - **Give way:** blocks half a metre square, half a metre apart.
 - **Posts** stand on the outside of bends alone, thick and white with a reflecting band. None every so many metres.
 - **Curve boards** are white arrows on blue.
+
+PORTUGAL, DENMARK, SWEDEN, ESTONIA and POLAND drive on the right as well. From these, read 29 Dec 2026:
+- **Limits:** 50 km/h in towns. Outside, 90 in Portugal, Estonia and Poland, 80 in Denmark, 70 in Sweden where no other is signed.
+- **Portuguese lines** (the transport institute's "Marcas Rodoviárias: Características Dimensionais"): 4 m dashes and 10 m gaps from
+  60 km/h, 2 and 5 under it; 5 and 2, 2.5 and 1 before an unbroken line; edges unbroken, 15 cm wide. How narrow a road has none
+  and how far drivers must see weren't in it, so they're guesses, the second France's.
+- **Danish lines** (the road directorate's "Dimensioner" of 2020, BEK 426/2023): 5 m dashes and 10 m gaps, 2.5 and 5 in towns; 10 and 5, 5
+  and 2.5 for 100 m or 50 before an unbroken line, which stands where drivers see less than 80 m at 40 km/h to 230 at 80. A road
+  needs 2.8 m a lane. Narrower ones may have broken edge lines, 4 m and 4.
+- **Swedish lines** (TSFS 2010:171): 3 m dashes and 9 m gaps, 3 and 3 in towns; 9 and 3 where drivers don't see far, and unbroken there
+  only from 6.5 m; edges broken, 1 m and 2. How far they must see wasn't in it: it's Denmark's.
+- **Estonian lines** (the road office's guide for State roads, 2023): one down the middle from 7 m. The dashes are in a standard that's
+  sold, so they're Sweden's, as a guess.
+- **Polish lines** (the ordinance on road signs of 2003, annex 2): none down the middle under 5.8 m. The dashes are only in its
+  drawings: 4 m and 8 m, 2 and 4 up to 70 km/h, and 4 and 2 before an unbroken line are from memory.
+- **Give way:** a row of blocks in Portugal, 0.4 m by 0.3 with gaps of 0.3; triangles in the other four, 0.7 m tall, 0.5 across and
+  half a metre apart in Sweden. Estonia's and Poland's sizes weren't found: they're Sweden's and Slovakia's.
+- **Posts:** as Germany's in Portugal, Sweden and Estonia; with a red band, and yellow on the driver's own side, in Denmark; red there in
+  Poland. Main roads have them, in Sweden only those signed 90 km/h or more, which its trunk roads stand for here.
+- **Curve boards:** red on white in Denmark and Poland, yellow on blue in Sweden (the blue is from memory). Portugal's, white on black,
+  and Estonia's, red on white, are from memory altogether.
+- **Post boxes** (Wikipedia, "Post box"): red in Portugal, Denmark and Poland, orange in Estonia, yellow in Sweden.
 """
 
 from __future__ import annotations
@@ -158,6 +180,7 @@ class RoadRules:
     # What the driver sees on the left's posts and on the right's: the post's face and its reflector (`furniture.atlas`).
     post_left: tuple[str, str] = ("post", "reflector_red")
     post_right: tuple[str, str] = ("post", "reflector_white")
+    post_band: tuple[int, int, int] = (20, 20, 20)  # the colour of the band near a "post" face's top
     disc_m: float = 0.0  # across a round speed sign; 0: the limit is a ring on a rectangular board
     both_sides: bool = False  # whether a new limit's sign stands on the right as well
     posts: bool = True  # whether marker posts stand along a road at all
@@ -271,3 +294,37 @@ FRANCE = replace(
                                 for (v, far), dashes in zip(_FRENCH_SIGHT, _FRENCH_DASHES)),
                    solid_from_m=5.2, edge=(3.0, 3.5), edge_width_m=0.15, edges_broken=True),
     give_way=GiveWay(0.5, 0.5, 0.5, everywhere=True, lower_only=True))
+_RED = ("post", "reflector_red")
+PORTUGAL = replace(
+    GERMANY, usual=usual_roads.PORTUGAL, street_paints=(), chevron=BRITAIN.chevron,
+    post_roads=("motorway", "trunk", "primary", "secondary"),
+    centre=replace(GERMANY.centre, ordinary=((2.0, 5.0), (4.0, 10.0)), warning=((2.5, 1.0), (5.0, 2.0)),
+                   lane=((2.0, 5.0), (4.0, 10.0)), solid_m=_FRENCH_SIGHT,
+                   warn_m=tuple((v, 0.0 if v < 60.0 else far + 84.0) for v, far in _FRENCH_SIGHT), solid_from_m=5.5,
+                   edge_width_m=0.15),
+    give_way=GiveWay(0.3, 0.4, 0.3, everywhere=True, lower_only=True))
+_DANISH_SIGHT = ((41.0, 80.0), (51.0, 110.0), (61.0, 150.0), (71.0, 180.0), (81.0, 230.0), (91.0, 280.0), (999.0, 330.0))
+DENMARK = replace(
+    BELGIUM, usual=usual_roads.DENMARK, post_height_m=1.05, post_straight_m=100.0, post_band=(196, 30, 34),
+    post_left=("post", "reflector_yellow"), post_right=("post", "reflector_white"),
+    centre=LineRules(slow_to_kmh=65.0, ordinary=((2.5, 5.0), (5.0, 10.0)), warning=((5.0, 2.5), (10.0, 5.0)),
+                     lane=((2.5, 5.0), (5.0, 10.0)), solid_m=_DANISH_SIGHT,
+                     warn_m=tuple((v, 0.0 if v < 60.0 else far + (50.0 if v < 65.0 else 100.0)) for v, far in _DANISH_SIGHT),
+                     solid_from_m=5.6, solid_from_kmh=60.0, one_solid=True, by_bends=True, edge=(4.0, 4.0), edge_width_m=0.10),
+    give_way=GiveWay(0.6, 0.5, 0.25, everywhere=True, triangles=True, lower_only=True))
+SWEDEN = replace(
+    NORWAY, usual=usual_roads.SWEDEN, street_paints=_YELLOW_BOX, street_names=SWITZERLAND.street_names,
+    chevron=((20, 72, 160), (250, 200, 0)), post_height_m=1.0,
+    centre=LineRules(slow_to_kmh=55.0, ordinary=((3.0, 3.0), (3.0, 9.0)), warning=((3.0, 1.0), (9.0, 3.0)),
+                     lane=((3.0, 3.0), (3.0, 9.0)), solid_m=_DANISH_SIGHT, warn_m=DENMARK.centre.warn_m, solid_from_m=6.5,
+                     solid_from_kmh=60.0, width_m=0.12, by_bends=True, edge=(1.0, 2.0), edge_width_m=0.12, edges_broken=True),
+    give_way=GiveWay(0.7, 0.5, 0.5, everywhere=True, triangles=True, lower_only=True))
+ESTONIA = replace(
+    SWEDEN, usual=usual_roads.ESTONIA, street_paints=(("red", (236, 112, 28)), ("slot", (236, 112, 28))), chevron=_RED_BOARD,
+    post_height_m=0.95, post_roads=("motorway", "trunk", "primary", "secondary"),
+    centre=replace(SWEDEN.centre, one_solid=True, solid_from_m=7.0, edges_broken=False))
+POLAND = replace(
+    SLOVAKIA, usual=usual_roads.POLAND, street_paints=(), post_height_m=1.0, post_straight_m=100.0, post_left=_RED,
+    post_right=("post", "reflector_white"), post_roads=("motorway", "trunk", "primary", "secondary"),
+    centre=replace(SLOVAKIA.centre, slow_to_kmh=75.0, ordinary=((2.0, 4.0), (4.0, 8.0)), warning=((4.0, 2.0), (4.0, 2.0)),
+                   lane=((2.0, 4.0), (4.0, 8.0)), solid_from_m=5.8))

@@ -379,6 +379,19 @@ What their roads are built from (`docs/europe.md`), where it isn't what a Britis
 | Elevation (in use) | [LiDAR HD, MNT](https://www.data.gouv.fr/datasets/mnt-lidar-hd), 0.5 m, on 86% of the country, and [RGE ALTI](https://geoservices.ign.fr/rgealti), 1 m, on the rest, in Mapterhorn's tiles | [Licence Ouverte 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0): free to use, change and pass on, commercially too, with the owner named and the data's date, or a link to the data | Still without LiDAR HD: central and eastern Brittany, the Cotentin, the Ardennes and Champagne down to the Saône |
 | Lines, posts and signs | The State's instruction on road signs, parts [1](https://equipementsdelaroute.cerema.fr/IMG/pdf/iisr_1epartie_vc_20250904.pdf) and [7](https://equipementsdelaroute.cerema.fr/IMG/pdf/iisr_7epartie_vc_20250404.pdf) | Facts and sizes only | Every sign and line is drawn here |
 
+## Portugal, Denmark, Sweden, Estonia and Poland
+
+What their roads are built from (`docs/europe.md`), where it isn't what a British one is. All these heights are in Mapterhorn's tiles (`download.mapterhorn.com`). Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, Portugal (in use) | Direção-Geral do Território, LiDAR, terrain model, 0.5 m | CC BY 4.0 | 82% of the mainland. Madeira has 10 m heights and the Azores 30 m, so neither is built |
+| Elevation, Denmark (in use) | Klimadatastyrelsen, Danmarks Højdemodel, Terræn, 0.4 m | CC BY 4.0. The office's own terms ask for the words "Indeholder data fra Klimadatastyrelsen", the dataset's name and when it was fetched | All but a strip by the German border |
+| Elevation, Sweden (in use) | Lantmäteriet, Markhöjdmodell Nedladdning, 1 m | [CC BY 4.0](https://www.lantmateriet.se/globalassets/geodata/geodataprodukter/anvandningsvillkor_for_vardefulla_datamangder.pdf) by Lantmäteriet's own terms. Mapterhorn's catalogue says CC0 | All of the country |
+| Elevation, Estonia (in use) | Land and Spatial Development Board, elevation data 2021-2024, 1 m | [The board's open data licence](https://geoportaal.maaruum.ee/docs/Avaandmed/ETAK_open_data_licence.pdf) of 1 January 2025: any use, with the owner, the data's name and its age named | All of the country |
+| Elevation, Poland (in use) | Head Office of Geodesy and Cartography (GUGiK), Numeryczny Model Terenu, 1 m and 5 m | [Free for any purpose](https://www.geoportal.gov.pl/en/data/digital-elevation-model-dem/), by article 40a of the Geodetic and Cartographic Law | 5 m on a sixth of the country, and nothing on 0.8% |
+| Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.
