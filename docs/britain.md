@@ -49,7 +49,8 @@ Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and
 | Curve chevrons | black on yellow | white on black, and none on a lane with no centre line | yes |
 | Kerbs | a concrete channel along the foot | none: asphalt to the kerb | yes |
 | Passing places | none | 5.5 m of road for 12 m, wherever one is mapped (`core/passing_places.py`) | yes |
-| Cat's eyes, SLOW on the road, zigzags at crossings | | | no |
+| Zebra crossings | a sign | a yellow globe on a banded post at each end, a give way line and zigzags (`core/zebra_marks.py`) | yes, where OpenStreetMap says a crossing is a zebra; the globes don't flash |
+| Cat's eyes, SLOW on the road | | | no |
 | Stop, give way, no entry, one way and no turn signs | with boards and words | the Vienna Convention's: a red disc with a white bar, a white arrow on blue (`core/european_signs.py`) | yes |
 | Level crossings | RAILWAY CROSSING on a cross | a cross with red edges and no words, and a red triangle before it | yes; their lamps are Australia's |
 | Bus stop and street name signs | | another look | no: drawn as Australia's |

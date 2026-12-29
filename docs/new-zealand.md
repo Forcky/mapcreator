@@ -45,6 +45,7 @@ Coordinates are in NZTM2000 (EPSG:2193), and heights above NZVD2016.
 | Edge marker posts | 1 m, 150 m apart at most, red reflectors on the left, white on the right | 0.9 m, 100 m apart; white on the left, yellow on the right | yes |
 | Speed limit signs | a red ring on a white board, on the left | a round sign 0.75 m across, on both sides where the limit changes | yes |
 | Curve chevrons | black on yellow | the same | yes |
+| Zebra crossings | a sign | an orange disc on a banded post at each end, a line 5 m before the stripes and a diamond in the lane 50 m before (`core/zebra_marks.py`) | yes |
 | Railways' gauge | by state | 1,067 mm | yes |
 | Centre line's dashes | 3 m, with gaps of 9 m | 3 m, with gaps of 7 m | no: drawn as Australia's |
 | No-passing lines | double white lines (not drawn) | yellow (not drawn) | no |
