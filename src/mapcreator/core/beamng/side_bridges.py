@@ -46,6 +46,7 @@ BESIDE_M = 0.25  # between a lane's edge and the barrier
 OFF_LANES_M = 0.75  # and this far from the lanes of a road that comes onto it, a barrier ends: a car hit one that ended at their edge
 DEPTH_M = 0.8  # an estimate, as the spans are
 CLEAR_M = (4.6, 3.8, 3.0)  # the room under a deck lifted over a road: for any truck, for most, or else for a car
+SHORT_M = 15.0  # less of a bridge than this isn't one, between two places where it's on the ground
 WEDGED_M, MEETS_M = 2.5, 0.2  # a car or a van wedges under a deck with less room, and a wheel feels a step of more than this
 STEEPEST, CREST_M, EASE_M = 1 / 6, 75.0, 12.0  # no steeper than this, how tight its crest is, and how long the curve at its foot
 PIER_EVERY_M, PIER_GAP_M, PIER_OFF_M = 20.0, 2.5, 1.5  # columns this far apart, where the ground is so far below, and off a road
@@ -70,6 +71,7 @@ class Bridge:
     onto: list[int]  # and those it goes on to
     open_to: shapely.Geometry  # the other roads and decks that it meets, in plan: no barrier stands on one
     floor: np.ndarray  # as low as it can be: the ground, or clear of the water
+    level: list[tuple[float, float]] = field(default_factory=list)  # from where to where along it it's level with a road that it crosses
     s: np.ndarray = field(init=False)
 
     def __post_init__(self):
@@ -225,6 +227,43 @@ def _clear(b: Bridge, others: Sequence[Crossed], lift: bool = True) -> tuple[Bri
             left.remove(worst)
 
 
+def _stretches(b: Bridge, level: Sequence[Crossed], theirs: Sequence[shapely.Geometry]) -> list[tuple[float, float]]:
+    """From where to where along the bridge its lanes lie on those of the roads it's `level` with. A stretch of bridge too short to
+    stand between two of them, or at its end, is part of them."""
+    line, out = shapely.LineString(b.line), []
+    for c, road in zip(level, theirs):
+        parts = shapely.get_parts(shapely.intersection(shapely.buffer(line, b.width / 2, cap_style="flat"), road))
+        at = shapely.Point(shapely.line_interpolate_point(line, c.s))
+        here = shapely.line_locate_point(line, shapely.points(shapely.get_coordinates(min(parts, key=at.distance)))) if len(parts) else np.array([c.s])
+        out.append((min(here.min(), c.s - c.half), max(here.max(), c.s + c.half)))
+    joined: list[tuple[float, float]] = []
+    for a, z in sorted(out):
+        a, z = 0.0 if a < SHORT_M else a, float(b.s[-1]) if z > b.s[-1] - SHORT_M else z
+        if joined and a - joined[-1][1] < SHORT_M:
+            a, z = joined[-1][0], max(z, joined.pop()[1])
+        joined.append((float(a), float(z)))
+    return joined
+
+
+def on_the_ground(b: Bridge, way: Way, name: Callable[[], int]) -> list[Way]:
+    """One of the bridge's ways, cut where the bridge is `level` with the roads it crosses: there it's a road on the ground. `name`
+    gives a new node, for each place where it's cut."""
+    on, line = shapely.LineString(b.line), shapely.LineString(way.line)
+    ends = shapely.line_interpolate_point(on, [e for stretch in b.level for e in stretch])
+    cuts = [float(shapely.line_locate_point(line, p)) for p in ends if line.distance(p) < 1.0]
+    cuts = sorted(c for c in cuts if 1.0 < c < line.length - 1.0)
+    s, out = _along(way.line), []
+    first = (way.line[0], way.nodes[0])
+    for a, z in itertools.pairwise([0.0, *cuts, line.length]):
+        last = (shapely.get_coordinates(line.interpolate(z))[0], name()) if z < line.length else (way.line[-1], way.nodes[-1])
+        inside = [k for k in range(1, len(s) - 1) if a < s[k] < z]
+        middle = float(shapely.line_locate_point(on, line.interpolate((a + z) / 2)))
+        out.append(Way(np.array([first[0], *way.line[inside], last[0]]), (first[1], *(way.nodes[k] for k in inside), last[1]), way.width,
+                       not any(p <= middle <= q for p, q in b.level)))
+        first = last
+    return out
+
+
 def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[int], height: Callable[[np.ndarray], np.ndarray],
                left: set[int], lift: bool = True) -> list[Bridge]:
     """The bridges, each lifted clear of the other `ways` that it crosses, on ground of this `height` or on a bridge of a lower
@@ -244,7 +283,8 @@ def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[in
                 meets = own.keys() & set(ways[i].nodes)
                 for p in [shapely.Point(own[n]) for n in meets] or shapely.get_parts(shapely.intersection(lines[i], line)):
                     at = float(shapely.line_locate_point(line, p))
-                    if p.geom_type != "Point" or (min(at, b.s[-1] - at) < EASE_M if meets else layers[min(b.ways, key=lambda j: lines[j].distance(p))] <= layers[i]):
+                    over = i not in up or layers[min(b.ways, key=lambda j: lines[j].distance(p))] > layers[i]  # what's no bridge of ours is on the ground
+                    if p.geom_type != "Point" or (min(at, b.s[-1] - at) < EASE_M if meets else not over):
                         continue
                     xy = np.array([[p.x, p.y]])
                     z = float((done[i].height(xy, 3.0) if i in up else height(xy))[0])
@@ -252,7 +292,8 @@ def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[in
                         others.append(Crossed(at, ways[i].width / 2 + 1, z, i, i not in up, bool(meets)))
             out[k], level = _clear(b, others, lift)
             if level:
-                out[k] = replace(out[k], open_to=shapely.union_all([b.open_to, *(shapely.buffer(lines[c.way], c.half) for c in level)]))
+                theirs = [shapely.buffer(lines[c.way], c.half) for c in level]
+                out[k] = replace(out[k], open_to=shapely.union_all([b.open_to, *theirs]), level=_stretches(b, level, theirs))
         done |= dict.fromkeys(found[k].ways, out[k])
     return out
 
