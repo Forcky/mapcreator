@@ -44,6 +44,7 @@ LICENCE = "CC BY 4.0"
 SQUARE_M = 1000.0  # the smallest squares' side
 UNITS = 100  # a metre: what a corner is rounded to
 LEVELS = 12  # squares up to 2,048 km: the whole country
+SETTLED = dt.timedelta(minutes=30)  # since a layer's last edit, before it counts as whole: NZTA's comes in pieces, minutes apart
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ class Layer:
     where: str = "1=1"
     page: int = 2000
     decimals: int = 2
-    least_km2: float = 0.0  # what its features cover together, at the least, when it's whole
+    least: int = 0  # how many features it has when it's whole, those `where` leaves out as well
 
 
 def ask(layer: Layer, bbox, epsg: int, settings: Settings) -> list[dict]:
@@ -295,17 +296,19 @@ def getter(user_agent: str = "mapcreator mirror") -> Callable[[str, dict], dict]
 def fetch(layer: Layer, get: Callable[[str, dict], dict], workers: int = 4) -> Iterator[tuple[int, int, list]]:
     """Every feature of a layer, a page at a time and a few pages at once: how many of how many have come, and the page
     packed by square (`blocks`). Pages are ranges of OBJECTID, since a service slows down the further into a list it's
-    asked for. Raises if fewer come than the layer counts, or if they cover less than they do when the layer is whole
-    (`Layer.least_km2`), so a short answer never replaces a good file."""
+    asked for. Raises if fewer come than the layer counts, or if the layer itself is short (`Layer.least`), so a short
+    answer never replaces a good file."""
     query = f"{layer.url}/query"
+    if layer.least:
+        there = int(get(query, {"where": "1=1", "returnCountOnly": "true", "f": "json"})["count"])
+        if there < layer.least:
+            raise RuntimeError(f"{layer.name}: {there:,} features today, and {layer.least:,} or more when it's whole; "
+                               "try again tomorrow")
     total = int(get(query, {"where": layer.where, "returnCountOnly": "true", "f": "json"})["count"])
-    asked = {"first": ("min", "OBJECTID"), "last": ("max", "OBJECTID"), "m2": ("sum", "Shape__Area")}
+    asked = {"first": ("min", "OBJECTID"), "last": ("max", "OBJECTID")}
     said = get(query, {"where": layer.where, "f": "json", "outStatistics": json.dumps(
         [{"statisticType": how, "onStatisticField": field, "outStatisticFieldName": k} for k, (how, field) in asked.items()])})
-    first, last, m2 = (said["features"][0]["attributes"][k] or 0 for k in asked)
-    if m2 / 1e6 < layer.least_km2:
-        raise RuntimeError(f"{layer.name}: today's cover {m2 / 1e6:,.0f} km², and the whole of them {layer.least_km2:,.0f} "
-                           "or more; try again tomorrow")
+    first, last = (said["features"][0]["attributes"][k] or 0 for k in asked)
 
     def page(a: int, b: int) -> list[dict]:
         """The features numbered `a` to `b`; in halves where the service says that's too much at once."""
@@ -330,7 +333,13 @@ def fetch(layer: Layer, get: Callable[[str, dict], dict], workers: int = 4) -> I
         raise RuntimeError(f"{layer.url}: {come} features of {total}")
 
 
-def modified(layer: Layer, get: Callable[[str, dict], dict]) -> str | None:
-    """The day a layer was last changed, as its service has it."""
+def modified(layer: Layer, get: Callable[[str, dict], dict], now: dt.datetime | None = None) -> str | None:
+    """The day a layer was last changed, as its service has it. Raises while its owner is still filling it (`SETTLED`):
+    it answers all the same then, with what has come so far."""
     stamp = (get(layer.url, {"f": "json"}).get("editingInfo") or {}).get("dataLastEditDate")
-    return dt.datetime.fromtimestamp(stamp / 1000, dt.timezone.utc).date().isoformat() if stamp else None
+    if not stamp:
+        return None
+    edited = dt.datetime.fromtimestamp(stamp / 1000, dt.timezone.utc)
+    if (now or dt.datetime.now(dt.timezone.utc)) - edited < SETTLED:
+        raise RuntimeError(f"{layer.name}: last edited at {edited:%H:%M} UTC, so it may still be loading; try again in an hour")
+    return edited.date().isoformat()
