@@ -42,6 +42,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
+| Bridges | The route's own and the ones over it, as on the ordinary track. A side road's bridge is there too, over a creek, a railway or another road: its deck and barriers are solid, and the game's traffic drives over it. |
 | Traffic | The route and the side roads carry their lanes and speed limits, and are as wide as they're mapped, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
 | Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
@@ -226,6 +227,16 @@ how the game's own levels do it.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
+- **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground
+  would go down one bank and up the other. The deck runs from the top of one bank to the top of the other, pulled tight over the
+  ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that
+  meet in the air, such as a motorway's ramps, meet at one height. The shape is the ordinary track's generic one, not the real
+  bridge's. The road on it is a `DecalRoad` that isn't drawn, with `overObjects`, for the game's traffic and its small map.
+- **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
+  under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
+  if there's 4.6 m under it, and otherwise the side road stops on both sides.
+- **The way the game's drivers take** goes by length, and by how good the ground is under a road, out of sight or not †. So the
+  terrain has asphalt or gravel under the route too: with grass there, they counted it as 1.6 times its length and took side roads.
 - **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
   Where cars keep left (`roadRules.rightHandDrive` in `info.json`), the left ones go along the points and the right ones against
   them. So a one-way street has lanes on its left only: on its right they'd make it one way backwards †.
