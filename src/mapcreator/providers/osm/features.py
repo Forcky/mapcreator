@@ -53,7 +53,7 @@ _WHERE = ("layer", "level", "location", "indoor", "tunnel", "disused", "abandone
 
 NEW_ZEALAND = (166.0, -47.6, 179.0, -34.0)
 EUROPE = (-25.0, 34.0, 45.0, 72.0)
-AMERICA = (-125.0, 24.0, -66.0, 49.5)  # the United States but for Alaska and Hawaii
+AMERICA = (-141.1, 24.0, -52.0, 70.0)  # the United States but for most of Alaska and Hawaii, and Canada
 
 # Adding a kind, or changing one, needs an index rebuilt from the extract before a build finds it.
 KINDS: dict[str, Kind] = {
