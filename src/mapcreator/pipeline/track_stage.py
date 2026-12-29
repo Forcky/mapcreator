@@ -512,6 +512,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     lines = {lay.key: ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=ring_islands[lay.key],
                                     start=placed[0] if job.circuit else None)
              for lay, road, _, _, _, placed in logic}
+    lines |= {lay.key: race_track.on_ground(lines[lay.key], own) for lay, _, own in drives or [] if own is not race_ctx}
     hosts, off_road = [], False  # what ONLINE.txt says of each layout
     race_built = {}
     if place is not None:  # what a race track's items give each layout (`core.race`)

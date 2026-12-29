@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import centreline, ground_patches, package, race, section, stub_closures
+from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
@@ -51,6 +51,7 @@ ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public 
 OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
 PITS_REACH_M = 150.0  # from the pit lane and the pit buildings to the paddock's far side
+OFF_GROUND_M = 0.5  # a layout's line further than this from the ground isn't on it: a bridge is over it, say
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
 WIDTH_EVERY_M = 50.0  # how often a road between walls may change its width
 LINE_REACH_M = 15.0  # a start line whose middle is further from the route than this is another circuit's
@@ -626,6 +627,18 @@ def drives(place: race.Venue, ctx: race.Context, choice: str) -> list[tuple[Layo
         model.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
         out.append((walk.layout, model, own))
     return out
+
+
+def on_ground(line: ai_line.AiLine, ctx: race.Context) -> ai_line.AiLine:
+    """A link's layout's AI line at the height of the ground as built. Its own road is read as falling straight from its
+    middle to each edge, and where the link leaves the loop there may be a crest between the two: at Cadwell Park the
+    Woodland Circuit's line was 13 cm too low there."""
+    pos = np.array(line.pos, dtype=float)
+    e, n, _ = ctx.frame.from_ac(pos)
+    y = np.asarray(ctx.ground(e, n), dtype=float) - ctx.frame.h0 + ai_line.LIFT_M
+    near = np.abs(np.nan_to_num(y, nan=np.inf) - pos[:, 1]) <= OFF_GROUND_M
+    pos[near, 1] = y[near]
+    return dataclasses.replace(line, pos=pos)
 
 
 def closed_keys(lay: Layout, ctx: race.Context) -> set[str]:

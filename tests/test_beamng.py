@@ -284,8 +284,9 @@ def test_the_wind_moves_a_tree_s_leaves_and_leaves_its_wood_alone():
         else:
             out = np.hypot(p.pos[:, 0], p.pos[:, 1])
             red, green, blue = p.rgb.T
-            assert set(red) == {plants.LEAF_FLUTTER} and 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
-            assert np.corrcoef(out, blue)[0, 1] > 0.9 and blue.max() <= 1  # the further out, the further it swings
+            assert 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
+            assert np.corrcoef(out, red)[0, 1] > 0.9 and red.min() < 0.1 and 0.9 < red.max() <= 1  # the further out, the further it swings
+            assert plants.FLUTTER[0] <= blue.min() and blue.max() <= plants.FLUTTER[1]
     tall, low = (plants.definition(n, "", treefx.model(n)) for n in ("euc_tall", "manuka_shrub"))
     assert 0 < tall["trunkBendScale"] < low["trunkBendScale"] < 0.07  # the most the game's own trees have
 
@@ -1234,6 +1235,7 @@ def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
         box = min(boxes, key=lambda o: np.hypot(*np.subtract(o["position"][:2], middle)))
         assert np.hypot(*np.subtract(box["position"][:2], middle)) < 0.05 and 4 < box["position"][2] < 5
         assert abs(np.dot(box["rotationMatrix"][:2], along)) < 0.01  # it reaches out to both sides of the island
+        assert box["scale"][0] == box["scale"][1] > 2  # and as far along it, whichever way the game turns it
     made.pop()
     assert freeroam.problems(level.root, made) != []
     assert beamng_level._petrol_stations(level, [Scene(frame, [])]) == []
