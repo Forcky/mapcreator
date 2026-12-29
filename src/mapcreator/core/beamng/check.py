@@ -12,7 +12,8 @@ from PIL import Image
 
 from mapcreator.core.beamng import billboards, bus_routes, dds, drift_zones, formats, freeroam, races, rally, road_app, sounds, street_names, timed_runs, traffic_lights, water
 
-SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
+NOTES = "ATTRIBUTION.txt"
+SPARE_IS_FINE = (NOTES, "centreline.geojson", "side_roads.geojson", "combined_data.geojson", "power.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
 USED_MATERIAL = re.compile(r'<instance_material symbol="[^"]*" target="#([^"]+)"')
 
@@ -153,6 +154,10 @@ def problems(root: Path) -> list[str]:
     if (root / road_app.FILE).exists():
         found += [f"the zip has no {n}" for n in road_app.FILES if not (root.parent.parent / n).is_file()]
     used |= {road_app.FILE, bus_routes.FILE, bus_routes.TEMPLATE, bus_routes.PICTURE, sounds.FOREST, sounds.RIVERS}
+
+    if (root / NOTES).exists():
+        found += [f"{NOTES} tells of {n}, which isn't there" for n in
+                  re.findall(r"^(\S+\.(?:geo)?json) holds", (root / NOTES).read_text(encoding="utf-8"), re.MULTILINE) if not (root / n).is_file()]
 
     known = ("info.json", "art/forest/managedItemData.json", *SPARE_IS_FINE)
     for path in sorted(root.rglob("*")):

@@ -413,6 +413,16 @@ What its roads are built from (`docs/canada.md`), where it isn't what an America
 | Lines | [Ontario's Book 11](https://www.atstraffic.ca/wp-content/uploads/2022/03/Book-11-Pavement-Hazard-and-Delineation-Markings.pdf), Alberta's Highway Pavement Marking Guide and chapter B of its Highway Geometric Design Guide (both on [open.alberta.ca](https://open.alberta.ca)), [Québec's marking manual](https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/transports/transports/Signalisation/Marques-chaussee/manuel-technique-marquage-routier.pdf) | Facts and sizes only | Every sign and line is drawn here |
 | Widths of lanes | [Québec's](https://voute.bape.gouv.qc.ca/dl/?id=00000390265) and [British Columbia's](https://www2.gov.bc.ca/assets/gov/driving-and-transportation/transportation-infrastructure/engineering-standards-and-guidelines/highway-design-and-survey/tac/tac-2019-supplement/bctac2019-chapter-0400.pdf) design guides | Facts only | For new roads, so a little less is used |
 
+## The Netherlands
+
+What its roads are built from (`docs/netherlands.md`), where it isn't what Britain's or Belgium's are. Its heights have a reader of their own (`providers/ahn/`), which reads parts of the files on the government's map service (`service.pdok.nl`). Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation (in use) | [Actueel Hoogtebestand Nederland](https://www.ahn.nl/), the fourth survey, terrain, 0.5 m, of Rijkswaterstaat and the water boards | CC0 1.0: public domain, credited all the same | The whole country, read at 1 m. It has no heights on water and under buildings, which are filled in from beside them |
+| Lines and posts | CROW's guidelines for marking roads (2024) and its design manual, as road owners quote them | Facts and sizes only | Every sign and line is drawn here |
+| Widths of lanes | Delft's, Noord-Brabant's and Rheden's design tables | Facts only | |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.
