@@ -1799,14 +1799,16 @@ def return_radius(main_tags: dict, side_tags: dict) -> float:
     return RETURN_MAJOR_M if major else RETURN_M
 
 
-def stub_weights(d: np.ndarray, kerbed: bool, rising: bool = False) -> np.ndarray:
+def stub_weights(d: np.ndarray, kerbed: bool, rising: bool = False, runs_on: bool = False) -> np.ndarray:
     """A side road's stub's kerb weight row by row (`d`: metres along its ribbon from its first row): 1 for its first
     STUB_KERB_M, tapering to 0 over KERB_TAPER_M (and by its last row, on a short one), where the junction's on a
     kerbed stretch; none elsewhere. `rising`: from 0 at its first row, over KERB_TAPER_M too, where no return leads to
-    it."""
+    it. `runs_on`: to its last row, where another road of a network carries the kerb on (`pipeline.joins`)."""
     d = np.asarray(d, float)
     if not kerbed or not len(d):
         return np.zeros(len(d))
+    if runs_on:
+        return np.ones(len(d))
     k = 1.0 - _smoothstep((d - min(STUB_KERB_M, d[-1] - KERB_TAPER_M)) / KERB_TAPER_M)
     return k * _smoothstep(d / KERB_TAPER_M) if rising else k
 

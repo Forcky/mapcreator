@@ -762,7 +762,7 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     return VegetationMap(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
 
 
-def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False):
+def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False, along=None):
     from mapcreator.core import grass, reach
     from mapcreator.core.farm_rows import CEREAL, GREEN, STUBBLE
     from mapcreator.core.grass import (CROP, CROP_GREEN, TOWN_CODES, WATER_CODES, GroundMap, dried, tasveg_areas,
@@ -782,7 +782,7 @@ def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None, ra
         cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
         if len(cropped) > len(areas):
             areas, credits = cropped, (*credits, *farms.attributions)
-    summer, months = _grass_dryness(centre_xy, TASMANIA_EPSG, race)
+    summer, months = _grass_dryness(centre_xy if along is None else along, TASMANIA_EPSG, race)
     if summer != grass.GREEN or any(months or ()):
         credits = (*credits, dry_country.ATTRIBUTION)
     if summer >= grass.STRAW:
@@ -1558,7 +1558,7 @@ def _mainland_grass(epsg: int) -> Callable:
     terrain stays one material. Without CLUM, or if WorldCover can't be read, the classes come from what's left,
     with a warning."""
 
-    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False):
+    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False, along=None):
         if not settings.nvis_source:
             return None
         import logging
@@ -1612,7 +1612,7 @@ def _mainland_grass(epsg: int) -> Callable:
         savanna_cover = landcover.savanna_cover(around, lat)
         temperate = not dry_country.is_dry(lon, lat) and lat <= savanna.SAVANNA_SOUTH_LAT
         arid = landcover.is_arid(share) and not temperate
-        summer, months = (_grass_dryness(centre_xy, epsg, race) if savanna_cover is None and not arid
+        summer, months = (_grass_dryness(centre_xy if along is None else along, epsg, race) if savanna_cover is None and not arid
                           else (grass_core.GREEN, None))
         # Where the climate decided the look, or what the arid classes are drawn as.
         if summer != grass_core.GREEN or any(months or ()) or temperate and share > 0:

@@ -55,7 +55,9 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
+from scipy.interpolate import RBFInterpolator
 from scipy.ndimage import uniform_filter1d
+from scipy.optimize import linprog
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator.core import centreline as cl
@@ -84,6 +86,15 @@ DEM_SMOOTH_M = 15.0
 MIN_RIBBON_M = 10.0  # a stub with less than this of its own ribbon past the throat is left out
 CLEAR_M = 0.5  # between a stub's verge and another part of the route's verge, or another stub's
 SHRINK = 0.5  # a stub overlapping another tries again with its flares' radii this much smaller (to the minimum)
+SPIKE_M = 0.01  # an open stub's flare has no point this near the road's edge past its first: its throat would double back
+OPEN_RIBBON_M = 15.0  # as MIN_RIBBON_M, for an open stub: a longer one is tried instead (`pipeline.joins.JOIN_M`)
+OPEN_BEND = 0.012  # a metre: an open stub's grade changes no faster where there's room, 0.2 g at 45 km/h, and there's
+OPEN_SHIFT_M = 0.3  # room for it with its end this much above or below the ground (`_eased`)
+OPEN_HOLD_M = 10  # and it hardly changes in this much before the joint, where the road that carries on eases it
+OPEN_LEVEL = 0.8  # an open stub has only its own crown within this share of its length past its first full row
+THROAT_STEP_M = 1.0  # an open stub's throat has points inside it this far apart (`_through`),
+THROAT_BESIDE_M = 6  # takes its slope from this much of the road and the stub beside it,
+THROAT_KEEP_M = 2.5  # and is the stub's own cross-section this near the stub's first full row
 STEINER_CLEAR_M = 0.6  # the stub's own cross-section points inside the throat stay this far from its edge
 FINE_ROWS_M = 20.0  # the stub's ribbon has a row every metre up to this far in (the closures stand inside it)
 COARSE_STEP_M = 2.0  # and a row every this many metres beyond
@@ -370,7 +381,7 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
                         "tangent": tangent, "angle": math.degrees(alpha)}
         first = max(first, k_t2)
     first = max(first, int(min_first))
-    if n_rows - 1 - first < MIN_RIBBON_M:
+    if n_rows - 1 - first < (OPEN_RIBBON_M if j.get("open") else MIN_RIBBON_M):
         return None, "short"
 
     # Each flare is drawn in the mainline's own frame (station, offset beyond the centreline), where its edge is a
@@ -410,13 +421,14 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
         return None, "flare"
 
     # Heights: the mainline's cross-fall carried on, blending into the side road's own profile and crown.
-    own = dem_sample(rows_xy[:, 0], rows_xy[:, 1])
+    sampled = np.vstack([rows_xy, _ahead(j)])
+    own = dem_sample(sampled[:, 0], sampled[:, 1])
     if not np.isfinite(own).any():
-        own = np.full(n_rows, m.edge_h(int(round(m.row(at))), side))
+        own = np.full(len(sampled), m.edge_h(int(round(m.row(at))), side))
     else:
         ok = np.isfinite(own)
-        own = np.interp(np.arange(n_rows), np.flatnonzero(ok), own[ok])
-    own = uniform_filter1d(own, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest")
+        own = np.interp(np.arange(len(sampled)), np.flatnonzero(ok), own[ok])
+    own = uniform_filter1d(own, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest")[:n_rows]
     rise = float(own[0] - near.surface(rows_xy[:1], side)[0])
     blend = float(np.clip(max(BLEND_M, abs(rise) / MAX_BLEND_GRADE), BLEND_M, max(BLEND_M, 0.8 * (n_rows - 1))))
     row_tree = cKDTree(rows_xy)
@@ -434,8 +446,18 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
         return main_h + wgt * (stub_h - main_h)
 
     z = height(rows_xy)
+    if j.get("open"):  # `height` reads `own`, so its whole surface follows
+        main_z, wgt = near.surface(rows_xy, side), _smoothstep(near.beyond(rows_xy, side) / blend)
+        own = np.where(wgt > 0.05, main_z + (_eased(z) - main_z) / np.maximum(wgt, 0.05), own)
+        z = height(rows_xy)
     z_left = height(rows_xy + w * rows_n)
     z_right = height(rows_xy - w * rows_n)
+    if j.get("open"):
+        # One that's driven at speed has only its own crown past its mouth, however near the mainline still is: beside a
+        # bend that follows it round, it leant with the mainline's surface carried on that far, up to 3 in 10.
+        level = _smoothstep((np.arange(n_rows) - first) / max(OPEN_LEVEL * (n_rows - 1 - first), 1.0))
+        z_left += level * (z - crown * w - z_left)
+        z_right += level * (z - crown * w - z_right)
     for f in flares.values():
         h = height(f["points"])
         h[0] = m.edge_h(f["row"], side)
@@ -473,10 +495,12 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
                  "half_m": [round(w, 3)] * n_rows},
         "outline": r2(np.asarray(outline.exterior.coords)[:-1]),
     }
+    if j.get("open"):  # another road of a network carries on from its end (`pipeline.joins`)
+        record["open"] = True
     if j.get("paired_junction") is not None:  # two arms of one road drawn as one, down the middle (`_pair`)
         record["paired_with"] = j["paired_junction"]
         record["paired_share"] = j.get("paired_share", 0.5)
-    priority = (0 if j.get("closure") == "major" else 1, -(n_rows - 1), j["id"])
+    priority = (-1 if j.get("open") else 0 if j.get("closure") == "major" else 1, -(n_rows - 1), j["id"])
     return _Candidate(record, priority, throat.buffer(0), rows_xy[first:], rows_n[first:], w, first,
                       junction=j, scale=dict(scale), centre=rows_xy,
                       flare_points={name: f["points"] for name, f in flares.items()}), None
@@ -1082,6 +1106,32 @@ def ground_height(stub: dict, d: float, lateral: float, dem_sample=None) -> floa
 SKIRTS_APART_M = 0.1  # each of two roads' skirts stops this far short of half way between them
 
 
+def _eased(z: np.ndarray) -> np.ndarray:
+    """An open stub's heights every metre, with its grade changing as evenly as it can: a street that climbs at 1 in 5
+    from the edge of a level road is a sharp dip at 45 km/h. It leaves the road as the road slopes, ends up to
+    OPEN_SHIFT_M higher or lower than it did, and is nowhere steeper than it was. Its slope hardly changes in its last
+    OPEN_HOLD_M, so there's no crest at the joint: the road that carries on eases to its own over a longer way."""
+    n, bend = len(z), np.abs(np.diff(z, 2))
+    if n < 6 or bend.max() <= OPEN_BEND:
+        return z
+    # The least fastest change (`t`, not under OPEN_BEND) and, a little, the least distance from the heights it had (`e`).
+    eye, zero = np.eye(n), np.zeros
+    second, first = np.diff(eye, 2, axis=0), np.diff(eye, axis=0)
+    grade = np.diff(z)
+    steep = max(np.abs(grade).max(), 1e-6)
+    rate = np.where(np.arange(n - 2) < n - 2 - OPEN_HOLD_M, 1.0, 0.2)[:, None]
+    a_ub = np.vstack([np.hstack([second, zero((n - 2, n)), -rate]), np.hstack([-second, zero((n - 2, n)), -rate]),
+                      np.hstack([first, zero((n - 1, n + 1))]), np.hstack([-first, zero((n - 1, n + 1))]),
+                      np.hstack([eye, -eye, zero((n, 1))]), np.hstack([-eye, -eye, zero((n, 1))])])
+    b_ub = np.concatenate([zero(2 * (n - 2)), np.full(2 * (n - 1), steep), z, -z])
+    a_eq = np.hstack([eye[:2], zero((2, n + 1))])
+    bounds = [(None, None)] * (n - 1) + [(z[-1] - OPEN_SHIFT_M, z[-1] + OPEN_SHIFT_M)] + [(0, None)] * n \
+        + [(OPEN_BEND, None)]
+    got = linprog(np.concatenate([zero(n), np.full(n, 1e-4 / n), [1.0]]), a_ub, b_ub, a_eq, z[:2],
+                  bounds, method="highs")
+    return got.x[:n] if got.success else z
+
+
 def side_caps(xy: np.ndarray, nrm: np.ndarray, others: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray]:
     """How far from each centreline point its skirt may reach on each side so it stays nearer its own centreline than
     any of `others` (another road's centreline points): for a point q at distance D, off to the side by a, at most
@@ -1109,10 +1159,24 @@ def side_caps(xy: np.ndarray, nrm: np.ndarray, others: np.ndarray, radius: float
     return cap_l, cap_r
 
 
+def _ahead(j: dict) -> np.ndarray:
+    """Where the side road goes in the metres after a line that's cut short for another road of a network to carry on
+    from (`pipeline.joins`), every metre: its heights are smoothed with those, so it's as steep at its end as the road
+    is. Without them a street of 1 in 5 eased to 1 in 10 there."""
+    line = np.asarray(j.get("beyond") or np.zeros((0, 2)), float).reshape(-1, 2)
+    if len(line) < 2:
+        return np.zeros((0, 2))
+    s = cl.cumulative(line)
+    at = np.arange(1.0, min(DEM_SMOOTH_M, s[-1]) + 1e-9)
+    return np.column_stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
+
+
 def _ribbon_rows(stub: dict) -> np.ndarray:
     """The plan rows the stub's own ribbon is built on: from its first, every metre to FINE_ROWS_M, then every
-    COARSE_STEP_M, and its last."""
+    COARSE_STEP_M, and its last; every metre of one that's driven at speed (`open`), as the road is."""
     first, last = int(stub["ribbon_from_m"]), len(stub["rows"]["d"]) - 1
+    if stub.get("open"):
+        return np.arange(first, last + 1)
     fine = np.arange(first, min(max(int(FINE_ROWS_M), first), last) + 1)
     coarse = np.arange(fine[-1] + COARSE_STEP_M, last, COARSE_STEP_M).astype(int)
     return np.unique(np.concatenate([fine, coarse, [last]]))
@@ -1147,11 +1211,11 @@ class Built:
     stats: dict
 
 
-def _triangulate(boundary: np.ndarray, inner: np.ndarray) -> np.ndarray:
+def _triangulate(boundary: np.ndarray, inner: np.ndarray, keep: bool = False) -> np.ndarray:
     """Triangles over a simple polygon's boundary points (in order) and points inside it, indexing
     vstack([boundary, inner]); every boundary edge is a triangle's edge, and the triangles cover the polygon exactly.
     A Delaunay triangulation of them all, kept inside the polygon; if that loses an edge, the polygon's own
-    constrained triangulation, without the inner points."""
+    constrained triangulation, without the inner points unless `keep` (`_insert`)."""
     poly = shapely.Polygon(boundary)
     pts = np.vstack([boundary, inner]) if len(inner) else boundary
     nb = len(boundary)
@@ -1187,7 +1251,51 @@ def _triangulate(boundary: np.ndarray, inner: np.ndarray) -> np.ndarray:
     tri = np.array(out, dtype=np.int64)
     if not ok(tri):
         raise ValueError("throat could not be triangulated")
+    if keep and len(inner):
+        full = _insert(tri, pts - boundary.mean(axis=0), nb)
+        return full if ok(full) else tri
     return tri
+
+
+def _insert(tri: np.ndarray, pts: np.ndarray, nb: int) -> np.ndarray:
+    """A polygon's constrained triangulation (`tri`, over its boundary, the first `nb` of `pts`) with the rest of `pts`,
+    all inside it, put in one at a time: each splits its triangle, and edges are swapped until no triangle's circle
+    holds a point it can see (Lawson). The boundary's edges are never swapped."""
+    def cross(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    xy = pts.tolist()
+    apex: dict[tuple[int, int], int] = {}  # each triangle's edges, anticlockwise, and the corner facing each
+
+    def add(a, b, c):
+        apex[a, b], apex[b, c], apex[c, a] = c, a, b
+
+    def settle(a, b, k):  # the edge facing the new point `k`
+        d = apex.get((b, a))
+        if d is None or (a < nb and b < nb and (b - a) % nb in (1, nb - 1)):
+            return
+        (ax, ay), (bx, by), (cx, cy) = ((xy[i][0] - xy[d][0], xy[i][1] - xy[d][1]) for i in (a, b, k))
+        inside = ((ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay)
+                  + (cx * cx + cy * cy) * (ax * by - bx * ay))
+        if inside > 1e-9:
+            del apex[a, b], apex[b, a]
+            add(a, d, k)
+            add(d, b, k)
+            settle(a, d, k)
+            settle(d, b, k)
+
+    for a, b, c in tri.tolist():
+        add(*((a, b, c) if cross(xy[a], xy[b], xy[c]) > 0 else (a, c, b)))
+    for k in range(nb, len(xy)):
+        # Its triangle: the one it's furthest inside.
+        a, b, c = max(((a, b, c) for (a, b), c in apex.items() if a < b and a < c),
+                      key=lambda t: min(cross(xy[t[0]], xy[t[1]], xy[k]), cross(xy[t[1]], xy[t[2]], xy[k]),
+                                        cross(xy[t[2]], xy[t[0]], xy[k])))
+        for e in ((a, b), (b, c), (c, a)):
+            add(*e, k)
+        for e in ((a, b), (b, c), (c, a)):
+            settle(*e, k)
+    return np.array([(a, b, c) for (a, b), c in apex.items() if a < b and a < c], dtype=np.int64)
 
 
 def _dedupe(points: np.ndarray, heights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1246,7 +1354,8 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray,
     # A stub leaving a kerbed stretch (`core.kerbs`): its kerb runs on up its edges past the returns, then tapers off.
     kerb = path = None
     if st.get("kerb"):
-        kerb = {sd: kerbs_core.stub_weights(ribbon_rows - ribbon_rows[0], True, rising=sd in rising) for sd in "LR"}
+        kerb = {sd: kerbs_core.stub_weights(ribbon_rows - ribbon_rows[0], True, rising=sd in rising,
+                                             runs_on=bool(st.get("open"))) for sd in "LR"}
         path = {sd: kerbs_core.stub_ribbon(k) for sd, k in kerb.items()}
     sb = mesh.build_ribbon(xy[sel], z[sel], heading[sel], curv[sel], half[sel], half[sel],
                            (z[sel] - zl[sel]) / half[sel], (z[sel] - zr[sel]) / half[sel], dem_sample,
@@ -1293,6 +1402,10 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray,
         col = rc.start if es > 0 else rc.stop - 1
         fxy[-1], fh[-1] = (sb.e[0, col], sb.n[0, col]), sb.h[0, col]
         fxy, fh = _dedupe(fxy, fh)
+        if st.get("open"):
+            off = shapely.distance(shapely.LineString(main_edge), shapely.points(fxy)) > SPIKE_M
+            off[[0, -1]] = True
+            fxy, fh = fxy[off], fh[off]
         flares[name] = (es, row, fxy, fh)
     across = [(sb.e[0, cc], sb.n[0, cc], sb.h[0, cc]) for cc in range(rc.start, rc.stop)]  # stub's left to right
     if flares["downstream"][0] < 0:
@@ -1314,8 +1427,48 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray,
                 inner.append(p)
                 edge = zl[kk] if t > 0 else zr[kk]
                 inner_h.append(z[kk] + (edge - z[kk]) * abs(t))
+    if st.get("open"):
+        inner, inner_h = _through(ring, ring_h, np.array(inner).reshape(-1, 2), np.array(inner_h), rb, sb, a, b, edge_col)
     return _Leg(st, side, a, b, sb, material, tile, int(st["station_m"] // WINDOW_M), pieces, flares, across, ring,
                 ring_h, np.array(inner).reshape(-1, 2), np.asarray(inner_h, float), float(heading[first]), kerb)
+
+
+def _through(ring: np.ndarray, ring_h: np.ndarray, inner: np.ndarray, inner_h: np.ndarray, rb: mesh.Ribbon,
+             sb: mesh.Ribbon, a: int, b: int, edge_col: int) -> tuple[np.ndarray, np.ndarray]:
+    """Points inside the throat of a side road that's driven at speed, as another road of a network is
+    (`pipeline.joins`), and their heights: the surface that bends the least while it keeps the throat's edge and runs
+    on from the road and from the stub as they slope. `inner`, `inner_h`: the stub's own points there. Their places are
+    kept, and the heights of those next to its first full row. (A closed stub's throat is the stub's own cross-section
+    inside its corners' heights, with a fold where they meet: 2% in a metre in a sharp corner, a jolt of 0.7 g at 59
+    km/h.)"""
+    poly = shapely.Polygon(ring)
+    lo, hi = np.reshape(poly.bounds, (2, 2))
+    e, n = np.meshgrid(*(np.arange(p + THROAT_STEP_M / 2, q, THROAT_STEP_M) for p, q in zip(lo, hi)))
+    pts = np.column_stack([e.ravel(), n.ravel()])
+    pts = pts[shapely.contains_xy(poly, *pts.T)]
+    pts = pts[shapely.distance(poly.exterior, shapely.points(pts)) >= STEINER_CLEAR_M]
+    if len(inner):
+        pts = np.vstack([inner, pts[cKDTree(inner).query(pts)[0] >= STEINER_CLEAR_M]])
+    if not len(pts):
+        return pts, np.zeros(0)
+    inward = 1 if edge_col == rb.road_cols.start else -1
+    known, height = [ring], [ring_h]
+    for r, rows, cols in ((rb, slice(max(a - THROAT_BESIDE_M, 0), b + THROAT_BESIDE_M + 1),
+                           range(edge_col, edge_col + 3 * inward, inward)),
+                          (sb, slice(1, THROAT_BESIDE_M + 1), range(sb.road_cols.start, sb.road_cols.stop))):
+        for col in cols:
+            known.append(np.column_stack([r.e[rows, col], r.n[rows, col]]))
+            height.append(r.h[rows, col])
+    if len(inner):
+        first_row = np.column_stack([sb.e[0, sb.road_cols], sb.n[0, sb.road_cols]])
+        by_row = cKDTree(first_row).query(inner)[0] <= THROAT_KEEP_M
+        known.append(inner[by_row])
+        height.append(inner_h[by_row])
+    known, height = np.vstack(known), np.concatenate(height)
+    _, one = np.unique(np.round(known, 2), axis=0, return_index=True)
+    middle = ring.mean(axis=0)
+    surface = RBFInterpolator(known[one] - middle, height[one], kernel="thin_plate_spline")
+    return pts, surface(pts - middle)
 
 
 def _throat_frame(pts: np.ndarray, leg: _Leg) -> tuple[np.ndarray, np.ndarray, float]:
@@ -1637,13 +1790,14 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             grass.setdefault(leg.window, []).append(piece)
 
     def throat(lead: _Leg, ring, ring_h, inner, inner_h) -> None:
-        tri = _triangulate(ring, inner)
+        whole = bool(lead.st.get("open"))  # driven at speed: never without its points inside
+        tri = _triangulate(ring, inner, whole)
         pts = np.vstack([ring, inner]) if len(inner) else ring
         hts = np.concatenate([ring_h, inner_h])
         fold, fold_h = _fold_points(ring, pts, hts, tri, lead)  # so few triangles cross a fold of its texture
         if len(fold):
             try:
-                more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold)
+                more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold, whole)
             except ValueError:
                 more = tri
             if len(more) and more.max() >= len(pts):  # not the fallback without inner points
