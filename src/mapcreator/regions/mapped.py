@@ -64,7 +64,7 @@ def region(country: Country) -> regions.Region:
             sports_grounds=r._osm_sports_grounds(epsg), playgrounds=r._osm_playgrounds(epsg), sand=r._osm_sand(epsg),
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
             streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg),
-            fences=r._osm_fences(epsg, drystone=country.drystone),
+            fences=lambda bbox, settings: _fences(country, bbox, settings),
             road_barriers=r._osm_road_barriers(epsg), mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),
@@ -84,10 +84,22 @@ def _elevation(country: Country, settings: Settings):
 
 def _houses(country: Country, xy: np.ndarray) -> Houses:
     """How houses look at the middle of a route."""
+    return _houses_at(country, *np.asarray(xy, float)[len(xy) // 2, :2])
+
+
+def _houses_at(country: Country, x: float, y: float) -> Houses:
     from pyproj import Transformer
 
-    x, y = np.asarray(xy, float)[len(xy) // 2, :2]
     return country.houses(Transformer.from_crs(country.epsg, 4326, always_xy=True).transform(x, y))
+
+
+def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
+    stone_towns = False
+    if country.drystone and country.houses:
+        walls = _houses_at(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2).walls
+        stone, brick = (sum(share for look, share in walls if look.startswith(of)) for of in ("stone", "brick"))
+        stone_towns = stone > brick
+    return regions._osm_fences(country.epsg, drystone=country.drystone, stone_towns=stone_towns)(bbox, settings)
 
 
 def _building_records(country: Country, bbox: tuple, settings: Settings) -> list:

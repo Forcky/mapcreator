@@ -250,6 +250,8 @@ def test_a_country_of_dry_stone_walls_has_them_out_of_town(tmp_path):
     settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
     found = barriers.fences(settings, bbox, 28355, drystone=True)
     assert sorted(f.look for f in found) == [mf.FIELD_WALL, mf.MESH]
+    found = barriers.fences(settings, bbox, 28355, drystone=True, stone_towns=True)
+    assert sorted(f.look for f in found) == [mf.DRYSTONE, mf.MESH]
     wall = fence((20, 12), (60, 12), look=mf.FIELD_WALL)
     (field,), (yard,) = settled(wall, houses=[]), settled(wall)
     assert (field.look, field.height_m) == (mf.DRYSTONE, mf.HEIGHT_M[mf.DRYSTONE])

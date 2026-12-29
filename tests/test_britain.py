@@ -75,6 +75,15 @@ def test_houses_are_of_what_is_quarried_or_fired_nearby():
         assert sum(p for _, p in style.walls) == pytest.approx(1) == sum(p for _, p in style.roofs)
 
 
+def test_a_town_s_walls_are_of_stone_where_its_houses_are(monkeypatch):
+    asked = []
+    monkeypatch.setattr(regions, "_osm_fences", lambda epsg, **more: lambda bbox, settings: asked.append(more) or [])
+    for at in ((-0.1, 51.5), BATH, (-4.12, 53.12), GLENCOE):
+        x, y = TO_WORK.transform(*at)
+        assert britain.BRITAIN.fences((x - 100, y - 100, x + 100, y + 100), config.load()) == []
+    assert [a["stone_towns"] for a in asked] == [False, True, True, True] and all(a["drystone"] for a in asked)
+
+
 # -- where the National Grid lies ----------------------------------------------------------------------------------------
 
 

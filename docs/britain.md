@@ -53,7 +53,7 @@ Left out, because each was measured in Australian streets or follows an Australi
 - **Woods** (`core/woods.py`): oak stands for every broadleaved tree and spruce for every fir, with pine and willow. A wood is broadleaved or a plantation as OpenStreetMap says, and mostly oak where it doesn't. None of the gums is used.
 - **Ground:** green fields, two kinds of crop, hill grass from 300 m up, brown heather with a little gorse, and grey rock in cuttings.
 - **Seasons:** autumn comes in October and trees are bare of green until April (`treefx.AUTUMN_LUT_NORTH`). Snow isn't drawn: the snow line is Australia's own map.
-- **Walls:** a wall of stone, or one nobody has said more of, is a dry stone wall out of town (`core/mapped_fences.py`).
+- **Walls:** a wall of stone, or one nobody has said more of, is a dry stone wall out of town, and in town too where more houses are of stone than of brick (`core/mapped_fences.py`).
 - **Houses** (`core/houses.py`): brick, buff or grey stone, white render or pebbledash, by where the road is; slate, stone or tile roofs of 35 to 45°, two floors and chimneys. Houses that share walls become one terrace under one roof. The shares of each are estimates.
 
 ## Another country
