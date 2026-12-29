@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
+import shapely
 
 from mapcreator.core import grass
 from mapcreator.core import network as net
@@ -29,6 +30,8 @@ SEAM = "SEAM_"
 # Materials that are known by their names: the ground's, the verge's, and the lenses of lamps and traffic lights.
 KEPT_NAMES = (*grass.BY_MATERIAL, "grass", *street_lights.LENS.values(), signals.LENS_MATERIAL)
 ENDS = ("_retro", "_reflector")  # and these by how their names end
+
+LEAD_OFF_M, LEAD_EVERY_M = 0.2, 8.0  # a way between two roads stays this near its middle, with a point this often at least
 
 
 def share_out(roads: Sequence[OneRoad], joined: Sequence[Road]) -> None:
@@ -97,5 +100,9 @@ def _lead(r: OneRoad, stub: dict) -> np.ndarray:
     at = np.column_stack([np.asarray(rows["xy"], float) - (frame.e0, frame.n0), np.asarray(rows["z"], float) - frame.h0])
     out = r.route.nearest(at[0])
     start = np.array([*r.route.xy[out], r.route.z[out]])
-    some = np.unique(np.linspace(0, len(at) - 1, max(2, len(at) // 8)).round().astype(int))  # a point every few metres will do
-    return np.column_stack([np.vstack([start, at[some]]), np.full(len(some) + 1, float(stub["width_m"]))])
+    # Its corners are tight: a point every few metres of it would take the game's drivers over the kerb inside them.
+    line = shapely.LineString(at[:, :2])
+    some = shapely.get_coordinates(shapely.segmentize(shapely.simplify(line, LEAD_OFF_M), LEAD_EVERY_M))
+    along = np.concatenate([[0], np.hypot(*np.diff(at[:, :2], axis=0).T).cumsum()])
+    some = np.column_stack([some, np.interp(shapely.line_locate_point(line, shapely.points(some)), along, at[:, 2])])
+    return np.column_stack([np.vstack([start, some]), np.full(len(some) + 1, float(stub["width_m"]))])

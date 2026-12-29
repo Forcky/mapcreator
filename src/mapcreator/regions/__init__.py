@@ -2139,7 +2139,8 @@ def australia(zone: int) -> Region:
 # A job file can ask for a road there either way. "Hosting it" in docs/new-zealand.md and docs/britain.md has what must be
 # in place for a country to be True.
 COUNTRIES = {"new_zealand": True, "britain": False, "cyprus": False, "switzerland": False, "austria": False,
-             "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False}
+             "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False,
+             "germany": False, "france": False}
 
 
 def _abroad(all_of_them: bool = False) -> list[Region]:

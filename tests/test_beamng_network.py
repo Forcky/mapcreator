@@ -1,7 +1,10 @@
 """Several joined roads as one level for BeamNG.drive: what each keeps, and under which names."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import beamng_network
@@ -36,3 +39,18 @@ def test_a_mesh_comes_back_as_it_went(tmp_path):
         assert getattr(back, k) == pytest.approx(getattr(m, k), abs=1e-7)
     lens = beamng_network._mesh(beamng_network._piece(Mesh("SIGNAL_LENS_3A_RED_0", *list(vars(m).values())[1:6]), 0), "_r2")
     assert lens.name == "SIGNAL_LENS_3A_RED_0"  # its name says, to the end, which one it is
+
+
+def test_the_way_from_one_road_to_the_next_stays_in_the_middle_of_a_tight_corner():
+    """The game's drivers go from point to point of it, and a corner cut by a metre is over the kerb."""
+    turn = np.linspace(0, np.pi / 2, 14)
+    xy = np.vstack([np.column_stack([np.zeros(9), np.arange(-9, 0)]), np.column_stack([8 - 8 * np.cos(turn), 8 * np.sin(turn)]), [[9 + k, 8] for k in range(16)]])
+    z = 0.01 * np.arange(len(xy)) ** 2
+    road = SimpleNamespace(scene=SimpleNamespace(frame=SimpleNamespace(e0=0, n0=0, h0=0)),
+                           route=SimpleNamespace(xy=np.array([[-50.0, -12], [0, -12], [50, -12]]), z=np.zeros(3), nearest=lambda at: 1))
+    lead = beamng_network._lead(road, {"rows": {"xy": xy.tolist(), "z": z.tolist()}, "width_m": 5.8})
+    assert lead[0].tolist() == [0, -12, 0, 5.8] and lead[1, :2].tolist() == [0, -9] and lead[-1, :3] == pytest.approx([24, 8, z[-1]])
+    assert shapely.distance(shapely.LineString(lead[:, :2]), shapely.points(xy)).max() <= beamng_network.LEAD_OFF_M
+    along = [int(np.hypot(*(xy - p[:2]).T).argmin()) for p in lead[1:]]
+    assert np.abs(lead[1:, 2] - z[along]).max() < 0.3  # and on the road
+    assert len(lead) < 14

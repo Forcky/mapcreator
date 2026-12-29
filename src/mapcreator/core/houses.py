@@ -23,7 +23,7 @@ from scipy.sparse.csgraph import connected_components
 
 # Wall looks (`core.facades.wall`), each a bay wide and a storey high as the others are.
 WALLS = ("brick_orange", "brick_brown", "stone_buff", "stone_grey", "harling", "pebbledash", "render_cream", "timber_dark",
-         "timber_white", "timber_red", "timber_ochre")
+         "timber_white", "timber_red", "timber_ochre", "half_timbered")
 BAY_M, STOREY_M = 3.0, 2.6
 TWO_WALLS_MOST_M2 = 260.0  # a building larger than this has its street storey's walls all the way up, where the two differ
 ALIKE_M, ALIKE = 90.0, 0.8
