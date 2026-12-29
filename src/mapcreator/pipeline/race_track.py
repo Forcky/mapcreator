@@ -460,14 +460,17 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
     return along(xy, line["xy"]) if line and not is_closed(xy) else None
 
 
-def raised_since(place: race.Venue | None, xy: np.ndarray) -> np.ndarray:
+STRAIGHT_ON = ("raised_since", "straight_over")
+
+
+def raised_since(place: race.Venue | None, xy: np.ndarray, keys: Sequence[str] = STRAIGHT_ON) -> np.ndarray:
     """The centreline's stations where the heights aren't the lap's: earth moved since it was last raced (Longford's flood
     levee, and a highway's embankment), from the venue's `raised_since`, or a bridge or a tunnel that the survey didn't
     cut out as it should have (`straight_over`: Dijon's start straight has a hole 4 m deep over its tunnel). Each has a
     `line`, its two ends on the road, and takes the shorter way round between them."""
     xy = np.asarray(xy, dtype=float)
     out = np.zeros(len(xy), dtype=bool)
-    parts = [f for key in ("raised_since", "straight_over") for f in place.facts.get(key, ())] if place else []
+    parts = [f for key in keys for f in place.facts.get(key, ())] if place else []
     for part in parts:
         gaps = [np.hypot(*(xy - p).T) for p in np.asarray(part["xy"], dtype=float)]
         if max(g.min() for g in gaps) > LINE_REACH_M:  # another lap's

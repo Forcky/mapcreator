@@ -199,6 +199,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     for key in ("bridge", "tunnel", "under", "mended"):
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
+    if racing and "straight_over" in place.facts:  # it leans there as it does either side: Dover's bends lean 24 degrees
+        over = race_track.raised_since(place, xy, ("straight_over",))
+        off_ground &= ~over
+        e = sec.leaning_on(c["s"], e, over, job.circuit)
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
     if unread.any():
         e = wrap.back(sec.no_outward_guess(wrap.s, wrap.out(e), wrap.out(unread), wrap.out(bend)))

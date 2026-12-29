@@ -45,6 +45,10 @@ FACTS = {
     # The 1 m heights show the banking, and the road leans as they have it, up to this.
     "steep_banks": {"most_deg": 24, "source": "NASCAR's published banking (Wikipedia)", "licence": "none needed: a fact",
                     "estimated": False},
+    # The heights keep part of the Monster Bridge, whose seats are over the third turn (racingcircuits.info), as ground: a
+    # metre high and 16 m long, straight up and down at both ends.
+    "straight_over": [{"line": [[-75.5322889, 39.1899681], [-75.5322251, 39.1896658]],
+                       "source": "The USGS's 1 m heights", "licence": "none needed: a fact", "estimated": False}],
     # An oval has no ripple strips by rule.
     "oval": {"value": True, "source": "NASCAR's list of its tracks (Wikipedia)", "licence": "none needed: a fact", "estimated": False},
     "barriers_complete": {"value": True, **OWN},

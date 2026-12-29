@@ -451,6 +451,14 @@ def eased(s: np.ndarray, values: np.ndarray, ease_m: float = WIDTH_EASE_M) -> np
     return uniform_filter1d(values.astype(float), size=size, mode="nearest")
 
 
+def leaning_on(s: np.ndarray, e: np.ndarray, over: np.ndarray, closed: bool) -> np.ndarray:
+    """The camber `e` with the stations in `over`, where it can't be read, going evenly from what it is before them to what
+    it is after them, over the start line too on a lap."""
+    if over.all() or not over.any():
+        return e
+    return np.where(over, np.interp(s, s[~over], e[~over], period=s[-1] if closed else None), e)
+
+
 def off_ground_factor(s: np.ndarray, mask: np.ndarray, ease_m: float = WIDTH_EASE_M) -> np.ndarray:
     """0 on every station of `mask`, 1 from `ease_m` away, eased between: what the DEM's camber is multiplied by where
     the DEM beside the road isn't the road (a bridge deck, a tunnel, a hump bridged under a crossing road). The mask
