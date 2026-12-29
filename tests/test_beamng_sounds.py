@@ -4,8 +4,9 @@ import json
 
 import numpy as np
 import pytest
+import shapely
 
-from mapcreator.core.beamng import sounds, turn_over, water
+from mapcreator.core.beamng import ground, sounds, turn_over, water
 
 
 @pytest.mark.parametrize("look, trees, is_", [
@@ -25,14 +26,30 @@ def test_a_country_sounds_like_its_trees(look, trees, is_):
 def test_a_river_is_heard_along_both_its_banks_and_a_pond_isn_t():
     line = np.array([[0, 0, 5, 8], [0, 30, 4, 8], [0, 44, 3, 12.0]])
     objects = [*water.river("water_1", line, water.RIVER), *water.river("water_2", line, water.POND), {"class": "WaterPlane", "name": "sea"}]
-    text = sounds.rivers("here", objects)
+    text = sounds.waters("here", objects)
     river, = map(json.loads, text.splitlines())
     at = np.array([[n["x"], n["y"], n["z"]] for n in river["nodes"]])
     assert at[:2].tolist() == [[-4, 0, 5], [4, 0, 5]] and at[-2:].tolist() == [[-6, 44, 3], [6, 44, 3]]
     assert np.diff(at[::2, 1]).max() <= 11 and river["eventNameA"] == sounds.RIVER and river["name"] == "water_1_0"
-    assert sounds.rivers("here", objects[-1:]) == ""
+    assert sounds.waters("here", objects[-1:]) == ""
     over, = map(json.loads, turn_over.turned("dynamicAudioEmitters/ribbonData.audioSFX.json", text).splitlines())
     assert [n["x"] for n in over["nodes"]] == [-n["x"] for n in river["nodes"]] and over["nodes"][0]["depth"] == 10
+
+
+@pytest.mark.parametrize("cell", [1, 4])
+def test_the_open_sea_is_heard_along_its_shore_and_a_dock_isn_t(cell):
+    grid = ground.Grid(-1000.0, -500.0, cell, 2000 // cell)
+    x, y = grid.points()
+    top = np.where((y < 0) | (np.abs(x) < 40) & (y < 600), -3.0, 2.0)  # the sea to the south, with a dock 80 m wide
+    line, other = sorted(sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 100), (600, 100)]).buffer(sounds.HEARD_M)), key=lambda at: at[0, 0])
+    for at, (west, east) in ((line, (-990, -40)), (other, (40, 990))):
+        assert np.abs(at[:, 1]).max() < 40 and at[:, 0].min() == pytest.approx(west, abs=30) and at[:, 0].max() == pytest.approx(east, abs=30)
+    assert not sounds.shores(grid, top, -0.5, shapely.LineString([(-600, 1000), (600, 1000)]).buffer(sounds.HEARD_M))
+    assert not sounds.shores(grid, top + 9, -0.5, shapely.box(-1000, -500, 1000, 1500))
+    _, heard = map(json.loads, sounds.waters("here", water.river("water_1", np.array([[0, 0, 5, 8], [0, 30, 4, 8]]), water.RIVER), [line], -0.5).splitlines())
+    n = np.array([[p["x"], p["y"], p["z"]] for p in heard["nodes"]])
+    assert {heard[f"eventName{k}"] for k in "AFBRL"} == {sounds.WAVES} and (n[:, 2] == -0.5).all()
+    assert np.hypot(*(n[::2] - n[1::2])[:, :2].T) == pytest.approx(sounds.SHORE_WIDE_M, abs=0.1) and np.hypot(*np.diff(n[::2, :2], axis=0).T).max() < 30
 
 
 def test_a_town_hums_where_its_roofs_stand_close_together_and_a_shopping_centre_doesn_t():

@@ -2425,7 +2425,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
     cover = _grass(level, scene, first.look, land.names)
-    town = _sounds(level, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
+    town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
     spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
 
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
@@ -2500,12 +2500,14 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 
 
-def _sounds(level: Level, roads: list[OneRoad], houses: list[Mesh], look: grass.Look, trees: dict[str, int], waters: list[dict]) -> list[dict]:
-    """The files that name the game's own sounds for this country and its rivers. Returns the boxes over its towns."""
+def _sounds(level: Level, land: Land, roads: list[OneRoad], houses: list[Mesh], look: grass.Look, trees: dict[str, int], waters: list[dict]) -> list[dict]:
+    """The files that name the game's own sounds for this country, its rivers and its sea. Returns the boxes over its towns."""
     if trees:  # the game plays the wind from them
         strip = shapely.union_all([shapely.buffer(shapely.LineString(r.route.xy).simplify(5), reach.SCENERY_M) for r in roads])
         level.put(sounds.FOREST, sounds.forest(sounds.country(look.key, trees, strip.area / 1e4)))
-    if heard := sounds.rivers(level.name, waters):
+    near = shapely.union_all([shapely.buffer(shapely.LineString(r.route.xy).simplify(5), sounds.HEARD_M) for r in roads])
+    shore = [] if land.sea is None else sounds.shores(land.grid, land.top, land.sea, near)
+    if heard := sounds.waters(level.name, waters, shore, land.sea or 0.0):
         level.put(sounds.RIVERS, heard)
     return sounds.towns(_corners(m for m in houses if m.name.startswith("BUILDING_ROOF")))
 
