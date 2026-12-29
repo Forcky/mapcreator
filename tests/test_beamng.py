@@ -493,6 +493,12 @@ def test_a_strip_covers_the_squares_with_their_middle_in_it():
     assert (found[within(bend[:4], 3.9)] == 9).all()  # the higher one
 
 
+def test_a_square_is_under_water_where_most_of_it_is():
+    wet = np.zeros((5, 5), bool)
+    wet[1:3, 1:4] = True  # posts
+    assert np.argwhere(ground.mostly(wet)).tolist() == [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2]]
+
+
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
     def box(x, y):
         return formats.Part("m", np.array([[x, y, 0.0], [x + 1, y, 0], [x, y + 1, 0]]), np.tile([0.0, 0, 1], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
@@ -1119,7 +1125,7 @@ def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
     assert [n["triggerType"] for n in book["pacenotes"][:3]] == [rally.AT_ONCE, rally.IN_TIME, rally.IN_TIME]
     end, stop = (np.array(p["pos"]) for p in (book["pacenotes"][-1]["pacenoteWaypoints"][-1], json.loads(
         (folder / "rallyStage/forward/race.race.json").read_text())["startPositions"][-1]))
-    assert 1 < stop[0] - end[0] < 4  # the last note ends before the stop control: the game sees no road past it
+    assert 3 < stop[0] - end[0] < 6  # the last note ends before the stop control: the game sees no road past it
     book["pacenotes"].reverse()
     notes.write_text(json.dumps(book))
     (folder / "rallyStage/reverse/info.json").unlink()

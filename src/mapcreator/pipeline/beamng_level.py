@@ -60,10 +60,10 @@ POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SP
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
 SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
-# The terrain's materials that are out of sight, where no grass grows: under the road and all that's paved, and under a side
-# road, sealed or not. That's only drawn on the ground, and it's the ground a car feels there.
-UNDER, UNDER_SEAL, UNDER_GRAVEL = "under_road", "under_side_road", "under_side_road_gravel"
-FEELS = {UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL"}
+# The terrain's materials where no grass grows: under the road and all that's paved, under a side road, sealed or not (that's
+# only drawn on the ground, and it's the ground a car feels there), and the bed of any water.
+UNDER, UNDER_SEAL, UNDER_GRAVEL, UNDER_WATER = "under_road", "under_side_road", "under_side_road_gravel", "under_water"
+FEELS = {UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL", UNDER_WATER: "DIRT"}
 SOFT_MODELS = ("GRASS", "DIRT", "SAND", "SNOW")  # what such a road is painted over: the rest is paved
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal", "ASPHALT"), ("paddock_concrete", "CONCRETE"),
@@ -398,6 +398,7 @@ SEA_M, SEA_M2 = 1.5, 20_000.0  # level water this low over the sea, and this lar
 SEA_NEAR_M = 0.3  # other water this little higher or lower than the sea is part of it
 SEA_FAR_M, SEA_OVER_M = 1.5, 0.15  # the far country's sea is this near it, and lies this far under
 SEA_CLEAR_M, SEA_SHARE = 0.2, 0.02  # the sea has no end: only where the road is this far over it, and this little dry ground isn't
+WET_M = 0.05  # ground this far under water is its bed
 HELD = 0.8  # a pond of which the game's own water holds less than this is drawn as the ordinary track's
 
 
@@ -556,6 +557,8 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         hard = (ground.middles(grid, hard) < 255) | ndimage.binary_dilation(np.isfinite(ground.rasterise(grid, hard)[0]), np.ones((3, 3), bool)) & np.isfinite(laid)
     else:
         hard = ground.squares(grid, hard)
+    surface = ponds if sea is None else np.fmax(ponds, sea)
+    layers[ground.mostly(np.nan_to_num(surface, nan=-np.inf) > z + WET_M)] = names.index(UNDER_WATER)
     layers[hard] = names.index(UNDER)
     layers[holes] = formats.HOLE
 
@@ -605,7 +608,8 @@ def _layer(level: Level, name: str) -> str:
 def _source(layer: str) -> tuple[str, int]:
     """Which of our ground's materials a layer of the terrain looks like, and the state of the snow on it."""
     plain = snow.base(layer)
-    return "terrain" if plain in (UNDER, *FEELS) else plain, int(layer.rpartition(snow.SUFFIX)[2]) if plain != layer else snow.BARE
+    looks = "terrain_bare" if plain == UNDER_WATER else "terrain" if plain in (UNDER, *FEELS) else plain
+    return looks, int(layer.rpartition(snow.SUFFIX)[2]) if plain != layer else snow.BARE
 
 
 def _feels(layer: str) -> str:

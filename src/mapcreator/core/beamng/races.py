@@ -20,7 +20,9 @@ from mapcreator.core.beamng import formats, timed_runs
 KIND = "aiRace"
 GATE_EVERY_M, MOST_GATES = 180.0, 60  # as far apart as the game's own mostly are, but for a long road
 CARS, MOST_CARS = 3, 9  # against how many, if the player doesn't say, and the most they may ask for
-AGGRESSION, SKILL = 0.9, 1  # how fast they take a bend, and how well they use the road's width: the middle of the game's own
+# How fast they take a bend, how well they use the road's width, and by how much each car differs. The middle of the game's own
+# is 0.9, 1 and 1. On a road 6.4 m wide no car finished with those, as a skill of 1 is a line right along the edge; with these all did.
+AGGRESSION, SKILL, DIFFER = 0.7, 0.6, 0.5
 STARS = {"finishBronze": True, "finishSilver": True, "finishGold": True}  # third, second and first
 GRID = "Racer Start"  # with a number: the game fills the grid by it, and puts the player last
 OFF_ROAD_M = 40.0  # a gate further than this from a road leaves the computer's cars without a way
@@ -38,7 +40,7 @@ def files(gates: Sequence[timed_runs.Gate], grid: Sequence[tuple[np.ndarray, np.
     most = min(len(grid) - 1, MOST_CARS)
     data = {"raceFile": f"/gameplay/missions/{level}/{KIND}/{key}/race.race.json", "lapCount": max(laps, 1), "mapPreviewMode": "navgraph",
             "startText": words, "useGroundmarkers": False, "racerCount": min(CARS, most), "minRacerCount": 1, "maxRacerCount": most,
-            "racerAggression": AGGRESSION, "racerSkill": SKILL, "racerRandomnessScale": 1, "racerAwareness": True, "racerRubberbandMode": False,
+            "racerAggression": AGGRESSION, "racerSkill": SKILL, "racerRandomnessScale": DIFFER, "racerAwareness": True, "racerRubberbandMode": False,
             "racerRough": False, "smartStartPlace": True, "playerStartIndex": 0, "vehicleGroupActive": False, "shuffleGroup": False,
             "vehicleGroupByClassActive": False, "vehiclePerformanceOffset": 5, "goalLaps": max(laps, 1),
             "goalTime": round(seconds * max(laps, 1) * timed_runs.MEDALS[1][1]), "goalCollisionsLimit": 1, "goalCollisionsTarget": 5,
