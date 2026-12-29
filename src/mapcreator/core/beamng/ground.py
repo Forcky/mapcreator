@@ -255,6 +255,14 @@ def strip(xy: np.ndarray, half_m: float, z: float = 0.0) -> np.ndarray:
     return np.dstack([corners, np.full(corners.shape[:2], z)])[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3, 3)
 
 
+def mostly(posts: np.ndarray) -> np.ndarray:
+    """The squares with at least two of their four `posts` so, each at the place of its south-west post."""
+    n = posts.astype(np.uint8)
+    n[:-1] += posts[1:]
+    n[:, :-1] += n[:, 1:].copy()
+    return n >= 2
+
+
 def middles(grid: Grid, tri: np.ndarray, value: np.ndarray | None = None) -> np.ndarray:
     """What `rasterise` has of the triangles' values at the middle of every square, by its south-west post: 255 where there's none."""
     return rasterise(Grid(grid.x0 + grid.cell / 2, grid.y0 + grid.cell / 2, grid.cell, grid.size), tri, value)[1]
