@@ -45,4 +45,7 @@ FACTS = {
     "barriers_complete": {"value": True, **OWN},
     "barriers": [{"id": "outside", "kind": "concrete", **OWN, "line": WALL}],
     "debris_fences": [{"id": "outside_fence", **OWN, "line": WALL}],
+    # The Capital and Dogwood grandstands, which OpenStreetMap has as stadiums.
+    "stands": [{"way": k, "source": "The raceway's seating plan (richmondraceway.com)", "licence": "none needed: a fact",
+                "estimated": False} for k in (452377297, 708745792)],
 }

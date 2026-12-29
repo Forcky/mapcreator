@@ -267,7 +267,7 @@ def _in_stands(ctx: Context) -> list[spectators.Group]:
     share = min(STAND_SHARE, STAND_MAX / total) if total else 0.0
     out = []
     for r, all_ in zip(records, seats):
-        rng = np.random.default_rng(r["way"] % 2**31)
+        rng = np.random.default_rng((r["way"] + r.get("piece", 0)) % 2**31)
         p = all_[rng.random(len(all_)) < share]
         a, z = np.asarray(r["front"], dtype=float)
         p = p[np.argsort((p[:, :2] - a) @ (z - a), kind="stable")]

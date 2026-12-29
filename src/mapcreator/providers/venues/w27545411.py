@@ -60,4 +60,7 @@ FACTS = {
     "barriers_complete": {"value": True, **OWN},
     "barriers": [{"id": "outside", "kind": "concrete", "instead_of": [342868473], **OWN, "line": WALL}],
     "debris_fences": [{"id": "outside_fence", **OWN, "line": WALL}],
+    # Grandstands I to IV, which OpenStreetMap has as plain buildings, "Section 1" to "Section 4".
+    "stands": [{"way": k, "source": "The speedway's seating plan (TicketIQ)", "licence": "none needed: a fact", "estimated": False}
+               for k in (265375511, 265375512, 265375513, 265375514)],
 }

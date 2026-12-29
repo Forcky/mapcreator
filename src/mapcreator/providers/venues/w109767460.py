@@ -78,4 +78,7 @@ FACTS = {
     "barriers_complete": {"value": True, **OWN},
     "barriers": [{"id": "outside", "kind": "concrete", **OWN, "line": WALL}],
     "debris_fences": [{"id": "outside_fence", **OWN, "line": WALL}],
+    # The grandstand along the front straight, which OpenStreetMap has as a stadium.
+    "stands": [{"way": 562770453, "source": "The raceway's seating plan (Speedway Digest)", "licence": "none needed: a fact",
+                "estimated": False}],
 }
