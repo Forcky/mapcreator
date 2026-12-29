@@ -957,8 +957,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
 
-    data = usual_roads.on(osm_roads.for_bbox(_bbox(job, 0.02), settings), region.rules.usual)
+    data = region.read(osm_roads.for_bbox(_bbox(job, 0.02), settings))
     tracks, routable = tracks_for(_bbox(job, 0.02), settings)
+    tracks = region.read(tracks)
     to_xy = region.to_xy()
     wx, wy = to_xy.transform([w.lon for w in job.waypoints], [w.lat for w in job.waypoints])
     # On the roads and the tracks, along the preview's path where it has one; then the roads and the tracks it uses
@@ -1125,10 +1126,10 @@ def _road_nodes(data: dict, region, settings: Settings,
     answering)."""
     try:
         if settings.osm_index:
-            found_nodes = osm_roads.road_nodes_for_bbox(bbox, settings)
+            found_nodes = region.read(osm_roads.road_nodes_for_bbox(bbox, settings))
         else:  # the roads answer in hand, and the tracks' gates and fords from the service query (cached)
             found_nodes = osm_roads.merge_nodes(osm_index.as_indexed_nodes(data),
-                                                osm_roads.track_nodes_for_bbox(bbox, settings))
+                                                region.read(osm_roads.track_nodes_for_bbox(bbox, settings)))
     except osm_roads.INDEX_ERRORS:
         return None, "the OSM index was built before traffic signals and other tagged road nodes were kept: rebuild it"
     except httpx.HTTPError:
@@ -1146,7 +1147,7 @@ def _street_details(region, settings: Settings,
     `{"stops": [{"id", "xy", "tags"}], "bans": [{"id", "via", "from", "to", "tags"}]}`, positions in the region's CRS;
     or None and why not (an OSM index built before they were kept, or Overpass not answering)."""
     try:
-        elements = osm_roads.street_details_for_bbox(bbox, settings)["elements"]
+        elements = region.read(osm_roads.street_details_for_bbox(bbox, settings))["elements"]
     except osm_roads.INDEX_ERRORS:
         return None, "the OSM index was built before bus stops and turn bans were kept: rebuild it"
     except httpx.HTTPError:
@@ -1292,7 +1293,7 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     m = LINES_MARGIN_DEG
     bbox = (float(min(lon)) - m, float(min(lat)) - m, float(max(lon)) + m, float(max(lat)) + m)
     try:
-        service = osm_roads.service_ways_for_bbox(bbox, settings)
+        service = region.read(osm_roads.service_ways_for_bbox(bbox, settings))
         service = moved.on(service) if moved is not None else service
     except osm_roads.INDEX_ERRORS:
         why = "the OSM index was built before driveways, service roads and tracks were kept: rebuild it"
@@ -1427,7 +1428,7 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
     m = LINES_MARGIN_DEG
     bbox = (float(min(lon)) - m, float(min(lat)) - m, float(max(lon)) + m, float(max(lat)) + m)
     try:
-        lines = osm_roads.railways_and_paths_for_bbox(bbox, settings)
+        lines = region.read(osm_roads.railways_and_paths_for_bbox(bbox, settings))
         lines = moved.on(lines) if moved is not None else lines
     except osm_roads.INDEX_ERRORS:
         why = "the OSM index was built before railways and paths were kept: rebuild it"

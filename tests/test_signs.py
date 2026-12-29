@@ -284,7 +284,7 @@ def _drawn(monkeypatch, found, **kw):
     faces = []
     real = signs._draw_sign
 
-    def spy(b, p, bottom, kind, facing, arrow_right=True):
+    def spy(b, p, bottom, kind, facing, arrow_right=True, look=""):
         faces.append({"kind": kind, "e": p.e, "n": p.n, "facing": np.round(signals._unit(facing), 3).tolist(),
                       "arrow_right": arrow_right, "own": p.own, "bottom": bottom})
         real(b, p, bottom, kind, facing, arrow_right)

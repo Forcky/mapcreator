@@ -8,6 +8,7 @@ import json
 import numpy as np
 import pytest
 
+from mapcreator import regions
 from mapcreator.core import ai_line, kn5, mesh, stage_boards, validate
 from mapcreator.core import centreline as cl
 from mapcreator.core import profile as pf
@@ -283,7 +284,7 @@ def test_the_track_stage_gives_each_layout_its_own_boards_and_the_validator_chec
     rev = np.concatenate([m.positions for m in boards["reverse"].meshes])
     assert fwd.shape == rev.shape and not np.allclose(np.sort(fwd, axis=0), np.sort(rev, axis=0))
 
-    board_scene = track_stage._board_scene(boards, frame, tmp_path)
+    board_scene = track_stage._board_scene(boards, frame, tmp_path, regions.TASMANIA)
     names = sorted({m.material for m in meshes}) + list(board_scene.materials)
     mats = [kn5.Kn5Material(n, textures={"txDiffuse": "a.dds"}) for n in names]
     index = {n: i for i, n in enumerate(names)}

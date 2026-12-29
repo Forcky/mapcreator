@@ -294,6 +294,12 @@ def atlas() -> Image.Image:
     return img.resize((w, h), Image.BOX)  # an area average: no ringing past the colours drawn
 
 
+def shares() -> dict[str, tuple[float, float, float, float]]:
+    """Where each face is in the atlas, in shares of it."""
+    w, h = (CELL_PX / side for side in ATLAS_SIZE)
+    return {kind: (i * w, j * h, (i + 1) * w, (j + 1) * h) for kind, (i, j) in CELLS.items()}
+
+
 def materials() -> dict[str, Material]:
     """The scene materials, all on the one atlas (saved under `TEXTURE`), with their KN5 values and night values."""
     return {name: Material(name, TEXTURE, properties=dict(KN5_PROPERTIES), night_diffuse=NIGHT_DIFFUSE[name])

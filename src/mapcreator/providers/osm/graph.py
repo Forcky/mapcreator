@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from pyproj import Transformer
 from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
 
 from mapcreator.job import MAX_SNAP_M
 from mapcreator.providers.osm.overpass import RACEWAY, public_service
@@ -37,6 +37,8 @@ ON_NODE_M = 1.0
 # road's own seal, so a point that misses a road's middle by a metre or two isn't up the side street that ends there,
 # to be driven into and back out of. (A two-lane road's half width, with room for a turning lane.)
 AT_JUNCTION_M = 8.0
+# A network of roads too big to be a piece cut off from the rest: about GraphHopper's own `prepare.min_network_size`, 200.
+NETWORK_NODES = 200
 
 # Mild preference for bigger roads, so a route between sparse waypoints follows
 # the main road rather than a parallel residential street of equal length.
@@ -337,12 +339,47 @@ def usable(g: RoadGraph) -> np.ndarray:
 def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNAP_M) -> Route:
     """Shortest class-weighted route through the waypoints in order, respecting one-way rules, on the ways a route may
     use (`refusal`). A waypoint with none of those within `max_snap_m` raises: by name when a refused way is in reach
-    (`refusal_message`), else with the distance to the nearest usable one."""
+    (`refusal_message`), else with the distance to the nearest usable one.
+
+    Where no road joins two of them, one is likely on a piece of street that private or one-way roads cut off from every
+    other. The map page's router (GraphHopper) puts no point on such a piece, so the points go where it had them: on the
+    nearest road of the one network that joins most of the rest (`_joined`)."""
+    points, ok = np.asarray(waypoints_xy, dtype=float), usable(g)
+    try:
+        return _route(g, points, ok, ok, max_snap_m)
+    except RouteError as e:
+        if e.kind != "no_connection":
+            raise
+        joined, at = _joined(g, ok), [_nearest_segment(g, p, ok)[0] for p in points]
+        if not joined.any() or joined[at].all() or any(g.ways[g.seg_way[k]]["tags"].get("highway") == RACEWAY for k in at):
+            raise  # a racing circuit's points stay on it
+        try:
+            return _route(g, points, ok, joined, max_snap_m)
+        except RouteError:
+            raise e from None
+
+
+def _joined(g: RoadGraph, ok: np.ndarray) -> np.ndarray:
+    """Per segment: whether it's in the largest part of the roads a route may use (`ok`) where every place can be driven
+    to from every other: none, where even that has fewer than NETWORK_NODES."""
     n = len(g.xy)
-    ok = usable(g)
+    fwd, rev = ok & g.seg_fwd, ok & g.seg_rev
+    u = np.concatenate([g.seg_a[fwd], g.seg_b[rev]])
+    v = np.concatenate([g.seg_b[fwd], g.seg_a[rev]])
+    _, part = connected_components(coo_matrix((np.ones(len(u)), (u, v)), shape=(n, n)), directed=True, connection="strong")
+    size = np.bincount(part)
+    if size.max() < NETWORK_NODES:
+        return np.zeros(len(ok), dtype=bool)
+    largest = part == size.argmax()
+    return ok & largest[g.seg_a] & largest[g.seg_b]
+
+
+def _route(g: RoadGraph, waypoints_xy: np.ndarray, ok: np.ndarray, near: np.ndarray, max_snap_m: float) -> Route:
+    """`route`, on the segments `ok` marks, with each waypoint on the nearest of those `near` marks."""
+    n = len(g.xy)
     seg_len = np.hypot(*(g.xy[g.seg_b] - g.xy[g.seg_a]).T)
     factor = np.array([_factor(g.ways[wi]["tags"]) for wi in g.seg_way])
-    snapped = [_nearest_segment(g, p, ok) for p in np.asarray(waypoints_xy, dtype=float)]
+    snapped = [_nearest_segment(g, p, near) for p in waypoints_xy]
     raceway = np.array([g.ways[wi]["tags"].get("highway") == RACEWAY for wi in g.seg_way], dtype=bool)
     if all(raceway[k] and dist <= max_snap_m for k, _, _, dist in snapped):
         factor = np.where(raceway, factor, np.maximum(factor, OFF_RACEWAY_FACTOR))
@@ -370,7 +407,7 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
     xy = [g.xy]
     virtual = []
     on_segment: dict[int, list[tuple[float, int]]] = {}
-    for j, p in enumerate(np.asarray(waypoints_xy, dtype=float)):
+    for j, p in enumerate(waypoints_xy):
         k, t, proj, dist = snapped[j]
         if dist > max_snap_m:
             kr, _, _, dist_r = _nearest_segment(g, p, ~ok)

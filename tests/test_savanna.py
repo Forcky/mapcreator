@@ -76,7 +76,7 @@ def test_the_look_draws_dry_grass_and_no_other_look_changes():
            for end, verge in (("", "grass"), ("_fading", "verge_fading"), ("_straw", "verge_savanna"),
                                ("_straw_town", "verge_fading"))},
         "temperate_dry": "verge_savanna", "temperate_dry_town": "verge_fading", "arid": "verge_arid",
-        "savanna": "verge_savanna", "europe": "grass"}
+        "savanna": "verge_savanna", "europe": "grass", "mediterranean": "verge_savanna"}
     for name in ("ground_savanna", "verge_savanna"):
         r, g, b = textures.mean_colour(textures.LIBRARY[name]())
         assert r > g > b  # straw, not green

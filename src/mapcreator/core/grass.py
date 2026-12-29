@@ -636,12 +636,15 @@ def _straw_look(look: Look) -> Look:
 
 TEMPERATE_DRY = replace(TEMPERATE, key="temperate_dry", plants="temperate", verge="verge_savanna", roads="_dry",
                         summer=DRY, textures={PASTURE: "ground_fading"})
+# Round the Mediterranean (`regions.cyprus`): as straw as the temperate mainland's summer, and pale stone in the cuttings.
+MEDITERRANEAN = replace(_straw_look(TEMPERATE), key="mediterranean", plants="temperate")
+MEDITERRANEAN = replace(MEDITERRANEAN, textures={**MEDITERRANEAN.textures, CUT: "ground_cut_grey"})
 GREEN_LOOKS = (TASMANIA, TASMANIA_HEATH, TEMPERATE)
 _STRAW_LOOKS = (*map(_straw_look, GREEN_LOOKS), TEMPERATE_DRY)
 # A straw look on a road mostly in town: its verge is as green as the lawns behind it (`in_town`).
 _TOWN_LOOKS = tuple(replace(look, key=look.key + "_town", verge="verge_fading", roads="_fading") for look in _STRAW_LOOKS)
 LOOKS = {look.key: look for look in (*GREEN_LOOKS, *map(_faded_look, GREEN_LOOKS), *_STRAW_LOOKS, *_TOWN_LOOKS, ARID,
-                                     SAVANNA_LOOK, EUROPE)}
+                                     SAVANNA_LOOK, EUROPE, MEDITERRANEAN)}
 TOWN_SHARE = 0.4  # of the ground beside the road, for it to be mostly in town; the rest is often trees over houses
 
 
@@ -654,7 +657,7 @@ def in_month(look: Look, state: int) -> Look | None:
     """The look whose textures a track built in `look` takes while its grass is GREEN, FADING or STRAW; None for a look
     whose grass is the same all year (the arid one and the savanna's)."""
     green = LOOKS[look.plants or look.key]
-    if green not in GREEN_LOOKS or look is EUROPE:
+    if green not in GREEN_LOOKS or look in (EUROPE, MEDITERRANEAN):
         return None
     found = cured(green, DRY if state == STRAW and look.summer == DRY else state)
     return LOOKS[found.key + "_town"] if look in _TOWN_LOOKS and state >= STRAW else found
