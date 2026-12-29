@@ -358,6 +358,7 @@ how the game's own levels do it.
     face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
   - It ends past the lip of its bank, or a car hits the ground's edge as a step.
   - The route's own bridges are the track's, and get no second deck.
+  - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.

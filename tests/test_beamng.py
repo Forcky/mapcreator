@@ -1112,6 +1112,25 @@ def test_a_side_road_s_bridge_goes_from_bank_to_bank():
     assert not side_bridges.find([dataclasses.replace(w, bridge=False) for w in ways], creek)
 
 
+def test_no_barrier_of_a_side_road_s_bridge_stands_on_the_route_s_lanes():
+    """A bridge that leaves a road along x at a flat angle, over a creek."""
+    s = np.arange(-100.0, 101)
+    route = beamng_level.Route({"s": s + 100, "xy": np.column_stack([s, 0 * s]), "z": 0 * s, "bridge": s > 0, "tunnel": s > 999},
+                               {"half_left": np.where(s < 0, 3.5, 7.0), "half_right": np.full(len(s), 3.0)}, LocalFrame(0, 0, 0))
+    lanes = route.lanes((0, 0), 30, 0.5)
+    assert lanes.bounds == pytest.approx((-30, -3.5, 30, 7.5)) and lanes.area == pytest.approx(30 * 7.5 + 30 * 11, abs=4)
+    ways = [a_way([(0, 0), (40, 14), (80, 50)], (1, 2, 3), bridge=True), a_way([(80, 50), (120, 90)], (3, 4))]
+    b, = side_bridges.find(ways, lambda xy: np.where((xy[:, 0] > 5) & (xy[:, 0] < 75), -6.0, 0.0), {1: (0.0, 5.0)})
+
+    def on_lanes() -> int:
+        _, concrete, steel = side_bridges.pieces(b)
+        up = np.concatenate([p.pos for p in (*concrete, *steel)])
+        return int(shapely.contains_xy(route.lanes((0, 0), 60), *up[up[:, 2] > 0.3, :2].T).sum())
+    assert on_lanes() > 0
+    b.open_to = shapely.union(b.open_to, route.lanes((0, 0), 60, 0.5))
+    assert on_lanes() == 0
+
+
 def test_a_side_road_s_deck_doesn_t_burst_tyres():
     # In the game a tyre pressed 3 cm into the asphalt was pushed on down by its underside, and all four burst.
     ways = [a_way([(-60, 0), (-10, 0)], (1, 2)), a_way([(-10, 0), (10, 0)], (2, 3), bridge=True), a_way([(10, 0), (60, 0)], (3, 4))]

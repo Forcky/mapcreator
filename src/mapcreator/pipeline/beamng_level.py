@@ -152,6 +152,7 @@ STANDS_M = 1.0  # what's no further than this over the ground or under it stands
 FAR_OFF_M = 1e6  # a height a post, so no infinity
 POSTS_AT_ONCE = 1 << 20  # of the terrain that are levelled together
 MOST_KM = 3000.0  # of side roads: a long road through a city has several times that round it, and those furthest off are left out
+LEAVES_M, BARRIER_OFF_M = 60.0, 0.5  # so far from where a side road's bridge leaves it, the route's lanes stay clear of its barriers, by this much
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -1341,9 +1342,15 @@ class Mapped:
         """The decks that the side roads need over ground of the heights `z`."""
         half = max(float(np.max(r.sec["half_left"] + r.sec["half_right"])) for r in roads) / 2
         near, road_z = [shapely.LineString(r.route.xy).simplify(0.1) for r in roads], _route_z(roads)
-        return side_bridges.find(self.ways, lambda xy: grid.height(z, xy), {
-            n: (float(road_z(xy[None])[0]), half) for w in self.ways for n, xy in zip(w.nodes, w.line)
-            if n in self.of_route and min(line.distance(shapely.Point(xy)) for line in near) < JOINS_M})
+        at = {n: xy for w in self.ways for n, xy in zip(w.nodes, w.line)
+              if n in self.of_route and min(line.distance(shapely.Point(xy)) for line in near) < JOINS_M}
+        found = side_bridges.find(self.ways, lambda xy: grid.height(z, xy), {n: (float(road_z(xy[None])[0]), half) for n, xy in at.items()})
+        # One that leaves the route at a flat angle lies across its lanes for some way, and there no barrier may stand on them.
+        for b in found:
+            for n in {n for i in b.ways for n in self.ways[i].nodes} & at.keys():
+                k = int(np.argmin(shapely.distance(near, shapely.Point(at[n]))))
+                b.open_to = shapely.union(b.open_to, roads[k].route.lanes(at[n], LEAVES_M, BARRIER_OFF_M))
+        return found
 
     def on_land(self, beside: float):
         """Where a side road runs on the ground, in plan, and as far as `beside` past its edges: a causeway through a lake, say."""
@@ -1557,6 +1564,17 @@ class Route:
 
     def nearest(self, at) -> int:
         return int(np.hypot(*(self.xy - at[:2]).T).argmin())
+
+    def lanes(self, at, reach_m: float, more_m: float = 0.0) -> shapely.Geometry:
+        """Its lanes in plan for `reach_m` each way from the place nearest to `at`, `more_m` wider on both sides."""
+        k = np.flatnonzero(np.abs(self.s - self.s[self.nearest(at)]) <= reach_m)
+        if len(k) < 2:
+            return shapely.Polygon()
+        left = np.column_stack([-self.ahead[k, 1], self.ahead[k, 0]])
+        edges = [self.xy[k] + side * left * (self.sec[half][k] + more_m)[:, None] for side, half in ((1, "half_left"), (-1, "half_right"))]
+        a, b = edges
+        quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1))
+        return shapely.union_all(shapely.make_valid(quads))
 
     def at_station(self, station_m: float) -> int:
         return int(np.abs(self.s - station_m).argmin())
