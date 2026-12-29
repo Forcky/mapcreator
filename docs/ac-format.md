@@ -698,6 +698,8 @@ The atlas, `extension/grass_fx/mapcreator.dds` (`core/grassfx.py`): 8 x 4 cells 
 
 It also checks there's **no hole in the ground** within 100 m of a road (`validate.ground_holes`), a failure: a car leaving the road there would fall through the world. The ground is every road, gravel and grass physics mesh. Its pieces meet along shared vertices, so an edge only one triangle has (its corners matched to the millimetre) is the world's edge, 700 m out, the edge of a piece lying over another, or a hole's. Each such edge near a road is looked beyond, 2 cm out at a quarter, half and three quarters of its length, and some ground must cover every point, in plan. A piece lying over another, or a deck over the ground, passes; only a real gap fails. The road meshes count wherever they are, so this covers the stubs, roundabouts and crossing roads as well as the route. The railways and paths under the route's bridges, and the footbridges and rail bridges, are visual meshes laid on the ground (`core.rail_and_paths`), so it's the terrain under them that's checked.
 
+And **no ground lies over the route's own lanes** (`validate.ground_over_road`), a failure too: above the middle of each triangle of the route's road, no grass or gravel stands 0.3 to 3 m up. Lower is a verge lapping an edge, and higher is a hill over a tunnel or another leg of the route on its bank.
+
 For the AI line it also checks:
 - distances strictly increase, and each spawn faces along the line;
 - every point is at least 1.0 m (the 1.2 m margin less 0.2 m) inside both edges: by its side distances, and on the road's triangles either side of it;

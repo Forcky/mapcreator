@@ -120,7 +120,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
     # Where the route comes back beside itself, neither leg reaches the other (`core.own_legs`).
     legs = own_legs.half_way(c["s"], c["xy"], c["heading"], c["z"], float(half.max()) + LEGS_BESIDE_M,
-                             closed=job.circuit)
+                             closed=job.circuit, grounded=_grounded(c))
     beside = any(np.isfinite(d).any() for d in legs.values())
     met = own_legs.met(c["s"], c["xy"], c["heading"], c["z"], _to_kerb(half), closed=job.circuit)
     kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None, met,
@@ -1010,6 +1010,12 @@ SURVEY_PAD_M = survey_core.DRIFT_M + 50.0  # the surveys are read this far round
 KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"
 PASSING = "passing_places.json"
+
+
+def _grounded(c) -> np.ndarray:
+    """The stations on no bridge and in no tunnel."""
+    no = np.zeros(len(c["s"]), bool)
+    return ~(np.asarray(c["bridge"] if "bridge" in c else no, bool) | np.asarray(c["tunnel"] if "tunnel" in c else no, bool))
 
 
 def _to_kerb(half: np.ndarray) -> np.ndarray:
