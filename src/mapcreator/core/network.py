@@ -39,8 +39,8 @@ ROAD = ("1ROAD", "1GRAVEL", "1DIRT", "1DAMP")
 GROUND = ("1GRASS", "GROUND_", "FARGROUND_", "HORIZON_")  # of those, the ground itself
 FAR = ("FARGROUND_", "HORIZON_")
 # Long things that run on from one road's country into the other's: each triangle goes by its own place.
-LONG = ("FENCE", "1WALL_FENCE", "RAIL_", "1WALL_RAIL", "1WALL_BANK", "POWER_WIRES", "TRAM_WIRES", "RAILWAY", "NOISE",
-        "RETAINING", "1WALL_RETAIN", "HEDGE", "1WALL_HEDGE", "TRACKTAPE_", "PARAPET", "1WALL_PARAPET", "1WALL_END")
+LONG = ("FENCE", "FENCING", "1WALL_FENCE", "RAIL_", "1WALL_RAIL", "1WALL_BANK", "POWER_WIRES", "TRAM_WIRES", "RAILWAY",
+        "NOISE", "RETAINING", "1WALL_RETAIN", "HEDGE", "1WALL_HEDGE", "TRACKTAPE_", "PARAPET", "1WALL_PARAPET", "1WALL_END")
 BUILDINGS = ("BUILDING_", "1WALL_BUILDINGS")
 
 

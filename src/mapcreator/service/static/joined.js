@@ -88,8 +88,15 @@ window.joinedRoads = ({ state, formatKm, remove }) => {
       item.append(mark, name, about, button);
       return item;
     }));
+    total(null);
+  }
+
+  // How far they go in all and how many there are, with the road being drawn if it can be built: `drawingM` metres long.
+  function total(drawingM) {
     const limit = state.config.joined_roads;
-    el.total.textContent = limit ? `${formatKm(lengthM())} of ${limit.max_length_km} km, and ${roads.length} of ${limit.max_roads} roads.` : "";
+    const n = roads.length + (drawingM === null ? 0 : 1);
+    el.total.textContent = limit ? `${formatKm(lengthM() + (drawingM || 0))} of ${limit.max_length_km} km, and ` +
+      `${n} of ${limit.max_roads} roads${drawingM === null ? "" : `, counting road ${n} below`}.` : "";
   }
 
   // ----- what app.js calls -----
@@ -105,5 +112,5 @@ window.joinedRoads = ({ state, formatKm, remove }) => {
     draw();
   }
 
-  return { all: () => roads, called, lengthM, set, show, draw };
+  return { all: () => roads, called, lengthM, total, set, show, draw };
 };
