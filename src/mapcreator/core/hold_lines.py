@@ -12,7 +12,7 @@ incoming traffic keeps to, or all of a one-way road, out to EDGE_M from its pavi
 most FLARE_M). A road that comes in at an angle has its line further back, by at most BACK_M, so that none of it is in
 the traffic it's for.
 
-**Another country's** give way lines may stand at every public side road (`unsigned`), and be of another size, or a row of
+**Another country's** give way lines, or its stop lines, may stand at every public side road (`unsigned`), and be of another size, or a row of
 triangles: 0.4 to 0.6 m across their feet and 0.6 to 0.7 m tall, their points to the driver who gives way (the Protocol on
 Road Markings to the European Agreement supplementing the Convention on Road Signs and Signals, 1973).
 
@@ -250,18 +250,22 @@ def ring_legs(mapped: dict, drawn: dict, xy, s, half_left, half_right, road, *, 
 RANK = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "road")
 
 
-def unsigned(found: Sequence[dict], signs: Sequence[dict], runs: Sequence[dict], run_at,
-             lower_only: bool = False) -> list[dict]:
-    """A give way at the mouth of each public side road that has no sign mapped, as signs.json would have one, but for a
-    road of a higher class than the route's own there: the route joins that one. `lower_only`: nor for one of the same class. `run_at(at_m)`: the route's run there."""
+def unsigned(found: Sequence[dict], signs: Sequence[dict], runs: Sequence[dict], run_at, lower_only: bool = False,
+             kind: str = "give_way", signals: Sequence = ()) -> list[dict]:
+    """A give way (or a stop, by `kind`) at the mouth of each public side road that has no sign mapped, as signs.json would
+    have one, but for a road of a higher class than the route's own there: the route joins that one. None where traffic
+    only leaves the route by it, nor within SIGNALS_M of the traffic `signals`. `lower_only`: nor for one of the same
+    class. `run_at(at_m)`: the route's run there."""
     have = {r.get("junction") for r in signs if r["kind"] in ("give_way", "stop") and r["on"] == "side_road"}
     out = []
     for j in found:
         side, own = (str((t.get("tags") or {}).get("highway") or "").removesuffix("_link")
                      for t in (j, runs[run_at(float(j["at_m"]))]))
+        if j.get("flow") == "out" or any(math.dist(j["xy"], at) < SIGNALS_M for at in signals):
+            continue
         if j.get("id") not in have and side in RANK and (
                 own not in RANK or RANK.index(side) >= RANK.index(own) + int(lower_only)):
-            out.append({"kind": "give_way", "on": "side_road", "junction": j.get("id")})
+            out.append({"kind": kind, "on": "side_road", "junction": j.get("id"), "at_m": j["at_m"], "xy": j.get("xy")})
     return out
 
 

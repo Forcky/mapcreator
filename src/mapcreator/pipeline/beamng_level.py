@@ -1916,10 +1916,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{length} in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
-        "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
+        "supportsTraffic": True, "supportsTimeOfDay": True, **_country(region),
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
-        "country": "United Kingdom" if region.key == "gb" else region.country,
-        "region": "europe" if region.north else "asiaPacific",  # by which the game picks its traffic's cars
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
     level.put("ATTRIBUTION.txt", _notes(work, title))
     level.put("side_roads.geojson", json.dumps(side_roads))
@@ -1961,6 +1959,15 @@ def _month_s_grass(work: WorkDir, look: grass.Look, month: int, scenes: list[Sce
     for s in scenes:
         s.materials |= {name: replace(m, texture=now[name]) for name, m in s.materials.items() if name in now}
     return grass.in_month(look, state)
+
+
+def _country(region: regions.Region) -> dict:
+    """What the game picks its traffic's cars and police by, and the rules they keep. Cars keep left here: `turn_over` changes that."""
+    america = region.country == "United States"
+    known = {"United States": "usa", "Germany": "germany", "France": "france"}.get(region.country)  # with police of their own
+    return {"country": f"levels.common.country.{known}" if known else "United Kingdom" if region.key == "gb" else region.country,
+            "region": "northAmerica" if america else "europe" if region.north else "asiaPacific",
+            "roadRules": {"rightHandDrive": True, "turnOnRed": america}}
 
 
 def _whereabouts(region, c) -> str:
