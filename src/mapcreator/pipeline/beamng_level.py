@@ -74,6 +74,7 @@ SNOW_MODEL = "SNOW"  # and of any of them where snow covers most of it (`snow.SH
 # The same for the road's damp stretches (`core.damp.STEPS`), whose grip falls in steps from dry to damp.
 DAMP_MODELS = {"DAMPA": "ASPHALT_OLD", "DAMPB": "ASPHALT_WET", "DAMPC": "ASPHALT_WET", "MOISTA": "GRAVEL_WET", "MOISTB": "GRAVEL_WET",
                "MUDDYA": "GRAVEL_WET", "MUDDYB": "GRAVEL_WET"}
+PAINT = 190, 226  # a picture's brightness from which whites are drawn in, and what pure white comes to: three quarters sent back
 RETRO = ("_retro", "_reflector")  # how the names of what shines back in headlights end: signs, posts' reflectors
 # The verges' own grass is greener than most ground beside it, which shows where no tufts stand on the edge between them:
 # how far (0 to 1) its colour goes to that ground's, and how much darker the game draws ground. Beside bare or paved ground
@@ -108,7 +109,7 @@ LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and
 LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
-MIDDLE_M = 0.8  # a start this near the road's middle isn't in a lane
+CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
 
 
@@ -190,6 +191,15 @@ def _picture_of(scene: Scene, texture: str) -> Image.Image:
     return _drawn(texture)
 
 
+def _in_the_sun(im: Image.Image) -> Image.Image:
+    """A picture whose whites are as dark as white paint is: the game lights a picture by what it says a surface sends back, and
+    one that sends back everything is a glare without shape. The ordinary track's own shading darkens them for itself."""
+    from_, to = PAINT
+    curve = [round(v if v <= from_ else from_ + (v - from_) * (to - from_) / (255 - from_)) for v in range(256)]
+    bands = im.split()
+    return Image.merge(im.mode, [b.point(curve) if k < 3 else b for k, b in enumerate(bands)]) if im.mode in ("RGB", "RGBA") else im
+
+
 def _draw_ahead(scenes: list[Scene]) -> None:
     """The pictures the scenes' materials take from our library, as many at a time as there are processors: about a second
     each."""
@@ -211,7 +221,7 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", sn
             name, level.picture(f"{mat.texture}{_snowy(snowy)}", seasons.snowed(im, mat.name, snowy)),
             ground=_ground_model(mat.name, snowy)))
     cut = mat.kind != "opaque"
-    colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, im), "")
+    colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, _in_the_sun(im)), "")
     return level.material("art/shapes/world", formats.material(
         name, colour, opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
         metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend",
@@ -508,9 +518,10 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
         flat = ground.under_decks(laid, built)
         z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond(), grid.cell)
         ponds = ground.whole_lakes(grid, z, ponds, level_ones, off)
-        top = z = ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(built) & ~np.isfinite(laid))
         own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         covered = ground.squares(grid, own_on)
+        # The track's own ground has a shallow bed, which is all there is where it lies over the terrain: past it, it's dug.
+        top = z = ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(ground.rasterise(grid, own_on)[0]) & ~np.isfinite(laid))
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
         z = ground.sunk(grid, z, np.concatenate([laid_on, own_on]),
                         np.repeat([ground.UNDER_M[1], ground.CLEAR_M], [len(laid_on), len(own_on)]), holes)
@@ -925,6 +936,14 @@ class Route:
         half = float(self.sec["half_left"][i] + self.sec["half_right"][i]) / 2
         return timed_runs.Gate(name, np.array([*self.xy[i], self.z[i]]), along, half, lane - behind * np.array([*along, 0.0]))
 
+    def on_road(self, at: np.ndarray) -> np.ndarray:
+        """The same place, nearer the middle where a car's wheels would be over the road's edge."""
+        i = self.nearest(at)
+        out = at[:2] - self.xy[i]
+        off, half = float(np.hypot(*out)), float(min(self.sec["half_left"][i], self.sec["half_right"][i]))
+        most = max(half - CAR_M, half / 2)
+        return at if off <= most else np.array([*(self.xy[i] + out * most / off), at[2]])
+
     def backwards(self, way: beamng_track.Way) -> bool:
         at, faces = way.start
         return bool(self.ahead[self.nearest(at)] @ faces[:2] < 0)
@@ -935,10 +954,9 @@ def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool) 
     ordinary track's car waits for the start, each way it's driven, then the `pits` of a race track, and the road's highest
     point. A race track's other layouts go by their own names."""
     def start(way: beamng_track.Way) -> tuple[np.ndarray, np.ndarray]:
-        # A lap of streets starts in the middle of the road, where the traffic would meet it: here it's in its lane.
-        i = route.nearest(way.start[0])
-        middle = np.hypot(*(route.xy[i] - way.start[0][:2])) <= MIDDLE_M
-        return route.in_lane(i, route.backwards(way)) if middle and not pits else way.start
+        # The ordinary track's car waits at its side of a race's grid, or in the middle of the road on a lap of streets. Here
+        # traffic comes the other way, and a narrow road's edge is close: it's in its lane.
+        return way.start if pits else route.in_lane(route.nearest(way.start[0]), route.backwards(way))
 
     out = [("spawns_default", title, *start(ways[0]))]
     for way in ways[1:]:
@@ -1125,7 +1143,7 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
         words = f"Against up to {min(len(way.grid) - 1, races.MOST_CARS)} computer cars like yours, " + (
             f"over {laps} laps of {length / 1000:.1f} km." if laps else f"{length / 1000:.1f} km from one end to the other.")
         mark = route.gate("Mark", route.at_station((start + onward * MARK_M) % whole), back)
-        files = races.files(gates, way.grid, mark, level.name, way.key, f"{way.title or title}: race", words, way.seconds, laps, when)
+        files = races.files(gates, [(route.on_road(at), faces) for at, faces in way.grid], mark, level.name, way.key, f"{way.title or title}: race", words, way.seconds, laps, when)
         folder = f"gameplay/missions/{level.name}/{races.KIND}/{way.key}"
         for file, doc in files.items():
             level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))

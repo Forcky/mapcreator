@@ -42,6 +42,7 @@ CARE_AFTER_M, CARE = 200.0, 2  # a warning before a bend this tight, after a str
 # Crests, by how much the road's slope changes over one and how sudden it is (a circle's radius, m).
 CREST_DROP, CREST_M, BIG_CREST_M = 0.05, 700.0, 250.0
 AFTER_M, LAST_M = 200.0, 15.0  # the stop control stands this far past the finish, and the road goes on this far past it
+STOP_M = 10.0, 2.0  # its note runs from the one to the other before it: past it, the game looks for the road in vain, 60 times a second
 BEFORE_M = 25.0  # and the line starts this far before the start, where there's road
 MARK_M = 15.0
 LEAST_M = 1500.0  # no stage is made of a road shorter than this
@@ -285,7 +286,7 @@ def stage(way: Road, gates: Sequence[timed_runs.Gate], finish_m: float, level: s
             "endScreenText": "", "outroTitleText": "missions.missions.rally.endScreen.stageTitle"}
     # Its mark on the map stands a little way down the road, clear of the timed run's.
     mark = timed_runs.Gate("Mark", *(_points(way, [MARK_M])[0], facing(MARK_M)), 0.0, _points(way, [MARK_M])[0])
-    said = [*(n for n in notes(way, finish_m) if n.b < stop_m - SPACE_M), Note(stop_m - 4, stop_m + 4, {"2": {"type": "toStop"}})]
+    said = [*(n for n in notes(way, finish_m) if n.b < stop_m - STOP_M[0] - SPACE_M), Note(stop_m - STOP_M[0], stop_m - STOP_M[1], {"2": {"type": "toStop"}})]
     return {"info.json": timed_runs.mission(level, KIND, key, name, words, mark, data, timed_runs.STARS, when), "race.race.json": race, LINE_FILE: line(way, name, finish_m),
             NOTES_FILE: notebook(way, sorted(said, key=lambda n: n.a), when)}
 
