@@ -278,6 +278,16 @@ how the game's own levels do it.
 - **Bends between side roads.** A `DecalRoad`'s picture ends square, so two that go on from each other at a bend leave a wedge of
   grass at its outside. A short third one goes round it (`_corners_filled`), with a `drivability` under 0, which keeps it off the
   traffic's map †.
+- **Level ground under side roads** (`core/beamng/beds.py`). Drawn on a hillside, a road leans as the hill does: of 156 km round Fern
+  Tree 60 km leaned more than 12 %, and 4 km more than 45 %. So the ground is levelled across under each one, to 6 % at most, with
+  banks at 45 degrees to either side that end within 10 m. Ground that's level enough isn't touched. Round Dyers Pass that took
+  51 km over 12 % down to 1, and round Fern Tree 0.8 km are left. The foot of a fence, a wall or a power pole beside such a road goes down with
+  the ground it stood on.
+  - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
+    limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
+    another, and not beside the route or a bridge, which keep their heights.
+  - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
+    Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
   about a metre higher on both sides it found neither edge, took the road to be endless, and lost every other road of the level in it:

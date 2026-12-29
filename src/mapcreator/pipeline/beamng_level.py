@@ -35,8 +35,8 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
-from mapcreator.core.scene import LocalFrame, Material, Scene
+from mapcreator.core.beamng import beds, check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -117,12 +117,15 @@ LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and
 LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
 TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first trunk
+BESIDE_LAID_M = 5.0  # the track's own ground goes this far from anything laid where a side road runs
+TOUCHES_M = 0.1  # and a point of it this near something laid is part of that
 TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that it crosses
 RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 MEETS_M = 10.0  # a junction on the map is at most this far along a side road from where that comes up to the route
 APART_M = 3.0  # and one that doesn't meet it there is over or under it if they're this far apart
 LEAST_WEDGE_M, MOST_BEND = 0.3, math.radians(120)  # the gap at the outside of a bend that's filled, and the sharpest one
 SIDE_BRIDGE = "road_side_bridge"  # the asphalt on a side road's own bridge
+STANDS_M = 1.0  # what's no further than this over the ground or under it stands on it
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -415,20 +418,26 @@ def _laid(m) -> bool:
         m.name.startswith(("KERB", "PATCH")) or m.name[:1].isdigit() and not m.name.startswith("1WALL"))
 
 
-def _laid_over(grid: ground.Grid, own: list, laid: np.ndarray) -> dict[str, np.ndarray]:
+def _laid_over(grid: ground.Grid, own: list, laid: np.ndarray, side: beds.Beds | None = None) -> dict[str, np.ndarray]:
     """Which triangles of the track's own ground lie over the terrain: those near anything laid (`ground.OWN_GROUND_M`),
-    inside the terrain."""
+    inside the terrain. Along the roads `side` only those right beside it, as it's the terrain that's levelled under them."""
     reach = ground.OWN_GROUND_M.get(grid.cell, 0.0)
     if not reach or not len(laid):
         return {}
-    near = None if np.isinf(reach) else cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2)), axis=0))
+    near = cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2)), axis=0))
+    along = cKDTree(side.xy) if side is not None and len(side.xy) else None
     out = {}
     for m in own:
         if len(m.triangles):
             tri = _corners([m])
             use = grid.inside(tri).all(axis=1)
-            if near is not None:
-                use[use] = near.query(tri[use].mean(axis=1)[:, :2], distance_upper_bound=reach, workers=cpus.count())[0] < reach
+            middles, most = tri[use].mean(axis=1)[:, :2], np.full(int(use.sum()), reach)
+            if along is not None:
+                wide = float(side.half.max()) + grid.cell + beds.REACH_M
+                # What touches it stays, however far its other corners are. It's known to the metre here.
+                clear = near.query(tri[use][:, :, :2].reshape(-1, 2), workers=cpus.count())[0].reshape(-1, 3).min(axis=1) > math.sqrt(0.5) + TOUCHES_M
+                most[clear & (along.query(middles, distance_upper_bound=wide, workers=cpus.count())[0] < wide)] = BESIDE_LAID_M
+            use[use] = near.query(middles, workers=cpus.count())[0] < most
             out[m.name] = use
     return out
 
@@ -528,9 +537,10 @@ def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
     return out, done
 
 
-def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> Land:
+def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, side_of: Callable[[np.ndarray], beds.Beds] | None = None) -> Land:
     """The terrain block, its files and materials. `dem` is read for a level with a height every metre: past the track's own
-    ground a coarser one has the far ground's heights."""
+    ground a coarser one has the far ground's heights. It's levelled across under the side roads: `side_of` has those that
+    lie on ground of such heights."""
     own = [m for m in scene.meshes if _own(m)]
     built, _ = ground.rasterise(grid, ground.without_slivers(_corners(own)))
     over = [m for m in scene.meshes if _laid(m)]
@@ -542,8 +552,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     in_sea = np.isfinite(ground.rasterise(grid, _corners(m for m in _ponds(scene) if m.name in of_sea))[0])
     ponds, off = np.where(in_sea, sea or 0.0, ponds), np.where(in_sea, SEA_FAR_M, ground.LAKE_OFF_M)
     holes = ground.squares(grid, _corners(m for m in over if m.name.startswith(LID)))
-    mine = _laid_over(grid, own, laid_on)
-    covered, ends = np.zeros_like(holes), np.zeros(0, complex)
+    mine, covered, ends = {}, np.zeros_like(holes), np.zeros(0, complex)
 
     def beyond() -> np.ndarray:
         return ground.rasterise(grid, _corners(m for m in far.meshes if m.name.startswith(FAR)))[0]
@@ -556,15 +565,23 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
             data = ground.joined(built, beyond(), grid.cell)
         ponds = ground.whole_lakes(grid, ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds, level_ones, off)
         top = z = ground.heights(grid, data, built, laid, ponds)
+        if side_of is not None:
+            top = z = _levelled(grid, z, side_of(z), np.isfinite(laid) | np.isfinite(ponds) | holes, [scene, far])
         z = ground.sunk(grid, z, laid_on, np.full(len(laid_on), ground.UNDER_M[0] / 2), holes)
     else:
         flat = ground.under_decks(laid, built)
         z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond(), grid.cell)
         ponds = ground.whole_lakes(grid, z, ponds, level_ones, off)
+        side = side_of(z) if side_of is not None else None
+        mine = _laid_over(grid, own, laid_on, side)
         own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         covered = ground.squares(grid, own_on)
         # The track's own ground has a shallow bed, which is all there is where it lies over the terrain: past it, it's dug.
         top = z = ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(ground.rasterise(grid, own_on)[0]) & ~np.isfinite(laid))
+        if side is not None:
+            still = np.isfinite(laid) | np.isfinite(ponds) | ndimage.binary_dilation(holes, np.ones((3, 3), bool))
+            top = z = _levelled(grid, z, side, still, [scene, far], [m for m in own if m.name in mine], laid_on)
+            own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
         z = ground.sunk(grid, z, np.concatenate([laid_on, own_on]),
                         np.repeat([ground.UNDER_M[1], ground.CLEAR_M], [len(laid_on), len(own_on)]), holes)
@@ -617,6 +634,37 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
     return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea))
+
+
+def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarray, scenes: list[Scene], own: Sequence[Mesh] = (),
+              laid: np.ndarray | None = None) -> np.ndarray:
+    """The heights with a level bed under each side road, but at the posts that stay as they are (`still`). What stands beside one
+    in the `scenes`, such as a fence or a power pole, goes down with the ground it stood on. The track's `own` ground over the
+    terrain is levelled as that is, but where it meets something `laid`."""
+    free = np.clip(ndimage.distance_transform_edt(~still, sampling=grid.cell) / beds.FREE_M, 0, 1) if still.any() else np.ones(z.shape)
+    reach = float(side.half.max(initial=0)) + grid.cell + beds.REACH_M
+    near = np.zeros(z.shape, bool)
+    at = np.round((side.xy - (grid.x0, grid.y0)) / grid.cell).astype(int)
+    at = at[((at >= 0) & (at < grid.size)).all(axis=1)]
+    near[at[:, 1], at[:, 0]] = True
+    row, column = np.nonzero(ndimage.distance_transform_edt(~near, sampling=grid.cell) < reach + grid.cell if near.any() else near)
+    points = np.column_stack([grid.x0 + column * grid.cell, grid.y0 + row * grid.cell, z[row, column]])
+    out = z.copy()
+    out[row, column] = side.standing(lambda xy: grid.height(z, xy), lambda xy: grid.height(free, xy)).levelled(points, free[row, column], grid.cell)
+    down = np.minimum(out - z, 0)
+    for m in (m for s in scenes for m in s.meshes if len(m.positions) and not _laid(m) and not _own(m) and not m.name.startswith((*WIDE, "WATER", "RAILWAY"))):
+        at = from_ac(m.positions)
+        less = np.where(np.abs(at[:, 2] - grid.height(z, at)) < STANDS_M, grid.height(down, at), 0) * grid.inside(at)
+        if less.any():
+            m.positions = m.positions + np.column_stack([np.zeros(len(less)), less, np.zeros(len(less))]).astype(m.positions.dtype)
+    meets = cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2), 2), axis=0)) if own and laid is not None and len(laid) else None
+    for m in own if meets is not None else ():
+        at = from_ac(m.positions)
+        clear = np.clip((meets.query(at[:, :2], workers=cpus.count())[0] - TOUCHES_M) / beds.FREE_M, 0, 1)
+        up = side.levelled(at, np.minimum(clear, grid.height(free, at)) * grid.inside(at), grid.cell) - at[:, 2]
+        if up.any():
+            m.positions = m.positions + np.column_stack([np.zeros(len(up)), up, np.zeros(len(up))]).astype(m.positions.dtype)
+    return out
 
 
 def _put_terrain(level: Level, stored: np.ndarray, layers: np.ndarray, called: list[str]) -> None:
@@ -1005,7 +1053,79 @@ def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[
                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, scene.textures)
 
 
-def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land: Land,
+def _route_z(roads: list[OneRoad]) -> Callable[[np.ndarray], np.ndarray]:
+    """How high the nearest route is beside points in plan."""
+    routes = [shapely.LineString(r.route.xy) for r in roads]
+    near = [line.simplify(0.1) for line in routes]  # a route has a point every metre: too many to measure to
+
+    def z(xy: np.ndarray) -> np.ndarray:
+        points = shapely.points(xy)
+        each = np.array([np.interp(shapely.line_locate_point(line, points), r.route.s, r.route.z) for line, r in zip(routes, roads)])
+        return each[np.array([shapely.distance(line, points) for line in near]).argmin(axis=0), np.arange(len(xy))]
+    return z
+
+
+@dataclass
+class Mapped:
+    """OpenStreetMap's roads round a level, as each is `drawn` on the map and as its way in the level's axes."""
+    drawn: list[dict]
+    ways: list[side_bridges.Way]
+    of_route: set[int]  # the points on the ways that a route takes
+
+    @classmethod
+    def read(cls, roads: list[OneRoad], settings: Settings, region, grid: ground.Grid) -> Mapped:
+        frame, to_xy = roads[0].scene.frame, region.to_xy()
+        cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
+        lon, lat = region.to_lonlat().transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
+        data = region.read(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings))
+        at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
+        box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
+        drawn, ways = [], []
+        routed = {run.get("way_id") for r in roads for run in r.work.read_json("01_route", "runs.json")}
+        of_route = {n for w in data["elements"] if w["type"] == "way" and w["id"] in routed for n in w["nodes"]}
+        for way in data["elements"]:
+            tags = way.get("tags", {})
+            nodes = tuple(n for n in way.get("nodes", ()) if n in at)
+            if way["type"] != "way" or len(nodes) < 2 or tags.get("tunnel", "no") != "no" or tags.get("highway", "").removesuffix("_link") not in SIDE_ROADS:
+                continue
+            line = np.column_stack(to_xy.transform(*np.array([at[n] for n in nodes]).T)) - (frame.e0, frame.n0)
+            if tags.get("oneway") == "-1":  # against the way it's drawn
+                line, nodes = line[::-1], nodes[::-1]
+            drawn.append(way)
+            # The route's own bridges are the track's.
+            bridge = tags.get("bridge", "no") != "no" and way["id"] not in routed and box.contains(shapely.LineString(line))
+            ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], bridge))
+        return cls(drawn, ways, of_route)
+
+    def bridges(self, grid: ground.Grid, z: np.ndarray, roads: list[OneRoad]) -> list[side_bridges.Bridge]:
+        """The decks that the side roads need over ground of the heights `z`."""
+        half = max(float(np.max(r.sec["half_left"] + r.sec["half_right"])) for r in roads) / 2
+        near, road_z = [shapely.LineString(r.route.xy).simplify(0.1) for r in roads], _route_z(roads)
+        return side_bridges.find(self.ways, lambda xy: grid.height(z, xy), {
+            n: (float(road_z(xy[None])[0]), half) for w in self.ways for n, xy in zip(w.nodes, w.line)
+            if n in self.of_route and min(line.distance(shapely.Point(xy)) for line in near) < JOINS_M})
+
+    def beds(self, grid: ground.Grid, z: np.ndarray, roads: list[OneRoad]) -> beds.Beds:
+        """The side roads that lie on the ground, of the heights `z`, for it to be levelled across under them. So does a bridge
+        whose own top is in the heights, from here on. Not beside the routes, whose own ground is as the track has it."""
+        up = {i for b in self.bridges(grid, z, roads) for i in b.ways}
+        down = {i for i, w in enumerate(self.ways) if w.bridge} - up
+        self.ways = [replace(w, bridge=False) if i in down else w for i, w in enumerate(self.ways)]
+        region = shapely.box(grid.x0, grid.y0, grid.x0 + grid.side, grid.y0 + grid.side)
+        for r in roads:
+            half = float(np.max(r.sec["half_left"] + r.sec["half_right"])) / 2
+            region = shapely.difference(region, shapely.buffer(shapely.LineString(r.route.xy).simplify(0.1), half + TRACK_OFF_M))
+        shapely.prepare(region)
+        lines = []
+        for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
+            line = shapely.LineString(whole.line)
+            if (i in down or way["tags"].get("bridge", "no") == "no") and region.intersects(line):
+                parts = [line] if region.contains(line) else shapely.get_parts(shapely.intersection(line, region))
+                lines += [(shapely.get_coordinates(part), whole.width) for part in parts if part.geom_type == "LineString"]
+        return beds.Beds.of(lines)
+
+
+def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Land,
            title: str) -> tuple[list[dict], dict, list[street_names.Street], Scene]:
     """Each route, unseen under its own mesh, and the mapped roads round them, drawn on the ground. Returns the objects, the side
     roads as GeoJSON (they're OpenStreetMap's), every street's name, and the side roads' bridges."""
@@ -1020,11 +1140,7 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
         f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow").transpose(
             Image.Transpose.ROTATE_90), folder), roughness=0.95))
     routes, joins, out = [shapely.LineString(r.route.xy) for r in roads], [[] for _ in roads], []
-    lonlat, to_xy = region.to_lonlat(), region.to_xy()
-    cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
-    lon, lat = lonlat.transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
-    data = region.read(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings))
-    at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
+    lonlat = region.to_lonlat()
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
     near = [route.simplify(0.1) for route in routes]  # a route has a point every metre: too many to measure to
     leads = [(k, lead) for k, r in enumerate(roads) for lead in r.leads]
@@ -1034,31 +1150,8 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
     beside = shapely.buffer(shapely.MultiLineString([*near, *(lead[:, :2] for _, lead in leads)]), JOINS_M / 2)
     shapely.prepare(beside)
     features, named = [], []
-    drawn, ways = [], []
-    routed = {run.get("way_id") for r in roads for run in r.work.read_json("01_route", "runs.json")}
-    of_route = {n for w in data["elements"] if w["type"] == "way" and w["id"] in routed for n in w["nodes"]}
-    for way in data["elements"]:
-        tags = way.get("tags", {})
-        nodes = tuple(n for n in way.get("nodes", ()) if n in at)
-        if way["type"] != "way" or len(nodes) < 2 or tags.get("tunnel", "no") != "no" or tags.get("highway", "").removesuffix("_link") not in SIDE_ROADS:
-            continue
-        line = np.column_stack(to_xy.transform(*np.array([at[n] for n in nodes]).T)) - (frame.e0, frame.n0)
-        if tags.get("oneway") == "-1":  # against the way it's drawn
-            line, nodes = line[::-1], nodes[::-1]
-        drawn.append(way)
-        # The route's own bridges are the track's.
-        bridge = tags.get("bridge", "no") != "no" and way["id"] not in routed and box.contains(shapely.LineString(line))
-        ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], bridge))
-    half = max(float(np.max(r.sec["half_left"] + r.sec["half_right"])) for r in roads) / 2
-
-    def road_z(xy: np.ndarray) -> np.ndarray:
-        """The height of the nearest route beside each point."""
-        points = shapely.points(xy)
-        z = np.array([np.interp(shapely.line_locate_point(line, points), r.route.s, r.route.z) for line, r in zip(routes, roads)])
-        return z[np.array([shapely.distance(line, points) for line in near]).argmin(axis=0), np.arange(len(xy))]
-    bridges = side_bridges.find(ways, lambda xy: grid.height(land.top, xy), {
-        n: (float(road_z(xy[None])[0]), half) for w in ways for n, xy in zip(w.nodes, w.line)
-        if n in of_route and min(line.distance(shapely.Point(xy)) for line in near) < JOINS_M})
+    drawn, ways, of_route = mapped.drawn, mapped.ways, mapped.of_route
+    bridges, road_z = mapped.bridges(grid, land.top, roads), _route_z(roads)
     plans = [r.work.root / mesh_stage.STAGE / mesh_stage.CROSSING_ROADS for r in roads]
     theirs = {d["way_id"] for plan in plans if plan.exists() for d in json.loads(plan.read_text(encoding="utf-8"))["decks"]}
     own = []  # the track has its own over the route, but where the heights it goes by leave no room for one
@@ -1598,10 +1691,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
         level.across = (grid.size - 1) * grid.cell
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
-        land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far)
+        mapped = Mapped.read(roads, settings, region, grid)
+        land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far, lambda z: mapped.beds(grid, z, roads))
         waters, as_water = _waters(scene, land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
-        drivable, side_roads, streets, bridges = _roads(level, roads, settings, region, land, "" if joined else title)
+        drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
 
         lamps = [lamp for r in roads for lamp in beamng_track.lamps(r.added)]

@@ -1,0 +1,139 @@
+"""The ground levelled across under a side road (`docs/beamng.md`).
+
+The height data has a road's own cutting and bank in it only where it's fine enough to: a road along a hillside comes out as
+steep across as the hill, and a car slides down it. Here the ground goes no further up or down from a road's middle than its
+camber lets it, as far out as the road's edge, and from there no steeper than a bank. Ground that's level enough stays as it is.
+
+Along the road its middle is smoothed (`smooth`), as the drawn line wanders off the real road by a metre or two, and on a hillside
+that's a hump or a dip: a car went light over one and landed with 2.6 g (Pinnacle Road, Tasmania, December 2026)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+import shapely
+from scipy import sparse
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
+
+from mapcreator import cpus
+
+EVERY_M = 1.0
+CAMBER = 0.06  # how much a road may lean, to either side
+BANK = 1.0  # and how steep its bank may be, up or down (m a metre)
+REACH_M = 10.0  # its bank ends no further than this past the road's edge
+MOST_GRADE = 0.4  # a road's own slope, as far as it's followed between two places
+FREE_M = 6.0  # a bank is whole this far from anything that stays as it is
+JOINED_M = 0.75  # two roads meet where the end of one is this near the other
+WAVE_M = 40.0  # humps and dips along a road that are shorter than this are smoothed away, as the route's own are (`core.profile`)
+STRAIGHT = -0.5  # a way on that turns less than 60 degrees (the cosine between two ways out of a joint)
+HELD = 1e4  # and how much more a place that stays as it is weighs than another
+
+
+@dataclass
+class Beds:
+    """Roads as places along their middles, a row each: x, y, the way they run there, and half the road's width."""
+    xy: np.ndarray
+    along: np.ndarray
+    half: np.ndarray
+    first: np.ndarray  # where a road begins, and where one ends
+    last: np.ndarray
+    road: np.ndarray  # which one it is
+    z: np.ndarray | None = None
+
+    @classmethod
+    def of(cls, lines: Sequence[tuple[np.ndarray, float]]) -> Beds:
+        """`lines`: each road's middle in plan, and its width."""
+        xy, along, half, first, last, road = ([np.zeros(s, t)] for s, t in (
+            ((0, 2), float), ((0, 2), float), (0, float), (0, bool), (0, bool), (0, int)))
+        for k, (line, width) in enumerate(lines):
+            line = shapely.LineString(line)
+            n = max(int(np.ceil(line.length / EVERY_M)), 1) + 1
+            at = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, n)))
+            step = np.gradient(at, axis=0)
+            size = np.linalg.norm(step, axis=1, keepdims=True)
+            if line.length < EVERY_M or not size.all():
+                continue
+            ends = np.arange(n)
+            for to, value in zip((xy, along, half, first, last, road),
+                                 (at, step / size, np.full(n, width / 2), ends == 0, ends == n - 1, np.full(n, k))):
+                to.append(value)
+        return cls(*(np.concatenate(a) for a in (xy, along, half, first, last, road)))
+
+    def standing(self, height, free=None) -> Beds:
+        """The same with their middles at the ground's `height` (of points in plan), smoothed. `free`: how much of a change each
+        point may have, 0 for one that stays as it is."""
+        self.z = np.asarray(height(self.xy), float)
+        self.z = self.smooth(np.ones(len(self.z)) if free is None else np.asarray(free(self.xy), float))
+        return self
+
+    def smooth(self, free: np.ndarray) -> np.ndarray:
+        """The middles' heights without their short humps and dips: the line that stays near them and bends least (Whittaker's),
+        over the whole network, so that it goes on where one road ends on another."""
+        ends, known = np.flatnonzero(self.first | self.last), np.isfinite(self.z)
+        if not known.any():
+            return self.z
+        # Places where roads meet are one, as far as this goes.
+        near = cKDTree(self.xy).query_ball_point(self.xy[ends], JOINED_M, workers=cpus.count())
+        i, j = np.repeat(ends, [len(n) for n in near]), np.concatenate([np.asarray(n, int) for n in near])
+        other = (self.road[i] != self.road[j]) | (np.abs(i - j) > 2)  # or where one comes back to itself
+        n = len(self.z)
+        count, node = connected_components(sparse.coo_matrix((np.ones(other.sum()), (i[other], j[other])), (n, n)), directed=False)
+        # How much the line bends at each: from one place to the next but one, and from a road's end on into the straightest way.
+        k = np.flatnonzero(~self.first & ~self.last)
+        bends = [np.column_stack([node[k - 1], node[k], node[k + 1], self._run(k - 1, k), self._run(k, k + 1)])]
+        out = np.where(self.first[ends], ends + 1, ends - 1)  # the place before each end
+        ways: dict[int, list[tuple[int, np.ndarray, float]]] = {}
+        met = np.flatnonzero(np.isin(node, node[i[other]]) & ~self.first & ~self.last)  # and a road that goes on past it is two ways
+        for here, there in (*zip(ends, out), *zip(met, met - 1), *zip(met, met + 1)):
+            run = max(float(np.linalg.norm(self.xy[there] - self.xy[here])), EVERY_M / 4)
+            ways.setdefault(int(node[here]), []).append((int(there), (self.xy[there] - self.xy[here]) / run, run))
+        for here, at in ways.items():
+            for there, way, run in at if len(at) > 1 else ():
+                on, back, far = min((float(w @ way), t, r) for t, w, r in at)
+                if on < STRAIGHT:
+                    bends.append(np.array([[node[there], here, node[back], run, far]]))
+        a, c, b, before, after = np.concatenate(bends).T
+        rows = np.arange(len(a))
+        bend = sparse.coo_matrix((np.concatenate([1 / before, 1 / after, -1 / before - 1 / after]),
+                                  (np.tile(rows, 3), np.concatenate([a, b, c]).astype(int))), (len(rows), count)).tocsr()
+        weight = np.where(known, 1 + HELD * (1 - free) ** 2, 1e-6)
+        total = np.bincount(node, weight, count)
+        raw = np.bincount(node, weight * np.where(known, self.z, 0), count)
+        smooth = spsolve((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 * (bend.T @ bend)).tocsc(), raw)
+        return np.where(known, smooth[node], np.nan)
+
+    def _run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return np.maximum(np.linalg.norm(self.xy[b] - self.xy[a], axis=1), EVERY_M / 4)
+
+    def levelled(self, points: np.ndarray, free: np.ndarray, wider: float = 0.0) -> np.ndarray:
+        """The heights of `points` (x, y, z) after it. `free`: how much of it each may have, 0 for one that stays as it is;
+        `wider`: how far past the road's edge its camber goes on, which on a coarse grid is a square."""
+        out = np.array(points[:, 2], float)
+        if not len(self.xy) or not len(points):
+            return out
+        most = float(self.half.max()) + wider + REACH_M
+        off, i = cKDTree(self.xy).query(points[:, :2], distance_upper_bound=most, workers=cpus.count())
+        at = np.flatnonzero((free > 0) & np.isfinite(out) & np.isfinite(off))
+        at = at[np.isfinite(self.z[i[at]])]
+        off, i = off[at], i[at]
+        edge = self.half[i] + wider
+        on = np.einsum("ij,ij->i", points[at, :2] - self.xy[i], self.along[i])
+        middle = self.z[i] + self.grade[i] * np.clip(on, -EVERY_M, EVERY_M)
+        room = CAMBER * np.minimum(off, edge) + BANK * np.maximum(off - edge, 0)
+        now = middle + np.clip(out[at] - middle, -room, room)
+        out[at] += np.clip((edge + REACH_M - off) / (REACH_M / 2), 0, 1) * free[at] * (now - out[at])
+        return out
+
+    @property
+    def grade(self) -> np.ndarray:
+        """How steeply each road climbs along itself, at each of its places."""
+        up = np.zeros(len(self.z))
+        same = ~self.last[:-1]
+        up[:-1][same] = (np.diff(self.z) / np.maximum(np.linalg.norm(np.diff(self.xy, axis=0), axis=1), 1e-6))[same]
+        up[self.last] = up[np.flatnonzero(self.last) - 1]
+        return np.clip(np.nan_to_num(up), -MOST_GRADE, MOST_GRADE)
+
