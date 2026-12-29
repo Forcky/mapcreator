@@ -228,8 +228,8 @@ how the game's own levels do it.
 - **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
   without one gets a day in June, with a low sun †.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
-- **`region`** in `info.json` is one of the game's own (`asiaPacific`, `europe`, `northAmerica`): it picks the cars for its traffic by
-  it, and with one it doesn't know there's next to no traffic †. **`country`** picks the police: it has its own for
+- **`region`** in `info.json` is one of the game's own (`asiaPacific`, `europe`, `northAmerica`): a car made for one
+  region only is left out of the others' traffic †. **`country`** picks the police: it has its own for
   `levels.common.country.usa`, `germany`, `italy`, `france` and `japan` †. In the United States `turnOnRed` is true.
 - **Street lights** are `SpotLight`s with `nightLight` on and `isEnabled` off, as the documentation's page on night lighting has
   them, and shine along their own +y †. A lamp's lens is an object of its own that names its light as its `child`. The game puts the
