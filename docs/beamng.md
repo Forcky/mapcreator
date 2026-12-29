@@ -43,7 +43,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
 | Bridges | The route's own and the ones over it, as on the ordinary track. A side road's bridge is there too, over a creek, a railway or another road: its deck and barriers are solid, and the game's traffic drives over it. |
-| Traffic | The route and the side roads carry their lanes and speed limits, and are as wide as they're mapped, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
+| Traffic | The route and the side roads carry their lanes and speed limits, and are as wide as they're mapped, for the game's own traffic. Cars keep left, or right where they do, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
 | Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
@@ -135,6 +135,26 @@ races (0.9 and 1), every car ran wide on Grasstree Hill Road, whose half is 3.2 
 at 113 km/h on average. On a road that narrow the grid's cars stand nearer the middle than the ordinary track's do, as their outer
 wheels would be over the edge line.
 
+## Joined roads
+
+Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
+onto another, and nothing ties a player to one of them. `pipeline/beamng_network.py` leaves each road with the country that's
+nearest to it, by the joined track's own rules, and the level is then made of all of them as it is of one road:
+
+- one terrain, with no seam to hide where two roads' grounds meet;
+- the mapped roads round them all, and an unseen way from the middle of each road to where the next begins, so that the game's small
+  map and its traffic have them as one network;
+- a place to start at each end of each road, and each way along it a run against the clock, a rally stage and a race. The joined
+  Assetto Corsa track has a layout a road, one way. So once that's made, each road's own track is made again with both ways
+  (`network.run`), from the same meshes.
+
+## Where cars drive on the right
+
+Such a road is built in a mirror, as one that's driven on the left ([alps.md](alps.md)). `core/beamng/turn_over.py` turns each file
+of its level over as it's written: x of every place, the way each thing faces, each triangle's corners, the terrain's rows, and the
+lanes to the left and right of a road. A tree's shape stays as it is, turned the other way about its trunk. A new list of numbers
+in a level's files has to be told there whether it's a place, or the build stops.
+
 ## Seasons
 
 The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`),
@@ -202,7 +222,9 @@ how the game's own levels do it.
 - **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
   without one gets a day in June, with a low sun †.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
-- **`region`** in `info.json` is one of the game's own (`asiaPacific`): it picks the cars for its traffic by it †.
+- **`region`** in `info.json` is one of the game's own (`asiaPacific`, `europe`, `northAmerica`): a car made for one
+  region only is left out of the others' traffic †. **`country`** picks the police: it has its own for
+  `levels.common.country.usa`, `germany`, `italy`, `france` and `japan` †. In the United States `turnOnRed` is true.
 - **Street lights** are `SpotLight`s with `nightLight` on and `isEnabled` off, as the documentation's page on night lighting has
   them, and shine along their own +y †. A lamp's lens is an object of its own that names its light as its `child`. The game puts the
   light's colour in that object's `instanceColor` at night, and a material with `instanceEmissive` glows in it †.
