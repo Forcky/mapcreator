@@ -417,7 +417,8 @@ def test_an_extract_without_new_zealand_is_not_searched_for_its_land_cover(tmp_p
         with osmium.SimpleWriter(str(tmp_path / f"{name}.osm.pbf"), header=header) as out:
             out.add_node(osmium.osm.mutable.Node(id=1, location=(150.0, -40.0)))
         kinds = features._reached(tmp_path / f"{name}.osm.pbf")
-        assert ("land_cover" in kinds) is wanted and set(features.KINDS) - set(kinds) <= {"land_cover", "open_land"}
+        assert ("land_cover" in kinds) is wanted and set(features.KINDS) - set(kinds) <= {
+            "land_cover", "open_land", "passing_place"}
 
 
 def test_low_bush_is_scrub_not_a_forests_bare_floor():

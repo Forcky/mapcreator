@@ -1862,7 +1862,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
 
 
 def _kerb_arrays(sec) -> dict:
-    """`RoadModel.from_arrays`' kerb weights from section.npz (`core.kerbs`), where it has kerbs."""
-    if "kerb_left" not in sec:
-        return {}
-    return {"kerb_l": np.asarray(sec["kerb_left"], float), "kerb_r": np.asarray(sec["kerb_right"], float)}
+    """`RoadModel.from_arrays`' kerb weights and passing places from section.npz (`core.kerbs`, `core.passing_places`), where
+    it has them."""
+    return {key: np.asarray(sec[name], float) for key, name in (
+        ("kerb_l", "kerb_left"), ("kerb_r", "kerb_right"), ("aside_l", "aside_left"), ("aside_r", "aside_right"))
+        if name in sec}

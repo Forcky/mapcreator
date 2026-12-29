@@ -21,7 +21,7 @@ Northern Ireland isn't in it. Its heights are open, but in no set of tiles the b
 
 Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and heights above Ordnance Datum Newlyn.
 
-**Half of the Highlands has 30 m heights only.** A road there comes out about a metre off, with the tops of woods in it. The Scottish Government is still flying its national survey, and its new squares are taken as they're published.
+**Half of the Highlands has 30 m heights only**, the Bealach na Bà among it. A road there comes out about a metre off, with the tops of woods in it, and its steepest pitches are gentler than the real ones. The Scottish Government is still flying its national survey, and its new squares are taken as they're published.
 
 **The National Grid.** Every British height model is on it, and putting one on another map with PROJ's single shift lands it 1 to 5 m from where it is: 1.7 m in the middle of England, 3.6 m on Lewis. That's enough to put a road on the bank beside it. `providers/britain/grid.py` has the Ordnance Survey's own correction (OSTN15) as a small table, within 0.1 m over 99% of the land. Mapterhorn's tiles, where England's, Wales' and most of Scotland's heights are read from, were made with the single shift, so they're read where that shift put them.
 
@@ -41,8 +41,13 @@ Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and
 | Speed limit signs | a ring on a board, km/h | a round sign 0.6 m across, mph, both sides; a black stripe on white for the country's own limit | yes |
 | Curve chevrons | black on yellow | white on black, and none on a lane with no centre line | yes |
 | Kerbs | a concrete channel along the foot | none: asphalt to the kerb | yes |
+| Passing places | none | 5.5 m of road for 12 m, wherever one is mapped (`core/passing_places.py`) | yes |
 | Cat's eyes, SLOW on the road, zigzags at crossings | | | no |
 | Give way, bus stop and street name signs | | another look | no: drawn as Australia's |
+
+A street is as wide between its kerbs as the road is out of town, with a channel's room each side: the wider streets and grass strips of Australian suburbs aren't added. Its footpaths are asphalt, against the kerb.
+
+**Passing places.** OpenStreetMap has 16,811, 11,700 of them in Scotland. Few say which side of the road they're on. Where the heights are 1 m apart, the side is the one where the ground lies level with the road furthest out: that tells one for 6 in 10, and is right for 3 in 4 of those, against 238 whose side is mapped. The rest are made up. AI cars keep to the lane. The white signs aren't drawn.
 
 Where the lines are long or unbroken comes from the manual's sight distances and the road's own bends and crests. It isn't mapped, so it differs from the real road's in places.
 
@@ -53,7 +58,7 @@ Left out, because each was measured in Australian streets or follows an Australi
 - **Woods** (`core/woods.py`): oak stands for every broadleaved tree and spruce for every fir, with pine and willow. A wood is broadleaved or a plantation as OpenStreetMap says, and mostly oak where it doesn't. None of the gums is used.
 - **Ground:** green fields, two kinds of crop, hill grass from 300 m up, brown heather with a little gorse, and grey rock in cuttings.
 - **Seasons:** autumn comes in October and trees are bare of green until April (`treefx.AUTUMN_LUT_NORTH`). Snow isn't drawn: the snow line is Australia's own map.
-- **Walls:** a wall of stone, or one nobody has said more of, is a dry stone wall out of town, and in town too where more houses are of stone than of brick (`core/mapped_fences.py`).
+- **Walls:** a wall of stone, or one nobody has said more of, is a dry stone wall out of town, and in town too where more houses are of stone than of brick (`core/mapped_fences.py`). It's grey, and honey-coloured where the houses are: Bath, the Cotswolds and the limestone north-east of them.
 - **Houses** (`core/houses.py`): brick, buff or grey stone, white render or pebbledash, by where the road is; slate, stone or tile roofs of 35 to 45°, two floors and chimneys. Houses that share walls become one terrace under one roof. The shares of each are estimates.
 
 ## Another country

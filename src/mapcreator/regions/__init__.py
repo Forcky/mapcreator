@@ -145,6 +145,8 @@ class Region:
     # The fixed speed cameras beside a route, a line in the region's CRS (`core.road_guide.Camera`s), or None: what the
     # on-screen app warns of.
     speed_cameras: Callable[[object, Settings], list] | None = None
+    # Where roads with one lane are wider for two cars to pass, by bbox (`core.passing_places.Place`s), or None.
+    passing_places: Callable[[tuple, Settings], list] | None = None
     # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
     # Wales' own sign. None: nowhere in the region.
     school_zone_end_signs: Callable[[tuple], bool] | None = None
@@ -1206,6 +1208,25 @@ def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
             return []
 
     return places
+
+
+def _osm_passing_places(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's passing places in a box (`providers.osm.passing_places`), from the local index; none without one, or from one
+    built before they were indexed."""
+
+    def passing_places(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import passing_places as osm_passing
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm_passing.query(settings.osm_index, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's passing places unavailable: %s", e)
+            return []
+
+    return passing_places
 
 
 def _osm_speed_cameras(epsg: int) -> Callable[[object, Settings], list]:
