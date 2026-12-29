@@ -1251,6 +1251,12 @@ def test_signs_shine_back_and_walls_don_t(tmp_path):
     assert ["retroreflectivity" in level.materials["art/shapes/world"][n]["Stages"][0] for n in names] == [True, True, False]
 
 
+def test_wear_on_a_road_is_only_as_shiny_as_it_can_be_seen(tmp_path):
+    level, clear = beamng_level.Level("x", tmp_path), Scene(None, [], {n: Material(n, "road_wear", kind="alpha_blend") for n in ("road_wear", "water")})
+    names = [beamng_level._mesh_material(level, clear, m) for m in clear.materials.values()]
+    assert [level.materials["art/shapes/world"][n]["translucentBlendOp"] for n in names] == ["LerpAlpha", "PreMulAlpha"]
+
+
 # -- pictures ---------------------------------------------------------------------------
 
 def opened(data):
