@@ -53,6 +53,7 @@ _WHERE = ("layer", "level", "location", "indoor", "tunnel", "disused", "abandone
 
 NEW_ZEALAND = (166.0, -47.6, 179.0, -34.0)
 EUROPE = (-25.0, 34.0, 45.0, 72.0)
+AMERICA = (-125.0, 24.0, -66.0, 49.5)  # the United States but for Alaska and Hawaii
 
 # Adding a kind, or changing one, needs an index rebuilt from the extract before a build finds it.
 KINDS: dict[str, Kind] = {
@@ -141,19 +142,19 @@ KINDS: dict[str, Kind] = {
     # and beaches, sand, dunes and bare rock.
     "bare_ground": Kind((("natural", "beach"), ("natural", "sand"), ("natural", "dune"), ("natural", "shingle"),
                          ("natural", "scree"), ("natural", "bare_rock")), frozenset({AREA}), ("natural", "surface")),
-    # What covers the land in New Zealand and Europe (`osm.land_cover`): forest, scrub, swamps and towns. Australia's come
+    # What covers the land in New Zealand, Europe and America (`osm.land_cover`): forest, scrub, swamps and towns. Australia's come
     # from maps of vegetation, and its index leaves these out.
     "land_cover": Kind((("natural", "wood"), ("landuse", "forest"), ("natural", "scrub"), ("natural", "heath"),
                         ("natural", "wetland"), ("landuse", "residential"), ("landuse", "commercial"),
                         ("landuse", "retail"), ("landuse", "industrial")), frozenset({AREA}),
-                       ("natural", "landuse", "leaf_type", "leaf_cycle", "wetland"), within=(NEW_ZEALAND, EUROPE)),
-    # And the open land in Europe, where most of it is mapped: ploughed, mown or grazed, or left as grass and moor.
+                       ("natural", "landuse", "leaf_type", "leaf_cycle", "wetland"), within=(NEW_ZEALAND, EUROPE, AMERICA)),
+    # And the open land in Europe and America, where most of it is mapped: ploughed, mown or grazed, or left as grass and moor.
     "open_land": Kind((("landuse", "farmland"), ("landuse", "meadow"), ("natural", "grassland"), ("natural", "moor"),
                        ("natural", "fell")), frozenset({AREA}), ("natural", "landuse", "crop", "meadow", "grassland"),
-                      within=(EUROPE,)),
+                      within=(EUROPE, AMERICA)),
     # Where a road with one lane is wide enough to pass (`osm.passing_places`).
     "passing_place": Kind((("highway", "passing_place"),), frozenset({POINT}), ("highway", "passing_place", "side"),
-                          within=(EUROPE,)),
+                          within=(EUROPE, AMERICA)),
 }
 
 SCHEMA = """

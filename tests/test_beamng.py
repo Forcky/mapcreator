@@ -18,13 +18,13 @@ from PIL import Image
 from scipy import ndimage
 from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
-from mapcreator import config
+from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
 from mapcreator.core.beamng import beds, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
-from mapcreator.job import Job, Season
+from mapcreator.job import Job, Season, Waypoint
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -459,6 +459,15 @@ def test_a_level_s_files_agree_with_each_other(level):
             p.relative_to(out).as_posix() for folder in (root, out / "gameplay") for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
+
+
+@pytest.mark.parametrize(("lon", "lat", "country", "cars", "on_red"), [
+    (-106.4, 39.7, "levels.common.country.usa", "northAmerica", True), (10.0, 51.5, "levels.common.country.germany", "europe", False),
+    (-1.8, 53.4, "United Kingdom", "europe", False), (147.3, -42.9, "Australia", "asiaPacific", False),
+    (172.7, -43.6, "New Zealand", "asiaPacific", False)])
+def test_the_game_is_told_which_country_a_road_is_in(lon, lat, country, cars, on_red):
+    told = beamng_level._country(regions.job_region([Waypoint(lon=lon, lat=lat)] * 2))
+    assert (told["country"], told["region"], told["roadRules"]["turnOnRed"]) == (country, cars, on_red)
 
 
 def test_the_ground_never_comes_through_the_road(level):

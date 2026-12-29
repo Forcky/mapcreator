@@ -2141,18 +2141,31 @@ def australia(zone: int) -> Region:
 COUNTRIES = {"new_zealand": True, "britain": False, "cyprus": False, "switzerland": False, "austria": False,
              "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False,
              "germany": False, "france": False, "portugal": False, "denmark": False, "sweden": False, "estonia": False,
-             "poland": False}
+             "poland": False, "usa": False}
 
 
 def _abroad(all_of_them: bool = False) -> list[Region]:
-    """The countries besides Australia: those the service offers, or all a job file can ask for."""
-    return [getattr(import_module(f"mapcreator.regions.{name}"), name.upper())  # they're made from this module
-            for name, is_open in COUNTRIES.items() if is_open or all_of_them]
+    """The countries besides Australia: those the service offers, or all a job file can ask for. One too wide for one plan is
+    several regions here, a zone each, with edges that overlap."""
+    out = []
+    for name, is_open in COUNTRIES.items():
+        if is_open or all_of_them:
+            found = getattr(import_module(f"mapcreator.regions.{name}"), name.upper())  # they're made from this module
+            out += found if isinstance(found, tuple) else [found]
+    return out
+
+
+def _holding(points: list[tuple[float, float]], all_of_them: bool = False) -> Region | None:
+    """The first of them (`_abroad`) with all the points in it, in its zone nearest their middle; None where none has."""
+    held = [r for r in _abroad(all_of_them) if all(r.contains(*p) for p in points)] if points else []
+    middle = sum(lon for lon, _ in points) / max(len(points), 1)
+    return min((r for r in held if r.country == held[0].country), key=lambda r: abs((r.bbox[0] + r.bbox[2]) / 2 - middle),
+               default=None)
 
 
 def supported(joined: str = "and", each: str = "") -> str:
     """The countries the service offers, as a sentence has them: "Australia and New Zealand". `each`: words before one."""
-    *most, last = [f"{each}{name}" for name in ("Australia", *(r.name for r in _abroad()))]
+    *most, last = [f"{each}{name}" for name in dict.fromkeys(("Australia", *(r.name for r in _abroad())))]
     return f"{', '.join(most)} {joined} {last}" if most else last
 
 
@@ -2179,9 +2192,11 @@ def same_region(points: list[tuple[float, float]]) -> Region:
         raise OutOfArea("no points given")
     regions = [region_for(lon, lat) for lon, lat in points]
     alone = [r for r in regions if not r.key.startswith("au")]  # Tasmania's and the other countries'
-    if alone and all(r is alone[0] for r in regions):
-        return alone[0]
+    if alone and all(r is TASMANIA for r in regions):
+        return TASMANIA
     if alone:
+        if country := _holding(points):
+            return country
         raise OutOfArea("all waypoints must be in the same region")
     mean_lon = sum(lon for lon, _ in points) / len(points)
     return australia(mga_zone(mean_lon))
@@ -2192,10 +2207,7 @@ def job_region(waypoints) -> Region:
     always here: a job file can ask for a road there, and the service, which asks `region_for` first, can refuse one
     (`_abroad`)."""
     points = [(w.lon, w.lat) for w in waypoints]
-    for country in _abroad(all_of_them=True):
-        if points and all(country.contains(*p) for p in points):
-            return country
-    return same_region(points)
+    return _holding(points, all_of_them=True) or same_region(points)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with detailed data, the rest of Australia
