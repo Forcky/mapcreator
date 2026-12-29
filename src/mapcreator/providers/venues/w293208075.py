@@ -19,4 +19,7 @@ FACTS = {
     "layouts": [{"way": 293208075, "key": "long", "name": "Long course", **OSM},
                 {"way": 293208060, "key": "short", "name": "Short course", **OSM}],
     "other_links": {"built": False, "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
+    # The heights have a hole 6 m deep over the tunnel before the last turn.
+    "straight_over": [{"line": [[-76.9243825, 42.3350375], [-76.924482, 42.3353807]],
+                       "source": "The USGS's 1 m heights", "licence": "none needed: a fact", "estimated": False}],
 }
