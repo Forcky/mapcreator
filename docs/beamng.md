@@ -186,7 +186,8 @@ smaller size. The ground's pictures stay PNGs: the game puts all of a level's to
   ground models (`ASPHALT`, `GRASS`) and the pictures its clouds and its water are drawn with.
 - **The name** is used to say which game a level is for. We don't use its logo, and `ATTRIBUTION.txt` says we have nothing to
   do with its maker.
-- **OpenStreetMap:** `centreline.geojson` and `side_roads.geojson` go with every level under the ODbL.
+- **OpenStreetMap:** `centreline.geojson` and `side_roads.geojson` go with every level under the ODbL, and with those that have them the
+  track's `combined_data.geojson` and `power.geojson`. `check.problems` looks that each file `ATTRIBUTION.txt` tells of is there.
 
 ## The formats, and where they're from
 
