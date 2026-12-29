@@ -389,6 +389,18 @@ def test_a_house_goes_whole_to_one_road(lands):
     assert sorted(len(k) for k in kept) == [0, 2] and all(len(p.tri) == 8 for k in kept for p in k)
 
 
+def test_an_end_wall_stops_where_another_roads_country_starts(lands):
+    line = net.border(lands[0], [lands[1]])
+    x = np.arange(-70.0, 71.0, 2.0)  # a wall that closes a road's end, across the later road
+    pos = np.vstack([np.column_stack([x, np.full(len(x), y), np.full(len(x), 60.0)]) for y in (0.0, 4.0)])
+    i = np.arange(len(x) - 1)
+    tri = np.vstack([np.column_stack([i, i + 1, i + len(x)]), np.column_stack([i + 1, i + 1 + len(x), i + len(x)])])
+    wall = net.Piece("1WALL_END_FINISH", "wall", pos, np.zeros((len(pos), 8)), tri)
+    kept = network_track._standing([wall], net.Country(lands[0], line, [[0, 25]]), None)
+    at = kept[0].xz[kept[0].tri].mean(axis=1)
+    assert 0 < len(at) < len(tri) and all(lands[0].buffer(0.01).contains(shapely.Point(q)) for q in at)
+
+
 # -- the joined folder ---------------------------------------------------------------------------------------------------
 
 def _material(name, texture="t.dds"):

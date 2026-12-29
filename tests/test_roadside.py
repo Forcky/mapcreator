@@ -71,3 +71,47 @@ def test_both_ends_of_the_road_are_closed_by_invisible_walls():
         assert p[:, 1].max() == pytest.approx(roadside.END_WALL[1], abs=1e-3)
     assert walls[0].positions[:, 0].mean() == pytest.approx(1.0, abs=1e-3)
     assert walls[1].positions[:, 0].mean() == pytest.approx(498.0, abs=1e-3)
+
+
+def end_walls_of(xy, half=3.2):
+    from mapcreator.core import centreline as cl
+    from mapcreator.core import roadside
+    from mapcreator.core.scene import LocalFrame
+
+    sm = cl.smooth(np.asarray(xy, float))
+    n = len(sm.s)
+    walls = roadside.end_walls(sm.s, sm.xy, np.full(n, 100.0), sm.heading, lambda e, n: np.full(np.shape(e), 100.0),
+                               LocalFrame(0, 0, 0), np.full(n, half), np.full(n, half))
+    return sm, {w.name.removeprefix("1WALL_END_"): np.unique(w.positions[:, [0, 2]].astype(float), axis=0)
+                * [1.0, -1.0] for w in walls}
+
+
+def test_an_end_wall_stops_short_of_another_part_of_the_road():
+    # Like Pinnacle Road at the top of Mount Wellington: up, round a loop, and back to 7 m beside the way up.
+    a, b = np.linspace(-np.pi / 2, np.pi, 40), np.linspace(0, -np.pi / 2, 12)
+    sm, walls = end_walls_of(np.vstack([
+        np.column_stack([np.arange(0.0, 400.0, 10), np.zeros(40)]),
+        np.column_stack([400 + 40 * np.cos(a), 40 + 40 * np.sin(a)]),
+        np.column_stack([327 + 33 * np.cos(b), 40 + 33 * np.sin(b)])[1:], [[310.0, 7.0], [290.0, 7.0]]]))
+    end = sm.xy[-1]
+    assert np.hypot(*(sm.xy[sm.s < 390] - end).T).min() == pytest.approx(7.0, abs=0.3)
+    finish = walls["FINISH"]
+    # It still closes its own road, all the way on the far side, and leaves the way up open, verge and all.
+    off = np.sort(finish[:, 1] - end[1])
+    assert off[-1] == pytest.approx(30.0, abs=0.1) and off[0] < -2.0
+    assert finish[:, 1].min() == pytest.approx(3.2 + 1.5, abs=0.2)
+    assert np.ptp(walls["START"][:, 1]) == pytest.approx(60.0, abs=0.1)
+
+
+def test_an_end_on_another_part_of_the_road_has_no_wall():
+    a = np.linspace(0, 2 * np.pi, 80)
+    _, walls = end_walls_of(np.column_stack([100 * np.cos(a), 100 * np.sin(a)]))  # it finishes where it starts
+    assert walls == {}
+
+
+def test_a_bend_at_the_end_of_a_road_leaves_its_wall_whole():
+    a = np.linspace(0, np.pi / 2, 30)
+    _, walls = end_walls_of(np.vstack([np.column_stack([np.arange(-200.0, 0, 10), np.zeros(20)]),
+                                       np.column_stack([60 * np.sin(a), 60 - 60 * np.cos(a)])]))
+    for w in walls.values():
+        assert np.hypot(*np.ptp(w, axis=0)) == pytest.approx(60.0, abs=1e-3)

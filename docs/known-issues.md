@@ -382,7 +382,7 @@ The route stage finds the real side roads that meet the route; each gets its fir
 - The road's surface changes its look a little at a joint: the stub has a side road's worn look, and the wheel tracks start past it.
 - A footpath starts square where the joining road takes over, because side roads' stubs have none.
 - **Not every junction can be a joint.** Roads can't be joined at a roundabout, along a track, a driveway or a service road, at less than 15 degrees, or within 25 m of the earlier road's start or finish. The build page says so as the road is drawn. The build refuses a few more once it has drawn the junction, most of them at big divided roads: 3 of 28 picked at random round Hobart.
-- **Big networks:** six roads, 37 km in all, round Mount Wellington took 5 to 7.5 minutes to build and 1.6 GB of memory at the peak, for a 93 MB download. It hasn't been driven yet.
+- **Big networks:** six roads, 37 km in all, round Mount Wellington took 5 to 7.5 minutes to build and 1.6 GB of memory at the peak, for a 93 MB download. Driven on 29 December 2026: Summerleas Road's and Chimney Pot Hill Road's junctions pass both ways, slowly and at 45 km/h (0.40 g at most, no grass, step or hole). It ran at 92 frames a second where Huon Road alone gives 107, and at 59 against 67 at Fern Tree, took 9 to 11 s to load against 5 to 6, and 2.9 GB of memory against 2.3.
 - Where two roads run side by side at different heights, the ground between them can be steep along the line half way.
 
 ## Driveways' mouths
