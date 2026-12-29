@@ -8,7 +8,7 @@ its own shade and lettering:
   in a red ring, with a black arrow and a red bar. None has a board behind it, or words.
 - **One way** (E,3a): blue, with a white arrow the way the traffic goes.
 - **Pedestrian crossing** (E,12a): blue, with a dark figure on a white triangle. Britain has none; its zebra crossings have
-  a yellow globe on a striped post, which isn't drawn.
+  a yellow globe on a banded post (`core.zebra_marks`).
 - **A railway ahead** (A,25 and A,26): a white triangle, point up, with a red border and a black gate, or an engine where
   the crossing has none. At the crossing, a white cross with red edges (A,28).
 
