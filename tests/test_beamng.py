@@ -1140,25 +1140,51 @@ def test_a_low_bridge_is_over_its_water():
 
 def test_a_ramp_that_crosses_the_route_goes_over_it_or_under_it():
     """The heights are the ground's, 5 m under a motorway's ramps: three of Brisbane's crossed the route on its own height."""
-    s = np.arange(0.0, 201)
+    s = np.arange(0.0, 211)
     line = np.column_stack([s - 150, 0 * s])  # over the route at 150 m
     near = shapely.MultiLineString([[(0, -50), (0, 50)]])
 
     def crossing(top: float, road: float, layers=("2", "1"), at: float = 0.0):
-        b = side_bridges.Bridge(line + (at, 0), np.full(201, top), 4.0, np.full(201, 3.0), [0], [], shapely.Point())
-        ways = [a_way([(-150 + at, 0), (50 + at, 0)], (1, 2), bridge=True), a_way([(0, -50), (0, 50)], (3, 4))]
+        b = side_bridges.Bridge(line + (at, 0), np.full(211, top), 4.0, np.full(211, 3.0), [0], [], shapely.Point())
+        ways = [a_way([(-150 + at, 0), (60 + at, 0)], (1, 2), bridge=True), a_way([(0, -50), (0, 50)], (3, 4))]
         drawn = [{"id": k, "tags": {"bridge": "yes"} | ({"layer": n} if n else {})} for k, n in enumerate(layers)]
-        return b, beamng_level.Mapped(drawn, ways, {3, 4})._clear_of(b, near, lambda xy: np.full(len(xy), road))
+        levels = [beamng_level._way_layer(way["tags"]) for way in drawn]
+        return b, beamng_level.Mapped(drawn, ways, {3, 4})._clear_of(b, near, lambda xy: np.full(len(xy), road), levels, {1})
     b, clear = crossing(12.0, 12.5)
     over = np.abs(b.line[:, 0]) < 3
-    assert (clear.top[over] >= 12.5 + side_bridges.OVER_M - 1e-6).all() and clear.top[[0, -1]] == pytest.approx(12.0)
+    assert (clear.top[over] >= 12.5 + side_bridges.DEPTH_M + 4.6 - 0.02).all() and clear.top[[0, -1]] == pytest.approx(12.0)
     assert np.abs(np.diff(clear.top)).max() <= side_bridges.STEEPEST and clear.gap == pytest.approx(clear.top - 9)
-    for top, road, layers, at in ((20.0, 12.0, ("1", "1"), 0), (6.0, 12.5, ("1", "2"), 0), (6.0, 12.5, ("2", "1"), -45),  # room for it as it is
+    for top, road, layers, at in ((20.0, 12.0, ("1", "1"), 0), (6.0, 12.5, ("1", "2"), 0), (6.0, 12.5, ("2", "1"), -55),  # room for it as it is
                                   (12.0, 12.5, ("2", "1"), 160)):  # and nowhere near the route
         b, clear = crossing(top, road, layers, at)
         assert clear is b
     assert crossing(12.0, 12.5, ("1", "2"))[1] is None and crossing(12.0, 12.5, ("", "x"))[1] is None  # it isn't the higher one
-    assert crossing(12.0, 12.5, at=-45)[1] is None  # its end is 5 m past the route: too steep
+    assert crossing(12.0, 12.5, at=-55)[1] is None  # its end is 5 m past the route: too steep
+
+
+def test_an_overpass_has_room_for_what_goes_under_it():
+    """The heights have neither a cutting nor a viaduct: 61 of a hundred places in Brisbane where a side road's bridge crosses another
+    road had no room for a car."""
+    def bridge(k: int, line, z: float) -> side_bridges.Bridge:
+        line = np.array(line, float)
+        s = np.linspace(0, 1, int(np.hypot(*(line[-1] - line[0]))) + 1)[:, None]
+        return side_bridges.Bridge(line[0] + s * (line[-1] - line[0]), np.full(len(s), z), 8.0, np.full(len(s), 0.9), [k], [], shapely.Point())
+    ways = [a_way([(0, 0), (300, 0)], (1, 2), bridge=True), a_way([(150, -200), (150, 200)], (3, 4), bridge=True),
+            a_way([(80, -20), (80, 20)], (5, 6)), a_way([(6, -20), (6, 20)], (7, 8)), a_way([(140, 60), (160, 60)], (9, 10)),
+            a_way([(265, -20), (265, 20)], (11, 12)), a_way([(200, -20), (200, 20)], (2, 14))]
+    found = [bridge(0, ways[0].line, 1.0), bridge(1, ways[1].line, 1.0)]
+    level = lambda xy: np.zeros(len(xy))  # noqa: E731
+    low, high = side_bridges.over_roads(found, ways, [1, 2, 0, 0, 0, 0, 0], level, set())
+    at = lambda b, *xy: float(b.height(np.array([xy], float))[0]) - side_bridges.DEPTH_M  # noqa: E731
+    assert at(low, 80, 0) >= 4.6 - 0.05 and at(high, 150, 60) >= 4.6 - 0.05
+    assert at(high, 150, 0) - at(low, 150, 0) >= 4.6 + side_bridges.DEPTH_M - 0.05  # the higher layer's over the lower's deck
+    assert at(low, 6, 0) < 0.5 and 3.0 - 0.05 <= at(low, 265, 0) < 4.5  # too near its end, and room for a car but not for a truck
+    for b in (low, high):
+        slope = np.diff(b.top) / np.diff(b.s)
+        assert b.top[[0, -1]] == pytest.approx(1.0) and np.abs(slope).max() <= side_bridges.STEEPEST + 1e-6
+        assert np.abs(np.diff(slope)).max() < 0.03 and b.gap == pytest.approx(b.top - 0.1)  # a curve at its foot and at its crest
+    assert side_bridges.over_roads(found, ways, [1, 2, 0, 0, 0, 0, 0], level, {0, 1}) == found  # the route's own track has those
+    assert all(np.array_equal(a.top, b.top) for a, b in zip(found, side_bridges.over_roads(found, ways, [0] * 7, level, set())))
 
 
 def test_a_road_on_the_ground_lies_over_the_water_it_is_mapped_in():

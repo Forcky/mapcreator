@@ -1354,6 +1354,12 @@ def _nearest_roads(lines: list[np.ndarray], routes: list[np.ndarray], most_m: fl
     return sorted(order[np.cumsum(long[order]) <= most_m].tolist())
 
 
+def _way_layer(tags: dict) -> int:
+    """How far up a way is among those that cross it, as the map has it."""
+    level = tags.get("layer", "")
+    return int(level) if re.fullmatch(r"-?[0-9]+", level) else int(tags.get("bridge", "no") != "no")
+
+
 @dataclass
 class Mapped:
     """OpenStreetMap's roads round a level, as each is `drawn` on the map and as its way in the level's axes."""
@@ -1409,9 +1415,15 @@ class Mapped:
             for n in {n for i in b.ways for n in self.ways[i].nodes} & at.keys():
                 k = int(np.argmin(shapely.distance(near, shapely.Point(at[n]))))
                 b.open_to = shapely.union(b.open_to, roads[k].route.lanes(at[n], LEAVES_M, BARRIER_OFF_M))
-        return [clear for b in found if (clear := self._clear_of(b, shapely.MultiLineString(near), road_z)) is not None]
+        layers = [_way_layer(way["tags"]) for way in self.drawn]
+        routed = {i for i, w in enumerate(self.ways) if self.of_route.issuperset(w.nodes)}
+        theirs = {i for i, way in enumerate(self.drawn) if way["id"] in self.theirs}
+        up = side_bridges.over_roads(found, self.ways, layers, lambda xy: grid.height(z, xy), routed | theirs)
+        near = shapely.MultiLineString(near)
+        out = [self._clear_of(higher, near, road_z, layers, routed) or self._clear_of(b, near, road_z, layers, routed) for b, higher in zip(found, up)]
+        return [b for b in out if b is not None]
 
-    def _clear_of(self, b: side_bridges.Bridge, near, road_z) -> side_bridges.Bridge | None:
+    def _clear_of(self, b: side_bridges.Bridge, near, road_z, layers: list[int], routed: set[int]) -> side_bridges.Bridge | None:
         """The bridge as it can be drawn where it crosses a route. The heights are the ground's, which a motorway's ramps are far
         above: one that the map has over the route is lifted, and None is one with room neither over nor under it."""
         over = np.flatnonzero(shapely.distance(near, shapely.points(b.line)) < b.width / 2 + 1)
@@ -1422,13 +1434,8 @@ class Mapped:
         if up.min() - side_bridges.DEPTH_M >= crossing_roads.CLEARANCE_M:
             return b
         at = shapely.MultiPoint(b.line[over])
-
-        def layer(ways: list[int]) -> int:
-            tags = self.drawn[min(ways, key=lambda i: shapely.distance(at, shapely.LineString(self.ways[i].line)))]["tags"]
-            level = tags.get("layer", "")
-            return int(level) if level.lstrip("-").isdigit() else int(tags.get("bridge", "no") != "no")
-        routed = [i for i, w in enumerate(self.ways) if self.of_route.issuperset(w.nodes)]
-        if routed and layer(b.ways) > layer(routed) and (higher := side_bridges.lifted(b, over, road)) is not None:
+        mine, its = (min(some, key=lambda i: at.distance(shapely.LineString(self.ways[i].line)), default=None) for some in (b.ways, routed))
+        if its is not None and layers[mine] > layers[its] and (higher := side_bridges.lifted(b, over, road)) is not None:
             return higher
         return b if (-up).min() - crossing_roads.DECK_DEPTH_M >= crossing_roads.CLEARANCE_M else None
 

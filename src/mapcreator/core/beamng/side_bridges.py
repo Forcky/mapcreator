@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
+from scipy import ndimage
 
 from mapcreator.core import decks
 
@@ -37,7 +38,8 @@ LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
 DEPTH_M = 0.8  # an estimate, as the spans are
-OVER_M, STEEPEST, CREST_M = DEPTH_M + 4.6, 1 / 6, 75.0  # a deck lifted over the route: by so much, no steeper, and how tight its crest is
+CLEAR_M = (4.6, 3.0)  # the room under a deck lifted over a road: for a truck, or else for a car
+STEEPEST, CREST_M, EASE_M = 1 / 6, 75.0, 12.0  # no steeper than this, how tight its crest is, and how long the curve at its foot
 PIER_EVERY_M, PIER_GAP_M, PIER_OFF_M = 20.0, 2.5, 1.5  # columns this far apart, where the ground is so far below, and off a road
 
 
@@ -107,16 +109,55 @@ def tight(s: np.ndarray, z: np.ndarray) -> np.ndarray:
     return np.interp(s, s[kept], z[kept])
 
 
-def lifted(b: Bridge, over: np.ndarray, road_z: np.ndarray) -> Bridge | None:
-    """The bridge with its deck clear above a road of the heights `road_z` at its points `over`, its ends where they are. None where
-    that's too steep: the heights, or the map's layers, are wrong there."""
-    crest = (road_z + OVER_M)[:, None] - (b.s - b.s[over][:, None]) ** 2 / (2 * CREST_M)
-    need = np.maximum(b.top, crest.max(axis=0))
-    need[[0, -1]] = b.top[[0, -1]]
-    top = tight(b.s, need)
-    if (np.abs(np.diff(top)) > STEEPEST * np.diff(b.s)).any():
+def lifted(b: Bridge, over: np.ndarray, road_z: np.ndarray, clear_m: float = CLEAR_M[0]) -> Bridge | None:
+    """The bridge with its deck `clear_m` above a road of the heights `road_z` at its points `over`, its ends where they are and as
+    steep as they were. None where that takes too steep a ramp."""
+    n = math.ceil(b.s[-1]) + 1
+    s, was = (t := np.linspace(0, b.s[-1], n)), np.interp(t, b.s, b.top)
+    ease = math.ceil(EASE_M / 2 / s[1])
+    if n < 4 * ease:
         return None
-    return replace(b, top=top, gap=b.gap + top - b.top)
+    crest = (road_z + DEPTH_M + clear_m + EASE_M ** 2 / (24 * CREST_M))[:, None] - (s - b.s[over][:, None]) ** 2 / (2 * CREST_M)
+    top, inner = was.copy(), slice(ease, n - ease)
+    need = np.maximum(was, crest.max(axis=0))[inner]
+    need[[0, -1]] = was[inner][[0, -1]]
+    top[inner] = tight(s[inner], need)
+    if np.abs(np.diff(top)).max() > STEEPEST * s[1]:
+        return None
+    # A foot as sharp as the string's throws a car: the mean of so many metres is a curve, which leaves the ends as they are.
+    ends = 2 * top[0] - top[ease:0:-1], 2 * top[-1] - top[-2:-ease - 2:-1]
+    eased = ndimage.uniform_filter1d(np.concatenate([ends[0], top, ends[1]]), 2 * ease + 1)[ease:n + ease]
+    up = np.maximum(np.interp(b.s, s, eased), b.top)
+    return replace(b, top=up, gap=b.gap + up - b.top)
+
+
+def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[int], height: Callable[[np.ndarray], np.ndarray],
+               left: set[int]) -> list[Bridge]:
+    """The bridges, each lifted clear of the other `ways` that it crosses, on ground of this `height` or on a bridge of a lower
+    layer. The heights are the ground's, with neither a cutting nor a viaduct in them: 58 of Brisbane's 83 such crossings had no
+    room for a truck, and 30 none for a car. Those too near a bridge's end stay as they are. `left`: the ways that aren't looked at."""
+    lines = np.array([shapely.LineString(w.line) for w in ways], dtype=object)
+    tree, done, out = shapely.STRtree(lines), {}, list(found)
+    up = {i for b in found for i in b.ways}
+    for k in 2 * sorted(range(len(found)), key=lambda k: max(layers[i] for i in found[k].ways)):  # twice: two may each be over the other
+        b, line = out[k], shapely.LineString(found[k].line)
+        if not left & set(b.ways):
+            own, crossed = {n for i in b.ways for n in ways[i].nodes}, []
+            for i in tree.query(line, predicate="intersects"):
+                if i in left or own & set(ways[i].nodes) or i in up and i not in done:
+                    continue
+                for p in shapely.get_parts(shapely.intersection(lines[i], line)):
+                    if p.geom_type == "Point" and layers[min(b.ways, key=lambda j: lines[j].distance(p))] > layers[i]:
+                        at = np.array([[p.x, p.y]])
+                        z = float((done[i].height(at, 3.0) if i in up else height(at))[0])
+                        crossed.append((shapely.line_locate_point(line, p), ways[i].width / 2 + 1, z))
+            for s, half, z in sorted((c for c in crossed if np.isfinite(c[2])), key=lambda c: -min(c[0], b.s[-1] - c[0])):
+                over = np.flatnonzero(np.abs(b.s - s) < half)
+                if len(over) and b.top[over].min() - DEPTH_M - z < CLEAR_M[0]:
+                    b = next((up_ for clear in CLEAR_M if (up_ := lifted(b, over, np.full(len(over), z), clear)) is not None), b)
+        out[k] = b
+        done |= dict.fromkeys(found[k].ways, b)
+    return out
 
 
 def _outward(way: Way, node: int) -> np.ndarray:
