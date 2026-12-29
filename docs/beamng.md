@@ -377,7 +377,11 @@ how the game's own levels do it.
   - Over water it's drawn however low it is, and lies at least 0.3 m above it: ramps along Brisbane's river dipped into it.
   - The heights are the ground's, with neither a viaduct nor a motorway's ramps in them: of a hundred places in Brisbane where such a
     bridge crosses another road, 61 had no room for a car. So a deck is lifted 4.6 m clear of the roads that the map has under it, or 3.8
-    or 3 m where there's no more room, with a ramp no steeper than 1 in 6 (`over_roads`). 11 of the hundred are too near a bridge's end.
+    or 3 m where there's no more room, with a ramp no steeper than 1 in 6 (`over_roads`).
+  - Where there's no length for a ramp, or a lift would leave less than 2.5 m over the next road, the bridge is level with the road it
+    crosses, with no barrier there: cars go over it, where they wedged under a deck 1.7 m up (Turbot Street) †. So is it with a road that
+    shares a node with it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
+  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
   - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a

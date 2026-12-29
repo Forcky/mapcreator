@@ -9,17 +9,23 @@ that go on from one another are one, and where several meet in the air, their he
 top is a string pulled tight over the ground between its two ends, so nothing comes up through it. Where that's nowhere much over
 the ground, the height data has the bridge's own top in it, and the road is drawn on the ground as any other.
 
+**What goes under it** (`over_roads`). The ground's heights have no cutting and no viaduct in them, so many a bridge in a town would lie on
+the road it goes over. It's lifted clear of that, or is level with it where there's no length for a ramp: a car gets over a road that
+lies on the ground, and wedges under a deck that's a little too low.
+
 **What's drawn** (`pieces`): the generic bridge of `core.decks`, a concrete deck with a barrier along each side but where another
-road comes onto it, and columns under a long one, none on a road below. The asphalt is its top alone, level with the ground at both
+road comes onto it, and columns under a long one, none on a road or a bridge below. The asphalt is its top alone, level with the ground at both
 ends: a tyre is pressed a few centimetres into what it rolls on, and a face there that looks down pushes it further down. As a thin
 box, the asphalt burst all four tyres of a car at 35 km/h."""
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 import numpy as np
 import shapely
@@ -37,8 +43,10 @@ LEAST_STEP, ROUNDINGS = 0.2, 60  # an edge goes on by this much of its middle's 
 LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
+OFF_LANES_M = 0.75  # and this far from the lanes of a road that comes onto it, a barrier ends: a car hit one that ended at their edge
 DEPTH_M = 0.8  # an estimate, as the spans are
 CLEAR_M = (4.6, 3.8, 3.0)  # the room under a deck lifted over a road: for any truck, for most, or else for a car
+WEDGED_M, MEETS_M = 2.5, 0.2  # a car or a van wedges under a deck with less room, and a wheel feels a step of more than this
 STEEPEST, CREST_M, EASE_M = 1 / 6, 75.0, 12.0  # no steeper than this, how tight its crest is, and how long the curve at its foot
 PIER_EVERY_M, PIER_GAP_M, PIER_OFF_M = 20.0, 2.5, 1.5  # columns this far apart, where the ground is so far below, and off a road
 
@@ -61,10 +69,16 @@ class Bridge:
     ways: list[int]  # which ways are on it, by their place in the list
     onto: list[int]  # and those it goes on to
     open_to: shapely.Geometry  # the other roads and decks that it meets, in plan: no barrier stands on one
+    floor: np.ndarray  # as low as it can be: the ground, or clear of the water
     s: np.ndarray = field(init=False)
 
     def __post_init__(self):
         self.s = _along(self.line)
+
+    @property
+    def needed(self) -> bool:
+        """Whether it's far enough over the ground somewhere, or over water: the height data has the top of any other in it."""
+        return bool(self.gap.max() >= LEAST_GAP_M or (self.floor > self.top - self.gap + LIFT_M).any())
 
     def height(self, xy: np.ndarray, off_m: float = 1.0) -> np.ndarray:
         """Its road's height at points on it, NaN for one further than `off_m` from its middle line."""
@@ -131,33 +145,121 @@ def lifted(b: Bridge, over: np.ndarray, road_z: np.ndarray, clear_m: float = CLE
     return replace(b, top=up, gap=b.gap + up - b.top)
 
 
+class Crossed(NamedTuple):
+    """Another road where a bridge goes over it, or comes to it at a node of both."""
+    s: float  # how far along the bridge
+    half: float  # half as wide as it is there, and a metre
+    z: float  # how high it is
+    way: int
+    ground: bool  # it lies on the ground, where the bridge can come down to it
+    meets: bool = False
+
+
+def _level_with(b: Bridge, down: Sequence[Crossed]) -> Bridge | None:
+    """The bridge on the ground where it comes to each of the roads `down`, and pulled tight from there on as from a bank. None
+    where that's too steep."""
+    top, on = b.top.copy(), np.zeros(len(b.s), bool)
+    for c in down:
+        on |= np.abs(b.s - c.s) < c.half
+    ground = b.floor + LIFT_M
+    top[on] = ground[on]
+    fixed = np.flatnonzero(on | np.isin(np.arange(len(top)), (0, len(top) - 1)))
+    for a, z in itertools.pairwise(fixed):
+        if z - a > 1:
+            between = ground[a:z + 1].copy()
+            between[[0, -1]] = top[[a, z]]
+            top[a:z + 1] = tight(b.s[a:z + 1], between)
+    near = ndimage.binary_dilation(on, iterations=round(EASE_M / 2)) & (np.arange(len(top)) % (len(top) - 1) != 0)
+    top[near] = np.maximum(ndimage.uniform_filter1d(top, 2 * round(EASE_M / 4) + 1, mode="nearest"), ground)[near]
+    if (np.abs(np.diff(top)) > np.maximum(STEEPEST * np.diff(b.s), np.abs(np.diff(b.top)) + 0.01)).any():
+        return None
+    return replace(b, top=top, gap=np.maximum(b.gap + top - b.top, 0))
+
+
+def _raised(b: Bridge, over: np.ndarray, z: float, down: Sequence[Crossed]) -> Bridge:
+    """The bridge with room over a road at its points `over`, as much as there's length for between the places where it's `down`."""
+    held = np.flatnonzero(np.any([np.abs(b.s - c.s) < c.half for c in down], axis=0)) if down else np.zeros(0, int)
+    first, last = max(held[held < over[0]], default=0), min(held[held > over[-1]], default=len(b.s) - 1)
+    part = slice(first, last + 1)
+    one = replace(b, line=b.line[part], top=b.top[part], gap=b.gap[part], floor=b.floor[part])
+    for clear in CLEAR_M:
+        if (higher := lifted(one, over - first, np.full(len(over), z), clear)) is not None:
+            top, gap = b.top.copy(), b.gap.copy()
+            top[part], gap[part] = higher.top, higher.gap
+            return replace(b, top=top, gap=gap)
+    return b
+
+
+def _clear(b: Bridge, others: Sequence[Crossed]) -> tuple[Bridge, list[Crossed]]:
+    """The bridge with room for a car under it at each road that it crosses, or level with it: lifted where that can be, and else
+    down on the ground, where a car gets over what it would wedge under. Returns the roads on the ground that it's level with too."""
+    def room(of: Bridge, c: Crossed) -> float:
+        over = np.abs(of.s - c.s) < c.half
+        return float(of.top[over].min() if over.any() else np.interp(c.s, of.s, of.top)) - c.z
+
+    def wedges(of: Bridge, c: Crossed) -> bool:
+        if c.meets:
+            return abs(room(of, c)) > MEETS_M
+        over = np.abs(of.s - c.s) < c.half
+        return room(of, c) < WEDGED_M + DEPTH_M and bool((of.top[over] - (of.floor[over] if c.ground else c.z) > MEETS_M).any())
+
+    todo, left, down, base = [c for c in others if not c.meets], list(others), [], b
+    while True:
+        up = base
+        for c in sorted(todo, key=lambda c: -min(c.s, b.s[-1] - c.s)):
+            over = np.flatnonzero(np.abs(up.s - c.s) < c.half)
+            if len(over) and room(up, c) < CLEAR_M[0] + DEPTH_M:
+                up = _raised(up, over, c.z, down)
+        bad = [c for c in left if wedges(up, c)]
+        if not bad:
+            return up, [c for c in others if c.ground and room(up, c) < WEDGED_M + DEPTH_M and not wedges(up, c)]
+        worst = min(bad, key=lambda c: (not c.meets, room(up, c)))
+        if worst.ground and room(base, worst) < WEDGED_M + DEPTH_M and (lower := _level_with(b, [*down, worst])) is not None:
+            base = lower
+            down.append(worst)
+            left.remove(worst)
+            todo = [c for c in todo if c is not worst]
+        elif todo and room(up, worst) > room(base, worst) + MEETS_M:
+            todo.remove(min(todo, key=lambda c: abs(c.s - worst.s)))
+        else:
+            left.remove(worst)
+
+
 def over_roads(found: Sequence[Bridge], ways: Sequence[Way], layers: Sequence[int], height: Callable[[np.ndarray], np.ndarray],
                left: set[int]) -> list[Bridge]:
     """The bridges, each lifted clear of the other `ways` that it crosses, on ground of this `height` or on a bridge of a lower
-    layer. The heights are the ground's, with neither a cutting nor a viaduct in them: 58 of Brisbane's 83 such crossings had no
-    room for a truck, and 30 none for a car. Those too near a bridge's end stay as they are. `left`: the ways that aren't looked at."""
+    layer, or level with them where there's no length for that. The heights are the ground's, with neither a cutting nor a viaduct in
+    them: 58 of Brisbane's 83 such crossings had no room for a truck, and 30 none for a car. `left`: the ways that aren't looked at."""
     lines = np.array([shapely.LineString(w.line) for w in ways], dtype=object)
     tree, done, out = shapely.STRtree(lines), {}, list(found)
     up = {i for b in found for i in b.ways}
     for k in 2 * sorted(range(len(found)), key=lambda k: max(layers[i] for i in found[k].ways)):  # twice: two may each be over the other
-        b, line = out[k], shapely.LineString(found[k].line)
+        b, line = found[k], shapely.LineString(found[k].line)
         if not left & set(b.ways):
-            own, crossed = {n for i in b.ways for n in ways[i].nodes}, []
-            for i in tree.query(line, predicate="intersects"):
-                if i in left or own & set(ways[i].nodes) or i in up and i not in done:
+            own, others = {n: xy for i in b.ways for n, xy in zip(ways[i].nodes, ways[i].line)}, []
+            for i in set(tree.query(line, predicate="intersects").tolist()) - set(b.ways) - left:
+                if i in up and i not in done:
                     continue
-                for p in shapely.get_parts(shapely.intersection(lines[i], line)):
-                    if p.geom_type == "Point" and layers[min(b.ways, key=lambda j: lines[j].distance(p))] > layers[i]:
-                        at = np.array([[p.x, p.y]])
-                        z = float((done[i].height(at, 3.0) if i in up else height(at))[0])
-                        crossed.append((shapely.line_locate_point(line, p), ways[i].width / 2 + 1, z))
-            for s, half, z in sorted((c for c in crossed if np.isfinite(c[2])), key=lambda c: -min(c[0], b.s[-1] - c[0])):
-                over = np.flatnonzero(np.abs(b.s - s) < half)
-                if len(over) and b.top[over].min() - DEPTH_M - z < CLEAR_M[0]:
-                    b = next((up_ for clear in CLEAR_M if (up_ := lifted(b, over, np.full(len(over), z), clear)) is not None), b)
-        out[k] = b
-        done |= dict.fromkeys(found[k].ways, b)
+                meets = own.keys() & set(ways[i].nodes)
+                for p in [shapely.Point(own[n]) for n in meets] or shapely.get_parts(shapely.intersection(lines[i], line)):
+                    at = float(shapely.line_locate_point(line, p))
+                    if p.geom_type != "Point" or (min(at, b.s[-1] - at) < EASE_M if meets else layers[min(b.ways, key=lambda j: lines[j].distance(p))] <= layers[i]):
+                        continue
+                    xy = np.array([[p.x, p.y]])
+                    z = float((done[i].height(xy, 3.0) if i in up else height(xy))[0])
+                    if np.isfinite(z):
+                        others.append(Crossed(at, ways[i].width / 2 + 1, z, i, i not in up, bool(meets)))
+            out[k], level = _clear(b, others)
+            if level:
+                out[k] = replace(out[k], open_to=shapely.union_all([b.open_to, *(shapely.buffer(lines[c.way], c.half) for c in level)]))
+        done |= dict.fromkeys(found[k].ways, out[k])
     return out
+
+
+def higher(one: Bridge, other: Bridge) -> bool:
+    """Whether a bridge is over another where they're nearest to each other."""
+    at = shapely.get_coordinates(shapely.shortest_line(shapely.LineString(one.line), shapely.LineString(other.line)))
+    return bool(one.height(at[:1])[0] > other.height(at[1:])[0])
 
 
 def _outward(way: Way, node: int) -> np.ndarray:
@@ -280,16 +382,16 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
         top = tight(s, z)
         if (top - ground).max() < LEAST_GAP_M and not wet:
             continue
-        met = [shapely.buffer(shapely.LineString(w.line), w.width / 2) for i, w in enumerate(ways)
+        met = [shapely.buffer(shapely.LineString(w.line), w.width / 2 + OFF_LANES_M) for i, w in enumerate(ways)
                if i not in chain and i not in onto and {nodes[0], nodes[-1]} & set(w.nodes)]
         met += [shapely.buffer(shapely.Point(line[end]), held[nodes[end]][1]) for end in (0, -1) if nodes[end] in held]
         lift = LIFT_M * np.clip(np.minimum(s, s[-1] - s) / 2, 0, 1)
-        out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met)))
+        out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met), z))
     return out
 
 
 def pieces(b: Bridge, below=None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
-    """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads, in plan."""
+    """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads and lower bridges, in plan."""
     wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
     over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
@@ -310,6 +412,6 @@ def pieces(b: Bridge, below=None) -> tuple[list[decks.Piece], list[decks.Piece],
         k = int(np.abs(b.s - at).argmin())
         for side in (-0.25, 0.25):
             foot = b.line[k] + side * wide * np.array([-t[k, 1], t[k, 0]])
-            if b.gap[k] > PIER_GAP_M and (below is None or shapely.distance(below, shapely.Point(foot)) > PIER_OFF_M):
+            if b.gap[k] > PIER_GAP_M and (below is None or not shapely.dwithin(below, shapely.Point(foot), PIER_OFF_M)):
                 concrete.append(decks.prism(foot, decks.COLUMN_R, b.top[k] - b.gap[k] - 1.0, b.top[k] - DEPTH_M + 0.05))
     return seal, concrete, steel

@@ -1145,7 +1145,7 @@ def test_a_ramp_that_crosses_the_route_goes_over_it_or_under_it():
     near = shapely.MultiLineString([[(0, -50), (0, 50)]])
 
     def crossing(top: float, road: float, layers=("2", "1"), at: float = 0.0):
-        b = side_bridges.Bridge(line + (at, 0), np.full(211, top), 4.0, np.full(211, 3.0), [0], [], shapely.Point())
+        b = side_bridges.Bridge(line + (at, 0), np.full(211, top), 4.0, np.full(211, 3.0), [0], [], shapely.Point(), np.full(211, top - 3.0))
         ways = [a_way([(-150 + at, 0), (60 + at, 0)], (1, 2), bridge=True), a_way([(0, -50), (0, 50)], (3, 4))]
         drawn = [{"id": k, "tags": {"bridge": "yes"} | ({"layer": n} if n else {})} for k, n in enumerate(layers)]
         levels = [beamng_level._way_layer(way["tags"]) for way in drawn]
@@ -1168,7 +1168,7 @@ def test_an_overpass_has_room_for_what_goes_under_it():
     def bridge(k: int, line, z: float) -> side_bridges.Bridge:
         line = np.array(line, float)
         s = np.linspace(0, 1, int(np.hypot(*(line[-1] - line[0]))) + 1)[:, None]
-        return side_bridges.Bridge(line[0] + s * (line[-1] - line[0]), np.full(len(s), z), 8.0, np.full(len(s), 0.9), [k], [], shapely.Point())
+        return side_bridges.Bridge(line[0] + s * (line[-1] - line[0]), np.full(len(s), z), 8.0, np.full(len(s), 0.9), [k], [], shapely.Point(), np.full(len(s), z - 0.9))
     ways = [a_way([(0, 0), (300, 0)], (1, 2), bridge=True), a_way([(150, -200), (150, 200)], (3, 4), bridge=True),
             a_way([(80, -20), (80, 20)], (5, 6)), a_way([(6, -20), (6, 20)], (7, 8)), a_way([(140, 60), (160, 60)], (9, 10)),
             a_way([(265, -20), (265, 20)], (11, 12)), a_way([(200, -20), (200, 20)], (2, 14))]
@@ -1185,6 +1185,25 @@ def test_an_overpass_has_room_for_what_goes_under_it():
         assert np.abs(np.diff(slope)).max() < 0.03 and b.gap == pytest.approx(b.top - 0.1)  # a curve at its foot and at its crest
     assert side_bridges.over_roads(found, ways, [1, 2, 0, 0, 0, 0, 0], level, {0, 1}) == found  # the route's own track has those
     assert all(np.array_equal(a.top, b.top) for a, b in zip(found, side_bridges.over_roads(found, ways, [0] * 7, level, set())))
+
+
+def test_where_an_overpass_has_no_length_to_be_lifted_it_is_level_with_what_it_crosses():
+    """Turbot Street came down from one crossing to 1.7 m over the next, and stood 1 m over a street that turns off it there."""
+    line = np.column_stack([np.arange(241.0), np.zeros(241)])
+    dip = lambda xy: 5 - 2.5 * np.sin(np.clip(xy[:, 0], 0, 160) / 160 * np.pi)  # noqa: E731
+    ways = [a_way([(0, 0), (220, 0), (240, 0)], (1, 2, 3), bridge=True), a_way([(60, -30), (60, 30)], (4, 5)),
+            a_way([(172, -30), (172, 30)], (6, 7)), a_way([(205, -30), (205, 30)], (8, 9)), a_way([(220, 0), (220, 30)], (2, 10))]
+    top = np.full(241, 5.4)
+    b = side_bridges.Bridge(line, top, 8.0, top - dip(line), [0], [], shapely.Point(), dip(line))
+    up, = side_bridges.over_roads([b], ways, [2, 0, 0, 0, 0], dip, set())
+    assert up.top[57:64].min() - dip(np.array([[60.0, 0]]))[0] >= 4.6 + side_bridges.DEPTH_M - 0.05  # there's length for this one
+    for at in (172, 205, 220):
+        assert up.top[at - 2:at + 3] == pytest.approx(5.0, abs=side_bridges.MEETS_M)
+    assert (up.top >= dip(line)).all() and np.abs(np.diff(up.top)).max() <= side_bridges.STEEPEST + 1e-6
+    rails = np.concatenate([p.pos for p in side_bridges.pieces(up)[2]])
+    for way in ways[2:4]:  # and no barrier across them
+        assert not shapely.contains_xy(shapely.LineString(way.line).buffer(way.width / 2), rails[:, 0], rails[:, 1]).any()
+    assert up.needed and not dataclasses.replace(b, gap=np.full(241, 0.1), top=dip(line) + 0.1).needed
 
 
 def test_a_road_on_the_ground_lies_over_the_water_it_is_mapped_in():
@@ -1313,6 +1332,22 @@ def test_a_bridge_s_columns_stand_beside_the_road_below():
                                  if np.ptp(p.pos[:, 2]) > 5 and np.ptp(p.pos[:, 0]) < 3})
     assert len(feet(None)) == 5 and 0 in feet(None)
     assert feet(shapely.LineString([(0, -50), (0, 50)]).buffer(4)) == [x for x in feet(None) if x]
+
+
+def test_no_column_stands_on_a_lower_bridge(monkeypatch):
+    """A ramp's stood in the only lane of the one below it."""
+    line = np.column_stack([np.arange(121.0), np.zeros(121)])
+    low, high = (side_bridges.Bridge(line, np.full(121, z), 5.0, np.full(121, z), [0], [], shapely.Point(), np.zeros(121)) for z in (5.0, 11.0))
+    assert side_bridges.higher(high, low) and not side_bridges.higher(low, high)
+    feet, was = {}, side_bridges.pieces
+
+    def pieces(b, below=None):
+        made = was(b, below)
+        feet[b.top[0]] = [p for p in made[1] if np.ptp(p.pos[:, 0]) < 3 and np.ptp(p.pos[:, 2]) > 3]
+        return made
+    monkeypatch.setattr(side_bridges, "pieces", pieces)
+    beamng_level._side_bridges(Scene(LocalFrame(0, 0, 0), [], {}, {}), [low, high], [])
+    assert feet[5.0] and not feet[11.0]
 
 
 def test_a_road_is_cut_where_it_meets_the_route_and_not_where_it_goes_over():
