@@ -97,6 +97,13 @@ POST_R = 0.04
 # A guide post's reflector, on each of its two faces (a separate quad for the reflective material): its width, its
 # height and how far its top is below the post's top. The black band behind it runs 0.1-0.41 m below the top.
 REFLECTOR_W, REFLECTOR_H, REFLECTOR_TOP_M = 0.04, 0.18, 0.16
+# A marker post's sizes: across the road, along it, its reflector's width and height, and how far that is below the top.
+POST = (GUIDE_POST_W, GUIDE_POST_D, REFLECTOR_W, REFLECTOR_H, REFLECTOR_TOP_M)
+# France's bend posts (balise J1): 0.2 m thick with a reflecting band 0.2 m high, 0.3 m below the top, 8 m apart or more, two or three
+# of them along the straight each side (its signs instruction, part 1). Which bends need them is an engineer's choice there: the
+# radius here is ours.
+BOLLARD = (0.2, 0.2, 0.2, 0.2, 0.3)
+BOLLARD_GAP_M, BOLLARD_LEAD_M, BOLLARD_BEND_M = 10.0, 25.0, 150.0
 REFLECTOR_GAP_M = 0.002  # in front of the face, so it never fights it for depth
 
 MATERIAL = "furniture"
@@ -157,7 +164,7 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
 
     x0, y0, x1, y1 = cell("post", 0, 0)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 244, 240))
-    d.rectangle([x0, y0 + 10, x1 - 1, y0 + 40], fill=(20, 20, 20))  # the black band near the top
+    d.rectangle([x0, y0 + 10, x1 - 1, y0 + 40], fill=rules.post_band)  # near the top
     for name, col, colour in (("reflector_red", 1, (200, 24, 24)), ("reflector_white", 6, (250, 250, 250))):
         x0, y0, x1, y1 = cell(name, col, 0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=colour)
@@ -173,8 +180,10 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
         thick = 0.22 * w
         d.polygon([(back, y0 + 0.1 * h), (tip, y0 + 0.5 * h), (back, y0 + 0.9 * h), (back - sign * thick, y0 + 0.9 * h),
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
-    if rules.post_left[0] != "post":
+    if rules.post_left[0] == "post_left":
         _marker_posts(d, cell)
+    elif "reflector_yellow" in (rules.post_left[1], rules.post_right[1]):
+        _yellow_reflector(d, cell)
     if "reflector_orange" in (rules.post_left[1], rules.post_right[1]):
         x0, y0, x1, y1 = cell("reflector_orange", 7, 0, 0.25)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 120, 16))
@@ -196,6 +205,10 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
             d.ellipse([x0 + rim, y0 + rim, x1 - 1 - rim, y1 - 1 - rim], fill=(250, 250, 250))
             d.text(((x0 + x1) / 2, (y0 + y1) / 2), str(limit), fill=(15, 15, 15), anchor="mm",
                    font=lettering.fit(d, str(limit), CELL * 0.66, CELL * 0.44))
+            continue
+        if rules.limit_words:
+            _worded_board(d, cell(name, i % COLS, 1 + i // COLS, rules.limit_board_m[0] / rules.limit_board_m[1], 1.0), limit,
+                          rules.limit_words)
             continue
         x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS, 0.6 if area else 0.75, 1.0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250), outline=(20, 20, 20), width=3)
@@ -243,6 +256,17 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
     return Atlas(img, cells)
 
 
+def _worded_board(d: ImageDraw.ImageDraw, box, limit: int, words: tuple[str, ...]) -> None:
+    """A limit's sign with words over the number and no ring, black on white with a black border (America's R2-1)."""
+    x0, y0, x1, y1 = box
+    w, h, cx = x1 - x0, y1 - y0, (x0 + x1) / 2
+    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250))
+    d.rectangle([x0 + 2, y0 + 2, x1 - 3, y1 - 3], outline=(15, 15, 15), width=2)
+    for k, word in enumerate(words):
+        d.text((cx, y0 + h * (0.17 + 0.2 * k)), word, fill=(15, 15, 15), anchor="mm", font=lettering.fit(d, word, w * 0.74, h * 0.15))
+    d.text((cx, y0 + h * 0.69), str(limit), fill=(15, 15, 15), anchor="mm", font=lettering.fit(d, str(limit), w * 0.7, h * 0.4))
+
+
 def _national_disc(img: Image.Image, x0: int, y0: int, x1: int, y1: int) -> None:
     """The sign for the country's own limit: a black stripe from the lower left to the upper right of a white disc."""
     side = x1 - x0
@@ -261,6 +285,10 @@ def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=white)
         for a, b in zip(strips[::2], strips[1::2]):
             d.rectangle([x0 + a * (x1 - x0), y0 + 10, x0 + b * (x1 - x0) - 1, y0 + 40], fill=red)
+    _yellow_reflector(d, cell)
+
+
+def _yellow_reflector(d: ImageDraw.ImageDraw, cell) -> None:
     x0, y0, x1, y1 = cell("reflector_yellow", 7.75, 0, 0.25)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 180, 0))
     # Only its middle is drawn from: seen from 25 m the whole of it is two pixels wide, and a mip that small mixes in the
@@ -292,6 +320,18 @@ def _spacing(radius: float, outside: bool, most: float = np.inf) -> float:
         if radius < limit:
             return min(float(out if outside else inner), most)
     return min(150.0, most)
+
+
+def _bollards(s: np.ndarray, k: np.ndarray) -> dict[str, np.ndarray]:
+    """The stations where a country with posts in its bends alone (`road_rules.RoadRules.bollards`) has them: on the outside
+    of each bend of BOLLARD_BEND_M or less, and a little way along the straight before and after it."""
+    out = {}
+    for side, turned in (("L", k < 0), ("R", k > 0)):  # turning left, the outside is on the right
+        bend = turned & (np.abs(k) >= 1.0 / BOLLARD_BEND_M)
+        out[side] = np.zeros(len(s), bool)
+        for i0, i1 in _runs(bend):
+            out[side] |= (s >= s[i0] - BOLLARD_LEAD_M) & (s <= s[i1] + BOLLARD_LEAD_M)
+    return out
 
 
 def narrowing(s, half) -> np.ndarray:
@@ -454,13 +494,17 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         curves += 1
 
     posts = {"L": 0, "R": 0}
+    bollards = _bollards(s, k) if rules.bollards else None
     for side in ("L", "R") if rules.posts else ():
         # The spacing is checked at every station, so the posts close up as soon as a curve begins.
         last = s[0] + 5.0 - np.inf
         waiting = False
         for i in range(n):
             outside = (k[i] > 0) == (side == "R")
-            if s[i] < s[0] + 5.0 or s[i] - last < _spacing(float(radius[i]), outside, rules.post_straight_m):
+            if bollards is not None and not bollards[side][i]:
+                continue
+            apart = BOLLARD_GAP_M if bollards is not None else _spacing(float(radius[i]), outside, rules.post_straight_m)
+            if s[i] < s[0] + 5.0 or s[i] - last < apart:
                 continue
             if mouths is not None and mouths[side][i]:
                 # Due in a side road's mouth: the post goes up at the first station past it.
@@ -477,7 +521,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             e, nn, h = point(i, side, post_offset(i, side), aside=None)
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
             seen = (rules.post_left, rules.post_right)
-            builder.guide_post(e, nn, h, tangent[i], *(seen if side == "L" else seen[::-1]), rules.post_height_m)
+            builder.guide_post(e, nn, h, tangent[i], *(seen if side == "L" else seen[::-1]), rules.post_height_m,
+                               BOLLARD if rules.bollards else POST)
             posts[side] += 1
 
     signs = 0
@@ -496,7 +541,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         placements.append((first, "L", float(limits[first]), 1.0))
     if 0 < last < n and back_at[last]:
         placements.append((last, "R", float(back[last]), -1.0))
-    made_up = [(i, side, f"speed_{signed(value, rules)}", facing, SIGN_BOARD) for i, side, value, facing in placements
+    made_up = [(i, side, f"speed_{signed(value, rules)}", facing, rules.limit_board_m) for i, side, value, facing in placements
                if posted_signs.made_up_ok(i, int(facing), s, boards, complete)]
     real = [(b.station, b.side, f"{b.kind}_{b.value}", float(b.facing), b.size) for b in boards]
     for i, side, face, facing, board in made_up + real:
@@ -651,16 +696,17 @@ class _Builder:
         self._quad([c - hd - hw + lo, c + hd - hw + lo, c + hd - hw + hi, c - hd - hw + hi], -x, side_cell)
         self._quad([c + hd + hw + lo, c - hd + hw + lo, c - hd + hw + hi, c + hd + hw + hi], x, side_cell)
 
-    def guide_post(self, e, n, h, along, front, back, height=GUIDE_POST_HEIGHT_M):
+    def guide_post(self, e, n, h, along, front, back, height=GUIDE_POST_HEIGHT_M, sizes=POST):
         """A post with a reflector on each face: `front` (the face's atlas cell and its reflector's) seen by the traffic
-        coming along `along`, `back` by the other way."""
-        self._box(e, n, h - 0.3, h + height, along, GUIDE_POST_W, GUIDE_POST_D, (front[0], back[0], "white"))
+        coming along `along`, `back` by the other way. `sizes`: POST or BOLLARD."""
+        across, deep, wide, tall, below = sizes
+        self._box(e, n, h - 0.3, h + height, along, across, deep, (front[0], back[0], "white"))
         a = np.array([along[0], along[1], 0.0])
-        x = np.array([-along[1], along[0], 0.0]) * REFLECTOR_W / 2
-        top = h + height - REFLECTOR_TOP_M
-        lo, hi = np.array([0, 0, top - REFLECTOR_H]), np.array([0, 0, top])
+        x = np.array([-along[1], along[0], 0.0]) * wide / 2
+        top = h + height - below
+        lo, hi = np.array([0, 0, top - tall]), np.array([0, 0, top])
         for facing, (_, cell) in ((-1.0, front), (1.0, back)):
-            c = np.array([e, n, 0.0]) + a * facing * (GUIDE_POST_D / 2 + REFLECTOR_GAP_M)
+            c = np.array([e, n, 0.0]) + a * facing * (deep / 2 + REFLECTOR_GAP_M)
             sx = x * -facing  # bottom left first, seen from the side the face points to (as _box's faces)
             self._quad([c + sx + lo, c - sx + lo, c - sx + hi, c + sx + hi], a * facing, cell,
                        YELLOW_REFLECTOR_MATERIAL if cell == "reflector_yellow" else REFLECTOR_MATERIAL)

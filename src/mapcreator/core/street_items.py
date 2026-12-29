@@ -8,8 +8,8 @@ kerb ramp, against another, or on a bridge or in a tunnel.
 **Which way they face:** as mapped (`direction`). Only 1 in 50 near a road says, so the rest go by those: two benches in three
 within 8 m of a road have their back to it. The others open on to the footpath the same way.
 
-**What they look like** is an estimate, one plain shape a kind, sizes as such things usually are: a red post box, a grey phone
-box, a slatted bench 1.8 m long (without its back where it's tagged so), a bin in a steel case, a picnic table with its two
+**What they look like** is an estimate, one plain shape a kind, sizes as such things usually are: a red post box (yellow in most
+of Europe) and a grey phone box (red in Britain: `core.road_rules`), a slatted bench 1.8 m long (without its back where it's tagged so), a bin in a steel case, a picnic table with its two
 benches, and a bare flagpole as high as it's mapped or FLAGPOLE_M. No operator's name or livery.
 
 Not solid. Each is 12 to 84 triangles, in one mesh per CHUNK_M of road, not drawn past LOD_M.
@@ -18,6 +18,7 @@ Not solid. Each is 12 to 84 triangles, in one mesh per CHUNK_M of road, not draw
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -46,7 +47,7 @@ MATERIAL = TEXTURE = "street_item"
 KN5_PROPERTIES = {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.1, "ksSpecularEXP": 20.0}
 CELL_PX = 64
 COLOURS = {"slats": (134, 110, 82), "steel": (150, 154, 156), "dark": (58, 62, 66), "red": (172, 34, 38), "green": (54, 80, 64),
-           "glass": (118, 138, 144), "band": (206, 116, 44), "slot": (172, 34, 38), "white": (222, 222, 218)}
+           "glass": (118, 138, 144), "band": (206, 116, 44), "slot": (172, 34, 38), "white": (222, 222, 218), "phone": (58, 62, 66)}
 CELLS = tuple(COLOURS)
 SINK_M = 0.3
 
@@ -162,7 +163,7 @@ def pieces(p: Placed, h: float) -> list:
                 box((-0.22, 0.22), (-0.22, 0.22), (1.2, 1.3), "red")]
     if kind == PHONE:
         return [box((-0.45, 0.45), (-0.45, 0.45), (-SINK_M, 0.08), "steel"),
-                box((-0.45, 0.45), (-0.45, -0.4), (0.08, 2.1), "dark"),
+                box((-0.45, 0.45), (-0.45, -0.4), (0.08, 2.1), "phone"),
                 *(box((min(x, x * 0.9), max(x, x * 0.9)), (-0.4, 0.4), (0.3, 2.1), "glass") for x in (-0.45, 0.45)),
                 box((-0.17, 0.17), (-0.4, -0.22), (0.95, 1.6), "steel"),
                 box((-0.48, 0.48), (-0.48, 0.48), (2.1, 2.35), "band")]
@@ -180,6 +181,7 @@ def pieces(p: Placed, h: float) -> list:
 class Built:
     meshes: list[Mesh] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    paints: dict[str, tuple[int, int, int]] = field(default_factory=dict)  # a country's own, by cell
 
     @property
     def materials(self) -> dict[str, Material]:
@@ -187,7 +189,7 @@ class Built:
 
     @property
     def textures(self) -> dict[str, Image.Image]:
-        return {TEXTURE: atlas()} if self.meshes else {}
+        return {TEXTURE: atlas(self.paints)} if self.meshes else {}
 
 
 def build(placed: list[Placed], frame: LocalFrame, ground) -> Built:
@@ -207,12 +209,13 @@ def build(placed: list[Placed], frame: LocalFrame, ground) -> Built:
     return Built(meshes, {"built": int(np.isfinite(h).sum()), "triangles": int(sum(len(m.triangles) for m in meshes))})
 
 
-def atlas() -> Image.Image:
+def atlas(paints: Mapping[str, tuple[int, int, int]] = {}) -> Image.Image:  # noqa: B006 - only read
     """Their texture: a cell for each paint and material, the bench's slats, and a post box's front with its slot."""
+    colours = COLOURS | dict(paints)
     rng = np.random.default_rng(31)
     img = np.zeros((CELL_PX, CELL_PX * len(CELLS), 3))
     for k, name in enumerate(CELLS):
-        cell = np.array(COLOURS[name], float) + rng.normal(0.0, 4.0, (CELL_PX, CELL_PX, 1))
+        cell = np.array(colours[name], float) + rng.normal(0.0, 4.0, (CELL_PX, CELL_PX, 1))
         if name == "slats":  # five boards with a gap between
             cell += np.repeat(rng.normal(0.0, 8.0, 5), 13)[:CELL_PX, None, None]
             cell[np.arange(CELL_PX) % 13 >= 11] = 40.0

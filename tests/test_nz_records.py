@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import sqlite3
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -153,10 +154,11 @@ def script():
 
 
 class Service:
-    """The four services, each holding RECORDS over and over, `most` features an answer; `lost` drops one's last. Each says it covers `km2`."""
+    """The four services, each holding RECORDS over and over, `most` features an answer; `lost` drops one's last. Each says
+    it has `there` in all, old ones too, and was last edited at `edited` (seconds)."""
 
-    def __init__(self, most=7, lost=None, km2=260_000.0):
-        self.most, self.lost, self.km2, self.layers = most, lost, km2, {}
+    def __init__(self, most=7, lost=None, there=92_433, edited=1782600000):
+        self.most, self.lost, self.there, self.edited, self.layers = most, lost, there, edited, {}
         for layer in (buildings.LAYER, cadastre.LAYER, speed_limits.LAYER, lcdb.LAYER):
             base = RECORDS[layer.name]
             self.layers[layer.url] = [{"attributes": {**base[i % 2]["attributes"], "OBJECTID": 3 * i + 5},
@@ -165,12 +167,12 @@ class Service:
     def __call__(self, url, params):
         some = self.layers[url.removesuffix("/query")]
         if not url.endswith("/query"):
-            return {"editingInfo": {"dataLastEditDate": 1782600000000}}
+            return {"editingInfo": {"dataLastEditDate": int(self.edited * 1000)}}
         if params.get("returnCountOnly"):
-            return {"count": len(some)}
+            return {"count": self.there if speed_limits.URL in url and params["where"] == "1=1" else len(some)}
         if "outStatistics" in params:
             ids = [f["attributes"]["OBJECTID"] for f in some]
-            how = {"min": min(ids), "max": max(ids), "sum": self.km2 * 1e6}
+            how = {"min": min(ids), "max": max(ids)}
             return {"features": [{"attributes": {s["outStatisticFieldName"]: how[s["statisticType"]]
                                                  for s in json.loads(params["outStatistics"])}}]}
         a, b = (int(v.split()[0]) for v in (params["where"].split("OBJECTID >= ")[1], params["where"].split("<= ")[-1]))
@@ -200,19 +202,30 @@ def test_a_short_answer_leaves_the_old_file(tmp_path, capsys):
 
 
 def test_a_night_when_the_register_is_short_leaves_the_old_file(tmp_path, capsys):
-    """28 December 2026's covered a fifth of the country."""
+    """29 December 2026's stopped at 70,071 areas."""
     out = tmp_path / "nz.sqlite"
     assert script().main([str(out)], Service()) == 0
     before = out.read_bytes()
-    assert script().main(["--only", "speed_limits", str(out)], Service(km2=53_574.0)) == 1
+    assert script().main(["--only", "speed_limits", str(out)], Service(there=70_071)) == 1
     assert "try again tomorrow" in capsys.readouterr().err
     assert out.read_bytes() == before
+
+
+def test_a_register_still_loading_leaves_the_old_file(tmp_path, capsys):
+    """NZTA empties its register every evening and fills it again over some hours, and it answers all the while."""
+    out = tmp_path / "nz.sqlite"
+    assert script().main([str(out)], Service()) == 0
+    before = out.read_bytes()
+    assert script().main(["--only", "speed_limits", str(out)], Service(edited=time.time() - 120)) == 1
+    assert "may still be loading" in capsys.readouterr().err
+    assert out.read_bytes() == before
+    assert script().main(["--only", "speed_limits", str(out)], Service(edited=time.time() - 3600)) == 0
 
 
 def test_one_layer_is_made_again_and_the_rest_kept(tmp_path):
     out, everywhere = tmp_path / "nz.sqlite", (E - 9000, N - 9000, E + 9000, N + 9000)
     others = [x for x in RECORDS if x != "speed_limits"]
-    assert script().main([str(out), *(f"--only={x}" for x in others)], Service(km2=0.0)) == 0  # the first file, on a short day
+    assert script().main([str(out), *(f"--only={x}" for x in others)], Service(there=0)) == 0  # the first file, on a short day
     with pytest.raises(ValueError, match="no speed_limits"):
         nz_records.features(out, "speed_limits", everywhere)
     kept = {x: plain(nz_records.features(out, x, everywhere)) for x in others}
