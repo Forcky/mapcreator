@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import centreline, ground_patches, package, race, section, stub_closures
+from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
@@ -50,6 +50,7 @@ ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public 
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
 OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
+OFF_GROUND_M = 0.5  # a layout's line further than this from the ground isn't on it: a bridge is over it, say
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
 WIDTH_EVERY_M = 50.0  # how often a road between walls may change its width
 LINE_REACH_M = 15.0  # a start line whose middle is further from the route than this is another circuit's
@@ -124,13 +125,18 @@ def _with(data: dict, ways: list[dict], where: dict[int, tuple[float, float]]) -
 
 def with_lanes(data: dict, tracks: dict, points_xy: np.ndarray, to_xy) -> dict:
     """`data` with the ways of a hillclimb (`venues.HILLCLIMBS`) as raceways, the lanes that lead to its start and on from
-    its finish with it, where the points of a run are all on them (ROAD_CIRCUIT_M); as it is for any other."""
+    its finish with it, where the points of a run are all on them (ROAD_CIRCUIT_M); as it is for any other. A piece that
+    OpenStreetMap hasn't got comes with the venue (`venues.joins`)."""
     everything = [*data["elements"], *tracks.get("elements", [])]
-    for ids in venues.HILLCLIMBS.values():
+    for key, ids in venues.HILLCLIMBS.items():
         ways = {e["id"]: e for e in reversed(everything) if e["type"] == "way" and e["id"] in ids}
         if not ways:
             continue
-        at = {e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
+        joins = venues.joins(key)
+        ways |= {w["way"]: {"type": "way", "id": w["way"], "nodes": [n[0] for n in w["nodes"]],
+                            "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in joins}
+        at = {i: (lon, lat) for w in joins for i, lon, lat in w["nodes"]} | {
+            e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
         lines = [_metres([at[n] for n in w["nodes"]], to_xy) for w in ways.values()]
         road = shapely.MultiLineString([x for x in lines if len(x) > 1])
         if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():
@@ -358,7 +364,7 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
     named = [f["ways"] for f in facts.get("layouts") or [] if "ways" in f]
     links = {f["way"] for f in facts.get("layouts") or [] if "way" in f}.union(*named)
     kart = bool(facts.get("karts")) or any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
-    ways, nodes = [], {}
+    ways, nodes, part_driven = [], {}, []  # `part_driven`: ways of the lap whose other end belongs to a link the facts name
     way = circuit_way(route)
     seen = set(venues.gone(way)) if way is not None else set()
     for data in found:
@@ -381,8 +387,10 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
             ways.append({"id": e["id"], "role": role, "tags": tags, "xy": xy.tolist(),
                          "meets": [] if role == "circuit" else meets})
             nodes[e["id"]] = e["nodes"]
-    return ways + race_links.chained([w for w in ways if w["role"] in ("link", "raceway") and _raced(w["tags"], kart)],
-                                     nodes, route.xy, named)
+            if role == "circuit" and any(e["id"] in ids for ids in named):
+                part_driven.append(ways[-1] | {"meets": meets})
+    return ways + race_links.chained([w for w in ways if w["role"] in ("link", "raceway") and _raced(w["tags"], kart)]
+                                     + part_driven, nodes, route.xy, named)
 
 
 def _raced(tags: dict, kart: bool) -> bool:
@@ -609,6 +617,18 @@ def drives(place: race.Venue, ctx: race.Context, choice: str) -> list[tuple[Layo
         model.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
         out.append((walk.layout, model, own))
     return out
+
+
+def on_ground(line: ai_line.AiLine, ctx: race.Context) -> ai_line.AiLine:
+    """A link's layout's AI line at the height of the ground as built. Its own road is read as falling straight from its
+    middle to each edge, and where the link leaves the loop there may be a crest between the two: at Cadwell Park the
+    Woodland Circuit's line was 13 cm too low there."""
+    pos = np.array(line.pos, dtype=float)
+    e, n, _ = ctx.frame.from_ac(pos)
+    y = np.asarray(ctx.ground(e, n), dtype=float) - ctx.frame.h0 + ai_line.LIFT_M
+    near = np.abs(np.nan_to_num(y, nan=np.inf) - pos[:, 1]) <= OFF_GROUND_M
+    pos[near, 1] = y[near]
+    return dataclasses.replace(line, pos=pos)
 
 
 def closed_keys(lay: Layout, ctx: race.Context) -> set[str]:

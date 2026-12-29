@@ -35,6 +35,7 @@ import shapely
 from PIL import Image
 from scipy.interpolate import CubicSpline, make_smoothing_spline
 from scipy.ndimage import gaussian_filter1d
+from scipy.spatial import cKDTree
 
 from mapcreator.core import race, textures
 from mapcreator.core.banking import Oval
@@ -80,6 +81,7 @@ LOOP_EASE_M = 16.0  # out from the loop's edge the link goes from the loop's own
 LEAN = 0.025
 LEAN_RADIUS_M = 300.0  # a bend this tight or tighter
 LEAN_EASE_M = 12.0  # the sigma it's eased by: from one bend to one the other way it turns over in about 40 m
+BETWEEN_M = 2 * LOOP_EASE_M  # two stretches of the loop with less than this between them: a link there goes from edge to edge
 EDGE_EASE_M = 2.0  # what little the link's heights still miss the loop's edge by is made up over this
 MEET_OVER_M = 60.0  # a link this short between two others, or the loop, has them come nearer each other in height...
 MEET_EASE_M = 25.0  # ...over about this far along them (a sigma)...
@@ -388,7 +390,8 @@ def road(walk: Walk, ctx: Context,
         raise ValueError(f"layout {walk.key} leaves out the start line")
     return replace(ctx, s=at.s, xy=xy, z=mix(route(ctx.z), z_now), heading=np.where(new == 0, h_route, heading),
                    curvature=k, half_left=at.half_left, half_right=at.half_right, slope_left=slopes[0],
-                   slope_right=slopes[1], start_m=start % (n * float(at.s[1])), corners=race.corners(at.s, k, start))
+                   slope_right=slopes[1], start_m=start % (n * float(at.s[1])), corners=race.corners(at.s, k, start),
+                   loop=ctx)
 
 
 def model(ctx: Context, reverse: bool = False) -> RoadModel:
@@ -706,15 +709,43 @@ def _level(d: np.ndarray, ground: np.ndarray, off: np.ndarray) -> np.ndarray:
 
 
 def _carried_on(ctx: Context, at: np.ndarray) -> np.ndarray:
-    """The loop's own height at points on it or beside it, its crossfall carried on past its edge."""
-    line = shapely.LineString(ctx.xy)
+    """The loop's own height at points on it or beside it, its crossfall carried on past its edge. Between two stretches
+    of the loop near each other it goes from the one's edge to the other's: Cadwell Park's Club Hairpin joins two that are
+    7 m apart and 0.6 m different in height, and by the nearer one alone the link had a step half-way over."""
+    line, step = shapely.LineString(ctx.xy), float(ctx.s[1] - ctx.s[0])
     s = np.interp(shapely.line_locate_point(line, at), cumulative(ctx.xy), ctx.s)
-    e, n = shapely.get_coordinates(at).T
-    heading = np.interp(s, ctx.s, np.unwrap(ctx.heading))
-    left = (-np.sin(heading) * (e - np.interp(s, ctx.s, ctx.xy[:, 0]))
-            + np.cos(heading) * (n - np.interp(s, ctx.s, ctx.xy[:, 1])))
-    fall = np.where(left > 0, np.interp(s, ctx.s, ctx.slope_left), np.interp(s, ctx.s, ctx.slope_right))
-    return np.interp(s, ctx.s, ctx.z) - fall * np.abs(left)
+    p = shapely.get_coordinates(at)
+
+    def beside(s, p):
+        """The height there by the loop's stretch at `s`, and how far past its edge that is."""
+        e, n = p.T
+        heading = np.interp(s, ctx.s, np.unwrap(ctx.heading))
+        left = (-np.sin(heading) * (e - np.interp(s, ctx.s, ctx.xy[:, 0]))
+                + np.cos(heading) * (n - np.interp(s, ctx.s, ctx.xy[:, 1])))
+        fall = np.where(left > 0, np.interp(s, ctx.s, ctx.slope_left), np.interp(s, ctx.s, ctx.slope_right))
+        half = np.where(left > 0, np.interp(s, ctx.s, ctx.half_left), np.interp(s, ctx.s, ctx.half_right))
+        return np.interp(s, ctx.s, ctx.z) - fall * np.abs(left), np.maximum(np.abs(left) - half, 0.0)
+
+    z, out = beside(s, p)
+    off = np.flatnonzero(out > 0)
+    if not len(off):
+        return z
+    # The other stretch: the nearest station that's further round the loop than the ground between them could be.
+    reach = BETWEEN_M + 2 * float(max(ctx.half_left.max(), ctx.half_right.max()))
+    apart, near = cKDTree(ctx.xy[:-1]).query(p[off], k=min(int(4 * reach / step), len(ctx.xy) - 1),
+                                             distance_upper_bound=reach)
+    apart, near = apart.reshape(len(off), -1), near.reshape(len(off), -1)
+    away = np.abs(near * step - s[off, None])
+    away = np.where(np.isfinite(apart) & (np.minimum(away, ctx.length - away) > 2 * reach), apart, np.inf)
+    k = away.argmin(axis=1)
+    found = np.isfinite(away[np.arange(len(off)), k])
+    off, there = off[found], near[found, k[found]] * step
+    z_there, out_there = beside(there, p[off])
+    gap = out[off] + out_there
+    x = np.clip(out[off] / np.maximum(gap, 1e-6), 0.0, 1.0)
+    x = x * x * (3 - 2 * x) * _near(gap - LOOP_EASE_M, BETWEEN_M - LOOP_EASE_M)
+    z[off] += x * (z_there - z[off])
+    return z
 
 
 def _stretch(on: np.ndarray) -> np.ndarray:

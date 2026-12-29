@@ -1,5 +1,7 @@
 """A race track's pit lane and pit buildings (`core.race.pit_lane`, `core.race.pit_buildings`)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import shapely
@@ -8,34 +10,34 @@ import shapely.affinity
 from mapcreator.core import ai_line, race
 from mapcreator.core.layout import Layout, RoadModel
 from mapcreator.core.package import SURFACE_KEYS
-from mapcreator.core.race import pit_buildings, pit_lane
+from mapcreator.core.race import Patch, pit_buildings, pit_lane
 from mapcreator.core.scene import LocalFrame
 
 STRAIGHT, RADIUS, HALF = 400.0, 60.0, 5.0
 FORWARD, REVERSE = Layout("forward", False, "forward"), Layout("reverse", True, "reverse")
 
 
-def track(slope=0.0):
+def track(slope=0.0, radius=RADIUS, straight=STRAIGHT, east=0.0):
     """An oval driven anticlockwise, its start 100 m along the south straight (y = 0, driven east), rising north."""
-    lap = 2 * STRAIGHT + 2 * np.pi * RADIUS
+    lap = 2 * straight + 2 * np.pi * radius
     s = np.linspace(0.0, lap, int(lap) + 1)
     d = (s + 100.0) % lap
-    arc = np.pi * RADIUS
+    arc = np.pi * radius
     x, y, hd = np.zeros_like(d), np.zeros_like(d), np.zeros_like(d)
-    a = d < STRAIGHT
+    a = d < straight
     x[a] = d[a]
-    b = (d >= STRAIGHT) & (d < STRAIGHT + arc)
-    t = (d[b] - STRAIGHT) / RADIUS
-    x[b], y[b], hd[b] = STRAIGHT + RADIUS * np.sin(t), RADIUS - RADIUS * np.cos(t), t
-    c = (d >= STRAIGHT + arc) & (d < 2 * STRAIGHT + arc)
-    x[c], y[c], hd[c] = STRAIGHT - (d[c] - STRAIGHT - arc), 2 * RADIUS, np.pi
-    e = d >= 2 * STRAIGHT + arc
-    t = (d[e] - 2 * STRAIGHT - arc) / RADIUS
-    x[e], y[e], hd[e] = -RADIUS * np.sin(t), RADIUS + RADIUS * np.cos(t), np.pi + t
-    xy = np.column_stack([x, y])
+    b = (d >= straight) & (d < straight + arc)
+    t = (d[b] - straight) / radius
+    x[b], y[b], hd[b] = straight + radius * np.sin(t), radius - radius * np.cos(t), t
+    c = (d >= straight + arc) & (d < 2 * straight + arc)
+    x[c], y[c], hd[c] = straight - (d[c] - straight - arc), 2 * radius, np.pi
+    e = d >= 2 * straight + arc
+    t = (d[e] - 2 * straight - arc) / radius
+    x[e], y[e], hd[e] = -radius * np.sin(t), radius + radius * np.cos(t), np.pi + t
+    xy = np.column_stack([x + east, y])
     xy[-1] = xy[0]
     hd = np.unwrap(hd)
-    k = np.where(b | e, 1 / RADIUS, 0.0)
+    k = np.where(b | e, 1 / radius, 0.0)
     z, half, fall = slope * y, np.full(len(s), HALF), np.full(len(s), 0.02)
     frame = LocalFrame(0.0, 0.0, 0.0)
     ctx = race.Context(s, xy, z, hd, k, half, half, fall, fall, frame, lambda e, n: slope * np.asarray(n, float), 0.0,
@@ -96,6 +98,12 @@ def test_of_two_pit_lanes_the_one_beside_the_start_line_is_built():
     assert ends(pit_lane.through([LANE, north], ctx.xy))[0] == (380.0, 120.0)  # the longer, when that isn't known
     at, _ = ctx.station(200.0, 0.0)
     assert ends(pit_lane.through([LANE, north], ctx.xy, at))[0] == (40.0, 0.0)
+
+
+def test_a_lane_that_begins_on_another_circuit_starts_where_it_meets_this_one():
+    xy = [(20, 15), (40, 0), (80, -20), (320, -20), (360, 0)]
+    got = pit_lane.through([way(1, xy, highway="raceway", oneway="yes")], track().xy, start_m=0.0)
+    assert np.allclose(got, xy[1:])
 
 
 def test_a_wall_mapped_between_the_lane_and_the_track_is_the_pit_wall():
@@ -236,6 +244,21 @@ def test_a_tunnel_under_the_lane_leaves_no_dip_in_it():
         assert np.array_equal(pit_lane._over_notches(t, own), own)
 
 
+def test_the_lane_meets_a_road_that_crosses_it_with_no_step(monkeypatch):
+    ctx = track()
+    over = Patch("link_x", shapely.box(196.0, -60.0, 204.0, 0.0), lambda e, n: np.full(np.shape(e), -0.6), "LINK", "seal")
+    monkeypatch.setattr(pit_lane.layouts, "patches", lambda venue, ctx: [over])
+    e = np.arange(150.0, 250.0)
+
+    def heights(v):
+        return next(p for p in pit_lane.patches(v, ctx) if p.id == "pit_lane").height(e, np.full(len(e), -20.0))
+
+    assert np.allclose(heights(venue()), 0.0, atol=0.01)  # nothing crosses it
+    h = heights(venue([LANE, way(5, [(200, -60), (200, 0)], "link", highway="raceway")]))
+    assert np.allclose(h[(e >= 196) & (e <= 204)], -0.6) and np.allclose(h[(e < 175) | (e > 225)], 0.0, atol=0.01)
+    assert np.abs(np.diff(h)).max() < 0.05
+
+
 def test_the_ai_line_leaves_and_rejoins_the_racing_line(tmp_path):
     ctx = track()
     v = venue(areas=[APRON])
@@ -256,6 +279,37 @@ def test_the_ai_line_leaves_and_rejoins_the_racing_line(tmp_path):
     assert (line.extra[:, 10] > 0.9).all()
     ai_line.write(tmp_path / "pit_lane.ai", line)
     assert np.allclose(ai_line.read(tmp_path / "pit_lane.ai").pos, line.pos, atol=1e-3)
+
+
+def test_out_of_the_pits_the_ai_follows_a_hairpin_round():
+    """The lane ends 5 m before a bend of 15 m radius: the way back to the racing line stays on the road."""
+    ctx = track(radius=15.0)
+    lane = way(1, [(100, 0), (140, -20), (360, -20), (395, 0)], highway="raceway")
+    built = pit_lane.line_through(ctx.line, pit_lane.lane(venue([lane]), ctx).drive.xy, ctx)
+    e, n, _ = ctx.frame.from_ac(built.pos)
+    past = shapely.points(np.column_stack([e, n]))[(e > 396) | (n > 5)]
+    assert len(past) > 5
+    assert shapely.distance(shapely.LineString(ctx.xy), past).max() < HALF
+
+
+def test_a_layout_that_misses_the_way_into_the_pits_goes_round_to_it_by_the_main_lap():
+    """Cadwell Park's Club Circuit cuts across before the lane's entry: its AI's line ran 400 m over the grass."""
+    main, short = track(), track(straight=200.0, east=200.0)  # turns back at 200 m, where the lane leaves at 40
+    drive = pit_lane.lane(venue(), main).drive.xy
+    roads = shapely.union_all([shapely.LineString(xy) for xy in (main.xy, short.xy, drive)])
+
+    def off(ctx):
+        line = pit_lane.line_through(short.line, drive, ctx)
+        e, n, _ = ctx.frame.from_ac(line.pos)
+        return line, e, shapely.distance(roads, shapely.points(np.column_stack([e, n])))
+
+    line, e, far = off(replace(short, loop=main))
+    assert far.max() < HALF
+    assert e.min() < -RADIUS / 2 and e[0] > 200  # from the short lap, round the main one's west end
+    round_it = e < 40
+    assert (line.extra[round_it, 0] * 3.6 <= pit_lane.OFF_LAP_KMH + 0.1).all() and (line.extra[round_it, 0] > 5).all()
+    assert (line.extra[round_it, 5:7] == pit_lane.FAST_M / 2).all()
+    assert off(short)[2].max() > 3 * HALF  # with no main lap to go by
 
 
 def test_each_box_is_a_pit_and_a_reversed_layout_has_none():

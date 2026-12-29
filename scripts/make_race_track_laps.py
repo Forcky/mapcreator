@@ -41,16 +41,19 @@ def main() -> int:
     # The catalogue reads the file this writes, which may not be there yet.
     if not OUT.exists():
         sys.modules["mapcreator.providers.venues.laps"] = types.SimpleNamespace(LAPS={})
-    from mapcreator import config
+    from mapcreator import config, regions
     from mapcreator.providers.venues.catalogue import EVERY, LAPS
     from mapcreator.service.routing import DevRouter
 
+    # Tracks wait in the catalogue for their country to open: here they all have.
+    regions.COUNTRIES.update(dict.fromkeys(regions.COUNTRIES, True))
     router = DevRouter(dataclasses.replace(config.load(), osm_index=str(args.index)))
     lines = [HEAD, "LAPS = {\n"]
     for track in EVERY:
         keep = args.keys and track.key not in args.keys
         lap = LAPS[track.key] if keep else router.preview(track.waypoints, circuit=not track.climb)
-        lap = {k: v for k, v in lap.items() if k != "name"}  # the road's: a track has its own
+        # The road's name, which a track has of its own, and what kinds of road a run starts and ends on.
+        lap = {k: v for k, v in lap.items() if k not in ("name", "ends")}
         wrong = lap.keys() - set(KEPT) or (set() if track.climb else {"race_track"} - lap.keys())
         if wrong:
             print(f"{track.key}: not a plain lap of a race track ({', '.join(sorted(wrong))})", file=sys.stderr)

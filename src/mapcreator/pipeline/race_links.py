@@ -33,8 +33,9 @@ MIN_M = 20.0
 def chained(ways: Sequence[dict], nodes: dict[int, Sequence[int]], loop_xy: np.ndarray,
             named: Sequence[Sequence[int]] = ()) -> list[dict]:
     """The links made of several of `ways` (venue.json's: "id", "tags", "xy", "meets"; raceways a layout may use), or of
-    part of one. `nodes`: each way's node ids. `loop_xy`: the loop, closed. `named`: the ways of the links the venue's facts name, which are kept
-    first.
+    part of one. One with the role "circuit" is driven by the loop in part, and only the rest of it can be in a link.
+    `nodes`: each way's node ids. `loop_xy`: the loop, closed. `named`: the ways of the links the venue's facts name,
+    which are kept first.
 
     Each is a way like the others with the role "link" and `pieces`, the ids of its ways in the order they're driven.
     Its id is that of the longest of them no other link has."""
@@ -52,6 +53,8 @@ def chained(ways: Sequence[dict], nodes: dict[int, Sequence[int]], loop_xy: np.n
         forward, backward = osm_graph._direction(w["tags"])
         for a, b in zip(stops[:-1], stops[1:]):
             part = own[a:b + 1]
+            if w["role"] == "circuit" and len(part) == 2 and part[0] in loop and part[1] in loop:
+                continue  # the loop itself
             if forward:
                 out_of.setdefault(part[0], []).append((part[-1], w["id"], part))
             if backward:
