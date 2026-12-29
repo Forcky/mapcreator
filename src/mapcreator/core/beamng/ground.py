@@ -373,13 +373,15 @@ def beyond(grid: Grid, z: np.ndarray, part: formats.Part, sink_m: float = 6.0) -
 
 
 def parted(part: formats.Part, region, every: float = 0.5) -> tuple[formats.Part | None, formats.Part | None]:
-    """A part's triangles outside a prepared `region` of the plan, and those inside it. One across its edge is cut smaller
-    first, until no side of it is longer than `every`."""
-    across = shapely.intersects(region, shapely.polygons(part.pos[part.tri][:, :, :2]))
-    if not across.any():
-        return part, None
+    """A part's triangles outside a prepared `region` of the plan, and those inside it. One across its edge is cut in halves, and
+    so is each half that's across it still, until no side of it is longer than `every`."""
+    def across(tri: np.ndarray) -> np.ndarray:
+        plan = shapely.polygons(point[tri][:, :, :2])
+        return shapely.intersects(region, plan) & ~shapely.contains_properly(region, plan)
+
     point = np.hstack([part.pos, part.nrm, part.uv])
-    done, left = [part.tri[~across]], part.tri[across]
+    over = across(part.tri)
+    done, left = [part.tri[~over]], part.tri[over]
     while len(left):
         at = point[left][:, :, :3]
         side = np.linalg.norm(at - np.roll(at, -1, axis=1), axis=2)  # from each corner to the next
@@ -388,12 +390,18 @@ def parted(part: formats.Part, region, every: float = 0.5) -> tuple[formats.Part
         done.append(left[small])
         left, k = left[~small], k[~small]
         a, b, c = (left[np.arange(len(left)), (k + i) % 3] for i in range(3))
-        middle = np.arange(len(left)) + len(point)
-        point = np.vstack([point, (point[a] + point[b]) / 2])
-        left = np.concatenate([np.column_stack([a, middle, c]), np.column_stack([middle, b, c])])
+        cut, which = np.unique(np.sort(np.column_stack([a, b]), axis=1), axis=0, return_inverse=True)
+        middle = which.ravel() + len(point)  # two that share the side they're cut on share its middle too
+        point = np.vstack([point, point[cut].mean(axis=1)])
+        halves = np.concatenate([np.column_stack([a, middle, c]), np.column_stack([middle, b, c])])
+        over = across(halves)
+        done.append(halves[~over])
+        left = halves[over]
     tri = np.concatenate(done)
     at = point[tri][:, :, :2].mean(axis=1)
     inside = shapely.contains_xy(region, at[:, 0], at[:, 1])
+    if len(point) == len(part.pos) and not inside.any():
+        return part, None
 
     def of(some: np.ndarray) -> formats.Part | None:
         if not some.any():
