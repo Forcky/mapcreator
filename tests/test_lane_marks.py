@@ -110,6 +110,15 @@ def test_lanes_with_no_arrows_have_dashes_to_the_end_and_run_on_past_a_side_road
     assert on_the_way[0.0] == [(0.0, 89.0), (111.0, 200.0)]
 
 
+def test_the_line_between_opposing_lanes_can_be_yellow():
+    rb, s = _ribbon()
+    frame = LocalFrame(e0=0.0, n0=0.0, h0=0.0)
+    built = lm.build(_plan({"lanes": "4"}), rb, s, frame, middle_paint=lm.YELLOW)
+    across = {m.material: np.abs(m.positions[:, 2]) for m in built.meshes}
+    assert set(across) == {lm.MATERIAL, lm.YELLOW} and len({m.name for m in built.meshes}) == 2
+    assert across[lm.YELLOW].max() < 0.1 and across[lm.MATERIAL].min() > 2.0
+
+
 def test_no_lines_cross_a_junction_that_an_approach_with_arrows_ends_at():
     rb, s = _ribbon()
     frame = LocalFrame(e0=0.0, n0=0.0, h0=0.0)

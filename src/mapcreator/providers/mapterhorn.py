@@ -35,6 +35,9 @@ SPLIT = 6  # one file for each tile of this zoom
 FINEST = 13  # the coarsest zoom in those files
 SIDE = 512
 HALF = math.pi * 6378137.0  # the square's half side, in EPSG:3857's metres
+# The tiles read are kept, 1 MB each and about 90 for a road of 12 km, so building one again needs no download. At most this
+# much, and never the disk's last LEAVE_FREE: the oldest go first, and are read again if a road needs them.
+MOST_KEPT, LEAVE_FREE = 3 * 2 ** 30, 3 * 2 ** 30
 Cover = Callable[[np.ndarray, np.ndarray], np.ndarray]
 TILES = Attribution(dataset="Mapterhorn terrain tiles, which hold the national surveys", holder="Mapterhorn",
                     licence="as the surveys in them", licence_url="https://mapterhorn.com/attribution")
@@ -77,7 +80,9 @@ class Mapterhorn(BlockRaster):
     def load_corridor(self, line_xy, buffer_m: float) -> int:
         if self.cover is not None and not self.cover(*np.asarray(line_xy, float).T).any():
             return len(self.blocks)  # none of its ground: no need to ask
-        return super().load_corridor(line_xy, buffer_m)
+        tiles = super().load_corridor(line_xy, buffer_m)
+        cache.trim(self.cache, most=MOST_KEPT, leave_free=LEAVE_FREE)
+        return tiles
 
     def _read_block(self, key: tuple[int, int]) -> np.ndarray:
         path = self.cache / f"{key[0]}_{key[1]}.npy"
