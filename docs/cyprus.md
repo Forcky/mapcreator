@@ -25,3 +25,7 @@ Cypriots drive on the left. Roads are marked and signed much as Britain's (`core
 - **Houses:** rendered walls, some of buff stone, with flat roofs behind a parapet or red tiles, and rendered blocks of flats. The shares are estimates.
 
 Street signs have a name's Latin letters, from OpenStreetMap or spelt out by ELOT 743 (`core/latin.py`). The real ones are in both alphabets, but the sign font has no Greek.
+
+## Race tracks
+
+Two are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`): Achna's speedway (1.98 km, no pit lane) and the Daytona kart track by Nicosia (1.07 km). Both are raced clockwise. They're built and looked over, and not driven yet.

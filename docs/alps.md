@@ -33,6 +33,10 @@ All the heights are read from Mapterhorn's tiles, which have the ground within 0
 
 Shares and shapes are estimates. There's no snow outside the game's own winter, though the high passes are shut under it for half the year.
 
+## Race tracks
+
+Five are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on: the Red Bull Ring (4.31 km, with the Südschleife and the motorcycles' chicane) and the Salzburgring (4.22 km, with and without its first chicane) in Austria, Lignières (1.27 km, two laps) and Wohlen's kart track (0.81 km) in Switzerland, and Krško's kart track (0.97 km) in Slovenia. Their job files are in `examples/`. All are built and looked over, and none has been driven yet.
+
 ## What isn't drawn
 
 - The stone blocks and concrete posts at the edge of old pass roads. They have steel guard rail, or none.

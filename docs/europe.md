@@ -15,6 +15,19 @@ They're all read from Mapterhorn's tiles, which have the ground within 0.15 m of
 
 Norway is built in UTM zone 33, as its own maps are. A road on the west coast comes out up to 0.4% too long in it.
 
+## Race tracks
+
+Ten are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+
+| | |
+|---|---|
+| Belgium | Spa-Francorchamps (7.01 km, and the motorcycles' lap), Zolder (4.01 km), Mettet's Circuit Jules Tacheny (2.27 km, two last corners) and Genk's kart track (1.31 km) |
+| Luxembourg | Goodyear's test track at Colmar-Berg (4.03 km) and Mondercange's kart track (0.87 km) |
+| Norway | Rudskogen (3.25 km), Arctic Circle Raceway (3.75 km) and Vålerbanen (2.26 km) |
+| Slovakia | Slovakia Ring (5.93 km) |
+
+The satellite land cover takes the dark asphalt of a paddock for water, and Arctic Circle's was a pond. So within 150 m of a race track's pit lane and pit buildings there's only the water that OpenStreetMap maps.
+
 ## Their rules of the road
 
 `core/road_rules.py` has each country's, with the document each came from, and says which parts are guesses. What differs most:
