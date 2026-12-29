@@ -31,7 +31,7 @@ ADDED = ("STAGEBOARD", "STARTLINE", "SPECTATORS", "MARSHAL", "STARTLIGHT", "KS_S
          street_lights.MESH_PREFIX)
 # A timing gate's two ends in a KN5, by which gate it is: a road's with two ends, then a circuit's.
 GATES = {"start": "AC_AB_START", "finish": "AC_AB_FINISH", "line": "AC_TIME_0", "sector_1": "AC_TIME_1", "sector_2": "AC_TIME_2"}
-OTHER_ROADS = ("_shared", "_road_dry", "_road_damp", "_dry")  # how the names of KN5s end that aren't a way to drive the road
+OTHER_ROADS = ("_shared", "_road_dry", "_road_damp", "_dry")  # how the names of KN5s end, after the track's, that aren't a way to drive the road
 
 
 @dataclass
@@ -94,7 +94,7 @@ def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[
         way = next((f"_{layout}".removesuffix(b) for b in backwards if f"_{layout}".endswith(b)), f"_{layout}")[1:]
         return layout, way != layout, several.index(way) if way in several else 0
 
-    ways_in = sorted((p for p in folder.glob("*.kn5") if not p.stem.endswith(OTHER_ROADS)),
+    ways_in = sorted((p for p in folder.glob("*.kn5") if not p.stem.removeprefix(folder.name).endswith(OTHER_ROADS)),
                      key=lambda p: (which(p)[2], which(p)[1], p.stem))
     scene, ways = Scene(frame), []
     for i, path in enumerate([*ways_in, *folder.glob("*_shared.kn5")]):
