@@ -1,8 +1,8 @@
 """A runaway to stop in BeamNG.drive, one of the game's own "chase" missions: the player is the police, and a car ahead of them
 makes for the other end of the road.
 
-The player wins when both cars are all but standing, near each other, for ARREST_S seconds. The runaway never gives up by itself:
-it has to be blocked, spun or hit until it's damaged so much that it stops. It gets away at the other end, or when the player has
+The player wins when both cars are all but standing, near each other, for ARREST_S seconds. The runaway has to be blocked, spun or
+hit: it stops by itself once it's damaged past GIVES_UP, which one firm push does. It gets away at the other end, or when the player has
 fallen LOST_M behind. The game drives it, by the level's roads.
 
 The files aren't documented; what's in them comes from reading the game's own 26 (version 0.41, December 2026). The end screen
@@ -22,12 +22,14 @@ from mapcreator.core.beamng import escape, formats, timed_runs
 KIND = "chase"
 FILES = ("info.json", "preview.jpg", "thumbnail.jpg")
 LEAST_M = 3000.0  # on a shorter road it's away before the player has caught up
-AHEAD_M = 60.0  # it stands this far down the road; the game's own are mostly 40 to 100 m ahead
+AHEAD_M = 120.0  # it stands this far down the road: the game's own are 58 to 698 m ahead, half of them under 160, and from 60 m it was caught in half a minute
 ARREST_S, ARREST_M = 5, 20
-LOST_M = 300  # the game's own are 220 to 500 m, mostly 250
-GIVES_UP = 10000  # the damage it stops at by itself, by the game's own sum over a car's parts
+LOST_M = 400  # the game's own are 220 to 500 m, mostly 250, with a runaway that starts nearer
+# The damage it stops at by itself, as nearly all of the game's own do: a sum over a car's parts that jumps about. In the game a push at 20 km/h
+# gave 7,500, one at 30 gave 22,000, and a graze along a guard rail 54 million, so no limit lets a graze pass and still counts a hit.
+GIVES_UP = 10000
 MEDALS = (("Gold", 0.45), ("Silver", 0.65), ("Bronze", 0.9))  # of the time a fast driver takes to the other end (our choice)
-LONGEST_S = 400.0  # and on a long road of this: nobody needs all of it to catch a car 60 m ahead
+LONGEST_S = 400.0  # and on a long road of this: nobody needs all of it to catch a car so near
 STARS = {"complete": True, "timeSilver": True, "timeGold": True, "perfectArrest": True, "lowDamage": True}
 
 

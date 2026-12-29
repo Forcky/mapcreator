@@ -160,10 +160,11 @@ damage, and for what the game calls a perfect escape.
 ### A runaway to stop
 
 `core/beamng/runaway.py` makes the game's other kind, "chase", for each way a road of 3 km or more is driven. The player is the police,
-in one of the game's police cars or their own (with the wheel on the right where cars keep left), and a car 60 m ahead makes for the other end of the road as soon as they move. They win
-once both have all but stood within 20 m of each other for five seconds. The runaway never gives up by itself, so it has to be
-blocked, spun round or run off the road, or hit until it has so much damage that it stops. It gets away at the other end, or 300 m
-ahead of the player, and slows a little when they fall behind. The times to beat are shares of what a fast driver takes to the
+in one of the game's police cars or their own (with the wheel on the right where cars keep left), and a car 120 m ahead makes for the other end of the road as soon as they move †. They win
+once both have all but stood within 20 m of each other for five seconds. So it has to be blocked, spun round or run off the road. One
+firm push mostly does it: the limit for its damage is the one nearly all of the game's own have, and a push at 30 km/h or a graze
+along a guard rail goes past it †. It gets away at the other end, or 400 m ahead of the player, and slows a little when they fall
+behind. On Great Ocean Road it ran 3.9 km at 58 to 129 km/h without a scrape †. The times to beat are shares of what a fast driver takes to the
 other end, or of 400 s on a long road.
 
 ## Drift zones
@@ -472,7 +473,8 @@ how the game's own levels do it.
   file has the banks of each river, a pair of points every 11 m at most. The sea's shore is in it too, as a river 15 m wide with the
   game's sound of waves: where the road is within the 400 m that the game can be heard from, and no more than 100 m from water over 500 m
   wide, so not far up a dock or a creek. The game plays only the two such lines that are nearest, so a shore is a few long lines,
-  going on past a creek's mouth, and rocks out in the water have none. Over the built-up part of a town stand boxes (`SFXSpace`) that
+  going on past a creek's mouth, and rocks out in the water have none. The waves are a quiet sound: 2 to 3 dB over the rest at the shore, and
+  nothing to measure on a road 35 m off, where a river's is 15 dB over the rest †. Over the built-up part of a town stand boxes (`SFXSpace`) that
   name its distant traffic, the only one of the game's old names for a place that still has a sound to it.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
