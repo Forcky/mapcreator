@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+MILE_KM = 1.609344
+
 
 @dataclass(frozen=True)
 class RoadRules:
@@ -27,6 +29,12 @@ class RoadRules:
     post_right: tuple[str, str] = ("post", "reflector_white")
     disc_m: float = 0.0  # across a round speed sign; 0: the limit is a ring on a rectangular board
     both_sides: bool = False  # whether a new limit's sign stands on the right as well
+    posts: bool = True  # whether marker posts stand along a road at all
+    mph: bool = False  # whether limits are in miles an hour
+    # Limits (as signed) that the sign for the country's own limit stands for, a white disc with a black stripe, unless the
+    # map says a road was given that number.
+    national_limits: tuple[int, ...] = ()
+    chevron: tuple[tuple[int, int, int], tuple[int, int, int]] = ((250, 210, 0), (15, 15, 15))  # its board, its arrow
     # The made-up signs that are drawn to Australian standards (`core.town_names`, `core.distance_signs`,
     # `core.school_zones`, `core.bus_stops`, `core.police_car`) and stand in Australia only.
     australian_signs: bool = True
@@ -36,3 +44,5 @@ AUSTRALIA = RoadRules()
 NEW_ZEALAND = RoadRules(post_height_m=0.9, post_straight_m=100.0, post_left=("post_left", "reflector_white"),
                         post_right=("post_right", "reflector_yellow"), disc_m=0.75, both_sides=True,
                         australian_signs=False)
+BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national_limits=(60, 70),
+                    chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False)

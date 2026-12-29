@@ -44,7 +44,7 @@ from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import lettering, own_legs, posted_signs
-from mapcreator.core.road_rules import AUSTRALIA, RoadRules
+from mapcreator.core.road_rules import AUSTRALIA, MILE_KM, RoadRules
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # (radius up to, metres; spacing on the outside of the curve; on the inside). Straights: 150 m.
@@ -74,6 +74,8 @@ DEFAULT_LIMIT_KMH = 80.0  # where no zone and no OSM tag gives a limit: the spee
 SIGN_BOARD = (0.45, 0.6)
 DISC_SIDES = 24  # a round speed sign's (`RoadRules.disc_m`)
 DISC_BORDER = 0.1  # its red border's width, of the sign's (an estimate)
+NATIONAL = 0  # in place of a number: the sign for the country's own limit (`RoadRules.national_limits`)
+NATIONAL_STRIPE = 0.17  # its black stripe's width, of the sign's (an estimate)
 SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
 NARROWS_M, NARROWS_MOST_M = 20.0, 1.0  # `narrowing` (estimates)
@@ -165,17 +167,20 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(150, 152, 150))
     for col, (name, sign) in enumerate((("cam_left", -1), ("cam_right", 1)), start=4):
         x0, y0, x1, y1 = cell(name, col, 0, 0.75, 1.0)
-        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 210, 0))
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=rules.chevron[0])
         w, h, cx = x1 - x0, y1 - y0, (x0 + x1) / 2
         tip, back = cx + sign * 0.3 * w, cx - sign * 0.25 * w
         thick = 0.22 * w
         d.polygon([(back, y0 + 0.1 * h), (tip, y0 + 0.5 * h), (back, y0 + 0.9 * h), (back - sign * thick, y0 + 0.9 * h),
-                   (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=(15, 15, 15))
+                   (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
     if rules.post_left[0] != "post":
         _marker_posts(d, cell)
     font = lettering.font(int(CELL * 0.36))
     for i, (name, limit) in enumerate(faces):
         area = name.startswith("area")
+        if rules.disc_m and limit == NATIONAL:
+            _national_disc(img, *cell(name, i % COLS, 1 + i // COLS))
+            continue
         if rules.disc_m:
             x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS)
             d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(210, 20, 30))
@@ -230,6 +235,15 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
     return Atlas(img, cells)
 
 
+def _national_disc(img: Image.Image, x0: int, y0: int, x1: int, y1: int) -> None:
+    """The sign for the country's own limit: a black stripe from the lower left to the upper right of a white disc."""
+    side = x1 - x0
+    face = Image.new("RGB", (side, side), (250, 250, 250))
+    d, wide = ImageDraw.Draw(face), side * NATIONAL_STRIPE / 2 ** 0.5
+    d.polygon([(-wide, side), (side - wide, 0), (side + wide, 0), (wide, side)], fill=(15, 15, 15))
+    img.paste(face, (x0, y0))
+
+
 def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
     """New Zealand's edge marker post, the face on a driver's left and the one on the right, and the yellow reflector,
     in the first row's last cell (`core.road_rules`)."""
@@ -251,12 +265,18 @@ def speed_limits(run: np.ndarray, runs: list[dict]) -> np.ndarray:
     per_run = []
     for r in runs:
         parts = str((r.get("tags") or {}).get("maxspeed") or "").split()
-        # km/h is OSM's default unit; anything else (mph, "AU:rural", "signals") isn't a number for our signs.
-        if len(parts) in (1, 2) and parts[0].isdigit() and parts[1:] in ([], ["km/h"]):
-            per_run.append(float(parts[0]))
+        # km/h is OSM's default unit; anything else but mph ("AU:rural", "signals") isn't a number for our signs.
+        if len(parts) in (1, 2) and parts[0].isdigit() and parts[1:] in ([], ["km/h"], ["mph"]):
+            per_run.append(float(parts[0]) * (MILE_KM if parts[1:] == ["mph"] else 1.0))
         else:
             per_run.append(np.nan)
     return np.asarray(per_run, dtype=float)[np.asarray(run, dtype=int)] if per_run else np.full(len(run), np.nan)
+
+
+def signed(limit_kmh: float, rules: RoadRules) -> int:
+    """The number on a limit's sign, or NATIONAL for the one that stands for the country's own limit."""
+    value = int(round(limit_kmh / MILE_KM)) if rules.mph else int(limit_kmh)
+    return NATIONAL if value in rules.national_limits else value
 
 
 def _spacing(radius: float, outside: bool, most: float = np.inf) -> float:
@@ -326,7 +346,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     sign = {"L": 1.0, "R": -1.0}
     limits = np.asarray(limits, dtype=float)
     back = limits if limits_reverse is None else np.asarray(limits_reverse, dtype=float)
-    known = sorted({int(v) for v in np.concatenate([limits, back]) if np.isfinite(v)})
+    known = sorted({signed(v, rules) for v in np.concatenate([limits, back]) if np.isfinite(v)})
     floods = sorted(int(np.argmin(np.abs(np.asarray(s) - f))) for f in floodways)
     boards, complete = posted if posted is not None else ((), np.zeros(n, bool))
     tex = atlas(sorted({*known, *(b.value for b in boards if b.kind == posted_signs.SPEED)}), bool(floods),
@@ -426,7 +446,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         curves += 1
 
     posts = {"L": 0, "R": 0}
-    for side in ("L", "R"):
+    for side in ("L", "R") if rules.posts else ():
         # The spacing is checked at every station, so the posts close up as soon as a curve begins.
         last = s[0] + 5.0 - np.inf
         waiting = False
@@ -468,7 +488,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         placements.append((first, "L", float(limits[first]), 1.0))
     if 0 < last < n and back_at[last]:
         placements.append((last, "R", float(back[last]), -1.0))
-    made_up = [(i, side, f"speed_{int(value)}", facing, SIGN_BOARD) for i, side, value, facing in placements
+    made_up = [(i, side, f"speed_{signed(value, rules)}", facing, SIGN_BOARD) for i, side, value, facing in placements
                if posted_signs.made_up_ok(i, int(facing), s, boards, complete)]
     real = [(b.station, b.side, f"{b.kind}_{b.value}", float(b.facing), b.size) for b in boards]
     for i, side, face, facing, board in made_up + real:

@@ -162,7 +162,7 @@ CONCRETE_SURFACES = frozenset({"concrete", "concrete:plates", "concrete:lanes", 
                                "bricks", "cobblestone"})
 ASPHALT_SURFACES = frozenset({"asphalt", "chipseal"})
 # -- which stretches ------------------------------------------------------------------------------------------------
-TOWN_SPEED_KMH = 60.0
+TOWN_SPEED_KMH = 65.0  # 60 km/h, and 40 miles an hour
 SURVEYED_SPEED_KMH = 80.0  # a kerb a road authority surveyed is drawn on a road signed this or less
 TOWN_BUILDINGS = 8
 TOWN_RADIUS_M = 80.0
