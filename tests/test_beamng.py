@@ -1015,6 +1015,9 @@ def test_a_side_road_s_humps_are_smoothed_across_its_joints():
     assert np.abs(way - before)[:60].max() < 0.02 and np.abs(way - before).max() < 1.0
     held = beds.Beds.of(lines).standing(ground_, lambda p: np.zeros(len(p)))
     assert np.abs(held.z - ground_(held.xy)).max() < 0.02  # beside something laid
+    turn = np.linspace(0, 2 * np.pi, 60)
+    loop = beds.Beds.of([(np.column_stack([20 * np.cos(turn), 20 * np.sin(turn)]), 6.0)]).standing(lambda p: 2.0 * np.arctan2(p[:, 1], p[:, 0]))
+    assert loop.z[0] == pytest.approx(loop.z[-1]) and np.abs(np.diff(loop.z)).max() < 2  # a loop has no step where it begins
 
 
 def test_the_ground_is_levelled_but_for_what_s_laid_and_a_fence_goes_down_with_it():
@@ -1088,6 +1091,15 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert len(tri) > 100
     drawn = from_ac(tri.reshape(-1, 3))[:, :2] - (E0 - scene.frame.e0, N0 - scene.frame.n0)
     assert all(np.hypot(*(drawn - at).T).min() < 5 for at in ((100, 0), (210, -100))) and np.hypot(*(drawn - (180, 0)).T).min() > 30
+    z = land.top.copy()  # heights that have a bridge's own top in them: it's levelled as any road on the ground is
+    lying = [mapped.beds(grid, z, [road])]
+    x, y = np.meshgrid(grid.x0 + np.arange(grid.size) * grid.cell, grid.y0 + np.arange(grid.size) * grid.cell)
+    creek = np.abs(y - (N0 - scene.frame.n0 - 100)) < 9.5
+    assert mapped.ways[-2].bridge
+    z[creek] = level_z
+    lying.append(mapped.beds(grid, z, [road]))
+    at = np.array([210 + E0 - scene.frame.e0, N0 - scene.frame.n0 - 100])
+    assert [np.hypot(*(b.xy - at).T).min() < 2 for b in lying] == [False, True] and not mapped.ways[-2].bridge
 
 
 @pytest.mark.parametrize("tags, is_", [

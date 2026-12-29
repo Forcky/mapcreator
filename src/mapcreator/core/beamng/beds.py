@@ -79,7 +79,7 @@ class Beds:
         # Places where roads meet are one, as far as this goes.
         near = cKDTree(self.xy).query_ball_point(self.xy[ends], JOINED_M, workers=cpus.count())
         i, j = np.repeat(ends, [len(n) for n in near]), np.concatenate([np.asarray(n, int) for n in near])
-        other = self.road[i] != self.road[j]
+        other = (self.road[i] != self.road[j]) | (np.abs(i - j) > 2)  # or where one comes back to itself
         n = len(self.z)
         count, node = connected_components(sparse.coo_matrix((np.ones(other.sum()), (i[other], j[other])), (n, n)), directed=False)
         # How much the line bends at each: from one place to the next but one, and from a road's end on into the straightest way.
