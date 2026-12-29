@@ -332,6 +332,20 @@ What a Cypriot road is built from (`docs/cyprus.md`), where it isn't what a Brit
 | Elevation (in use) | Department of Lands and Surveys, digital terrain model of 2019, 1 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | CC BY 4.0 (its deed is packed with the data in Mapterhorn's archive) | 5,967 km²: the areas under the Government's control and the British bases |
 | Speed limits | European Commission, [Road rules and safety: Cyprus](https://europa.eu/youreurope/citizens/travel/driving-abroad/road-rules-and-safety/cyprus/index_en.htm) | Facts only | 50, 80 and 100 km/h |
 
+## Switzerland, Austria and Slovenia
+
+What their roads are built from (`docs/alps.md`), where it isn't what a British one is. Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, Switzerland and Liechtenstein (in use) | Federal Office of Topography swisstopo, swissALTI3D, 0.5 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | [swisstopo's terms for open geodata](https://www.swisstopo.admin.ch/ogd-conditions): use, change and pass on for any purpose, commercial too, with the source named, "©swisstopo" | All of both countries |
+| Elevation, Austria (in use) | Federal Office of Metrology and Surveying (BEV), ALS-DGM 1 m, and Carinthia's, Salzburg's, Upper Austria's and Burgenland's own models, in the same tiles | CC BY 4.0, each of the five | All of the country. The tiles don't say whose a height is, so a track names all five |
+| Elevation, Slovenia (in use) | Slovenian Environment Agency (ARSO), laser survey, 1 m, in the same tiles | CC BY 4.0 | All of the country |
+| Where one country ends and the next begins (in use) | OpenStreetMap, `admin_level=2` | ODbL | `regions/border_lines.py`, within 120 m (`THIRD_PARTY_NOTICES.md`) |
+| Speed limits | European Commission, [Road rules and safety](https://europa.eu/youreurope/citizens/travel/driving-abroad/road-rules-and-safety/index_en.htm); Switzerland's Verkehrsregelnverordnung, article 4a | Facts only | A sign is only drawn where a limit is mapped |
+| Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
+| Tree heights (not used yet) | swisstopo's swissSURFACE3D Raster and BEV's ALS-DSM | As their ground models | They'd put each tree where it stands, as in Scotland |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.

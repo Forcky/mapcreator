@@ -601,6 +601,11 @@ EUROPE = replace(TEMPERATE, key="europe", plants="temperate",
                  textures={PASTURE: "ground_meadow", TUSSOCK: "ground_hill_grass", HEATH: "ground_heather",
                            CUT: "ground_cut_grey"})
 
+# The Alps: as Europe, but the open land above the trees is a meadow as short as a grazed one, green with grey stones in it,
+# and bare ground is grey rock and scree.
+ALPS = replace(EUROPE, key="alps", configs={**EUROPE.configs, TUSSOCK: ("A", 0.8)},
+               textures={**EUROPE.textures, TUSSOCK: "ground_alp", BARE: "ground_scree"})
+
 # How dry the grass is in midsummer (`providers.silo.dry_country`, whose values these are), for the looks that are green:
 # Tasmania's two and the temperate mainland's (`cured`). The bush, heath, wetland and native tussock keep their own ground.
 # - Fading: verges and paddocks part green, part straw.
@@ -644,7 +649,7 @@ _STRAW_LOOKS = (*map(_straw_look, GREEN_LOOKS), TEMPERATE_DRY)
 # A straw look on a road mostly in town: its verge is as green as the lawns behind it (`in_town`).
 _TOWN_LOOKS = tuple(replace(look, key=look.key + "_town", verge="verge_fading", roads="_fading") for look in _STRAW_LOOKS)
 LOOKS = {look.key: look for look in (*GREEN_LOOKS, *map(_faded_look, GREEN_LOOKS), *_STRAW_LOOKS, *_TOWN_LOOKS, ARID,
-                                     SAVANNA_LOOK, EUROPE, MEDITERRANEAN)}
+                                     SAVANNA_LOOK, EUROPE, ALPS, MEDITERRANEAN)}
 TOWN_SHARE = 0.4  # of the ground beside the road, for it to be mostly in town; the rest is often trees over houses
 
 
@@ -657,7 +662,7 @@ def in_month(look: Look, state: int) -> Look | None:
     """The look whose textures a track built in `look` takes while its grass is GREEN, FADING or STRAW; None for a look
     whose grass is the same all year (the arid one and the savanna's)."""
     green = LOOKS[look.plants or look.key]
-    if green not in GREEN_LOOKS or look in (EUROPE, MEDITERRANEAN):
+    if green not in GREEN_LOOKS or look in (EUROPE, ALPS, MEDITERRANEAN):
         return None
     found = cured(green, DRY if state == STRAW and look.summer == DRY else state)
     return LOOKS[found.key + "_town"] if look in _TOWN_LOOKS and state >= STRAW else found

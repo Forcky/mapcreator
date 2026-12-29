@@ -1601,7 +1601,7 @@ def _at_school(record: dict) -> bool:
 
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
              blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None,
-             clear: dict[str, np.ndarray] | None = None) -> signals.Built:
+             clear: dict[str, np.ndarray] | None = None, blade=AUSTRALIA.street_names) -> signals.Built:
     """The traffic signals along the route and the street-name blades at its named junctions (`core.signals`), their
     corners set by the side roads' mouths as built (with their stubs' flares) and kept clear of `blocked`, the stations
     where no furniture stands, and behind the sealed shoulders (`clear`: `shoulders.posts`)."""
@@ -1616,7 +1616,7 @@ def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, ru
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     return signals.build(sites, blade_sites, road, frame, mouths=mouth_list, blocked=blocked, station_of=station,
-                         cycling=job.signals == Signals.CYCLING)
+                         cycling=job.signals == Signals.CYCLING, blade=blade)
 
 
 def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, meshes: list, dem, drive: list,
@@ -1624,7 +1624,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
            ramp_zone=None, recorded: posted_signs.Posted | None = None, speed=(),
            oneway=None, no_yield=None, carriageways=(None, ()),
            clear: dict[str, np.ndarray] | None = None, names: list = (),
-           standing: list = (), yards=None, look: str = "") -> tuple[signs_core.Built, sign_boards.Built]:
+           standing: list = (), yards=None, look: str = "",
+           paint=AUSTRALIA.zebra) -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
@@ -1632,7 +1633,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     records one by one (`recorded`, `core.sign_boards`), which replace some of those kinds where it has them all, clear
     of its speed signs (`speed`: station and side of each). `names`: the made-up signs with a town's name
     (`core.town_names`); `standing`: where the furniture's signs stand; `yards`: the ground map's streets and
-    paths beside the route, which the side roads' signs keep off; `look`: how the country's signs look."""
+    paths beside the route, which the side roads' signs keep off; `look`: how the country's signs look; `paint`: the colour of its
+    zebras."""
     doc = route_stage.signs(work, job)
     mine = recorded.signs if recorded is not None else []
     if recorded is not None:
@@ -1676,7 +1678,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     built = signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
                              posts=sig.posts, height=height, road_height=road_top, station_of=station, paved=paved,
-                             look=look)
+                             look=look, paint=paint)
     boards += sign_boards.named(names)
     if not boards:
         return built, nothing
@@ -2338,7 +2340,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
     if on_ramps is not None:
         post_mouths = on_ramps if post_mouths is None else {k: post_mouths[k] | on_ramps[k] for k in "LR"}
-    sig = _signals(work, job, found, plan, c, sec, frame, runs, post_mouths, kerb, post_clear)
+    sig = _signals(work, job, found, plan, c, sec, frame, runs, post_mouths, kerb, post_clear, rules.street_names)
     meshes += sig.meshes
     (out / SIGNALS).unlink(missing_ok=True)
     if sig.records:
@@ -2363,7 +2365,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
                        names=names + schools + far, standing=speed_posts, yards=getattr(gmap, "yards", None),
-                       look=rules.signs,
+                       look=rules.signs, paint=rules.zebra,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
@@ -2783,7 +2785,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # A kerbed town road's footpaths, asphalt or concrete (`core.kerbs`); its kerbs are the island's concrete.
             **{name: Material(name, texture=tex) for name, tex in kerbs_core.PATH_TEXTURES.items() if name in used},
             # The pram ramps' TGSIs (`core.kerbs`), our own yellow texture.
-            **({kerbs_core.TGSI_MATERIAL: Material(kerbs_core.TGSI_MATERIAL, texture=kerbs_core.TGSI_MATERIAL)}
+            **({kerbs_core.TGSI_MATERIAL: Material(kerbs_core.TGSI_MATERIAL, texture=rules.tactile)}
                if kerbs_core.TGSI_MATERIAL in used else {}),
             # The bridges over the route: their concrete and its darker underside (`core.crossing_roads`).
             **{name: Material(name, texture=crossing_roads.CONCRETE_TEXTURE, properties=props)

@@ -613,9 +613,10 @@ def _figure(d: ImageDraw.ImageDraw, box, walking: bool, colour) -> None:
         d.line([(cx + 0.12 * w, top + 0.02 * h), (cx + 0.16 * w, hip)], fill=colour, width=t)
 
 
-def atlas(blade_texts: Sequence[str]) -> Atlas:
+def atlas(blade_texts: Sequence[str], blade=(WHITE, BLACK)) -> Atlas:
     """Every face the signals and blades need, in one texture: galvanised steel, the black housing, the target board
-    (black with a white border), the lenses (dark: unlit), the pedestrian figures, the button and one row per blade."""
+    (black with a white border), the lenses (dark: unlit), the pedestrian figures, the button and one row per blade. `blade`: a blade's
+    colour and its letters'."""
     texts = list(dict.fromkeys(blade_texts))
     rows = 2 + len(texts)
     img = Image.new("RGB", (ATLAS_W, rows * CELL), (40, 40, 40))
@@ -658,7 +659,7 @@ def atlas(blade_texts: Sequence[str]) -> Atlas:
     for i, text in enumerate(texts):
         x0, y0 = 0, (2 + i) * CELL
         x1, y1 = ATLAS_W, y0 + CELL
-        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=WHITE)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=blade[0])
         letter_px = BLADE_LETTER_M / BLADE_H * CELL  # the letters' height on the blade, in pixels
         f = lettering.fit(d, "H", 10_000, letter_px)  # sized by a capital's height
         bx0, by0, bx1, by1 = d.textbbox((0, 0), text, font=f)
@@ -673,9 +674,9 @@ def atlas(blade_texts: Sequence[str]) -> Atlas:
         # Centred from the capitals' tops to the descenders' feet, so a "y" or "q" stays inside the border.
         hx0, hy0, hx1, hy1 = d.textbbox((0, 0), "Hgy", font=f)
         y_text = y0 + (CELL - (hy1 - hy0)) / 2 - hy0
-        d.text((x0 + (width_px - (bx1 - bx0)) / 2 - bx0, y_text), text, fill=BLACK, font=f)
+        d.text((x0 + (width_px - (bx1 - bx0)) / 2 - bx0, y_text), text, fill=blade[1], font=f)
         b = 2
-        d.rectangle([x0 + b, y0 + b, int(x0 + width_px) - 1 - b, y1 - 1 - b], outline=BLACK, width=2)
+        d.rectangle([x0 + b, y0 + b, int(x0 + width_px) - 1 - b, y1 - 1 - b], outline=blade[1], width=2)
         cells[f"blade:{text}"] = (x0 / img.width, y0 / img.height, (x0 + width_px) / img.width, y1 / img.height)
         blade_m[text] = round(float(min(max(width_px / CELL * BLADE_H, BLADE_MIN_M), BLADE_MAX_M)), 3)
     return Atlas(img, cells, blade_m)
@@ -1090,15 +1091,16 @@ def arm_length(lanes: int) -> float:
 
 
 def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, frame: LocalFrame, *,
-          mouths: Sequence = (), blocked: dict | None = None, station_of=None, cycling: bool = False) -> Built:
+          mouths: Sequence = (), blocked: dict | None = None, station_of=None, cycling: bool = False,
+          blade=(WHITE, BLACK)) -> Built:
     """The signals and blades as meshes in AC axes, their atlas and a summary. `mouths`: the side roads' mouths
     (`core.junctions.Mouth`), whose ends set the corners; `blocked`: per side, the stations no post stands at (the
     furniture's mouths: side roads', ramps', roundabouts' and driveways', and the route's bridges). `station_of(site)`
     finds a site's station on the centreline. `cycling` (the job's `signals: cycling`): every lens and pedestrian figure
     goes in a lens mesh of its junction's start slot, phase group and colour (`lens_key`), for the track script to
-    light, instead of the flashing amber's material; nothing else changes."""
+    light, instead of the flashing amber's material; nothing else changes. `blade`: as `atlas`."""
     texts = sorted({abbreviate(name) for b in blade_sites for name, _ in b.names})
-    tex = atlas(texts)
+    tex = atlas(texts, blade)
     b = _Builder(tex)
     stats = {"sites": 0, "junction_sites": 0, "mid_block_sites": 0, "posts": 0, "mast_arms": 0, "vehicle_faces": 0,
              "pedestrian_lanterns": 0, "buttons": 0, "posts_left_out": 0, "faces_left_out": 0,
