@@ -25,6 +25,7 @@ import importlib.util
 
 import numpy as np
 
+from mapcreator.core import keep_right
 from mapcreator.providers.base import Attribution
 
 COORDINATES = ("lonlat", "line", "outline", "at")
@@ -212,12 +213,30 @@ def _joins(way_id: int) -> dict:
 
 def load(way_id: int, to_xy=None) -> dict:
     """The facts kept for the track whose circuit is OSM way `way_id`, by name; none for most. `to_xy`: a transformer from
-    lon/lat to the region's metres, for each fact's `xy`."""
+    lon/lat to the region's metres, for each fact's `xy`. Where those are a plan in a mirror, as a country's are that
+    drives on the right (`core.keep_right`), what the facts say of left and right is changed over."""
     name = f"{__name__}.w{int(way_id)}"
     if importlib.util.find_spec(name) is None:
         return {}
     facts = importlib.import_module(name).FACTS
+    if to_xy is not None and keep_right.is_plan(to_xy.target_crs):
+        facts = _mirrored(facts)
     return {k: _placed(v, to_xy) for k, v in facts.items()}
+
+
+def _mirrored(facts: dict) -> dict:
+    """The facts as they are in a mirror: pole on the other side, and the start line's other end first, as the driver's
+    left comes first and so says which way the track is raced."""
+    out = dict(facts)
+    for key in ("start_line", "finish_line"):
+        if "line" in (out.get(key) or {}):
+            out[key] = out[key] | {"line": out[key]["line"][::-1]}
+    cars, bikes = out.get("car_grid") or {}, out.get("motorcycle_grid") or {}
+    if cars.get("pole") in keep_right.OTHER:
+        out["car_grid"] = cars | {"pole": keep_right.OTHER[cars["pole"]]}
+    if "offsets_m" in bikes:
+        out["motorcycle_grid"] = bikes | {"offsets_m": [[-x for x in row] for row in bikes["offsets_m"]]}
+    return out
 
 
 def _placed(v, to_xy):

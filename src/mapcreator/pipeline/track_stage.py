@@ -521,7 +521,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             if not job.circuit:  # its lines are painted at its own gates, whichever way it's driven
                 ctx.start_m, ctx.finish_m = (road.length - d if lay.reverse else d for d in placed)
             race_built[lay.key] = race_track.layout(ctx, lay)
-        mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
+        mat_scenes.append(_race_scene(race_built, region, scene.frame, out_root))
     # The replay cameras of any other road (`core.road_cameras`); a race circuit's are its own (`core.race.cameras`).
     (out_root / CAMERAS).unlink(missing_ok=True)
     replay = _replay_cameras(work, logic, lines, scenes) if place is None or not job.circuit else {}
@@ -1135,7 +1135,7 @@ def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene
     return _crowd_scene(groups, frame, out_root), stats
 
 
-def _race_scene(built: dict, frame, out_root) -> Scene:
+def _race_scene(built: dict, region, frame, out_root) -> Scene:
     """The materials and textures of what a race track's items give its layouts, as a scene with no meshes of its own:
     each layout's go in its KN5 alone."""
     materials, paths = {}, {}
@@ -1143,7 +1143,7 @@ def _race_scene(built: dict, frame, out_root) -> Scene:
         materials |= b.materials
         for name, image in b.textures.items():
             paths[name] = str(out_root / f"{name}.png")
-            image.save(paths[name])
+            keep_right.words(region, image, b.words.get(name, ())).save(paths[name])
     return Scene(frame, materials=materials, textures=paths)
 
 

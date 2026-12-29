@@ -281,13 +281,16 @@ def layout(ctx: Context, lay) -> Built:
     meshes += paint.mesh(f"{PAINT_MESH}_GRID")
 
     boards = _boards(records, ctx)
-    materials, textures = _paint_materials(), _paint_textures()
+    materials, textures, words = _paint_materials(), _paint_textures(), {}
     if boards:
         texts = sorted({r["text"] for r in boards})
         meshes.append(_board_mesh(boards, texts, ctx, raced))
         materials[BOARD] = Material(BOARD, BOARD, properties=dict(BOARD_PROPERTIES))
         textures[BOARD] = board_atlas(texts)
-    return Built(meshes, materials, textures, [line, *([end] if end else []), *edges, *drawn, *boards])
+        share = CELL_PX / textures[BOARD].width
+        words[BOARD] = [(k * share, 0.0, (k + 1) * share, 1.0) for k in range(len(texts))]
+    return Built(meshes, materials, textures, [line, *([end] if end else []), *edges, *drawn, *boards],
+                 words=words)
 
 
 def _height(ctx: Context, e: float, n: float) -> float:

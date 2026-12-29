@@ -483,6 +483,7 @@ def build(records: list[dict], ctx: Context) -> Built:
             out.meshes += decks.meshes(f"{name}_BOARD", BOARD, _boards(rec), ctx.frame)
             out.materials[BOARD] = Material(BOARD, BOARD, properties=dict(BOARD_PROPERTIES))
             out.textures[BOARD] = board_texture()
+            out.words[BOARD] = [(0.0, 0.0, 1.0, 1.0)]
     if zones:
         out.zones = shapely.union_all(zones)
     return out

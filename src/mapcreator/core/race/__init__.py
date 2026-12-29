@@ -124,6 +124,9 @@ class Built:
     dummies: list[Dummy] = field(default_factory=list)  # `layout` only
     ai_lines: dict = field(default_factory=dict)  # `layout` only: file name in ai/ -> `ai_line.AiLine`
     data: dict[str, str] = field(default_factory=dict)  # `layout` only: file name in data/ -> its ASCII text
+    # The faces with words on them in a texture's picture, in shares of it, for a country that drives on the right
+    # (`core.keep_right.words`).
+    words: dict[str, list[tuple[float, float, float, float]]] = field(default_factory=dict)
 
 
 @dataclass

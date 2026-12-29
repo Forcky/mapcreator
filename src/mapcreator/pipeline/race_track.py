@@ -704,6 +704,7 @@ def layout(ctx: race.Context, lay) -> race.Built:
         out.meshes += b.meshes
         out.materials |= b.materials
         out.textures |= b.textures
+        out.words |= b.words
         out.dummies += b.dummies
         out.ai_lines |= b.ai_lines
         add_data(out.data, b.data, name)

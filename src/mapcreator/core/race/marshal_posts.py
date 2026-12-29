@@ -345,6 +345,12 @@ def atlas(numbers: Sequence[str]) -> Image.Image:
     return img
 
 
+def _share(i: int, height: int) -> tuple[float, float, float, float]:
+    """An atlas cell in shares of the picture."""
+    x, y = i % COLUMNS, i // COLUMNS * CELL_H
+    return x / COLUMNS, y / height, (x + 1) / COLUMNS, (y + CELL_H) / height
+
+
 def _cell(i: int, height: int, margin: float = 1.0) -> np.ndarray:
     """An atlas cell's corners: bottom left, bottom right, top right, top left as read."""
     x, y, w = i % COLUMNS * CELL_W, i // COLUMNS * CELL_H, CELL_W * COLUMNS
@@ -512,4 +518,5 @@ def build(records: list[dict], ctx: Context) -> Built:
     return Built(meshes=meshes, materials={MATERIAL: material, **spectators.materials(), **marshal_flags.materials()},
                  textures={TEXTURE: image, spectators.TEXTURE: spectators.atlas(),
                            marshal_flags.TEXTURE: marshal_flags.atlas()}, records=out,
-                 zones=shapely.union_all(zones) if zones else None)
+                 zones=shapely.union_all(zones) if zones else None,
+                 words={TEXTURE: [_share(COLUMNS + k, image.height) for k in range(len(numbers))]})

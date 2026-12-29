@@ -2765,7 +2765,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             race_materials |= item.materials
             for name, image in item.textures.items():
                 textures[name] = str(out / f"{name}.png")
-                image.save(textures[name])
+                keep_right.words(region, image, item.words.get(name, ())).save(textures[name])
         race_stats = {k: len(v) for k, v in work.read_json(STAGE, race_track.RECORDS)["records"].items()}
     if gmap is not None and gmap.paved is not None:
         yards = gmap.yards
