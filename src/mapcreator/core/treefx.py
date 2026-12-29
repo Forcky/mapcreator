@@ -601,6 +601,11 @@ def skirt(name: str) -> float:
     return MANUKA_SKIRT if name == MANUKA_SHRUB else SHRUB_SKIRT
 
 
+# How far a bush's normals are lifted towards the sky, on top of its dome's. Headlights come level and the sun from above:
+# pale gorse 12 m ahead was white all over on full beam, and by day its side away from the sun was near black (Snake Pass,
+# Dec 2026). Lifted by 2, its near side takes a third as much of a level beam as before, and four times the light with the sun
+# at 50 degrees behind it.
+LIFTED = {GORSE_SHRUB: 2.0}
 # Per LOD: leaf cards, and how much bigger they're drawn.
 MANUKA_LODS = ((56, 1.05), (26, 1.5), (12, 2.15))
 # Its lobes: where each stands and how wide and tall it is, as shares of the clump's radius and height.
@@ -650,6 +655,7 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
         return _manuka_model(seed)
     cell, height, radius = SHRUBS[name]
     u0, u1 = (cell + 0.01) / 2, (cell + 0.99) / 2
+    lift = LIFTED.get(name, 0.0)
     lods = []
     for (cards, wider, stems, sides), (skirts, across) in zip(SHRUB_LODS, SKIRT_CARDS):
         rng = np.random.default_rng(seed)
@@ -676,7 +682,7 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
             pos = np.array([centre - right * hs + up * hs, centre + right * hs + up * hs,
                             centre + right * hs - up * hs, centre - right * hs - up * hs])
             # Lit as the dome is, not as its cards stand.
-            dome = _unit([np.cos(a) * level, 0.6 + rise, np.sin(a) * level])
+            dome = _unit([np.cos(a) * level, 0.6 + rise + lift, np.sin(a) * level])
             leaves.add(pos, np.tile(dome, (4, 1)), np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]),
                        np.array([[0, 1, 2], [0, 2, 3]]))
         for i in range(skirts):
@@ -688,7 +694,7 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
             foot = out * SKIRT_AT * radius
             pos = np.array([foot - side + high * UP, foot + side + high * UP, foot + side + low * UP,
                             foot - side + low * UP])
-            leaves.add(pos, np.tile(_unit(out + 0.6 * UP), (4, 1)),
+            leaves.add(pos, np.tile(_unit(out + (0.6 + lift) * UP), (4, 1)),
                        np.array([[u0 + inset, 0.01], [u1 - inset, 0.01], [u1 - inset, 0.99], [u0 + inset, 0.99]]),
                        np.array([[0, 1, 2], [0, 2, 3]]))
         lods.append(({"bark": bark.geometry()} if stems else {}) | {"shrubs": leaves.geometry()})
@@ -924,7 +930,7 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
 NORTH_BRIGHTNESS = dict.fromkeys(("deciduous", "deciduous_small", "oak_tree", "pine", "pine_young", "spruce"), "0.9")
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
-MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2", MANUKA_SHRUB: "0.2"}
+MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.0", MANUKA_SHRUB: "0.2"}  # gorse: a sphere's face the headlights
 # How dark the blot Tree FX draws on the ground under a model is. Under a bush it shows between the stems.
 MODEL_SHADOW = {GORSE_SHRUB: "0.5"}
 # Models whose LODs end at distances of their own, not at shares of ten heights.
