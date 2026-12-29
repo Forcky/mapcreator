@@ -278,6 +278,8 @@ GROUND_COVERS = {
     # An alpine meadow: short green grass, a little straw and grey stones; and the rock and scree over it.
     "ground_alp": ((106, 128, 62), (((90, 116, 54), 0.28, 1.1), ((140, 140, 88), 0.18, 1.0), ((158, 158, 152), 0.05, 0.7))),
     "ground_scree": ((142, 142, 138), (((116, 116, 114), 0.3, 1.1), ((168, 168, 162), 0.15, 0.8), ((112, 122, 80), 0.06, 0.9))),
+    # The red rock country of Utah and Arizona (`grass.RED_ROCK`): sandstone and its sand, paler than Australia's red.
+    "ground_bare_sandstone": ((202, 146, 110), (((220, 180, 146), 0.25, 1.1), ((142, 114, 98), 0.08, 0.8))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep
@@ -356,6 +358,7 @@ CUT_CLAY = ((142.0, 110.0, 80.0), (92.0, 72.0, 56.0), (170.0, 146.0, 112.0))
 CUT_RED = ((168.0, 92.0, 56.0), (110.0, 60.0, 42.0), (196.0, 140.0, 100.0))
 # In Europe's (`grass.EUROPE`): grey stone, mossed over.
 CUT_GREY = ((116.0, 112.0, 98.0), (78.0, 84.0, 58.0), (146.0, 142.0, 130.0))
+CUT_SANDSTONE = ((190.0, 130.0, 96.0), (138.0, 90.0, 68.0), (212.0, 174.0, 140.0))  # in Utah's (`grass.RED_ROCK`)
 
 
 def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY) -> Image.Image:
@@ -1091,6 +1094,7 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            "ground_bush": ground_bush, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            "ground_cut_grey": partial(ground_cut, seed=277, colours=CUT_GREY),
+           "ground_cut_sandstone": partial(ground_cut, seed=281, colours=CUT_SANDSTONE),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {"tgsi_buff": partial(tgsi, base=(178.0, 150.0, 108.0), top=(206.0, 178.0, 134.0)),
             "tgsi_grey": partial(tgsi, base=(150.0, 149.0, 144.0), top=(200.0, 199.0, 193.0))}

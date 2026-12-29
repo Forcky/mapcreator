@@ -392,6 +392,16 @@ What their roads are built from (`docs/europe.md`), where it isn't what a Britis
 | Elevation, Poland (in use) | Head Office of Geodesy and Cartography (GUGiK), Numeryczny Model Terenu, 1 m and 5 m | [Free for any purpose](https://www.geoportal.gov.pl/en/data/digital-elevation-model-dem/), by article 40a of the Geodetic and Cartographic Law | 5 m on a sixth of the country, and nothing on 0.8% |
 | Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
 
+## The United States
+
+What its roads are built from (`docs/usa.md`), where it isn't what a British one is. The heights are in Mapterhorn's tiles (`download.mapterhorn.com`). Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation (in use) | U.S. Geological Survey, 3D Elevation Program, 1 meter and 1/3 arc-second Digital Elevation Models | [Public domain](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits), as works of the U.S. Government. The Survey asks to be credited | 1 m over 88% of the lower 48 states, about 10 m elsewhere |
+| Lines, signs and their sizes | [Manual on Uniform Traffic Control Devices](https://mutcd.fhwa.dot.gov/), 11th edition, and the 2009 edition's table 2B-1 | Facts and sizes only | Every sign and line is drawn here |
+| Widths of lanes | Federal Highway Administration, [Mitigation Strategies for Design Exceptions](https://highways.dot.gov/sites/fhwa.dot.gov/files/2022-09/fhwa_sa_07011.pdf), 2007 | Facts only | The ranges of AASHTO's design guide |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.
