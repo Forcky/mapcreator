@@ -35,7 +35,7 @@ from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
 from mapcreator.core.beamng import beds, check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
-from mapcreator.core.scene import LocalFrame, Material, Scene
+from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -116,6 +116,8 @@ LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and
 LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
 TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first trunk
+BESIDE_LAID_M = 5.0  # the track's own ground goes this far from anything laid where a side road runs
+TOUCHES_M = 0.1  # and a point of it this near something laid is part of that
 TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that it crosses
 RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 MEETS_M = 10.0  # a junction on the map is at most this far along a side road from where that comes up to the route
@@ -415,20 +417,25 @@ def _laid(m) -> bool:
         m.name.startswith(("KERB", "PATCH")) or m.name[:1].isdigit() and not m.name.startswith("1WALL"))
 
 
-def _laid_over(grid: ground.Grid, own: list, laid: np.ndarray) -> dict[str, np.ndarray]:
+def _laid_over(grid: ground.Grid, own: list, laid: np.ndarray, side: beds.Beds | None = None) -> dict[str, np.ndarray]:
     """Which triangles of the track's own ground lie over the terrain: those near anything laid (`ground.OWN_GROUND_M`),
-    inside the terrain."""
+    inside the terrain. Along the roads `side` only those right beside it, as it's the terrain that's levelled under them."""
     reach = ground.OWN_GROUND_M.get(grid.cell, 0.0)
     if not reach or not len(laid):
         return {}
-    near = None if np.isinf(reach) else cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2)), axis=0))
+    near = cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2)), axis=0))
+    along = cKDTree(side.xy) if side is not None and len(side.xy) else None
     out = {}
     for m in own:
         if len(m.triangles):
             tri = _corners([m])
             use = grid.inside(tri).all(axis=1)
-            if near is not None:
-                use[use] = near.query(tri[use].mean(axis=1)[:, :2], distance_upper_bound=reach, workers=cpus.count())[0] < reach
+            middles = tri[use].mean(axis=1)[:, :2]
+            most = np.full(len(middles), reach)
+            if along is not None:
+                wide = float(side.half.max()) + grid.cell + beds.REACH_M
+                most[along.query(middles, distance_upper_bound=wide, workers=cpus.count())[0] < wide] = BESIDE_LAID_M
+            use[use] = near.query(middles, workers=cpus.count())[0] < most
             out[m.name] = use
     return out
 
@@ -542,7 +549,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
     in_sea = np.isfinite(ground.rasterise(grid, _corners(m for m in _ponds(scene) if m.name in of_sea))[0])
     ponds, off = np.where(in_sea, sea or 0.0, ponds), np.where(in_sea, SEA_FAR_M, ground.LAKE_OFF_M)
     holes = ground.squares(grid, _corners(m for m in over if m.name.startswith(LID)))
-    mine = _laid_over(grid, own, laid_on)
+    mine = _laid_over(grid, own, laid_on, side)
     covered, ends = np.zeros_like(holes), np.zeros(0, complex)
 
     def beyond() -> np.ndarray:
@@ -568,9 +575,9 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
         # The track's own ground has a shallow bed, which is all there is where it lies over the terrain: past it, it's dug.
         top = z = ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(ground.rasterise(grid, own_on)[0]) & ~np.isfinite(laid))
         if side is not None:
-            # Not under the track's own ground that lies over it: few side roads run on that, and never far.
-            still = np.isfinite(laid) | np.isfinite(ponds) | ndimage.binary_dilation(covered | holes, np.ones((3, 3), bool))
-            top = z = _levelled(grid, z, side, still, [scene, far])
+            still = np.isfinite(laid) | np.isfinite(ponds) | ndimage.binary_dilation(holes, np.ones((3, 3), bool))
+            top = z = _levelled(grid, z, side, still, [scene, far], [m for m in own if m.name in mine], laid_on)
+            own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
         z = ground.sunk(grid, z, np.concatenate([laid_on, own_on]),
                         np.repeat([ground.UNDER_M[1], ground.CLEAR_M], [len(laid_on), len(own_on)]), holes)
@@ -625,9 +632,11 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
     return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea))
 
 
-def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarray, scenes: list[Scene]) -> np.ndarray:
+def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarray, scenes: list[Scene], own: Sequence[Mesh] = (),
+              laid: np.ndarray | None = None) -> np.ndarray:
     """The heights with a level bed under each side road, but at the posts that stay as they are (`still`). What stands beside one
-    in the `scenes`, such as a fence or a power pole, goes down with the ground it stood on."""
+    in the `scenes`, such as a fence or a power pole, goes down with the ground it stood on. The track's `own` ground over the
+    terrain is levelled as that is, but where it meets something `laid`."""
     free = np.clip(ndimage.distance_transform_edt(~still, sampling=grid.cell) / beds.FREE_M, 0, 1) if still.any() else np.ones(z.shape)
     reach = float(side.half.max(initial=0)) + grid.cell + beds.REACH_M
     near = np.zeros(z.shape, bool)
@@ -637,13 +646,20 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
     row, column = np.nonzero(ndimage.distance_transform_edt(~near, sampling=grid.cell) < reach + grid.cell if near.any() else near)
     points = np.column_stack([grid.x0 + column * grid.cell, grid.y0 + row * grid.cell, z[row, column]])
     out = z.copy()
-    out[row, column] = side.standing(lambda xy: grid.height(z, xy)).levelled(points, free[row, column], grid.cell)
+    out[row, column] = side.standing(lambda xy: grid.height(z, xy), lambda xy: grid.height(free, xy)).levelled(points, free[row, column], grid.cell)
     down = np.minimum(out - z, 0)
     for m in (m for s in scenes for m in s.meshes if len(m.positions) and not _laid(m) and not _own(m) and not m.name.startswith((*WIDE, "WATER", "RAILWAY"))):
         at = from_ac(m.positions)
         less = np.where(np.abs(at[:, 2] - grid.height(z, at)) < STANDS_M, grid.height(down, at), 0) * grid.inside(at)
         if less.any():
             m.positions = m.positions + np.column_stack([np.zeros(len(less)), less, np.zeros(len(less))]).astype(m.positions.dtype)
+    meets = cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2), 2), axis=0)) if own and laid is not None and len(laid) else None
+    for m in own if meets is not None else ():
+        at = from_ac(m.positions)
+        clear = np.clip((meets.query(at[:, :2], workers=cpus.count())[0] - TOUCHES_M) / beds.FREE_M, 0, 1)
+        up = side.levelled(at, np.minimum(clear, grid.height(free, at)) * grid.inside(at), grid.cell) - at[:, 2]
+        if up.any():
+            m.positions = m.positions + np.column_stack([np.zeros(len(up)), up, np.zeros(len(up))]).astype(m.positions.dtype)
     return out
 
 
