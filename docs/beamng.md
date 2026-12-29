@@ -39,7 +39,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
-| Traffic | The route and the side roads carry their lanes and speed limits, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
+| Traffic | The route and the side roads carry their lanes and speed limits, and are as wide as they're mapped, for the game's own traffic. Cars keep left, and go one way along a one-way street. |
 | Traffic lights | On a track built with cycling lights (`"signals": "cycling"`), they run in the game too, with the same times, and its traffic obeys them. The pedestrians' change with them. |
 | Speed cameras | The real ones, where OpenStreetMap maps them, on a pole at the left. Past the limit they flash, and the game says how fast you went. |
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
