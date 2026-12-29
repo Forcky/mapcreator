@@ -45,7 +45,7 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
-from mapcreator.core import canopies, garage_doors, roof_panels
+from mapcreator.core import canopies, garage_doors, houses, roof_panels
 from mapcreator.core.in_parts import in_parts
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
@@ -106,6 +106,7 @@ class Building:
     eave: float | None = None
     fuel: bool = False  # a petrol station's canopy (`canopies.mark_fuel`)
     source: str = ""  # where the outline or its heights came from, if not the region's one source (`buildings_credits`)
+    homes: int = 1  # how many houses side by side it is (`houses.rows`)
 
 
 class Footprints(list):
@@ -262,6 +263,7 @@ MAX_STOREYS_GUESSED = 8
 # Wall looks: (material, the kinds they suit). Ground storeys of shops and offices take SHOPFRONT.
 HOUSE_WALLS = ("weatherboard", "brick_red", "brick_cream", "render")
 HOUSE_WALL_P = (0.35, 0.35, 0.15, 0.15)
+HOUSE_LOOKS = HOUSE_WALLS + houses.WALLS  # and other countries'
 SHED_WALLS = ("shed_zincalume", "shed_green", "shed_cream")
 OFFICE_WALLS = ("office_glass", "office_render", "office_brick", "office_sandstone")
 OFFICE_WALL_P = {"city": (0.3, 0.3, 0.25, 0.15), "town": (0.1, 0.4, 0.35, 0.15), "country": (0.0, 0.45, 0.4, 0.15)}
@@ -357,14 +359,14 @@ LONE_HOUSE_M2 = 700.0
 LONE_COVERAGE = 0.02
 
 
-def guessed_kind(b: Building, rect_like: bool) -> str:
+def guessed_kind(b: Building, rect_like: bool, shed_m2: float = SHED_M2) -> str:
     """What an outline nobody named or measured is, from its size, its shape and how built-up its surroundings are, and
     where it's tall enough to say, its height."""
     area, lone = b.poly.area, b.coverage < LONE_COVERAGE
     if (b.levels or 0) >= TALL_LEVELS or b.coverage >= RURAL_COVERAGE and (b.height or 0) >= TALL_TOP_M:
         # Nine storeys on Canberra's Northbourne Avenue were a green tin shed (Dec 2026).
         return "commercial" if b.coverage >= CBD_COVERAGE or area >= 2500 else "apartments"
-    if area < (LONE_SHED_M2 if lone else SHED_M2):
+    if area < (LONE_SHED_M2 if lone else shed_m2):
         return "shed"
     if b.coverage >= CBD_COVERAGE:
         return "commercial"
@@ -375,9 +377,10 @@ def guessed_kind(b: Building, rect_like: bool) -> str:
     return "shed" if rect_like else "civic"  # a farm's or a works' shed; a school, a hall, a winery
 
 
-def plan(b: Building, rng: np.random.Generator) -> Plan:
+def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = None) -> Plan:
     """How one building is drawn. Takes exactly DRAWS draws from `rng`, whatever it draws, so a building left out
-    still takes them and every other one is as it would be (`building_meshes`)."""
+    still takes them and every other one is as it would be (`building_meshes`). `style`: how houses look in a country
+    that has its own."""
     u = rng.random(DRAWS)
     kind, area = b.kind, b.poly.area
     rc, sides, fill = _rect(b.poly)
@@ -386,14 +389,14 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     if kind == "unknown" and b.eave is not None:
         kind = measured_kind(b, width, rect_like)
     if kind == "unknown":
-        kind = guessed_kind(b, rect_like)
+        kind = guessed_kind(b, rect_like, style.least_m2 if style else SHED_M2)
     rural = b.coverage < RURAL_COVERAGE
     if kind == "commercial" and rural and rect_like and width > BARN_WIDTH_M and b.levels is b.height is None:
         kind = "industrial"  # a packing shed or a depot, not a row of shops
     if kind in ("structure", CANOPY) or kind == "parking" and area < CAR_PARK_M2:
         kind = "shed"
     wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
-    if kind == "house" and (width > wide or area > 700):
+    if kind == "house" and (width > wide or area > 700 and b.homes == 1):
         kind = "apartments" if area < 2500 else "commercial"
     if b.levels is not None:
         tall = b.levels > 3
@@ -405,11 +408,13 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         kind = "civic"  # an old wool store or a block of storage units: floors with windows, not a hall
     dense = b.coverage >= CBD_COVERAGE
 
-    storey_m = STOREY_M.get(kind, 3.2)
+    storey_m = houses.STOREY_M if style and kind in ("house", "apartments") else STOREY_M.get(kind, 3.2)
     ground_m = storey_m
     # Storeys: the source's, else guessed from the kind and how built-up the block is.
     if b.levels is not None:
         storeys = int(max(1, round(b.levels)))
+    elif kind == "house" and style is not None:
+        storeys = 2 if b.homes > 1 or area >= style.two_from_m2 and u[0] < style.two_floors else 1
     elif kind in ("house",):
         storeys = 2 if (area > 160 and u[0] < 0.22) or (dense and u[0] < 0.5) else 1
     elif kind == "shed":
@@ -449,24 +454,28 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         if kind == "shed":
             roof = "gable" if rect_like else "hip"
         elif house_like:
-            roof = "gable" if rect_like and min(sides) <= 14.0 and u[2] < 0.45 else "hip"
+            roof = "gable" if rect_like and min(sides) <= 14.0 and u[2] < (style.gabled if style else 0.45) else "hip"
         elif kind == "industrial" and rect_like and min(sides) <= 45.0:
             roof = "gable"
         elif kind in ("commercial", "civic") and not dense and storeys <= 2 and width <= 14.0:
             roof = "gable" if rect_like and u[2] < 0.5 else "hip"
         else:
             roof = "flat"
-    if roof == "gable" and not rect_like:
-        roof = "hip"
+    if roof == "gable" and not rect_like or b.homes > 1 and roof != "flat":
+        roof = "gable" if b.homes > 1 else "hip"
     if kind == "shed":
         pitch = np.radians(SHED_PITCH_DEG[0] + (SHED_PITCH_DEG[1] - SHED_PITCH_DEG[0]) * u[3])
     elif kind == "industrial":
         pitch = np.radians(FACTORY_PITCH_DEG)
     else:
         pitch = np.radians(HOUSE_PITCH_DEG[0] + (HOUSE_PITCH_DEG[1] - HOUSE_PITCH_DEG[0]) * u[3])
+    if style and house_like and kind != "shed":
+        pitch = np.radians(style.pitch_deg[0] + (style.pitch_deg[1] - style.pitch_deg[0]) * u[3])
     if slope is not None:
         pitch = float(np.clip(slope, *MEASURED_PITCH))
     overhang = 0.0 if roof == "flat" else (OVERHANG_M if kind != "industrial" else 0.25)
+    if style and overhang == OVERHANG_M:
+        overhang = style.overhang_m
     if kind == "shed":
         overhang = 0.15
     parapet = PARAPET_M if roof == "flat" else 0.0
@@ -474,7 +483,10 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         parapet = 0.3
 
     # Materials.
-    if kind in ("house", "apartments") and house_like:
+    own = houses.alike(b.poly, u[4:6]) if style else u[4:6]
+    if style and kind in ("house", "apartments") and house_like:
+        wall = street_wall = houses.pick(own[0], style.walls)
+    elif kind in ("house", "apartments") and house_like:
         wall = HOUSE_WALLS[_pick(u[4], HOUSE_WALL_P)]
         street_wall = wall
     elif kind == "shed":
@@ -491,7 +503,7 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     elif kind in ("shed", "industrial"):
         roof_material = SHED_ROOFS[_pick(u[5], SHED_ROOF_P)]
     else:
-        roof_material = HOUSE_ROOFS[_pick(u[5], HOUSE_ROOF_P)]
+        roof_material = houses.pick(own[1], style.roofs) if style else HOUSE_ROOFS[_pick(u[5], HOUSE_ROOF_P)]
 
     p = Plan(storeys, storey_m, ground_m, roof, float(pitch), overhang, parapet, wall, street_wall, roof_material)
     if b.eave is not None:
@@ -521,7 +533,7 @@ def fit_eave(p: Plan, b: Building, eave: float) -> None:
     one tall wall, anything else as many storeys as fit, stretched or squeezed to it."""
     eave = max(eave, MIN_WALL_M)
     p.raised = 0.0
-    if p.wall in HOUSE_WALLS:
+    if p.wall in HOUSE_LOOKS:
         n = max(1, round(eave / 3.0 - 0.2))
         if b.levels is not None and 2.3 <= eave / round(b.levels) <= MAX_STOREY_M + MAX_RAISED_M / round(b.levels):
             n = int(round(b.levels))
@@ -581,7 +593,7 @@ SOLAR_MOST_M2 = 500.0  # what the mapped ones were measured up to
 BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.5, "shed_zincalume": 4.0,
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
          "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "carpark": 8.0,
-         "base_brick": 2.4}
+         "base_brick": 2.4, **dict.fromkeys(houses.WALLS, houses.BAY_M)}
 ROOF_TILE_M = 4.0
 PLINTH_V = (0.97, 1.0)  # the texture's plain band at its foot, for a wall's part below the floor
 BASE = "base_brick"  # what a house, a shop or an office on a slope stands on
@@ -597,7 +609,7 @@ GABLE_V = (0.0, 0.06)  # and above them, for a gable end and a parapet
 # Stretched over a gable, that band is a smear of bricks a metre tall, and the side margin on a short wall bricks four
 # times as long: these looks have a texture with no window instead.
 PLAIN = ("weatherboard", "brick_red", "brick_cream", "render", "office_brick", "office_sandstone", "office_render",
-         "carpark")
+         "carpark", *houses.WALLS)
 
 
 class _Builder:
@@ -659,14 +671,14 @@ class _Builder:
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
                     centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = (),
-                    doors: dict | None = None, solar: float = 0.0) -> list[Mesh]:
+                    doors: dict | None = None, solar: float = 0.0, style: houses.Houses | None = None) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
     draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
     the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do.
     `drawn_ground`: a sampler of the ground as drawn beside the road (`street_ground`), where it isn't the elevation
     model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`). `doors`:
     the buildings' garage doors (`garage_doors.fit`). `solar`: the share of houses with solar panels on the roof
-    (`roof_panels.share`)."""
+    (`roof_panels.share`). `style`: how houses look in a country that has its own (`core.houses`)."""
     near = line = None
     if centre_xy is not None and len(buildings):
         xy = np.asarray(centre_xy)[:, :2]
@@ -688,7 +700,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     def ac_dir(de, dn, dh):
         return np.array([de, dh, -dn], dtype=float)
 
-    plans = [plan(b, rng) for b in buildings]
+    plans = [plan(b, rng, style) for b in buildings]
     built = np.arange(len(buildings)) if keep is None else np.flatnonzero(keep)
     polys = np.array([buildings[k].poly for k in built.tolist()], dtype=object)
     # The ground along the walls, not only at the corners: a long wall over a hump or a dip would otherwise sink into it
@@ -772,6 +784,9 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
         else:
             counts["roof_fallback"] += 1  # a footprint GEOS can't skeletonise gets a flat roof, not a failed build
             _flat_or_none(roof, b.poly, eave, ac, counts)
+        if style is not None and slopes is not None and p.wall in houses.WALLS:
+            counts["chimneys"] = counts.get("chimneys", 0) + houses.chimneys(
+                slopes, b.homes, style.chimneys, b.poly, p.wall, houses.STOREY_M, group, ac, ac_dir)
         if solar > 0 and slopes is not None and _may_have_solar(b, p) and (
                 line is None or shapely.dwithin(line, b.poly, roof_panels.WITHIN_M)):
             drawn = roof_panels.draws(b.poly)
@@ -915,7 +930,7 @@ def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown, do
     for e0, n0, e1, n1, length in _edges(ring):
         out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
         runs = [(e0, n0, e1, n1, length)]
-        door = doors.get((float(e0), float(n0))) if doors and p.street_wall in HOUSE_WALLS + SHED_WALLS else None
+        door = doors.get((float(e0), float(n0))) if doors and p.street_wall in HOUSE_LOOKS + SHED_WALLS else None
         if door is not None:
             top = min(street, eave)
             foot, head = _door_heights(door, length, *_ground_along(e0, n0, e1, n1, along, shown), top)
@@ -956,8 +971,9 @@ def _door(door, e, n, base, foot, head, floor, top, p: Plan, group, ac, out_n) -
                                          [(0.0, v0), (u1, v0), (u1, v1), (0.0, v1)])
 
     for low, high in ((base, min(foot, floor)), (head, floor)):
-        if look in HOUSE_WALLS:
-            band(BASE, low, high, wide / BAY_M[BASE], (high - low) / BASE_COURSES_M, 0.0)
+        if look in HOUSE_LOOKS:
+            under, bay, tall = _under(look)
+            band(under, low, high, wide / bay, (high - low) / tall, 0.0)
         else:
             band(look, low, high, _bays(wide, BAY_M[look])[1], PLINTH_V[1], PLINTH_V[0])
     low = max(head, floor)
@@ -977,9 +993,10 @@ def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, o
             (ea, na), (eb, nb) = ((e0 + (e1 - e0) * f, n0 + (n1 - n0) * f) for f in (a, b))
             foot = floor - storeys * p.storey_m
             plain, uvs = g, [(0.0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (0.0, PLINTH_V[0])]
-            if p.wall in HOUSE_WALLS or foot - base > BASE_FROM_M and p.wall not in OWN_FOOT:
-                ua, ub, v = a * length / BAY_M[BASE], b * length / BAY_M[BASE], (foot - base) / BASE_COURSES_M
-                plain, uvs = group("wall", BASE), [(ua, v), (ub, v), (ub, 0.0), (ua, 0.0)]
+            if p.wall in HOUSE_LOOKS or foot - base > BASE_FROM_M and p.wall not in OWN_FOOT:
+                under, bay, tall = _under(p.wall)
+                ua, ub, v = a * length / bay, b * length / bay, (foot - base) / tall
+                plain, uvs = group("wall", under), [(ua, v), (ub, v), (ub, 0.0), (ua, 0.0)]
             plain.quad(ac(ea, na, base), ac(eb, nb, base), ac(eb, nb, foot), ac(ea, na, foot), out_n, uvs)
             if storeys:
                 group("wall", upper).quad(
@@ -987,6 +1004,12 @@ def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, o
                     [(a * wide, storeys), (b * wide, storeys), (b * wide, 0.0), (a * wide, 0.0)])
     g.quad(ac(e0, n0, floor), ac(e1, n1, floor), ac(e1, n1, top), ac(e0, n0, top), out_n,
            [(0.0, 1.0), (u1, 1.0), (u1, 1.0 - (top - floor) / p.ground_m), (0.0, 1.0 - (top - floor) / p.ground_m)])
+
+
+def _under(look: str) -> tuple[str, float, float]:
+    """What a house, a shop or an office on a slope stands on, by its walls: the material, and how wide and high one repeat
+    of its texture is."""
+    return (_plain(look), houses.BAY_M, houses.STOREY_M) if look in houses.WALLS else (BASE, BAY_M[BASE], BASE_COURSES_M)
 
 
 def _plain(look: str) -> str:
@@ -1509,7 +1532,7 @@ def _hips_over(inner: np.ndarray, pitch: np.ndarray, overhang: np.ndarray) -> li
 
 def _may_have_solar(b: Building, p: Plan) -> bool:
     """A house, not a shed, a block of flats or a row of shops."""
-    return p.wall in HOUSE_WALLS and p.storeys <= 2 and b.poly.area < SOLAR_MOST_M2 and b.coverage < CBD_COVERAGE
+    return p.wall in HOUSE_LOOKS and p.storeys <= 2 and b.poly.area < SOLAR_MOST_M2 and b.coverage < CBD_COVERAGE
 
 
 def _hipped(roof, soffit, poly: shapely.Polygon, hip: Hip, eave: float, p: Plan, ac) -> np.ndarray:

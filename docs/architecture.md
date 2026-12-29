@@ -89,14 +89,17 @@ src/mapcreator/
                dcceew/: NVIS vegetation; abares/: land use; silo/: climate (national)
                councils/: kerbs, parking and street trees from five city councils
                linz/, nzta/, landcare/: New Zealand's heights, trees, buildings and parcels, speed limits, and land cover
+               britain/: Scotland's newer heights and trees, where the National Grid lies, and what has been surveyed
+               mapterhorn, pmtiles: many countries' own 1 m heights, from one set of map tiles
                ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask
-               copernicus/: how high snow lies, by place and month (national)
+               copernicus/: how high snow lies, by place and month (national); 30 m heights of the world
                osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development),
                features (rivers, landmarks, vineyards and the like)
                venues/: facts about particular race tracks, a module each
                parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
                new_zealand: `docs/new-zealand.md`
+               mapped: a country on open data that covers more than one; britain fills it in (`docs/britain.md`)
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
                joins, network, network_track: several roads in one track (`docs/joined-roads.md`)
   cli/         `mapcreator build job.json` and per-stage commands
@@ -123,6 +126,7 @@ build worker ── runs the pipeline against local data mirrors (OSM index, DEM
 - **`mapcreator-web`** (`api.py`) serves the map page, the public job API and the worker API from one FastAPI app. The public submits a `Job` and nothing else. In order: a Turnstile check (when configured), a region check, de-duplication (the same road with the same options returns the existing job), then a global queue cap and a per-IP daily limit (a job that failed, whether the build refused the route as drawn or failed on our side, doesn't count towards it). Client addresses are stored only as a keyed hash.
 - **The queue** (`db.py`) is one SQLite table in WAL mode. A claim is atomic and hands out a fresh `worker_id` that heartbeat, complete and fail must present. A job whose worker stops heartbeating is requeued, then failed after two attempts.
 - **Route previews** (`routing.py`) come from a self-hosted GraphHopper, or for local development from the build's own OSM graph, over the local OSM index when `osm_index` is set and Overpass otherwise. The worker routes again during the build. To keep it on the same road, the page sends points sampled about every kilometre along the current preview as extra waypoints. GraphHopper's car crosses on ferries, which no build does, so a preview over one is asked for again by road, and refused where no road goes round. A preview that drives road twice says where; one through a small roundabout says that its path may bend tighter than a build accepts (`core/roundabouts.py`, `preview_notes`; GraphHopper marks the stretches on a roundabout with its `roundabout` path detail).
+- **Joined roads** (`joined.py`): the preview of a road that joins others drawn before it, cut to the junction. The job's own road and those in `Job.joined` are built as one track by `pipeline/network.py` (`docs/joined-roads.md`).
 - **Track ids** are `mc_<slug>_<first 8 of the route hash>`. Two people's tracks with the same name can't overwrite each other in a player's AC install, and rebuilding the same road keeps its id, so Content Manager treats the new zip as an update.
 - **Retention:** every hour, piggy-backed on traffic, the web app deletes finished jobs and their downloads after `MAPCREATOR_KEEP_DAYS` (30) and blanks client-IP hashes after `MAPCREATOR_IP_HASH_DAYS` (2).
 - **Ready-made tracks** (`example_tracks.py`, off unless `MAPCREATOR_EXAMPLE_TRACKS` is true): `tracks.html` offers a few well-known tracks to download. The site builds them through its own queue. When a worker asks for a job and nobody is waiting, it's given the track whose last good build is a week old, one at a time. The page links each track's newest build that succeeded, so a failed one changes nothing there; it's logged as an error and tried again a day later. The list is in the module and each job also in `examples/`, which a test compares.

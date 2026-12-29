@@ -12,6 +12,8 @@ else a default for the road class, narrower for unsealed roads. Tag coverage is 
 8.5 km way has no `lanes` tag, and about 98% of unsealed ways carry neither `lanes` nor `width`, so the defaults
 decide. Changes in width are eased over `WIDTH_EASE_M` so a run boundary never makes a step in the road edge.
 
+Another country's usual widths and lines come with the tags (`core.usual_roads`).
+
 **Slopes** are "fall from the centre to that edge" (positive = edge lower). A straight road keeps a crown on
 both halves: `CROWN` on a seal and `CROWN_UNSEALED` on gravel, eased over `WIDTH_EASE_M` across a change. Where
 the DEM shows the road banked (superelevation `e`, positive = left edge higher), the high side's slope ramps
@@ -42,6 +44,8 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.ndimage import binary_dilation, uniform_filter1d
+
+from mapcreator.core import usual_roads
 
 CROWN = 0.025
 # NATSPEC AUS-SPEC 0052 (geometric rural road design, unsealed): "Minimum cross-fall: More than 4%".
@@ -242,6 +246,9 @@ def width_from_tags(tags: dict, unsealed: bool = False) -> tuple[float, str]:
     w = _parse_metres(tags.get("width"))
     if w is not None and 0 < w <= MAX_WIDTH:
         return (w, "width") if w >= MIN_WIDTH else (MIN_WIDTH, "width_clamped")
+    usual = _parse_metres(tags.get(usual_roads.WIDTH))
+    if usual is not None and not unsealed:
+        return usual, "class"
     hw = tags.get("highway", "")
     base = hw.removesuffix("_link")
     if base == "raceway":  # its lanes, if any are tagged, aren't a road's
@@ -268,7 +275,7 @@ def lane_width(tags: dict, source: str, unsealed: bool) -> float:
     tagged `width`, a track, a raceway, loose surfaces): the part of a sealed road's width that a road authority's
     survey may set (`core.road_survey`)."""
     base = tags.get("highway", "").removesuffix("_link")
-    if unsealed or source not in ("lanes", "class") or base in ("track", "raceway"):
+    if unsealed or source not in ("lanes", "class") or base in ("track", "raceway") or usual_roads.WIDTH in tags:
         return float("nan")
     return LANE_WIDTH.get(base, 3.0)
 
@@ -343,6 +350,8 @@ def unmarked_street(tags: dict) -> bool:
     sealed roads round random places in every state.) Edge lines aren't mapped: that such a street has none is an
     estimate.
     """
+    if usual_roads.LINES in tags:  # another country's own rule
+        return tags[usual_roads.LINES] == usual_roads.NONE
     if tags.get("highway") not in LOCAL_STREETS:
         return False
     if tags.get("lane_markings"):
@@ -366,6 +375,8 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
         return True  # a track is one lane, sealed or not (the forestry tracks research's Q5)
     if tags.get("highway") == "raceway":
         return not unsealed  # no centre line on a sealed one; on dirt no pair of wheel paths either
+    if not unsealed and usual_roads.LINES in tags:
+        return False  # its own lines, or none at all (`unmarked_street`)
     if not unsealed:
         return lanes == "1" or tags.get("lane_markings") == "no" and tags.get("highway") not in LOCAL_STREETS
     if lanes.isdigit():
@@ -381,6 +392,8 @@ class RunSection:
     width_source: str
     style: int  # index into STYLES
     bare: bool = False  # sealed, with no painted lines at all (`unmarked_street`)
+    # A country's own lines, where it has rules for them (`usual_roads.LINES`); "" where the road's texture has them.
+    lines: str = ""
 
 
 def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
@@ -406,8 +419,10 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     for _, a, b, _ in _stretches(surface, lengths):
         single[a:b] = settle(single[a:b], lengths[a:b], single[a:b])
         bare[a:b] = settle(bare[a:b], lengths[a:b], bare[a:b])
-    return [RunSection(s, o is not None, w, src, style_for(s, one), none and not loose(s))
-            for s, o, (w, src), one, none in zip(surface, own, widths, single, bare)]
+    return [RunSection(s, o is not None, w, src, style_for(s, one), none and not loose(s),
+                       "" if loose(s) else usual_roads.NONE if none and usual_roads.LINES in t else
+                       t.get(usual_roads.LINES, ""))
+            for s, o, (w, src), one, none, t in zip(surface, own, widths, single, bare, tags)]
 
 
 def run_lengths(s: np.ndarray, run: np.ndarray, n_runs: int) -> np.ndarray:

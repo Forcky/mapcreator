@@ -532,6 +532,35 @@ def test_a_job_for_beamng_gets_the_level_made_last_and_not_the_track(tmp_path, m
     assert out.summary["season"] == "winter" and out.summary["game"] == "beamng" and out.summary["zip_mb"] == 45.0 and out.summary["title"] == "Test Road"
 
 
+def test_joined_roads_are_built_as_one_track(monkeypatch, tmp_path):
+    from mapcreator import buildinfo
+    from mapcreator.pipeline import network
+    from mapcreator.service.worker import run_pipeline
+
+    told, stages = {}, []
+
+    def run(net, settings, say, *, on_stage, max_length_km):
+        told.update(roads=net.roads, id=net.track_id, limit=max_length_km, root=settings.work_dir)
+        for name in ("route", "mesh", "track", "validate"):
+            on_stage(name)
+        return {"title": "Two roads", "length_m": 3000.0, "region": "tas", "roads": 2, "zip_mb": 9.5, "checks": 12,
+                "layouts": {"road_1": {"name": "Main Road", "length_m": 2000.0},
+                            "road_2": {"name": "Side Road", "length_m": 1000.0}}}
+
+    monkeypatch.setattr(network, "run", run)
+    side = {"waypoints": [{"lon": 147.36, "lat": -42.79}, {"lon": 147.37, "lat": -42.77}]}
+    job = Job.model_validate({**JOB, "layouts": "forward", "width": "plus_15", "joined": [side]})
+    out = run_pipeline(job, tmp_path, stages.append)
+    assert (told["id"], told["limit"], told["root"]) == ("test_road", 40.0, tmp_path)
+    assert [r.track_id for r in told["roads"]] == ["road_1", "road_2"]
+    assert all(r.width.value == "plus_15" and r.joined is None for r in told["roads"])  # the job's options, for each
+    assert stages == ["route", "mesh", "track", "validate"]
+    assert out.zip_path == tmp_path / "test_road" / "05_track" / "test_road.zip"
+    assert out.summary == {"title": "Two roads", "length_m": 3000.0, "region": "tas", "roads": 2, "zip_mb": 9.5,
+                           "layouts": [{"name": "Main Road", "length_m": 2000.0}, {"name": "Side Road", "length_m": 1000.0}],
+                           "build": buildinfo.version()}
+
+
 def test_the_page_can_tell_whether_a_builder_is_online(env):
     _, client, _, store = env
     assert client.get("/api/status").json() == {"builder_online": False, "queued": 0, "typical_build_minutes": None}

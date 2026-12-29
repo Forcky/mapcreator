@@ -16,11 +16,12 @@ from mapcreator.core import network as net
 from mapcreator.core import stubs
 from mapcreator.core.scene import LocalFrame
 from mapcreator.core.section import CROWN
-from mapcreator.job import Job
+from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import joins, network, network_track
 from mapcreator.pipeline.joins import Joins, Row
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph as osm_graph
+from mapcreator.regions import job_region
 
 ROW = Row((25.0, 0.4), 101.0, 0.03, 0.02, 3.0, 0.02, 0.03)
 
@@ -244,8 +245,39 @@ def test_a_roads_ends_are_matched_to_the_side_roads_they_run_along():
         _junction(1, (100, 0), (100, -100), "right"), _junction(1, (100, 0), (100, 100)), _junction(2, (400, 0), (400, 100))
     ], []])
     assert [(j.end, j.other, j.arm) for j in found] == [("start", 0, (1, 10, "left")), ("finish", 0, (2, 20, "left"))]
-    with pytest.raises(joins.JoinError, match="road 2 doesn't start or end"):
+    with pytest.raises(joins.JoinError, match="road 2 doesn't start or finish"):
         network.find_joints([main, side + [0, 5]], [[_junction(1, (100, 0), (100, 100))], []])
+
+
+def _street_job(*xy):
+    region = job_region([Waypoint(lon=147.33, lat=-42.80)])
+    origin = np.array(region.to_xy().transform(147.33, -42.80))
+    lon, lat = region.to_lonlat().transform(*(origin + np.asarray(xy, float)).T)
+    return Job(track_id="side", waypoints=[Waypoint(lon=a, lat=b) for a, b in zip(lon, lat)]), origin
+
+
+@pytest.mark.parametrize("drawn", [[(-200, 0), (-90, 0), (0, 0), (0, 300), (0, 600)], [(0, 40), (0, 300), (0, 600)]])
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_road_drawn_from_near_a_junction_is_moved_onto_it(drawn, turned):
+    drawn = drawn[::-1] if turned else drawn
+    job, origin = _street_job(*drawn)
+    main, j = np.array([(-500.0, 0.0), (500.0, 0.0)]) + origin, _junction(7, origin, origin + (0, 100))
+    out = network.joined_job(job, np.array(drawn, float) + origin, [main], [j])
+    to_xy = job_region(job.waypoints).to_xy()
+    at = [np.subtract(to_xy.transform(w.lon, w.lat), origin) for w in (out.waypoints[::-1] if turned else out.waypoints)]
+    assert np.allclose(at, [(0, 0), (0, 300), (0, 600)], atol=0.1)  # what lay along the first road, or short of it, is gone
+    there, _ = _street_job((0, 0), (0, 600))
+    assert network.joined_job(there, np.array([(0, 0), (0, 600.0)]) + origin, [main], [j]) is there  # already on it
+
+
+def test_roads_may_only_meet_where_they_join():
+    main, over = np.array([(-500.0, 0.0), (500.0, 0.0)]), np.array([(0.0, -300.0), (0.0, 300.0)])
+    with pytest.raises(joins.JoinError, match="Road 2 crosses or runs along Road 1 away") as e:
+        network.check_apart([main, over], [], ["Road 1", "Road 2"])
+    assert e.value.kind == "crosses_joined" and np.allclose(e.value.xy, (0, 0), atol=5)
+    with pytest.raises(joins.JoinError, match="Road 2's finish is on Road 1") as e:
+        network.check_apart([main, np.array([(0.0, 300.0), (0.0, 0.0)])], [], ["Road 1", "Road 2"])
+    assert e.value.kind == "join_blocked"
 
 
 def test_what_a_network_may_have():
@@ -337,10 +369,16 @@ def test_no_sliver_of_ground_is_left_across_the_road_at_a_joint():
 
     road = net.paved([strip("1ROAD_000", -3, 3, 0, 10), strip("1ROAD_J000", -3, 3, -10, 0), strip("1GRASS_V", 3, 5, 0, 10)],
                      np.array([[0.0, 0.0]]))
-    assert net.under(strip("1GRASS_T000", -3, 3, -0.01, 0.0), road).all()
-    assert not net.under(strip("1GRASS_T001", 4, 40, -0.01, 0.0), road).any()
-    assert not net.under(strip("1ROAD_001", -3, 3, 0, 1), road).any()
-    assert not net.under(strip("1GRASS_T000", -3, 3, -0.01, 0.0), net.paved([], np.zeros((0, 2)))).any()
+    assert net.under(strip("1GRASS_T000", -3, 3, -0.01, 0.0), road)[1].all()
+    assert not net.under(strip("1GRASS_T001", 4, 40, -0.01, 0.0), road)[1].any()
+    assert not net.under(strip("1GRASS_T001", 3, 40, -0.01, 0.0), road)[1].any()  # up to its edge
+    assert not net.under(strip("1ROAD_001", -3, 3, 0, 1), road)[1].any()
+    assert not net.under(strip("1GRASS_T000", -3, 3, -0.01, 0.0), net.paved([], np.zeros((0, 2))))[1].any()
+    # One that reaches out from under the road keeps the part beside it: mostly under it, it was left out whole, and that
+    # left a hole at the corner where the later road begins.
+    p, hidden = net.under(strip("1GRASS_T002", 1.0, 3.04, -0.05, 0.05), road)
+    kept = shapely.union_all(shapely.polygons(p.xz[p.tri[~hidden]]))
+    assert kept.symmetric_difference(shapely.box(3.0, -0.05, 3.04, 0.05)).area < 1e-6 and np.allclose(p.pos[:, 1], 1.0)
 
 
 def test_a_house_goes_whole_to_one_road(lands):
@@ -349,6 +387,18 @@ def test_a_house_goes_whole_to_one_road(lands):
     house = [_box("BUILDING_WALL", x, 60), _box("BUILDING_ROOF", x + 1.5, 60, 11.0)]
     kept = [network_track._standing(house, net.Country(land, line, [[0, 25]]), None) for land in lands]
     assert sorted(len(k) for k in kept) == [0, 2] and all(len(p.tri) == 8 for k in kept for p in k)
+
+
+def test_an_end_wall_stops_where_another_roads_country_starts(lands):
+    line = net.border(lands[0], [lands[1]])
+    x = np.arange(-70.0, 71.0, 2.0)  # a wall that closes a road's end, across the later road
+    pos = np.vstack([np.column_stack([x, np.full(len(x), y), np.full(len(x), 60.0)]) for y in (0.0, 4.0)])
+    i = np.arange(len(x) - 1)
+    tri = np.vstack([np.column_stack([i, i + 1, i + len(x)]), np.column_stack([i + 1, i + 1 + len(x), i + len(x)])])
+    wall = net.Piece("1WALL_END_FINISH", "wall", pos, np.zeros((len(pos), 8)), tri)
+    kept = network_track._standing([wall], net.Country(lands[0], line, [[0, 25]]), None)
+    at = kept[0].xz[kept[0].tri].mean(axis=1)
+    assert 0 < len(at) < len(tri) and all(lands[0].buffer(0.01).contains(shapely.Point(q)) for q in at)
 
 
 # -- the joined folder ---------------------------------------------------------------------------------------------------

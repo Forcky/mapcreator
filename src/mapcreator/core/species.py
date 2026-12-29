@@ -71,6 +71,8 @@ BROADLEAF, STREET = "broadleaf", "street"
 DECIDUOUS = "deciduous"
 # The tropical savanna's (`core.savanna`): its open canopy, rough or smooth at eye level, and the small trees below it.
 SAVANNA_ROUGH, SAVANNA_SMOOTH, SAVANNA_LOW = "savanna_rough", "savanna_smooth", "savanna_low"
+# Europe's (`core.woods`): oak, ash, beech and their like, and spruce and fir.
+OAK, SPRUCE = "oak", "spruce"
 # What a street tree looks like where its council names its species (`street_look`): each a model of its own, or one of
 # those at another width (`treefx.STREET_WIDTH`).
 PALM_FEATHER, PALM_DATE, PALM_FAN, NORFOLK_PINE = "palm_feather", "palm_date", "palm_fan", "norfolk_pine"
@@ -80,7 +82,7 @@ STREET_LOOKS = (PALM_FEATHER, PALM_DATE, PALM_FAN, NORFOLK_PINE, PLANE, SHADE_TR
                 POINCIANA, STREET_SHE_OAK)
 FAMILIES = (DRY_SMOOTH, DRY_ROUGH, SNOW_GUM, WET, RAINFOREST, CONIFER, TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK,
             BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET, SAVANNA_ROUGH, SAVANNA_SMOOTH,
-            SAVANNA_LOW, DECIDUOUS, *STREET_LOOKS)
+            SAVANNA_LOW, DECIDUOUS, OAK, SPRUCE, *STREET_LOOKS)
 # A made-up tree's height by family: (mean, spread, lowest, highest) in metres. Canopy-model crowns keep their
 # measured heights.
 HEIGHT_M = {
@@ -96,6 +98,8 @@ HEIGHT_M = {
     # The canopy's mean is that of four sites down the Northern Territory's rainfall gradient, its tallest Litchfield's
     # 25 m (the sources are in `core.savanna`); the spreads and the lower layer's mean are estimates.
     SAVANNA_ROUGH: (15.0, 3.0, 10.0, 25.0), SAVANNA_SMOOTH: (15.0, 3.0, 10.0, 25.0), SAVANNA_LOW: (6.5, 1.8, 4.0, 10.0),
+    # Grown trees of a European wood and of a plantation about to be felled; round figures of our own.
+    OAK: (14.0, 4.0, 5.0, 26.0), SPRUCE: (17.0, 5.0, 5.0, 32.0),
     # Street trees by their look, for a council that gives no height (Melbourne, Adelaide's neighbours). Means and spreads
     # are round figures from the trees Sydney, the Gold Coast and Adelaide measured (Dec 2026): 9.3 and 7.7 m for feather
     # palms, 8.4 and 11.5 m for fan palms, 13 m for Norfolk pines, 16 and 10 m for planes, 9 and 6 m for jacarandas,

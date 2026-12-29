@@ -69,6 +69,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.core import section as sec
+from mapcreator.core import usual_roads
 from mapcreator.core.centreline import cumulative
 
 FORMAT_VERSION = 1
@@ -108,7 +109,7 @@ ACCESS_KEYS = ("motor_vehicle", "vehicle", "access")  # most specific first
 RING = frozenset({"roundabout", "circular"})
 # The side road's tags kept in junctions.json, for the stubs and closures to come.
 KEEP_TAGS = ("highway", "name", "ref", "surface", "lanes", "width", "narrow", "lane_markings", "oneway", "maxspeed",
-             "access", "motor_vehicle", "vehicle", "junction")
+             "access", "motor_vehicle", "vehicle", "junction", *usual_roads.TAGS)
 SIDE_CODE = {"left": "L", "right": "R"}
 
 # Driveways, service roads, tracks and private roads (module notes, "Driveways").

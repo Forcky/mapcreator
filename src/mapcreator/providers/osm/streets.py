@@ -5,7 +5,7 @@ from __future__ import annotations
 import shapely
 from pyproj import Transformer
 
-from mapcreator.core import section, streets
+from mapcreator.core import section, streets, usual_roads
 from mapcreator.core.junctions import driveway_width
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import roads
@@ -14,11 +14,11 @@ FAINT_GRADES = frozenset({"grade5"})  # a track that's two lines in the grass
 GRASS = frozenset({"grass", "grass_paver"})
 
 
-def ways(settings, bbox: tuple[float, float, float, float], epsg: int) -> list[streets.Street]:
-    """The ways a car can drive on that cross `bbox` (EPSG:`epsg`), on the ground and in the open. The index's errors are the
-    caller's (`roads.INDEX_ERRORS`)."""
+def ways(settings, bbox: tuple[float, float, float, float], epsg: int, usual=None) -> list[streets.Street]:
+    """The ways a car can drive on that cross `bbox` (EPSG:`epsg`), on the ground and in the open, as wide as the country's
+    `core.usual_roads` where it has them. The index's errors are the caller's (`roads.INDEX_ERRORS`)."""
     return _read(settings, bbox, epsg, (roads.for_bbox, roads.service_ways_for_bbox),
-                 lambda line, tags: street(line, tags) if drawn(tags) else None)
+                 lambda line, tags: street(line, usual_roads.with_usual(tags, usual)) if drawn(tags) else None)
 
 
 def _read(settings, bbox, epsg: int, sources, make) -> list[streets.Street]:

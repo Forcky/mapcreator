@@ -73,8 +73,11 @@ def place_on_road(job: Mapping[str, Any], lon: float, lat: float) -> tuple[bool,
 
     The road between two points can leave the straight line between them by up to about half its length, so a spot may
     too: next to nothing along a path, a long way between the few points of a job without one. Only a path says how far
-    along the spot is.
+    along the spot is. Of several joined roads (`Job.joined`) it's near any one, and how far along isn't said: that would
+    need to say of which.
     """
+    if job.get("joined"):
+        return any(place_on_road(road, lon, lat)[0] for road in ({**job, "joined": None}, *job["joined"])), None
     points = road_points(job)
     k = math.pi / 180 * EARTH_RADIUS_M
     kx = k * math.cos(lat * math.pi / 180)

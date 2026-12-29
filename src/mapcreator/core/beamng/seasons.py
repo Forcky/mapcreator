@@ -31,6 +31,8 @@ class Season(StrEnum):
 # of the two months with the most snow; and green again.
 DAYS = {Season.SUMMER: date(2026, 1, 15), Season.AUTUMN: date(2026, 5, 1), Season.WINTER: date(2026, 7, 15),
         Season.SPRING: date(2026, 10, 15)}
+NORTH = {Season.SUMMER: date(2026, 7, 15), Season.AUTUMN: date(2026, 11, 5), Season.WINTER: date(2026, 1, 15),
+         Season.SPRING: date(2026, 5, 20)}  # north of the equator
 # When the level starts, as the game counts a day: 0 at noon, so 0.9 is a bit past half past nine. Later in the short days.
 STARTS = {Season.SUMMER: 0.9, Season.AUTUMN: 0.93, Season.WINTER: 0.95, Season.SPRING: 0.91}
 TURNED, BARE, SNOWY = "turned", "bare", "snowy"  # what a tree's leaves can be, other than green
@@ -47,10 +49,11 @@ class Look:
     snow: Mapping[int, int] = field(default_factory=dict)
     snowy_trees_m: float | None = None  # the height from which trees show some snow
     snowfall: bool = False  # what falls when a player asks for rain, and how cold it is
+    north: bool = False  # of the equator
 
     @property
     def day(self) -> date:
-        return DAYS[self.season]
+        return (NORTH if self.north else DAYS)[self.season]
 
     def leaves(self, kind: str, at: np.ndarray) -> np.ndarray:
         """What the leaves of the trees of a kind are, by where they stand in the level; "" for green."""
@@ -59,18 +62,18 @@ class Look:
         return np.where(at[:, 2] + self.h0 + snow.wander(at[:, 0], -at[:, 1]) >= self.snowy_trees_m, SNOWY, "")
 
 
-def look(season: Season, line: snow.Line | None, h0: float, road: float, top: float) -> Look:
+def look(season: Season, line: snow.Line | None, h0: float, road: float, top: float, north: bool = False) -> Look:
     """A level's look in `season`: `line` is its snow line, `road` and `top` how high above the datum its road lies and
-    its ground goes."""
-    month = DAYS[season].month - 1
+    its ground goes, and `north` whether it's north of the equator."""
+    month = (NORTH if north else DAYS)[season].month - 1
     if line is None or line.heights[month] is None:
-        return Look(season, h0)
+        return Look(season, h0, north=north)
     feet: dict[int, int] = {}
     for foot, states in sorted(line.bands(top + 3 * snow.WANDER_M).items()):
         if states[month] != (feet[max(feet)] if feet else snow.BARE):
             feet[foot] = states[month]
     trees_m, months = snow.tree_line(line)
-    return Look(season, h0, feet, trees_m if months[month] else None, bool(feet) and road >= min(feet))
+    return Look(season, h0, feet, trees_m if months[month] else None, bool(feet) and road >= min(feet), north)
 
 
 # -- the snow ------------------------------------------------------------------------------------

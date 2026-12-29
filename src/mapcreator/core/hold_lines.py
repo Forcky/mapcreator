@@ -12,7 +12,9 @@ incoming traffic keeps to, or all of a one-way road, out to EDGE_M from its pavi
 most FLARE_M). A road that comes in at an angle has its line further back, by at most BACK_M, so that none of it is in
 the traffic it's for.
 
-**Sizes:** Austroads' AP-R578-18 (Harmonisation of Pavement Markings, 2018), section 2.1.3: a give way line is broken, in
+**Another country's** give way lines may stand at every public side road (`unsigned`), and be of another size.
+
+**Sizes:** Australia's, by Austroads' AP-R578-18 (Harmonisation of Pavement Markings, 2018), section 2.1.3: a give way line is broken, in
 600 mm segments with 600 mm gaps, and at least 300 mm wide. A stop line away from signals is 300 mm wide in every state
 that sets it by place (section 4.1.1). Main Roads Western Australia sets both 600 mm back from the line of the kerb.
 Queensland's guide has a roundabout's along the edge of its circulating roadway, or up to 5 m back.
@@ -31,13 +33,12 @@ import numpy as np
 import shapely
 
 from mapcreator.core import junctions, lane_marks, signal_lines
+from mapcreator.core.road_rules import GiveWay
 from mapcreator.core.scene import LocalFrame, Mesh
 
 FORMAT_VERSION = 1
 
-WIDTH_M = 0.3
-SEGMENT_M = 0.6
-GAP_M = 0.6
+WIDTH_M = 0.3  # a stop line's; a give way line's own size is its country's (`road_rules.GiveWay`)
 SETBACK_M = 0.6
 BACK_M = 5.0  # and further back than that by no more than this, where the road comes in at an angle
 EDGE_M = signal_lines.EDGE_M  # paint stops this far from the paving's edge
@@ -78,11 +79,12 @@ class Built:
     records: list = field(default_factory=list)
 
 
-def _dashes(a: float, b: float) -> list[tuple[float, float]]:
+def _dashes(a: float, b: float, give_way: GiveWay = GiveWay()) -> list[tuple[float, float]]:
     """The segments of a give way line from `a` to `b`, centred, with a segment at each end."""
-    n = int((b - a + GAP_M) // (SEGMENT_M + GAP_M))
-    start = (a + b - n * SEGMENT_M - (n - 1) * GAP_M) / 2
-    return [(start + k * (SEGMENT_M + GAP_M), start + k * (SEGMENT_M + GAP_M) + SEGMENT_M) for k in range(n)]
+    segment, gap = give_way.segment_m, give_way.gap_m
+    n = int((b - a + gap) // (segment + gap))
+    start = (a + b - n * segment - (n - 1) * gap) / 2
+    return [(start + k * (segment + gap), start + k * (segment + gap) + segment) for k in range(n)]
 
 
 def _leaves(line: np.ndarray, run: np.ndarray, ground: shapely.Geometry) -> float | None:
@@ -95,7 +97,7 @@ def _leaves(line: np.ndarray, run: np.ndarray, ground: shapely.Geometry) -> floa
     return None if last >= len(d) - 1 else float(d[last]) + 0.1
 
 
-def _lay(leg: Leg, height, paint: lane_marks.Paint) -> float | None:
+def _lay(leg: Leg, height, paint: lane_marks.Paint, give_way: GiveWay = GiveWay()) -> float | None:
     """Paints a leg's line; how far along it that is, or None where there's no room."""
     line = np.asarray(leg.line, float)[:, :2]
     line = line[np.concatenate([[True], np.hypot(*np.diff(line, axis=0).T) > 1e-6])]
@@ -143,18 +145,22 @@ def _lay(leg: Leg, height, paint: lane_marks.Paint) -> float | None:
     ground = float(np.asarray(height(p[:1], p[1:]), float)[0])
     if b - a < LEAST_M or not math.isfinite(ground):
         return None
-    n = sum(paint.grid(p, u, left, WIDTH_M, x, y, height, ground, MAX_DROP_M, STEP_M)
-            for x, y in ([(a, b)] if leg.stop else _dashes(a, b)))
+    if leg.stop:
+        n = paint.grid(p, u, left, WIDTH_M, a, b, height, ground, MAX_DROP_M, STEP_M)
+    else:  # further rows behind the first, away from the junction
+        n = sum(paint.grid(p + u * row * (give_way.width_m + give_way.apart_m), u, left, give_way.width_m, x, y, height,
+                           ground, MAX_DROP_M, STEP_M)
+                for row in range(give_way.rows) for x, y in _dashes(a, b, give_way))
     return round(float(d), 2) if n else None
 
 
-def build(legs: Sequence[Leg], height, frame: LocalFrame) -> Built:
+def build(legs: Sequence[Leg], height, frame: LocalFrame, give_way: GiveWay = GiveWay()) -> Built:
     """The lines of `legs`; `height(e, n)`: the road as built."""
     paint = lane_marks.Paint()
     stats = {"give_way_lines": 0, "stop_lines": 0, "left_out": 0}
     records = []
     for leg in legs:
-        at = _lay(leg, height, paint)
+        at = _lay(leg, height, paint, give_way)
         if at is None:
             stats["left_out"] += 1
             continue
@@ -233,6 +239,22 @@ def ring_legs(mapped: dict, drawn: dict, xy, s, half_left, half_right, road, *, 
             continue
         out.append(Leg(np.asarray(m.line, float), shapely.union(m.outline, ring), ring, float(m.half_m),
                        record={"on": "side_road", "roundabout": drawn["id"], "junction": j["id"]}))
+    return out
+
+
+RANK = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "road")
+
+
+def unsigned(found: Sequence[dict], signs: Sequence[dict], runs: Sequence[dict], run_at) -> list[dict]:
+    """A give way at the mouth of each public side road that has no sign mapped, as signs.json would have one, but for a
+    road of a higher class than the route's own there: the route joins that one. `run_at(at_m)`: the route's run there."""
+    have = {r.get("junction") for r in signs if r["kind"] in ("give_way", "stop") and r["on"] == "side_road"}
+    out = []
+    for j in found:
+        side, own = (str((t.get("tags") or {}).get("highway") or "").removesuffix("_link")
+                     for t in (j, runs[run_at(float(j["at_m"]))]))
+        if j.get("id") not in have and side in RANK and (own not in RANK or RANK.index(side) >= RANK.index(own)):
+            out.append({"kind": "give_way", "on": "side_road", "junction": j.get("id")})
     return out
 
 

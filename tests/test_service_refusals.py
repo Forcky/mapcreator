@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mapcreator.pipeline import route_stage
+from mapcreator.pipeline.joins import JoinError
 from mapcreator.pipeline.validate_stage import GateBlocked, TightBend, bend_by_end, gate_blocked_by_bend
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.service import refusals
@@ -28,6 +29,13 @@ def _graph_refusal(tags: dict, reason: str) -> RouteError:
 
 
 CASES = [
+    (JoinError("Road 2 (Lenah Street) doesn't start or finish at a junction of a road before it", kind="no_join"), "no_join"),
+    (JoinError("The roads are in different map zones", kind="no_join"), "no_join"),
+    (JoinError("Road 3 crosses or runs along Road 1 (Main Road) away from where they join", kind="crosses_joined"),
+     "crosses_joined"),
+    (JoinError("Road 2 (Lenah Street) can't join Road 1 (Main Road) at Lenah Street: it's at a roundabout"), "join_blocked"),
+    (JoinError("Road 2's finish is on Road 1 (Main Road), but there's no junction there that can join them"), "join_blocked"),
+    (JoinError("The roads are 41.2 km long together; the limit is 40 km", kind="joined_too_long"), "joined_too_long"),
     (route_stage.RouteTooShort(route_stage.too_short_message(27.6)), "too_short"),
     (route_stage.RouteTooLong("The route is 71.3 km; the limit is 64 km."), "too_long"),
     (route_stage.RouteTurnsBack(route_stage.turns_back_message(4721.4, 5677.1)), "turns_back"),

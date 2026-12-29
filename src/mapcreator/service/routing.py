@@ -152,9 +152,23 @@ class RaceTrackNote(TypedDict):
     message: str
 
 
+class Join(TypedDict):
+    end: str  # of this road: "start" or "finish"
+    road: int  # which of the roads drawn before it that's on (0-based)
+    lon: float
+    lat: float
+
+
+class NotJoined(TypedDict):
+    message: str
+    lon: NotRequired[float]  # where, if it's at one spot
+    lat: NotRequired[float]
+
+
 class RoutePreview(TypedDict):
     coordinates: list[list[float]]  # [[lon, lat], ...]
     length_m: float
+    name: NotRequired[str]  # the road most of it is on
     too_short: NotRequired[TooShort]  # only when the route is too short for a track, which no build accepts
     turns_back: NotRequired[TurnBack]  # only when the route drives road twice, which no build accepts
     roundabouts: NotRequired[list[RoundaboutNote]]  # only for a small roundabout, or one the build may find too tight
@@ -165,6 +179,13 @@ class RoutePreview(TypedDict):
     # over a ferry, and there's a way round by road:
     eased: NotRequired[list[str]]  # what changed, for the person
     waypoints: NotRequired[list[dict]]  # the points the route goes through, to build from in place of theirs
+    # Only for a road that joins others drawn before it (`joined.preview`): where it does, or why it doesn't.
+    # `rings`: the stretches on a roundabout, in metres along it; `ends`: the class of road it starts and finishes on
+    # (OSM's `highway`). For `joined`, which can't join two roads at either of these everywhere.
+    rings: NotRequired[list[list[float]]]
+    ends: NotRequired[list[str | None]]
+    joins: NotRequired[list[Join]]
+    not_joined: NotRequired[NotJoined]
 
 
 class Router(Protocol):
@@ -197,7 +218,7 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
              rings: Sequence[dict] = (), names: Sequence[str | None] | None = None,
              tunnels: Sequence[tuple[float, float]] = (), points_xy: np.ndarray | None = None,
              access: Sequence[dict] = (), fords: int = 0, soft: Sequence[dict] = (), *,
-             circuit: bool = False) -> RoutePreview:
+             circuit: bool = False, classes: Sequence[str | None] | None = None) -> RoutePreview:
     """The preview for the page; `xy` is the same line in the region's metres, to measure any road driven twice.
     `rings`: the roundabouts it drives, as `roundabouts.preview_notes` takes them (`from_m`, `to_m` along `xy`,
     `radius_m`). `names`: the road each segment of `xy` is on, where the router says (`route_stage.u_turn`).
@@ -205,8 +226,15 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
     the same metres, so a turn back at one of them names it (`route_stage.turn_back_place`). `access`: the stretches
     on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
     through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`).
-    `circuit`: the route goes round a loop, refused as the build refuses one (`_refuse_circuit`)."""
+    `circuit`: the route goes round a loop, refused as the build refuses one (`_refuse_circuit`). `classes`: the class
+    of road each segment is on."""
     out = _checked(lon, lat, length_m, xy, rings, names, tunnels, points_xy, access, fords, soft, circuit)
+    if rings and not circuit:
+        out["rings"] = [[round(float(r["from_m"]), 1), round(float(r["to_m"]), 1)] for r in rings]
+    if classes and not circuit:
+        out["ends"] = [classes[0], classes[-1]]
+    if names and (name := _main_name(names, xy)):
+        out["name"] = name
     # Last, and only for a route the page can build: smoothing the line to measure them is by far the slowest part, and
     # easing asks for several routes, some of them hundreds of kilometres round (159 s for one preview, Dec 2026).
     if rings and not out.keys() & {"too_short", "turns_back"} and length_m <= MAX_LENGTH_M:
@@ -217,6 +245,15 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
         if notes:
             out["roundabouts"] = notes
     return out
+
+
+def _main_name(names: Sequence[str | None], xy: np.ndarray) -> str | None:
+    """The name most of the line has."""
+    of: dict[str, float] = {}
+    for name, m in zip(names, np.hypot(*np.diff(xy, axis=0).T), strict=True):
+        if name:
+            of[name] = of.get(name, 0.0) + float(m)
+    return max(of, key=of.get) if of else None
 
 
 def _checked(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray, rings: Sequence[dict],
@@ -439,7 +476,8 @@ class DevRouter:
         out = _preview(lon, lat, cumulative(route.xy)[-1], route.xy, rings, route_stage.segment_names(route),
                        route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
                        route_stage.route_access_spans(route), route_stage.ford_count(route),
-                       route_stage.route_soft_spans(route), circuit=circuit)
+                       route_stage.route_soft_spans(route), circuit=circuit,
+                       classes=[route.ways[w]["tags"].get("highway") for w in route.seg_way])
         if circuit and not out.keys() & {"too_short", "turns_back"}:
             found = race_track.layouts_on(route_stage.started(route, graph, to_xy, tracks)[0], tracks, to_xy)
             if found is not None:
@@ -661,7 +699,8 @@ class GraphHopperRouter:
         return _preview(lon, lat, length, xy, GraphHopperRouter._rings(path, xy), names,
                         GraphHopperRouter._tunnels(path, xy), points_xy,
                         GraphHopperRouter._access(path, xy, names), GraphHopperRouter._fords(path, xy),
-                        GraphHopperRouter._soft(path, xy, names), circuit=circuit)
+                        GraphHopperRouter._soft(path, xy, names), circuit=circuit,
+                        classes=GraphHopperRouter._classes(path, len(xy) - 1))
 
     @staticmethod
     def _check_snaps(path: dict, points_xy: np.ndarray, to_xy) -> None:
@@ -777,6 +816,12 @@ class GraphHopperRouter:
         except (TypeError, ValueError):
             return None
         return names
+
+    @staticmethod
+    def _classes(path: dict, segments: int) -> list[str | None] | None:
+        """The class of road each segment is on (OSM's `highway`), or None where the router doesn't say."""
+        spans = GraphHopperRouter._spans_of(path, GraphHopperRouter.CLASS_DETAIL, segments)
+        return None if spans is None else [None if v is None else str(v).lower() for v in spans]
 
     @staticmethod
     def _rings(path: dict, xy: np.ndarray) -> list[dict]:

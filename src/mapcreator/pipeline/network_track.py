@@ -180,7 +180,8 @@ def _share_out(roads: list[Built]) -> None:
         line = net.border(lands[k], [g for i, g in enumerate(lands) if i != k])
         country = net.Country(lands[k], line, b.joints)
         flat = {into: [net.cut(p, country) for p in ps if p.name.startswith(net.FLAT)] for into, ps in b.meshes.items()}
-        flat = {into: [(p, keep & ~net.under(p, road)) for p, keep in ps] for into, ps in flat.items()}
+        flat = {into: [(q, country.holds(q.centres()) & ~hidden) for p, _ in ps for q, hidden in (net.under(p, road),)]
+                for into, ps in flat.items()}
         standing = {into: [p for p in ps if not p.name.startswith(net.FLAT)] for into, ps in b.meshes.items()}
         moved = None
         meets = net.border(lands[k], lands[:k]) if k else shapely.MultiLineString()
@@ -505,7 +506,7 @@ def join(network: Network, roads: list[Road], out: Path) -> dict:
                 meta["priority"] = 1
             (to / "ui_track.json").write_text(json.dumps(meta, indent=2), encoding="ascii")
             hosts.append(online.Host(meta["name"], key, int(meta["pitboxes"])))
-            summary["layouts"][key] = meta["name"]
+            summary["layouts"][key] = {"name": b.title + (f" ({cond})" if cond else ""), "length_m": _length_m(b.shape.line)}
     _write_extension(built, folder / "extension")
     (folder / online.FILE).write_text(online.notes(title, tid, hosts), encoding="utf-8", newline="")
     (folder / "ATTRIBUTION.txt").write_text(_attribution(built, title), encoding="utf-8")
@@ -518,10 +519,14 @@ def join(network: Network, roads: list[Road], out: Path) -> dict:
         for p in sorted(folder.rglob("*")):
             if p.is_file():
                 z.write(p, p.relative_to(out).as_posix())
-    summary["length_km"] = round(sum(float(np.hypot(*np.diff(x, axis=0).T).sum()) for x in lines) / 1000, 1)
+    summary["length_m"] = round(sum(_length_m(x) for x in lines), 1)
     summary["zip_mb"] = round(path.stat().st_size / 1e6, 1)
     summary["kn5_mb"] = round(sum(p.stat().st_size for p in folder.glob("*.kn5")) / 1e6, 1)
     return summary
+
+
+def _length_m(line: np.ndarray) -> float:
+    return round(float(np.hypot(*np.diff(line, axis=0).T).sum()), 1)
 
 
 def check(network: Network, roads: list[Road], out: Path) -> int:

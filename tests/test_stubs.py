@@ -98,6 +98,23 @@ def test_an_acute_stub_has_the_longer_flare_on_its_acute_side():
     assert b - 300 > 300 - a + 15  # the mouth reaches much further along the road ahead
 
 
+def test_an_open_stub_s_flare_doesn_t_turn_back_to_its_end():
+    # Hillborough Road's sharp corner on Huon Road (Hobart), 21 degrees: an arc of 7.4 m, whose last point is 12 cm past
+    # its end, so the corner was taken for one that loops round and the road couldn't be joined.
+    a = np.radians(np.linspace(0.0, 158.9, 21))
+    arc = 7.4 * np.column_stack([np.sin(a), 1 - np.cos(a)])
+    back = arc[-1] - 0.12 * np.array([np.cos(a[-1]), np.sin(a[-1])])
+    curve = np.vstack([arc, back])
+    assert not stubs._flare_shape_ok(curve, 21.1)
+    straight = stubs._straight_to_end(curve, 21.1)
+    assert stubs._flare_shape_ok(straight, 21.1)
+    assert (straight == np.vstack([arc[:-1], back])).all()
+    # One that's a corner already is left as it is, and one that loops round for another reason is still refused.
+    assert stubs._straight_to_end(arc, 21.1) is arc
+    loop = np.vstack([arc, arc[-1] - 5.0 * np.array([np.cos(a[-1]), np.sin(a[-1])])])
+    assert stubs._straight_to_end(loop, 21.1) is loop
+
+
 def test_width_option_surface_and_look_follow_the_road_s_rules():
     _, wide = plan_one(junction(300.0, 90.0), width_factor=1.15)
     assert wide["width_m"] == pytest.approx(5.8 * 1.15) and wide["width_mapped_m"] == 5.8

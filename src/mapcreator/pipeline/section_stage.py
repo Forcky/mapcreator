@@ -40,7 +40,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec
 from mapcreator.core import signals
 from mapcreator.core import stubs as stubs_core
-from mapcreator.core import tram_wires
+from mapcreator.core import tram_wires, usual_roads
 from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import joins, profile_stage, race_track, route_stage
@@ -112,6 +112,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
     bare = np.array([r.bare for r in per_run], dtype=bool)[c["run"]]
+    own_lines = np.array([usual_roads.KINDS.index(r.lines) for r in per_run], dtype=np.int8)[c["run"]]
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
@@ -233,6 +234,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **({"bare": bare} if bare.any() else {}),
+                        # The country's own lines, by `usual_roads.KINDS`: the mesh stage paints them.
+                        **({"own_lines": own_lines} if own_lines.any() else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
     if joined is not None:

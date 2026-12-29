@@ -109,7 +109,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -162,7 +162,7 @@ CONCRETE_SURFACES = frozenset({"concrete", "concrete:plates", "concrete:lanes", 
                                "bricks", "cobblestone"})
 ASPHALT_SURFACES = frozenset({"asphalt", "chipseal"})
 # -- which stretches ------------------------------------------------------------------------------------------------
-TOWN_SPEED_KMH = 60.0
+TOWN_SPEED_KMH = 65.0  # 60 km/h, and 40 miles an hour
 SURVEYED_SPEED_KMH = 80.0  # a kerb a road authority surveyed is drawn on a road signed this or less
 TOWN_BUILDINGS = 8
 TOWN_RADIUS_M = 80.0
@@ -1782,6 +1782,27 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
                                 laid(ps, PATH_TILE_M), frame)
     for w, ps in sorted(pieces.grass.items()):
         out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, ground_uv(ps, frame), frame)
+    return out
+
+
+def without_channels(found: list) -> list:
+    """The meshes with the concrete channel of every drawn kerb as asphalt, for a country whose kerbs stand straight up
+    from the road. The channel is the strip CHANNEL_M wide of `add_strip`'s, told by its texture coordinates."""
+    from mapcreator.core import mesh
+
+    out = []
+    for m in found:
+        across = m.uvs[m.triangles][:, :, 0] * KERB_TILE_M if m.name.startswith(VISUAL) else np.zeros((0, 3))
+        channel = np.abs(across.max(axis=1, initial=0.0) - CHANNEL_M) < 0.012 if len(across) else np.zeros(0, bool)
+        if not channel.any():
+            out.append(m)
+            continue
+        for part, name, material, scale in ((~channel, m.name, m.material, 1.0),
+                                            (channel, f"{m.name}_C", PATH_MATERIALS[False], KERB_TILE_M / PATH_TILE_M)):
+            if part.any():
+                used, tri = np.unique(m.triangles[part], return_inverse=True)
+                out.append(replace(m, name=name, material=material, positions=m.positions[used], normals=m.normals[used],
+                                   uvs=m.uvs[used] * np.float32(scale), triangles=tri.reshape(-1, 3)))
     return out
 
 

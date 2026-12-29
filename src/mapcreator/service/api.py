@@ -43,12 +43,12 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mapcreator import __version__, buildinfo
-from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circuit, public_track_id,
-                            straight_line_m)
+from mapcreator.job import (MAX_JOINED_KM, MAX_JOINED_ROADS, MAX_SNAP_M, MAX_WAYPOINTS, Job, JoinedRoad, Waypoint,
+                            check_circuit, public_track_id, straight_line_m)
 from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS
-from mapcreator.service import example_tracks, refusals, reports, road_of_the_week
+from mapcreator.service import example_tracks, joined, refusals, reports, road_of_the_week
 from mapcreator.service.db import JobRecord, JobStore, track_hash
 from mapcreator.service.routing import (CatalogueRouter, CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea,
                                         RoutePreview, Router, RouterUnavailable, RoutingError, check_region)
@@ -92,11 +92,16 @@ class PreviewRequest(BaseModel):
 
     waypoints: list[Waypoint] = Field(min_length=2, max_length=MAX_WAYPOINTS)
     circuit: bool = False  # the points go round a loop, the last the first again (`Job.circuit`)
+    # The roads drawn before this one, which it's to join (`Job.joined`): each one's points, as its own preview gave them.
+    joins: list[Annotated[list[Waypoint], Field(min_length=2, max_length=MAX_WAYPOINTS)]] | None = Field(
+        default=None, min_length=1, max_length=MAX_JOINED_ROADS - 1)
 
     @model_validator(mode="after")
     def _circuit_closes(self) -> PreviewRequest:
         if self.circuit:
             check_circuit(self.waypoints)
+            if self.joins:
+                raise ValueError("a circuit can't join other roads")
         return self
 
 
@@ -214,6 +219,9 @@ def _retry_job(job: dict) -> dict:
     """The job to submit to build a failed road anyway: the same road and options, the name it was given."""
     m = HOSTED_ID.match(job.get("track_id", ""))
     name = (m.group("base") if m else job.get("track_id", "")) or "road"
+    if job.get("joined"):  # without the roads' paths, which are ours to find again: they'd be too much to send
+        job = {k: v for k, v in job.items() if k != "guide"}
+        job["joined"] = [{"waypoints": road["waypoints"]} for road in job["joined"]]
     return {**job, "track_id": name, "allow_tight_bends": True}
 
 
@@ -707,6 +715,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "speed_humps": store.builds("speed_humps"),
             "lighter_trees": store.builds("lighter_trees"),
             "beamng": store.builds("beamng"),
+            # Several joined roads in one track: how many, and how far in all; or null.
+            "joined_roads": {"max_roads": MAX_JOINED_ROADS, "max_length_km": MAX_JOINED_KM}
+            if store.builds("joined") else None,
             "example_tracks": settings.example_tracks,  # whether tracks.html is there to link to
             # What can be reported on a finished track, or null where reports aren't taken.
             "report_kinds": [{"key": k, "what": what} for k, what in reports.KINDS.items()]
@@ -724,22 +735,38 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     def preview_of(waypoints: list[Waypoint], circuit: bool) -> RoutePreview:
         return router.preview(waypoints, circuit=True) if circuit else router.preview(waypoints)
 
-    def guided(job: Job) -> Job:
-        """`job` with the preview's path to follow (`routing.guide`), refusing as the page does a route no build
-        accepts. The job takes the points as the preview eased them, if it did, and starts and finishes where the path
-        does (`routing.line_ends`). Without an answer from the router, no guide: the build routes through the points
-        alone, as it always has."""
+    def guided(waypoints: list[Waypoint],
+               circuit: bool = False) -> tuple[list[Waypoint], list[list[Waypoint]] | None, float | None]:
+        """A road's points to build it from, the preview's path to follow (`routing.guide`) and its length, refusing as
+        the page does a route no build accepts. The points are as the preview eased them, if it did, and start and finish
+        where the path does (`routing.line_ends`). Without an answer from the router, no guide: the build routes through
+        the points alone, as it always has."""
         try:
-            preview = shown.find(job.waypoints, circuit=job.circuit) or preview_of(job.waypoints, job.circuit)
+            preview = shown.find(waypoints, circuit=circuit) or preview_of(waypoints, circuit)
         except (RoutingError, OutOfArea) as e:
             log.info("job not guided: the router gave no route (%s)", type(e).__name__)
-            return job
+            return waypoints, None, None
         for kind in ("too_short", "turns_back"):
             if kind in preview:
                 raise HTTPException(422, preview[kind]["message"])
-        points = [Waypoint(**w) for w in preview["waypoints"]] if "waypoints" in preview else job.waypoints
+        points = [Waypoint(**w) for w in preview["waypoints"]] if "waypoints" in preview else waypoints
         points = line_ends(preview, points)
-        return job.model_copy(update={"waypoints": points, "guide": routing_guide(preview, points)})
+        return points, routing_guide(preview, points), preview["length_m"]
+
+    def all_guided(job: Job) -> Job:
+        """`job` with each of its roads as the page showed it (`guided`)."""
+        points, path, length_m = guided(job.waypoints, job.circuit)
+        changed: dict[str, Any] = {"waypoints": points, "guide": path}
+        if job.joined:
+            changed["joined"] = []
+            for road in job.joined:
+                points, path, more_m = guided(road.waypoints)
+                changed["joined"].append(JoinedRoad(waypoints=points, guide=path))
+                length_m = None if length_m is None or more_m is None else length_m + more_m
+            if length_m is not None and length_m > MAX_JOINED_KM * 1000:
+                raise HTTPException(422, f"The roads are {length_m / 1000:.1f} km long together; the limit is "
+                                         f"{MAX_JOINED_KM:g} km. Leave one out, or make them shorter.")
+        return job.model_copy(update=changed)
 
     @app.post("/api/jobs", status_code=201)
     def submit_job(body: JobRequest, request: Request, response: Response) -> dict:
@@ -756,17 +783,21 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(503, "Lighter trees can't be built right now. Untick them, or try again later.")
         if body.job.beamng and not store.builds("beamng"):
             raise HTTPException(503, "Maps for BeamNG.drive can't be built right now. Please try again later.")
+        if body.job.joined and not store.builds("joined"):
+            raise HTTPException(503, "Joined roads can't be built right now. Please try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:
-            check_region(body.job.waypoints)
+            check_region([w for road in (body.job, *(body.job.joined or ())) for w in road.waypoints])
         except OutOfArea as e:
             raise HTTPException(422, str(e)) from None
 
         # The road the preview showed, for the build to follow (`routing.guide`); only ever ours, never the page's.
         job = body.job.model_copy(update={"guide": None})
+        if job.joined:
+            job.joined = [JoinedRoad(waypoints=road.waypoints) for road in job.joined]
         if settings.route_guide:
-            job = guided(job)
+            job = all_guided(job)
         # One transaction: the same road with the same options is the same track (hand back the existing
         # job), then the queue cap, then the per-client daily limit.
         job = job.model_copy(update={"track_id": public_track_id(job.track_id, track_hash(job))})
@@ -836,7 +867,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
                 # For the page to draw, so a fault's spot can be put on it: the points to preview it through again, and
                 # the line as the job has it, for when there's no preview.
                 out["road"] = {"waypoints": record.job["waypoints"], "circuit": bool(record.job.get("circuit")),
-                               "line": reports.road_points(record.job)}
+                               "line": reports.road_points(record.job),
+                               "joined": [reports.road_points(road) for road in record.job.get("joined") or ()]}
         elif record.status == "failed":
             out["error"] = record.error or "The build failed."
             failure = record.failure or {}
@@ -881,11 +913,16 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(429, "That's a lot of route previews. Wait a minute and try again.",
                                 headers={"Retry-After": "60"})
         # The router could answer, but no job could be built from it: say so without asking.
-        if straight_line_m(body.waypoints) > max_length_km * 1000 + 2 * MAX_SNAP_M * (len(body.waypoints) - 1):
+        if any(straight_line_m(road) > max_length_km * 1000 + 2 * MAX_SNAP_M * (len(road) - 1)
+               for road in (body.waypoints, *(body.joins or ()))):
             raise HTTPException(422, f"The points are too far apart for a road of at most {max_length_km:g} km. "
                                      "Move them closer together.")
         try:
-            preview = preview_of(body.waypoints, body.circuit)
+            if body.joins:
+                before = [shown.find(road) or preview_of(road, False) for road in body.joins]
+                preview = joined.preview(lambda points: preview_of(points, False), body.waypoints, before)
+            else:
+                preview = preview_of(body.waypoints, body.circuit)
             shown.add(body.waypoints, preview, circuit=body.circuit)
             return preview
         except OutOfArea as e:

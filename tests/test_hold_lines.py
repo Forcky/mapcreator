@@ -7,6 +7,7 @@ import pytest
 import shapely
 
 from mapcreator.core import hold_lines, junctions
+from mapcreator.core.road_rules import AUSTRALIA, BRITAIN
 from mapcreator.core.scene import LocalFrame
 
 FRAME = LocalFrame(0.0, 0.0, 0.0)
@@ -126,3 +127,26 @@ def test_a_line_on_ground_with_no_road_under_it_isn_t_painted():
     legs = hold_lines.ring_legs(RING, DRAWN, XY, S, HALF, HALF, _road, two_way=YES, sealed=YES)
     built = hold_lines.build(legs, lambda e, n: np.where(np.asarray(e) < 95, 20.0, np.nan), FRAME)
     assert [r["leg"] for r in built.records] == ["arriving"] and built.stats["left_out"] == 2
+
+
+def test_another_country_s_give_way_line_is_two_rows_of_short_dashes():
+    sign = {"kind": "give_way", "on": "side_road", "junction": 5, "at_m": 100.0, "xy": [100.0, 8.0], "travel": -math.pi / 2}
+    legs = hold_lines.sign_legs([sign], [_mouth()], XY, S, np.zeros(201), HALF, HALF, _road, two_way=YES, sealed=YES)
+    boxes = _boxes(hold_lines.build(legs, _flat, FRAME, BRITAIN.give_way))
+    rows = sorted({b[1] for b in boxes})
+    assert len(rows) == 2 and rows[1] - rows[0] == pytest.approx(0.5, abs=0.02)  # 0.2 m wide, 0.3 m apart
+    assert rows[0] == pytest.approx(min(b[1] for b in _boxes(_signed())), abs=0.06)  # the first where any other's is
+    near = [b for b in boxes if b[1] == rows[0]]
+    assert len(near) == 3 and all(b[3] - b[1] == pytest.approx(0.2, abs=0.02) for b in boxes)
+    assert near[1][0] - near[0][2] == pytest.approx(0.3, abs=0.02)
+
+
+def test_every_public_side_road_gives_way_but_one_the_route_joins():
+    runs = [{"tags": {"highway": "tertiary"}}, {"tags": {"highway": "service"}}]
+    found = [{"id": k, "at_m": at, "tags": {"highway": h}} for k, at, h in (
+        (1, 10.0, "residential"), (2, 20.0, "service"), (3, 30.0, "primary"), (4, 40.0, "tertiary"), (5, 50.0, "residential"),
+        (6, 150.0, "primary"))]
+    signs = [{"kind": "stop", "on": "side_road", "junction": 5}, {"kind": "give_way", "on": "route", "junction": 4}]
+    got = hold_lines.unsigned(found, signs, runs, lambda at: int(at > 100))
+    assert [g["junction"] for g in got] == [1, 4, 6] and {(g["kind"], g["on"]) for g in got} == {("give_way", "side_road")}
+    assert BRITAIN.give_way.everywhere and not AUSTRALIA.give_way.everywhere

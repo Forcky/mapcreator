@@ -190,8 +190,8 @@ def test_speed_limits_come_from_each_station_s_osm_way():
     runs = [{"tags": {"maxspeed": "60"}}, {"tags": {}}, {"tags": {"maxspeed": "80 km/h"}}, {"tags": {"maxspeed": "50 mph"}},
             {"tags": {"maxspeed": "AU:rural"}}]
     got = furniture.speed_limits(np.array([0, 0, 1, 2, 3, 4]), runs)
-    assert got[:2].tolist() == [60.0, 60.0] and got[3] == 80.0
-    assert np.isnan(got[[2, 4, 5]]).all()  # no tag, a unit our signs don't use, or not a number
+    assert got[:2].tolist() == [60.0, 60.0] and got[3] == 80.0 and got[4] == pytest.approx(80.4672)
+    assert np.isnan(got[[2, 5]]).all()  # no tag, or not a number
 
 
 def test_meshes_are_valid_visual_only_and_face_outward():

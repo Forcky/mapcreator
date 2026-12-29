@@ -86,9 +86,9 @@ EXIT_WAIT_S = 30.0
 # How often the worker looks up from its build process to check the time limit.
 POLL_S = 0.5
 # What this worker builds beyond a plain road with two ends, told to the web app with each claim: it offers a circuit,
-# spectators, speed humps, lighter trees or a map for BeamNG.drive, and hands such a job out, only to a worker that names
-# it. A web app from before this ignores it.
-BUILDS = ("circuit", "spectators", "speed_humps", "lighter_trees", "beamng")
+# spectators, speed humps, lighter trees, several joined roads or a map for BeamNG.drive, and hands such a job out, only to a
+# worker that names it. A web app from before this ignores it.
+BUILDS = ("circuit", "spectators", "speed_humps", "lighter_trees", "joined", "beamng")
 # A build process whose worker process has gone ends itself with this code.
 ORPHANED_EXIT_CODE = 71
 
@@ -133,12 +133,14 @@ def run_pipeline(job: Job, work_root: Path,
     from mapcreator.pipeline.workdir import WorkDir
 
     settings = replace(config.load(), work_dir=work_root)
-    work = WorkDir.for_job(work_root, job)
     def started(name: str) -> None:
         log.info("stage %s", name)
         if name in STAGE_NAMES:  # the web app knows no others: a BeamNG.drive map is made while it says the last of them
             on_stage(name)
 
+    if job.joined:
+        return _run_network(job, settings, started)
+    work = WorkDir.for_job(work_root, job)
     stages = stages_for(job)
     results = run_stages(stages, list(stages), job, settings, work, on_stage=started)
     track = results["track"]
@@ -156,6 +158,20 @@ def run_pipeline(job: Job, work_root: Path,
         summary |= {"game": BEAMNG, "season": job.season, "zip_mb": results[BEAMNG]["zip_mb"]}
         return BuildOutput(work.root / results[BEAMNG]["zip"], summary)
     return BuildOutput(work.root / track_stage.STAGE / f"{job.track_id}.zip", summary)
+
+
+def _run_network(job: Job, settings, on_stage: Callable[[str], None]) -> BuildOutput:
+    """The job's road and those joined to it (`Job.joined`), as one track (`pipeline.network`)."""
+    from mapcreator.job import MAX_JOINED_KM
+    from mapcreator.pipeline import network, network_track
+
+    built = network.run(network.of_job(job), settings, log.info, on_stage=on_stage, max_length_km=MAX_JOINED_KM)
+    summary = {k: built[k] for k in ("title", "length_m", "region", "roads", "zip_mb")}
+    summary["layouts"] = list(built["layouts"].values())
+    if built.get("tight_bend"):
+        summary["tight_bend"] = built["tight_bend"]
+    summary["build"] = buildinfo.version()
+    return BuildOutput(settings.work_dir / job.track_id / network_track.STAGE / f"{job.track_id}.zip", summary)
 
 
 def public_error(exc: BaseException) -> str:
