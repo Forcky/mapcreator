@@ -107,6 +107,7 @@ def problems(root: Path) -> list[str]:
         if o["class"] == "GroundCover":
             found += [f"{by} grows on {n}, which isn't in the ground" for n in {t["layer"] for t in o["Types"]} - set(terrain)]
         if o["class"] == "TerrainBlock":
+            file(o["minimapImage"], by)
             found += _terrain(root, file(o["terrainFile"], by), o, terrain, made, sizes)
             used.add(o["terrainFile"].removeprefix(prefix).removesuffix(".ter") + ".terrain.json")
 

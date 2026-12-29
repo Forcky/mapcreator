@@ -28,7 +28,7 @@ from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season, Waypoint
-from mapcreator.pipeline import beamng_level, beamng_track, mesh_stage, track_stage
+from mapcreator.pipeline import beamng_level, beamng_pictures, beamng_track, mesh_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
@@ -405,6 +405,9 @@ def test_leaves_turn_go_or_take_snow(name):
         assert 0.01 < (bare[y0:y1, x0:x1, 3] > 127).mean() < 0.25
 
 
+PICTURES = beamng_pictures.Pictures(None, [], given=Image.new("RGB", (64, 64)))  # for what's made without a level
+
+
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
 def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), **more):
@@ -487,6 +490,27 @@ def test_posts_and_signs_stand_alone_to_fall_over(level):
     assert cKDTree(drawn).query(track)[0].max() < 0.003
     assert len({o["shapeName"] for o in standing}) == len(list((root / "art/shapes/loose").iterdir())) < len(standing)
     assert f"/levels/the_block/{loose.FILE}" in (root / loose.SCRIPT_FILE).read_text(encoding="utf-8")
+
+
+def test_a_level_has_its_own_pictures_from_above(level):
+    root = level[0] / "levels" / "the_block"
+    info = json.loads((root / "info.json").read_text(encoding="utf-8"))
+    sizes = {}
+    for path in [*info["previews"], *(s["preview"] for s in info["spawnPoints"]), beamng_level.NAVIGATION]:
+        with Image.open(root / path) as im:
+            sizes[path] = im.size
+    assert set(sizes.values()) == {beamng_pictures.LEVEL_PX, beamng_pictures.START_PX, (beamng_pictures.MAP_PX,) * 2}
+    assert len({(root / s["preview"]).read_bytes() for s in info["spawnPoints"]}) == len(info["spawnPoints"]) > 1
+    block, = (o for o in check.objects(root) if o["class"] == "TerrainBlock")
+    assert block["minimapImage"] == f"/levels/the_block/{beamng_level.NAVIGATION}"
+    # The road is where it's drawn: the ground under it is a road's in the navigation's picture, and it's dark, for the game's own lines.
+    grid, _, _ = land_of(root)
+    with Image.open(root / beamng_level.NAVIGATION) as im:
+        seen = np.asarray(im.convert("RGB"), float)
+    line = np.array(next(o for o in check.objects(root) if o["name"] == "route")["nodes"])[:, :2]
+    x, y = ((line - (grid.x0, grid.y0)) / grid.side * beamng_pictures.MAP_PX).astype(int).T
+    on = seen[beamng_pictures.MAP_PX - 1 - y, x]
+    assert np.median(np.ptp(on, axis=1)) < 10 and 40 < np.median(on) < 80 and np.median(np.ptp(seen.reshape(-1, 3), axis=1)) > 7
 
 
 def test_a_level_ships_the_data_its_notes_tell_of(level, tmp_path):
@@ -794,10 +818,8 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
                                            ("spawns_a_link", "The Block: Link circuit")]
     assert [s[0] for s in beamng_level._spawns(route, "The Block", ways[:2], False, "_r2")] == ["spawns_r2", "spawns_end_r2"]
     made = beamng_level.Level("the_block", tmp_path / "levels" / "the_block")
-    picture = io.BytesIO()
-    Image.new("RGB", (64, 64)).save(picture, "PNG")
-    assert beamng_level._timed_runs(made, route, "The Block", ways, picture.getvalue()) == 3
-    assert beamng_level._races(made, route, "The Block", ways, picture.getvalue()) == 2  # the game's cars know the lap one way, not the link circuit's
+    assert beamng_level._timed_runs(made, route, "The Block", ways, PICTURES) == 3
+    assert beamng_level._races(made, route, "The Block", ways, PICTURES) == 2  # the game's cars know the lap one way, not the link circuit's
     missions = tmp_path / "gameplay/missions/the_block"
     assert {p.relative_to(missions).as_posix() for p in missions.glob("*/*")} == {
         "timeTrial/forward", "timeTrial/reverse", "timeTrial/a_link", "aiRace/forward", "aiRace/reverse"}
@@ -848,9 +870,7 @@ def test_a_race_track_s_other_layout_has_a_race_on_a_road_of_its_own(tmp_path):
     turned = beamng_level._layout_roads(made, main, ways, "unseen")[0]  # with one that drives both the other way
     assert len(turned) == 2 and {(r["lanesLeft"], r["lanesRight"], r["oneWay"]) for r in turned} == {(1, 1, False)}
 
-    picture = io.BytesIO()
-    Image.new("RGB", (64, 64)).save(picture, "PNG")
-    assert beamng_level._races(made, main, "Oval", ways, picture.getvalue()) == 3  # none the wrong way round the lap
+    assert beamng_level._races(made, main, "Oval", ways, PICTURES) == 3  # none the wrong way round the lap
     missions = tmp_path / "gameplay/missions/oval/aiRace"
     assert {p.name for p in missions.iterdir()} == {"forward", "short", "both"}
     gates = np.array([p["pos"][:2] for p in json.loads((missions / "both/race.race.json").read_text())["pathnodes"]])
@@ -916,7 +936,7 @@ def test_a_lap_can_be_driven_against_the_clock(level):
         assert 1 < shapely.LineString(line[:, :2]).distance(shapely.Point(p["pos"][:2])) < 2  # in the left lane
         a = 2 * np.arctan2(p["rot"][2], p["rot"][3])  # clockwise from north, as the game's own turn a car
         assert np.allclose((np.sin(a), np.cos(a)), n["normal"][:2], atol=1e-4)
-    for name, size in (("preview.jpg", (1920, 1080)), ("thumbnail.jpg", (200, 200))):
+    for name, size in (("preview.jpg", beamng_pictures.RUN_PX), ("thumbnail.jpg", beamng_pictures.SMALL_PX)):
         with Image.open(root / "forward" / name) as im:
             assert im.size == size
     with zipfile.ZipFile(level[0] / "the_block.zip") as z:
@@ -1545,9 +1565,7 @@ def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
     face = np.array([0.0, on, 0.0])
     grid = [(np.array([-2.0 * on, y["start"] - on * (5 + 8 * k), 0.0]), face) for k in range(12)]
     way = beamng_track.Way("forward", {k: np.array([[-4.0, v, 0], [4, v, 0]]) for k, v in y.items()}, grid[0], None, seconds=100, grid=grid)
-    picture = io.BytesIO()
-    Image.new("RGB", (64, 64)).save(picture, "PNG")
-    assert beamng_level._races(level, route, "A road", [way], picture.getvalue()) == 1
+    assert beamng_level._races(level, route, "A road", [way], PICTURES) == 1
     folder = tmp_path / "gameplay/missions/a_road"
     road = np.column_stack([0 * route.s, route.s, route.z, 0 * route.s + 7])
     assert races.problems(folder, "a_road", [road]) == []
@@ -1638,9 +1656,7 @@ def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
     ways = [beamng_track.Way("forward", ends, (np.array([30, 0, 5.0]), np.array([1, 0.6])), None, seconds=120),
             beamng_track.Way("reverse", {"start": ends["finish"], "finish": ends["start"]}, (np.array([2970, 0, 5.0]), np.array([-1, -0.6])), None, seconds=120)]
     level = beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
-    picture = io.BytesIO()
-    Image.new("RGB", (64, 64)).save(picture, "PNG")
-    assert beamng_level._rally_stages(level, route, "A road", ways, picture.getvalue()) == 2
+    assert beamng_level._rally_stages(level, route, "A road", ways, PICTURES) == 2
     folder = tmp_path / "gameplay" / "missions" / "a_road"
     assert not rally.problems(folder, "a_road")
     race = json.loads((folder / "rallyStage/reverse/race.race.json").read_text())
@@ -1663,7 +1679,7 @@ def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
     (folder / "rallyStage/reverse/info.json").unlink()
     assert len(rally.problems(folder, "a_road")) == 2
     short = beamng_level.Route({k: v[:1200] for k, v in c.items()}, {k: v[:1200] for k, v in sec.items()}, LocalFrame(0, 0, 0))
-    assert beamng_level._rally_stages(level, short, "A road", ways, picture.getvalue()) == 0
+    assert beamng_level._rally_stages(level, short, "A road", ways, PICTURES) == 0
 
 
 # -- water ----------------------------------------------------------------------------------------------------------------

@@ -35,10 +35,10 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_above, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
-from mapcreator.pipeline import beamng_network, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
+from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
@@ -731,6 +731,10 @@ def _snow_on(at: seasons.Look, grid: ground.Grid, z: np.ndarray, layers: np.ndar
 
 
 TERRAIN_PX = 1024
+# The ground as it's seen from above, against its materials' pictures, which are dark for the game: how much lighter, up to how
+# light, and how much greyer.
+GROUND_LIGHT, BRIGHT, HAZE = 1.35, 160, 0.2
+NAVIGATION = "art/navigation.png"  # the picture of the whole terrain that the game's navigation has under its roads
 
 
 def _layer(level: Level, name: str) -> str:
@@ -751,10 +755,10 @@ def _feels(layer: str) -> str:
     return FEELS.get(layer) or _ground_model(*_source(layer), "GRASS")
 
 
-def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.Look) -> None:
+def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.Look) -> np.ndarray:
     """Sealed or gravel ground under each side road, so that a car feels one there and no grass comes up through it: in the
     terrain's squares with their middle in it, where they aren't paved already. Any other square that it touches is `MOWN`, where
-    grass grows in this `look`."""
+    grass grows in this `look`. Returns what every square is, as an index into the land's `names`."""
     made = (level.root / TERRAIN).read_bytes()
     stored, layers, called = formats.read_ter(turn_over.turned(TERRAIN, made) if level.mirrored else made)
     names, grid = land.names, land.grid
@@ -774,7 +778,9 @@ def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.L
             names.append(names[k] + MOWN)
             called.append(called[k] + MOWN)
             level.material("art/terrains", formats.terrain_material_as(made[called[k]], called[-1]))
-    _put_terrain(level, stored, np.where((found < 255) & soft[layers], found, now).astype(np.uint8), called)
+    now = np.where((found < 255) & soft[layers], found, now).astype(np.uint8)
+    _put_terrain(level, stored, now, called)
+    return now
 
 
 def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
@@ -864,12 +870,13 @@ def _far_trees(roads: list[OneRoad], land: Land, side_roads: list[dict], known: 
     return {k: v[dry] for k, v in made.items()}
 
 
-def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dict], lighter: bool = False, strip=None, houses=()) -> dict[str, int]:
+def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dict], lighter: bool = False, strip=None, houses=()) -> tuple[dict[str, int], np.ndarray]:
     """The trees, less those a road's own track leaves out (`OneRoad.no_trees`) and those on the `side_roads`, and with `lighter` less those that its lighter
-    trees do. More go along a `strip` of side roads further out, off the `houses` there. Returns how many of each kind."""
+    trees do. More go along a `strip` of side roads further out, off the `houses` there. Returns how many of each kind, and each one's
+    x, y and size."""
     found = [t for r in roads if (t := _trees_of(r, land, side_roads, lighter)) is not None]
     if not found:
-        return {}
+        return {}, np.zeros((0, 3))
     p = {k: np.concatenate([t[k] for _, t in found]) for k in found[0][1]}
     if strip is not None:
         far = _far_trees(roads, land, side_roads, p, strip, houses)
@@ -908,7 +915,7 @@ def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dic
                  "scale": round(float(p["size"][i]), 3)} for i in these))
         count[kind] = len(mine)
     level.put("art/forest/managedItemData.json", json.dumps(definitions, indent=1))
-    return count
+    return count, np.column_stack([pos[:, :2], p["size"]])
 
 
 def grass_atlas(look: grass.Look) -> str:
@@ -1654,16 +1661,17 @@ def _bays(roads: list[OneRoad], land: Land) -> list[dict]:
     return freeroam.bays(np.concatenate(places), np.concatenate(ways)) if places else []
 
 
-def _pictures(picture: bytes) -> dict[str, bytes]:
-    """The two pictures the game's menu has of a run."""
-    with Image.open(io.BytesIO(picture)) as im:
-        return {name: formats.jpeg(ImageOps.fit(im.convert("RGB"), size, Image.Resampling.LANCZOS))
-                for name, size in (("preview.jpg", (1920, 1080)), ("thumbnail.jpg", (200, 200)))}
+def _seen(pictures: beamng_pictures.Pictures, route: Route, way: beamng_track.Way) -> dict[str, bytes]:
+    """The pictures of what's driven one way along a road."""
+    road = route.of(way)
+    if way.closed:
+        return pictures.run(np.concatenate([road.xy, road.xy[:1]]), way.gates["line"].mean(axis=0))
+    return pictures.run(road.xy, way.start[0], way.gates["finish"].mean(axis=0))
 
 
-def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
+def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.Way], pictures: beamng_pictures.Pictures) -> int:
     """A run against the clock for each way the road is driven. Returns how many."""
-    pictures, when = _pictures(picture), int(time.time())
+    when = int(time.time())
     for way in ways:
         road = route.of(way)
         gates, laps = _gates(route, way), 0
@@ -1680,14 +1688,14 @@ def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.
         level.beside(f"{folder}/info.json", json.dumps(timed_runs.info(level.name, way.key, name, words, gates[0], way.seconds, laps, when=when),
                                                       indent=1))
         level.beside(f"{folder}/race.race.json", json.dumps(timed_runs.race(gates, name, laps, when), indent=1))
-        for file, data in pictures.items():
+        for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
     return len(ways)
 
 
-def _rally_stages(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
+def _rally_stages(level: Level, route: Route, title: str, ways: list[beamng_track.Way], pictures: beamng_pictures.Pictures) -> int:
     """A rally stage with a co-driver's notes for each way a road is driven, but for a circuit or a short road. Returns how many."""
-    made, pictures, when = 0, _pictures(picture), int(time.time())
+    made, when = 0, int(time.time())
     at = np.column_stack([route.xy, route.z])
     for way in (w for w in ways if not w.closed):
         gates, onward = _gates(route, way), -1 if route.backwards(way) else 1
@@ -1707,7 +1715,7 @@ def _rally_stages(level: Level, route: Route, title: str, ways: list[beamng_trac
         folder = f"gameplay/missions/{level.name}/{rally.KIND}/{way.key}"
         for file, doc in files.items():
             level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
-        for file, data in pictures.items():
+        for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
         made += 1
     return made
@@ -1738,10 +1746,10 @@ def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
     return out
 
 
-def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
+def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way], pictures: beamng_pictures.Pictures) -> int:
     """A race against the computer's cars for each way the road is driven, from the ordinary track's grid. Returns how many. A race
     track's other layout has none if it takes part of the main lap the other way: the game's cars know that as a one-way road."""
-    made, pictures, when = 0, _pictures(picture), int(time.time())
+    made, when = 0, int(time.time())
     for way in (w for w in ways if len(w.grid) > 1):
         road = route.of(way)
         if way.road is not None and _against(shapely.LineString(route.xy), road.xy):
@@ -1765,7 +1773,7 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
         folder = f"gameplay/missions/{level.name}/{races.KIND}/{way.key}"
         for file, doc in files.items():
             level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
-        for file, data in pictures.items():
+        for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
         made += 1
     return made
@@ -1798,7 +1806,7 @@ def _road_names(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
         level.others.add(path)
 
 
-def _bus_routes(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[list[dict], int]:
+def _bus_routes(level: Level, roads: list[OneRoad], pictures: beamng_pictures.Pictures) -> tuple[list[dict], int]:
     """A bus route each way along a road that has stops enough, by their real names. Returns the stops, and how many routes."""
     lines = []
     for r in roads:
@@ -1826,16 +1834,16 @@ def _bus_routes(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[lis
         return [], 0
     level.put(bus_routes.FILE, json.dumps(bus_routes.routes(lines), indent=1))
     level.put(bus_routes.TEMPLATE, json.dumps(bus_routes.template(), indent=1))
-    level.put(bus_routes.PICTURE, _pictures(picture)["preview.jpg"])
+    level.put(bus_routes.PICTURE, pictures.run(np.concatenate([[s.at for s in line.stops] for line in lines]))["preview.jpg"])
     return bus_routes.stops(lines), len(lines)
 
 
-def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[list[dict], int]:
+def _drift_zones(level: Level, roads: list[OneRoad], pictures: beamng_pictures.Pictures) -> tuple[list[dict], int]:
     """The files of each road's drift zones, and the lines of paint across the road at their ends. Returns how many there are too."""
     found = [(r, k + 1, a, b) for r in roads for k, (a, b) in enumerate(drift_zones.find(r.route.s, r.c["heading"]))]
     if not found:
         return [], 0
-    shapes, painted, made = "art/shapes/drift_zones", [], _pictures(picture)["preview.jpg"]
+    shapes, painted = "art/shapes/drift_zones", []
     colour, opacity = (level.picture(f"drift_line{end}", im, shapes, kind) for end, im, kind in zip(("", "_o"), _spray(), ("color", "data")))
     paint = level.material(shapes, formats.material(f"{level.name}_drift_line", colour, opacity=opacity, blend=True))
     tops = {r.key: _road_top(r.scene) for r in roads if any(r is one for one, *_ in found)}
@@ -1856,7 +1864,7 @@ def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[li
                                   np.column_stack([route.xy, route.z])[whole], marks, level.path(f"{drift_zones.FOLDER}/{key}"))
         for file, doc in files.items():
             level.put(f"{drift_zones.FOLDER}/{key}/{file}", json.dumps(doc, indent=1))
-        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", made)
+        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", pictures.run(np.array([g.at for g in gates]), gates[0].at, gates[-1].at)["preview.jpg"])
     return painted, len(found)
 
 
@@ -1987,6 +1995,7 @@ def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
              "startTime": seasons.STARTS[at.season], "time": seasons.STARTS[at.season], "celestialProfile": "earth"},
             {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
              "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap",  # the game's own spelling, and sky
+             "bigMapTimeOfDay": 0.1,  # early afternoon, whenever a player opens the map: at night it would be dark
              **({"temperatureCurveC": SNOW_DAY_C} if at.snowfall else {})},
             {"class": "ScatterSky", "name": "sunsky"},
             # A few clouds, drawn with the game's own picture, and rain for a player who turns it on: the level has none falling.
@@ -2135,18 +2144,18 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     kind = marks if m.name.startswith(MARKS) else falls if LOOSE.match(m.name) else small if m.name.startswith(NOT_FELT) or any(s is e for e in r.extras) else solid
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else
                                 _lying(level, s, part, s.materials[m.material], m.name))
+        roofs = _roofs([(scene, scene.meshes), (far, far.meshes), (beside.scene, beside.scene.meshes)])
     fallen, kinds, rest = loose.things(falls, lambda xy: grid.height(land.top, xy))
     small, posts = small + rest, loose.standing(posts, fallen, kinds)
     log.info("posts and signs that fall over: %d of %d kinds", len(fallen), len(kinds))
-    _under_side_roads(level, land, drivable, first.look)
+    layers = _under_side_roads(level, land, drivable, first.look)
     if (bays := _bays(roads, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
-    trees = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
+    trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
     spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
 
-    level.objects("terrain", [land.block])
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
@@ -2165,15 +2174,20 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
          "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
         for n, _, at, d in spawns])
-    preview = _preview(work, picture)
-    level.put("preview.png", preview)
-    paint, zones = _drift_zones(level, roads, preview)
+    pictures = beamng_pictures.Pictures(_from_above(level, scene, land, layers, drivable, trunks, *roofs),
+                                        [r.route.xy for r in roads], level.mirrored, picture and Image.open(picture))
+    level.put("preview.jpg", pictures.level())
+    level.put(NAVIGATION, pictures.navigation())
+    level.objects("terrain", [land.block | {"minimapImage": level.path(NAVIGATION)}])
+    for n, _, at, d in spawns:
+        level.put(f"previews/{n}.jpg", pictures.start(at, d))
+    paint, zones = _drift_zones(level, roads, pictures)
     if zones:
         level.objects(drift_zones.FOLDER, paint)
     if town:
         level.objects("sounds", town)
     _road_names(level, roads, drivable, mapped, region.rules.mph)
-    stops, buses = _bus_routes(level, roads, preview)
+    stops, buses = _bus_routes(level, roads, pictures)
     if buses:
         level.objects(bus_routes.GROUP, stops)
     groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
@@ -2186,13 +2200,13 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(f"{folder}/main.materials.json", formats.materials_json(made.values()))
 
     runs, stages, against = (
-        sum(f(level, r.route, r.title, [replace(way, key=way.key + r.key) for way in r.ways], preview) for r in roads)
+        sum(f(level, r.route, r.title, [replace(way, key=way.key + r.key) for way in r.ways], pictures) for r in roads)
         for f in (_timed_runs, _rally_stages, _races))
     length = f"{sum(float(r.c['s'][-1]) for r in roads) / 1000:.1f} km of {'real roads' if joined else 'a real road'}"
     level.put("info.json", json.dumps({
         "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{length} in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
-        "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
-        "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
+        "size": [int(grid.side), int(grid.side)], "previews": ["preview.jpg"], "defaultSpawnPointName": "spawns_default",
+        "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": f"previews/{n}.jpg"} for n, words, *_ in spawns],
         "supportsTraffic": True, "supportsTimeOfDay": True, **_country(region),
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
@@ -2270,11 +2284,33 @@ def region_of(work: WorkDir) -> regions.Region:
     return regions.job_region([Waypoint(lon=p[0], lat=p[1]) for p in (line[0], line[-1])])
 
 
-def _preview(work: WorkDir, picture: Path | None) -> bytes:
-    """`picture`, or without one the ordinary track's own preview."""
-    path = picture or next((work.root / track_stage.STAGE).glob("*/ui/**/preview.png"))
-    with Image.open(path) as im:
-        return formats.png(im.convert("RGB"))
+def _roofs(scenes: list[tuple[Scene, list[Mesh]]]) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles of the houses' roofs, and each one's colour."""
+    roofs, of = [np.zeros((0, 3, 3))], [np.zeros((0, 3))]
+    for s, meshes in scenes:
+        for m in meshes:
+            if m.name.startswith("BUILDING_ROOF") and len(m.triangles):
+                roofs.append(_corners([m]))
+                of.append(np.tile(textures.mean_colour(_picture_of(s, s.materials[m.material].texture).convert("RGB")), (len(m.triangles), 1)))
+    return np.concatenate(roofs), np.concatenate(of)
+
+
+def _from_above(level: Level, scene: Scene, land: Land, layers: np.ndarray, roads: list[dict], trees: np.ndarray, *roofs) -> from_above.Land:
+    """What there is to see from above, for the level's pictures. `roofs`: `_roofs`."""
+    @lru_cache
+    def mean(texture: str, state: int, name: str) -> np.ndarray:
+        im = _picture_of(scene, texture).convert("RGB")
+        colour = textures.mean_colour(seasons.snowed(im, name, state) if state else im)
+        return (colour + HAZE * (colour.mean() - colour)) * np.clip(BRIGHT / colour.max(), 1, GROUND_LIGHT)
+
+    colours = np.full((256, 3), 128.0)
+    for k, name in enumerate(land.names):
+        source, state = _source(name)
+        texture = scene.materials[source].texture if source in scene.materials else grass.BY_MATERIAL[source].texture
+        colours[k] = (from_above.WATER if name == UNDER_WATER else from_above.GRAVEL if name in (UNDER_LOOSE, UNDER_GRAVEL) else
+                      from_above.SEALED if name in FEELS else mean(texture, state, source))
+    lines = [(np.array(r["nodes"])[:, :2], float(r["nodes"][0][3]), not r["material"].endswith("gravel")) for r in roads if r["name"].startswith("road_")]
+    return from_above.Land(land.grid, land.top, layers, colours, lines, trees, *roofs)
 
 
 def _zipped(level: Level, path: Path) -> Path:

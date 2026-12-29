@@ -223,6 +223,15 @@ it loads the level, with a stand-in on everything until it has, so the documenta
 `core/beamng/dds.py` writes it as the game does: BC7 for colour, BC4 for one number a pixel, BC5 for normals, each with every
 smaller size. The ground's pictures stay PNGs: the game puts all of a level's together itself.
 
+### From above
+
+The game's menus show a picture of a level, of each place to start and of each mission, and its navigation screen lays one under its
+roads, in free roam and in the cars that have such a screen. We draw them all from above, from the level itself
+(`core/beamng/from_above.py`): the ground in the mean colours of its materials, shaded by its heights, then water, roads, roofs and
+trees. The road is in amber, with a green dot where a run starts and a red one where it ends; a place to start has an arrow the way
+the car faces. The navigation's, `art/navigation.png`, is the whole terrain at 2,048 pixels a side, dull and at under half the brightness,
+as the game draws white and sand-coloured roads over it. North is up. A level can be given another picture for its menus (`picture`).
+
 ## Licences
 
 - **The game's terms** let players make levels and share them free of charge. They don't allow the game's own files to be
@@ -266,6 +275,9 @@ how the game's own levels do it.
   feels under a tyre †.
 - **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
   without one gets a day in June, with a low sun †.
+- **`minimapImage`** on the `TerrainBlock` is the picture under the navigation's roads, as wide as the terrain †.
+- **`bigMapTimeOfDay`** in `LevelInfo` is the hour the game's big map is seen at, from 0 at noon to 1. Without it it's the present
+  hour, and dark at night †.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
 - **`region`** in `info.json` is one of the game's own (`asiaPacific`, `europe`, `northAmerica`): a car made for one
   region only is left out of the others' traffic †. **`country`** picks the police: it has its own for
