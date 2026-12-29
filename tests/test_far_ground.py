@@ -8,7 +8,8 @@ import shapely
 
 from mapcreator.core import far_ground, grass, mesh, reach
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
-from mapcreator.pipeline import scenery_stage, track_stage
+from mapcreator.pipeline import scenery_stage, track_stage, validate_stage
+from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.ga import dem_s
 
@@ -215,9 +216,21 @@ def test_past_some_distance_the_coarse_source_is_asked():
 
 def test_a_source_that_is_down_costs_the_skyline_or_its_colours_and_not_the_track(monkeypatch):
     found, meshes, summary, credits = country(monkeypatch, dem=broken)
-    assert (found, meshes, credits) == (None, [], []) and summary == {"source": "unavailable"}
+    assert (found, meshes, credits) == (None, [], []) and summary["source"] == "unavailable"
     found, meshes, summary, credits = country(monkeypatch, cover=broken)
     assert {m.material for m in meshes} == {far_ground.OPEN} and credits == [dem_s.ATTRIBUTION]
+
+
+def test_the_report_says_when_distant_land_was_left_out(monkeypatch, tmp_path):
+    def near_only(*a, overview=0):
+        return broken() if overview else Raster()
+
+    work = WorkDir(tmp_path)
+    assert validate_stage.far_ground_notes(work) == []  # a scenery stage run before it said
+    for dem, says in ((Raster, []), (broken, ["The land past the track's own ground isn't drawn"]),
+                      (near_only, ["The land over 2 km off isn't drawn"])):
+        work.write_json(scenery_stage.STAGE, scenery_stage.FAR_GROUND, country(monkeypatch, dem=dem)[2])
+        assert [note.split(":")[0] for note in validate_stage.far_ground_notes(work)] == says
 
 
 def own_scene():

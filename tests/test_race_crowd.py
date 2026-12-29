@@ -122,6 +122,84 @@ def test_a_stand_is_solid_wound_outwards_and_its_rows_climb_away_from_the_track(
     assert np.ptp(p[:, 2]) == pytest.approx(9 * stands.RISE_M)
 
 
+def ring(radius=200.0):
+    """A round track, driven anticlockwise, with a wall 9 m out from its middle."""
+    s = np.arange(0.0, 2 * np.pi * radius)
+    a = s / radius
+    xy = radius * np.column_stack([np.cos(a), np.sin(a)])
+    xy[-1], flat = xy[0], np.zeros(len(s))
+    ctx = race.Context(s, xy, flat, a + np.pi / 2, flat + 1 / radius, flat + HALF_M, flat + HALF_M, flat, flat,
+                       LocalFrame(0, 0, 0), lambda e, n: 0 * np.asarray(e), 0.0, shapely.LinearRing(xy).buffer(HALF_M))
+    ctx.records["barriers"] = [{"line": (xy * (radius + 9) / radius).tolist()}]
+    return ctx
+
+
+def arc(inner, outer, first, last, i=7, **tags):
+    a = np.radians(np.linspace(first, last, 30))
+    xy = np.vstack([r * np.column_stack([np.cos(b), np.sin(b)]) for r, b in ((inner, a), (outer, a[::-1]))])
+    return {"id": i, "tags": {"building": "grandstand", **tags}, "xy": [*xy.tolist(), xy[0].tolist()]}
+
+
+@pytest.mark.parametrize("first", [30, -50])  # the second lies over the lap's join
+def test_a_stand_that_bends_with_the_track_is_built_in_pieces_along_it(first):
+    ctx, stand = ring(), arc(207, 235, first, first + 100)
+    records = stands.plan(venue(buildings=[stand]), ctx)
+    areas = [stands._area(r["front"], r["splay"], r["depth_m"]) for r in records]
+    whole = shapely.union_all(areas)
+    assert len(records) > 4 and [r["piece"] for r in records] == list(range(len(records)))
+    assert whole.intersection(shapely.Polygon(stand["xy"])).area > 0.85 * shapely.Polygon(stand["xy"]).area
+    assert whole.area == pytest.approx(sum(a.area for a in areas), rel=0.01)  # side by side, not over each other
+    fronts = np.array([r["front"] for r in records])
+    # Behind the wall, though its outline starts before it; the wall is the road's shape and a piece is straight.
+    assert np.hypot(*fronts.reshape(-1, 2).T) == pytest.approx(209 + stands.FENCE_ROOM_M, abs=0.1)
+    ends = {tuple(np.round(p, 1)) for p in fronts[:, 0]} & {tuple(np.round(p, 1)) for p in fronts[:, 1]}
+    assert len(ends) == len(records) - 1  # each shares its ends with its neighbours
+    built = stands.build(records, ctx)
+    for m in built.meshes:
+        m.validate()
+        t = m.positions.astype(float)[m.triangles]
+        face = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        assert ((face * m.normals[m.triangles].sum(axis=1)).sum(axis=1) >= 0).all(), m.name
+        assert np.linalg.norm(m.normals, axis=1) == pytest.approx(1)
+    seats = np.vstack([stands.places(r, ctx, 0.6) for r in records])
+    assert shapely.contains_xy(built.zones.buffer(0.01), seats[:, 0], seats[:, 1]).all()
+
+
+def test_a_stand_inside_a_bend_narrows_to_its_back_and_one_behind_another_starts_there():
+    ctx = ring()
+    inside = stands.plan(venue(buildings=[arc(150, 188, 20, 120)]), ctx)
+    assert inside and all(r["splay"][0] > r["splay"][1] for r in inside)
+    near, far = arc(212, 230, 20, 120), arc(222, 250, 20, 120, 8)
+    records = stands.plan(venue(buildings=[far, near]), ctx)
+    assert [r["way"] for r in records] == sorted((r["way"] for r in records), reverse=True)  # as they're mapped
+    a, b = (shapely.union_all([stands._area(r["front"], r["splay"], r["depth_m"]) for r in records if r["way"] == w])
+            for w in (7, 8))
+    assert a.area > 0 and b.area > 0 and a.intersection(b).area < 0.03 * b.area
+
+
+def test_stair_towers_and_a_step_in_the_front():
+    ctx = ring()
+    a = np.radians(np.linspace(20, 120, 401))
+    out = np.where((np.arange(401) // 10) % 4 == 2, 238.0, 230.0)  # a tower 9 m wide in every 35 m
+    front = np.where(a < np.radians(60), 214.0, 221.0)
+    xy = np.vstack([r[:, None] * np.column_stack([np.cos(b), np.sin(b)]) for r, b in ((front, a), (out[::-1], a[::-1]))])
+    records = stands.plan(venue(buildings=[{**STAND, "xy": [*xy.tolist(), xy[0].tolist()]}]), ctx)
+    assert {r["rows"] for r in records} <= {10, 11, 19, 20}
+    assert {round(float(np.hypot(*r["front"][0]))) for r in records} == {214, 221}
+
+
+def test_a_stand_as_high_as_the_map_says_and_one_that_is_mapped_as_something_else():
+    r, = stands.plan(venue(buildings=[{**STAND, "tags": {"building": "grandstand", "height": "6"}}]), context())
+    assert stands.FRONT_M + (r["rows"] - 1) * r["rise_m"] == pytest.approx(6, abs=0.01)
+    assert np.ptp(stands.places(r, context(), 0.6)[:, 2]) == pytest.approx(9 * r["rise_m"])
+    for silly in ("60", "1"):
+        r, = stands.plan(venue(buildings=[{**STAND, "tags": {"building": "grandstand", "height": silly}}]), context())
+        assert "rise_m" not in r
+    house = {**STAND, "tags": {"building": "yes"}}
+    r, = stands.plan(venue(buildings=[house], facts={"stands": [{"way": 7, "source": "its seating plan"}]}), context())
+    assert r["way"] == 7
+
+
 def test_a_stand_gets_people_on_its_rows():
     ctx = context()
     ctx.records["stands"] = stands.plan(venue(buildings=[STAND]), ctx)

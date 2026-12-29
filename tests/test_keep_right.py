@@ -1,6 +1,7 @@
 """A country that drives on the right: its plan in a mirror, its map's left and right, and the words on its signs."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -68,6 +69,16 @@ def test_words_are_back_to_front_and_pictures_arent(texture, atlas, worded, plai
         assert np.array_equal(np.asarray(ImageOps.mirror(a)), np.asarray(b)) and not np.array_equal(np.asarray(a), np.asarray(b))
     for name in plain:
         assert np.array_equal(np.asarray(_cell(image, cells[name])), np.asarray(_cell(turned, cells[name])))
+
+
+def test_a_boards_words_are_turned_over_where_they_stand_and_only_in_the_mirror():
+    image = Image.fromarray(np.random.default_rng(1).integers(0, 255, (20, 40, 3), dtype=np.uint8))
+    box = (0.5, 0.0, 1.0, 0.5)
+    turned = keep_right.words(SimpleNamespace(mirrored=True), image, [box])
+    assert np.array_equal(np.asarray(ImageOps.mirror(_cell(image, box))), np.asarray(_cell(turned, box)))
+    for rest in ((0.0, 0.0, 0.5, 1.0), (0.5, 0.5, 1.0, 1.0)):
+        assert np.array_equal(np.asarray(_cell(image, rest)), np.asarray(_cell(turned, rest)))
+    assert keep_right.words(britain.BRITAIN, image, [box]) is image
 
 
 def test_a_face_for_the_left_changes_places_with_the_one_for_the_right():

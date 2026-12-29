@@ -109,7 +109,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 import shapely
@@ -1579,6 +1579,10 @@ class Columns:
     paved: np.ndarray
     out: np.ndarray
 
+    def part(self, rows: slice) -> "Columns":
+        """These rows alone."""
+        return Columns(*(getattr(self, f.name)[rows] for f in fields(self)))
+
 
 def pram_back(length: np.ndarray) -> np.ndarray:
     """A pram ramp's back, from the lip, where the kerb's columns span `length` (lip to the footpath's back edge):
@@ -1701,12 +1705,18 @@ def add_strip(pieces: Pieces, cols: Columns, quads: np.ndarray, along: np.ndarra
     quads = np.asarray(quads, bool)
     if not quads.any():
         return
-    window = np.asarray(window, int)
+    window, along, concrete = np.asarray(window, int), np.asarray(along, float), np.asarray(concrete, bool)
     foot = full_quads(p) & quads if p is not None else np.zeros(len(quads), bool)
-    edges = tgsi_columns(cols) if foot.any() else None
+    whole, all_along = cols, along
     for w in np.unique(window[quads]):
+        # Only the window's own rows: given the whole road's, every piece held them all, and a long street's pieces
+        # together took memory by the square of its length (54 km of London, Dec 2026: over 5 GB).
         q = quads & (window == w)
-        on = foot & q
+        first, last = np.flatnonzero(q)[[0, -1]]
+        here, rows = slice(first, last + 1), slice(first, last + 2)
+        q, on, conc_here = q[here], (foot & q)[here], concrete[here]
+        cols, along = whole.part(rows), all_along[rows]
+        edges = tgsi_columns(cols) if on.any() else None
         for a, b in ((cols.lip, cols.toe), (cols.toe, cols.top), (cols.top, cols.back)):
             piece = _strip(a, b, q & ~on, along, KERB_TILE_M)
             if piece is not None:
@@ -1717,12 +1727,12 @@ def add_strip(pieces: Pieces, cols: Columns, quads: np.ndarray, along: np.ndarra
         piece = _strip(cols.lip, cols.back, q & ~on, along, KERB_TILE_M)
         if piece is not None:
             pieces.ramp.setdefault(int(w), []).append(piece)
-        if edges is not None and on.any():
+        if edges is not None:
             piece = _strip(edges[0], edges[1], on, along, TGSI_TILE_M)
             if piece is not None:
                 pieces.tgsi.setdefault(int(w), []).append(piece)
         for conc in (False, True):
-            qq = _area_ok(cols.back, cols.paved, q & (np.asarray(concrete, bool) == conc))
+            qq = _area_ok(cols.back, cols.paved, q & (conc_here == conc))
             piece = _strip(cols.back, cols.paved, qq, along, PATH_TILE_M, planar=True)
             if piece is not None:
                 pieces.paths.setdefault((PATH_MATERIALS[conc], int(w)), []).append(piece)

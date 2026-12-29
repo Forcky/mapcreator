@@ -77,6 +77,13 @@ def test_kinds():
     assert gates.kind_of({"barrier": "gate", "ford": "yes"}) == "gate"
 
 
+def test_a_race_circuit_is_never_a_ford():
+    """Magny-Cours' raceway is tagged `ford=yes` in OpenStreetMap, over all its 4.4 km."""
+    assert gates.is_ford_way({"highway": "unclassified", "ford": "yes"}) and gates.is_ford_way({"highway": "ford"})
+    assert not gates.is_ford_way({"highway": "raceway", "ford": "yes"})
+    assert not gates.is_ford_way({"highway": "residential", "ford": "no"})
+
+
 def test_layout_6_keeps_the_gates_grids_and_fords_on_roads_and_tracks_but_not_a_tracks_signs(gated_index):
     found = index.road_nodes(gated_index, BOX)
     nodes = {e["id"]: e["tags"] for e in found["elements"]}

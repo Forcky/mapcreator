@@ -134,3 +134,16 @@ def test_quick_answers_are_the_slow_ones():
     np.testing.assert_array_equal(ground_patches._overlaps(boxes, zone), shapely.relate_pattern(boxes, zone, "T********"))
     touching = shapely.box(20, 0, 30, 10)
     assert not ground_patches._overlaps(np.array([touching]), shapes[-1]).any()
+
+
+def test_a_piece_with_a_spike_in_it_is_known_for_the_ground_it_came_from():
+    """A piece beside the Nürburgring, as cut: the noding left it a spike thinner than its grid, and the point that said
+    which old triangle it was of fell in there, outside them all."""
+    old = shapely.Polygon([(-3050.43677, 1807.20654), (-3050.5083, 1806.20056), (-3048.51343, 1806.05737)])
+    piece = shapely.Polygon([(-3048.8789, 1806.2757), (-3048.5134, 1806.0574), (-3050.5083, 1806.2006),
+                             (-3050.4647, 1806.8144), (-3050.5063, 1806.2271)])
+    square = shapely.box(0, 0, 4, 1)
+    faces = np.array([square, piece, square])
+    inside = ground_patches._middles(faces, *ground_patches._triangles(faces))
+    assert not old.contains(shapely.point_on_surface(piece)) and old.contains(inside[1]) and piece.contains(inside[1])
+    assert square.contains(inside[0]) and square.contains(inside[2])

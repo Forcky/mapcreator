@@ -738,6 +738,46 @@ def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, 
                             "lap: there's no room beside the road")
 
 
+ROAD_STEP_M = 0.15  # in 25 cm along a race track's AI line: a car leaves the ground at speed (estimate)
+PIT_STEP_M = 0.3  # in a metre along its pit lane's, which Cadwell Park's hill takes at 0.2 (estimate)
+UNSEALED_M = 40.0  # of a pit lane's AI line in one go (estimate): where a map draws less tarmac than there is, it's under 30
+SEALED = ("1ROAD", "1LINK", "1BYPASS", "1PITLANE", "1RUNOFF", "1PADDOCK", "1ACCESS", "1KERB")  # ACCESS: a service road
+
+
+def race_road_checks(rep: Report, label: str, data: dict, line: ai_line.AiLine, lane_line: ai_line.AiLine) -> None:
+    """A race track with a pit lane: no step in the road along the AI line, and the pit lane's AI line on tarmac. Cadwell
+    Park's Club Circuit had a 0.6 m step where its hairpin joins two roads, and a way into the pits over the grass."""
+    def tops(prefixes, points):
+        tris = [nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
+                if nd["class"] == 2 and nd["name"].startswith(prefixes)]
+        return _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3))).top(points[:, [0, 2]])
+
+    def along(line, step):
+        s = np.append(0.0, np.cumsum(np.hypot(*np.diff(line.pos[:, [0, 2]], axis=0).T)))
+        t = np.arange(0.0, s[-1], step)
+        return t, np.column_stack([np.interp(t, s, c) for c in line.pos.T])
+
+    t, points = along(line, 0.25)
+    y = tops(("1ROAD", "1LINK", "1BYPASS"), points)
+    y[np.abs(y - points[:, 1]) > 2.0] = np.nan  # a bridge over it
+    steps = np.nan_to_num(np.abs(np.diff(y)))
+    if len(steps):
+        k = int(steps.argmax())
+        rep.check(steps[k] <= ROAD_STEP_M,
+                  f"{label}: no step in the road along the AI line ({steps[k]:.2f} m in 25 cm at the most, {t[k]:.0f} m along)")
+    t, points = along(lane_line, 1.0)
+    y = tops(SEALED, points)
+    steps = np.nan_to_num(np.abs(np.diff(y)))
+    k = int(steps.argmax()) if len(steps) else 0
+    rep.check(not len(steps) or steps[k] <= PIT_STEP_M, f"{label}: no step along the pit lane's AI line "
+              f"({steps[k] if len(steps) else 0:.2f} m in 1 m at the most, {t[k] if len(t) else 0:.0f} m along)")
+    off = np.flatnonzero(np.diff(np.concatenate([[0], np.isnan(y).astype(int), [0]])))
+    runs = off[1::2] - off[::2]
+    far = int(runs.max(initial=0))
+    rep.check(far <= UNSEALED_M, f"{label}: the pit lane's AI line stays on tarmac ({far} m off it in one go at the most"
+              + (f", {t[off[::2][runs.argmax()]]:.0f} m along)" if far else ")"))
+
+
 def numbering_checks(rep: Report, label: str, names) -> None:
     """The pit boxes and grid spots are numbered from 0 with none missing: an online server lets in no more cars than come
     before a gap (https://assettocorsamods.net/threads/problem-my-project-map-in-multiplayer.1980/)."""
@@ -816,8 +856,10 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     if circuit:
         lap_checks(rep, label, line, dummies)
         lane_path = ai_path.with_name("pit_lane.ai")
-        pit_checks(rep, label, dummies, line, in_lane=_in_pit_lane(data, dummies),
-                   lane_line=ai_line.read(lane_path) if lane_path.exists() else None)
+        lane_line = ai_line.read(lane_path) if lane_path.exists() else None
+        pit_checks(rep, label, dummies, line, in_lane=_in_pit_lane(data, dummies), lane_line=lane_line)
+        if lane_line is not None:
+            race_road_checks(rep, label, data, line, lane_line)
     _middle, middle_radius = road_middle(line)
     if road_radius is None:
         bend_checks(rep, label, line, allow_tight_bends=allow_tight_bends, radius=middle_radius)
@@ -891,6 +933,7 @@ class _Cover:
 
     PAIRS = 1 << 17  # points against triangles tried at once
     CELLS = 1 << 22  # and entries in the grid, about: larger cells where enormous triangles would need more
+    LOT = 1 << 18  # triangles put on the grid at once: a city's five million together took a gigabyte
 
     def __init__(self, tri: np.ndarray, cell: float = 4.0):
         self.tri, self.cell = tri, cell
@@ -898,8 +941,7 @@ class _Cover:
         self.members = self.start = self.count = self.keys = np.zeros(0, dtype=np.int64)
         if not len(tri):
             return
-        xz = tri[:, :, [0, 2]]
-        least, most = xz.min(axis=1), xz.max(axis=1)
+        least, most = (np.column_stack([f(tri[:, :, i], axis=1) for i in (0, 2)]) for f in (np.min, np.max))
         while True:
             lo, hi = np.floor(least / self.cell).astype(np.int64), np.floor(most / self.cell).astype(np.int64)
             wide, deep = (hi - lo + 1).T
@@ -907,11 +949,19 @@ class _Cover:
                 break
             self.cell *= 2
         self.lo, self.size = lo.min(axis=0), hi.max(axis=0) - lo.min(axis=0) + 1
-        t, k = _spread(wide * deep)
-        key = self._key(lo[t] + np.column_stack([k // deep[t], k % deep[t]]))
+        del least, most, hi
+        entries, filled = int((wide * deep).sum()), 0
+        key, member = np.empty(entries, dtype=np.int64), np.empty(entries, dtype=np.int32)
+        for i in range(0, len(tri), self.LOT):
+            t, k = _spread(wide[i:i + self.LOT] * deep[i:i + self.LOT])
+            t += i
+            part = slice(filled, filled + len(t))
+            member[part], key[part] = t, self._key(lo[t] + np.column_stack([k // deep[t], k % deep[t]]))
+            filled += len(t)
         order = np.argsort(key, kind="stable")
-        self.members = t[order]
-        self.keys, self.start, self.count = np.unique(key[order], return_index=True, return_counts=True)
+        self.members, key = member[order], key[order]
+        self.start = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+        self.keys, self.count = key[self.start], np.diff(np.r_[self.start, len(key)])
 
     def _key(self, cells: np.ndarray) -> np.ndarray:
         return (cells[:, 0] - self.lo[0]) * self.size[1] + cells[:, 1] - self.lo[1]

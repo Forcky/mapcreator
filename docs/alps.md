@@ -33,6 +33,22 @@ All the heights are read from Mapterhorn's tiles, which have the ground within 0
 
 Shares and shapes are estimates. There's no snow outside the game's own winter, though the high passes are shut under it for half the year.
 
+## Race tracks
+
+Five are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on: the Red Bull Ring (4.31 km, with the Südschleife and the motorcycles' chicane) and the Salzburgring (4.22 km, with and without its first chicane) in Austria, Lignières (1.27 km, two laps) and Wohlen's kart track (0.81 km) in Switzerland, and Krško's kart track (0.97 km) in Slovenia. Their job files are in `examples/`. The Red Bull Ring has been driven in the game (29 Dec 2026): a race of six cars finishes, pit stops and all. The others are built and looked over.
+
+Seven hillclimbs are too. Each is on a public road and built as that road, both ways, with its timed run between the climb's start and finish. Where the organisers' own lines are isn't published, so they're placed by the climb's length and heights, and may be a little off.
+
+| Climb | Its road |
+|---|---|
+| Grossglockner, Austria | From the toll gate at Ferleiten to the Fuscher Törl, as raced in 1938 and 1939. Published as 12.5 km; the road is 13.6 km today |
+| Gaisberg, Austria | All 8.65 km up from Guggenthal, raced from 1929 to 1969 |
+| Rechberg, Austria | 4.44 km of the B64 from Tulwitz to the pass |
+| Klausen, Switzerland | The upper 20 km of the 21.5 km from Linthal to the pass, raced from 1922 to 1934. At its foot the road now comes back over the top of its own tunnel, which can't be built |
+| Ollon to Villars, Switzerland | 8 km, with seven hairpins |
+| St-Ursanne to Les Rangiers, Switzerland | 5.18 km, still a round of the European championship. The small roundabout by the railway station is part of it |
+| Ilirska Bistrica, Slovenia | 5.01 km of road 404 |
+
 ## What isn't drawn
 
 - The stone blocks and concrete posts at the edge of old pass roads. They have steel guard rail, or none.

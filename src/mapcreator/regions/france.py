@@ -1,4 +1,4 @@
-"""France with Corsica, for now by a job file only (`regions.job_region`); the service doesn't offer it. Not its lands overseas.
+"""France with Corsica and Monaco, for now by a job file only (`regions.job_region`); the service doesn't offer it. Not its lands overseas.
 
 `regions.mapped` is most of it. Its own:
 - Heights 1 m apart or closer over the whole country, IGN's laser survey (LiDAR HD) and, where that isn't out yet, its older
@@ -26,7 +26,8 @@ from mapcreator.regions.mapped import Country, region, survey
 
 EPSG = 32631  # UTM zone 31N
 CORSICA = shapely.box(8.4, 41.32, 9.65, 43.1)  # Sardinia ends just south of it
-LAND = shapely.union_all([borders.land("france"), CORSICA])
+MONACO = shapely.box(7.405, 43.72, 7.445, 43.755)  # in the same survey; its land out at sea too
+LAND = shapely.union_all([borders.land("france"), CORSICA, MONACO])
 SURVEY = Attribution(dataset="LiDAR HD, MNT, 0.5 m, and RGE ALTI, 1 m",
                      holder="Institut national de l'information géographique et forestière (IGN)",
                      licence="Licence Ouverte / Open Licence 2.0 (Etalab)",

@@ -119,6 +119,16 @@ def test_triangles_are_cut_exactly_along_a_shape_s_edge_and_nothing_else_moves()
     assert (times == 2).mean() > 0.985  # leaving 0.02 m2 slivers uncut it was 0.978, and the gaps showed
 
 
+def test_cut_a_few_triangles_at_a_time_the_ground_is_the_same(monkeypatch):
+    xy, tri = grid(20, 20, 5.0)
+    shapes = [line((-5, 20), (105, 71)).buffer(1.75), box(60, 0, 90, 30), line((40, -5), (33, 105)).buffer(3.0)]
+    whole = mesh.cut_along(xy, tri, shapes, xy[:, 0])
+    monkeypatch.setattr(mesh, "CUT_AT_ONCE", 7)
+    for a, b in zip(whole, mesh.cut_along(xy, tri, shapes, xy[:, 0]), strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert len(whole[1]) > len(tri) + 100
+
+
 def test_a_shape_that_misses_or_covers_the_triangles_cuts_none():
     xy, tri = grid(4, 4, 5.0)
     for shapes in ([], [box(500, 500, 600, 600)], [box(-10, -10, 90, 90)]):

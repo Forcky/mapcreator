@@ -10,7 +10,8 @@ so each lives in one place.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -61,6 +62,29 @@ class Mesh:
                 raise ValueError(f"{self.name}: attribute shape {arr.shape} != ({n}, {w})")
         if not np.isfinite(self.positions).all():
             raise ValueError(f"{self.name}: non-finite positions")
+
+
+def in_pieces(meshes: Sequence[Mesh], most: int = MAX_VERTICES) -> list[Mesh]:
+    """`meshes`, each with more than `most` vertices cut into pieces that have no more, by its triangles' own order: a
+    strip along a road comes apart across it. A piece is named for its mesh, with its number."""
+    out = []
+    for m in meshes:
+        if len(m.positions) <= most:
+            out.append(m)
+            continue
+        first, pieces = 0, []
+        while first < len(m.triangles):
+            # The vertices the triangles from here on use, in the order they first do.
+            rest = m.triangles[first:first + 4 * most]
+            used, at = np.unique(rest, return_index=True)
+            over = np.sort(at)[most] // 3 if len(used) > most else len(rest)
+            pieces.append(m.triangles[first:first + over])
+            first += over
+        for i, tri in enumerate(pieces):
+            used, own = np.unique(tri, return_inverse=True)
+            out.append(replace(m, name=f"{m.name}_{i}", positions=m.positions[used], normals=m.normals[used],
+                               uvs=m.uvs[used], triangles=own.reshape(-1, 3)))
+    return out
 
 
 @dataclass

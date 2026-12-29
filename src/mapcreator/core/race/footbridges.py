@@ -327,9 +327,10 @@ def _square(line, base, mid: float, z: float, size: float) -> decks.Piece:
 def _frame(line: np.ndarray, top: float, width: float, left: float) -> list[decks.Piece]:
     """One side of the deck, `left` +1 or -1: top and bottom members, uprights and alternating diagonals."""
     mid = left * (width - CHORD_M) / 2
-    s = cumulative(line)
-    at = np.linspace(0.0, s[-1], max(int(round(s[-1] / PANEL_M)), 1) + 1)
-    pts = paths._points_at(decks.offset(line, mid), at)
+    # The same panels both sides, each measured along its own side, as the inside of a bend is the shorter.
+    edge = decks.offset(line, mid)
+    panels = max(int(round(cumulative(line)[-1] / PANEL_M)), 1)
+    pts = paths._points_at(edge, np.linspace(0.0, cumulative(edge)[-1], panels + 1))
     level = np.full(len(line), top)
     out = [_square(line, level, mid, z, CHORD_M) for z in (0.05, SIDE_M)]
     along = paths._end_dir(line, False)
@@ -483,6 +484,7 @@ def build(records: list[dict], ctx: Context) -> Built:
             out.meshes += decks.meshes(f"{name}_BOARD", BOARD, _boards(rec), ctx.frame)
             out.materials[BOARD] = Material(BOARD, BOARD, properties=dict(BOARD_PROPERTIES))
             out.textures[BOARD] = board_texture()
+            out.words[BOARD] = [(0.0, 0.0, 1.0, 1.0)]
     if zones:
         out.zones = shapely.union_all(zones)
     return out

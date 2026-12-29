@@ -82,6 +82,11 @@ def test_what_grows_goes_by_the_place():
     names = {id(land): name for name, land in usa.LANDS.items()} | {id(usa.EAST): "east"}
     assert {n: names[id(usa.land(p[:2]))] for n, p in PLACES.items()} == {n: p[3] for n, p in PLACES.items()}
     assert all(land.shape.is_valid for land in usa.LANDS.values())
+    # The West has no green gap between its outlines.
+    west = [(x, y) for x in np.arange(-124.0, -97.5, 0.25) for y in np.arange(26.0, 49.0, 0.25)]
+    assert all(usa.land(p) is not usa.EAST for p in west)
+    dry = {"Willow Springs": (-118.264, 34.874), "Albuquerque": (-106.65, 35.08), "Fillmore": (-112.33, 38.97)}
+    assert all(usa.land(p) is usa.LANDS["desert"] for p in dry.values())
     trees = {n: set(usa.land(p[:2]).planting.wild) for n, p in PLACES.items()}
     assert woods.D in trees["the Tail of the Dragon"] and species.DECIDUOUS in trees["Independence Pass"]
     assert woods.C in trees["Bixby Bridge"] and woods.P in trees["Savannah"]

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from PIL import Image
 
@@ -35,7 +35,9 @@ def plan(epsg: int) -> str:
 
 
 def is_plan(crs) -> bool:
-    return AXES in str(crs)
+    """Whether a plan is one of those, by its code, PROJ's words or pyproj's own `CRS`, whose words leave the axes out."""
+    axes = getattr(crs, "axis_info", None)
+    return axes[0].direction == "west" if axes else AXES in str(crs)
 
 
 # -- pictures with words -------------------------------------------------------------------------------------------------
@@ -67,6 +69,18 @@ def faces(texture: str, image: Image.Image, cells: Mapping[str, tuple[float, flo
 def drawn(region, texture: str, image: Image.Image, cells: Mapping) -> Image.Image:
     """A texture's picture as a region needs it: as it is, or with `faces` in a mirror (`regions.Region.mirrored`)."""
     return faces(texture, image, cells) if getattr(region, "mirrored", False) else image
+
+
+def words(region, image: Image.Image, boxes: Iterable[tuple[float, float, float, float]]) -> Image.Image:
+    """`drawn` for a picture made for one track, as a race track's boards are (`core.race.Built.words`): `boxes` are the
+    faces with words in them, in shares of the picture. Each is turned over where it is."""
+    if not getattr(region, "mirrored", False):
+        return image
+    (w, h), out = image.size, image.copy()
+    for x0, y0, x1, y1 in boxes:
+        at = (round(x0 * w), round(y0 * h), round(x1 * w), round(y1 * h))
+        out.paste(image.crop(at).transpose(Image.Transpose.FLIP_LEFT_RIGHT), at[:2])
+    return out
 
 
 def _partner(name: str) -> str:

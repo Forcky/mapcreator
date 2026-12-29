@@ -24,7 +24,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core.layout import AI_END_SHORT_M, RoadModel, layouts_for
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, Junctions
-from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage, track_stage
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import job_region
 
@@ -359,6 +359,17 @@ def tunnel_notes(work: WorkDir) -> list[str]:
     return [tunnels.warning(t) for t in mesh_stage.built_tunnels(work) if t.get("left_out")]
 
 
+def far_ground_notes(work: WorkDir) -> list[str]:
+    """The build's warning when the land seen past the track's own ground was left out, or what's far off of it
+    (`scenery_stage._far_country`): its heights couldn't be read. The track ends at the edge of what it has."""
+    path = work.root / scenery_stage.STAGE / scenery_stage.FAR_GROUND
+    past = work.read_json(scenery_stage.STAGE, scenery_stage.FAR_GROUND).get("left_out_past_m") if path.exists() else None
+    if past is None:
+        return []
+    what = f"The land over {past / 1000:.0f} km off" if past else "The land past the track's own ground"
+    return [f"{what} isn't drawn: its heights couldn't be read. Building the track again asks for them again."]
+
+
 def driveway_notes(work: WorkDir) -> list[str]:
     """The build's warning when driveways, service roads and tracks weren't looked for (`junctions.find_driveways`):
     an OSM index built before they were kept, or Overpass not answering. Their mouths then aren't kept clear."""
@@ -445,6 +456,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         plan, work.read_json(mesh_stage.STAGE, mesh_stage.CROSSING_ROADS) if plan and built_path.exists() else None)
     rep.warnings += rail_and_paths_notes(work)
     rep.warnings += driveway_notes(work)
+    rep.warnings += far_ground_notes(work)
     rep.warnings += tunnel_notes(work)
     rep.warnings += signal_notes(work)
     work.write_json(STAGE, "report.json", {"ok": rep.ok, "passed": rep.passed, "failed": rep.failed,

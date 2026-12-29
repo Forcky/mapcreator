@@ -31,6 +31,8 @@ Infrastructure and Transport, CC BY 4.0: `adelaide.py` has the link.
 
 '''
 KEPT = ("length_m", "race_track", "coordinates")
+# And what a public road up a hill may have, which the preview says too.
+ON_THE_WAY = ("tunnels", "rings", "roundabouts")
 
 
 def main() -> int:
@@ -41,16 +43,21 @@ def main() -> int:
     # The catalogue reads the file this writes, which may not be there yet.
     if not OUT.exists():
         sys.modules["mapcreator.providers.venues.laps"] = types.SimpleNamespace(LAPS={})
-    from mapcreator import config
-    from mapcreator.providers.venues.catalogue import LAPS, TRACKS
+    from mapcreator import config, regions
+    from mapcreator.providers.venues.catalogue import EVERY, LAPS
     from mapcreator.service.routing import DevRouter
 
+    # Tracks wait in the catalogue for their country to open: here they all have.
+    regions.COUNTRIES.update(dict.fromkeys(regions.COUNTRIES, True))
     router = DevRouter(dataclasses.replace(config.load(), osm_index=str(args.index)))
     lines = [HEAD, "LAPS = {\n"]
-    for track in TRACKS:
+    for track in EVERY:
         keep = args.keys and track.key not in args.keys
         lap = LAPS[track.key] if keep else router.preview(track.waypoints, circuit=not track.climb)
-        wrong = lap.keys() - set(KEPT) or (set() if track.climb else {"race_track"} - lap.keys())
+        # The road's name, which a track has of its own, and what kinds of road a run starts and ends on.
+        lap = {k: v for k, v in lap.items() if k not in ("name", "ends")}
+        may = {*KEPT, *ON_THE_WAY} if track.climb else {*KEPT, "tunnels"}  # Monaco goes through one
+        wrong = lap.keys() - may or (set() if track.climb else {"race_track"} - lap.keys())
         if wrong:
             print(f"{track.key}: not a plain lap of a race track ({', '.join(sorted(wrong))})", file=sys.stderr)
             return 1
@@ -59,6 +66,7 @@ def main() -> int:
             print(f"{track.key}: {lap['length_m']:.0f} m, {', '.join((note or {}).get('layouts', ())) or 'one layout'}")
         lines.append(f"    {json.dumps(track.key)}: {{\n        \"length_m\": {lap['length_m']},\n")
         lines += [f"        \"race_track\": {note!r},\n"] if note else []
+        lines += [f"        \"{k}\": {lap[k]!r},\n" for k in ON_THE_WAY if k in lap]
         lines.append("        \"coordinates\": [\n")
         points = [f"[{lon}, {lat}]" for lon, lat in lap["coordinates"]]
         lines += [f"            {', '.join(points[i:i + 4])},\n" for i in range(0, len(points), 4)]

@@ -10,7 +10,7 @@ Ninety-five roads were built on 29 Dec 2026 and pass their checks: nine in Norwa
 | Belgium | the laser surveys of Flanders with Brussels, and of Wallonia, 1 m apart, over all of it |
 | Luxembourg | the land registry's laser survey of 2019, half a metre apart, over all of it |
 | Slovakia | the mapping authority's laser survey, 1 m apart, over all of it |
-| France, with Corsica | IGN's laser survey, half a metre apart, over 86% of it, and its older 1 m model over the rest. Not its lands overseas |
+| France, with Corsica and Monaco | IGN's laser survey, half a metre apart, over 86% of it, and its older 1 m model over the rest. Not its lands overseas |
 | Portugal's mainland | the State's laser survey, half a metre apart, over 82% of it. Not offered where it hasn't been: the north-east, strips along the border by Elvas and Barrancos, and pieces round Porto and Braga |
 | Denmark, with Bornholm | the State's laser survey, 0.4 m apart, over all but a strip along the German border with Tønder in it, which isn't offered |
 | Sweden, with Gotland | the mapping authority's laser survey, 1 m apart, over all of it |
@@ -21,6 +21,50 @@ Ninety-five roads were built on 29 Dec 2026 and pass their checks: nine in Norwa
 They're all read from Mapterhorn's tiles, which have the ground within 0.15 m of its true place (not checked in Sweden and Estonia). The tiles fill what a survey left out from a coarser one and don't say so, so where Portugal's, Denmark's and Poland's stop is kept in `regions/survey_gaps.py`, made from the surveys' own outlines by `scripts/make_survey_gaps.py`. Everything else is as in Britain: OpenStreetMap, ESA WorldCover and Copernicus GLO-30. Licences are in `docs/data-sources.md`, "Norway, Belgium, Luxembourg and Slovakia", "Germany and France" and "Portugal, Denmark, Sweden, Estonia and Poland". A German track names the states its road runs through or within a kilometre of, each in the words it asks for (`providers/mapterhorn.py`, `parts`).
 
 Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A road on Norway's west coast, in Brittany or in Corsica comes out up to 0.4% too long.
+
+## Race tracks
+
+Sixty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. Le Mans' 24 hours' lap, Dijon and Ring Djursland have been driven in the game (29 Dec 2026), and races of six cars finish on all three. The others are built and looked over. Laps are as built.
+
+| | |
+|---|---|
+| Belgium | Spa-Francorchamps (7.01 km, and the motorcycles' lap) and its old lap by Masta and Stavelot (14.06 km), Chimay (4.54 km, on public roads), Zolder (4.01 km), Mettet's Circuit Jules Tacheny (2.27 km, two last corners) and Genk's kart track (1.31 km) |
+| Luxembourg | Goodyear's test track at Colmar-Berg (4.03 km) and Mondercange's kart track (0.87 km) |
+| Norway | Rudskogen (3.25 km), Arctic Circle Raceway (3.75 km) and Vålerbanen (2.26 km) |
+| Slovakia | Slovakia Ring (5.93 km) |
+| Germany | The Nürburgring's Grand Prix circuit (5.12 km, and its sprint circuit), the Nordschleife (20.78 km) and the 24 hours' lap over both (25.35 km), the Hockenheimring (4.57 km, with its short and national circuits), the Sachsenring (3.66 km), the Lausitzring (4.60 km) and its oval (3.25 km), Oschersleben (3.67 km), Bilster Berg (4.19 km), the Norisring (2.25 km), Schleiz's Dreieck (3.82 km), Solitude's old lap (11.38 km) and Wackersdorf's kart track (1.20 km) |
+| France | Le Mans' 24 hours' circuit (13.63 km) and the Bugatti circuit (4.17 km), Paul Ricard (5.77 km, its short circuit, and the lap with the chicane on the Mistral straight, 5.86 km), Magny-Cours (4.46 km), Dijon-Prenois (3.73 km, and its short circuit), Pau's streets (2.80 km), Nogaro (3.52 km), Lédenon (3.15 km), the Val de Vienne (3.79 km), Albi (3.57 km), Charade (3.95 km) and its old lap round the Puy de Gravenoire (7.96 km), Croix-en-Ternois (1.81 km), Carole (2.07 km), the Anneau du Rhin (3.49 km), Pau-Arnos (2.97 km), Folembray (2.03 km), Montlhéry's banked bowl of 1924 (2.55 km), Reims' lap of 1952 (7.03 km) and Rouen-Les-Essarts' first lap on public roads, of 1950 to 1954 (5.10 km) |
+| Monaco | The Grand Prix's circuit (3.33 km, where 3.337 is published), with its tunnel, between steel rails |
+| Portugal | Portimão (4.64 km, and the lap with the chicane), Estoril (4.19 km, and the lap round the Tanque corner) and Vila Real's streets (4.76 km) |
+| Denmark | Jyllandsringen (2.27 km, and the short lap) and Ring Djursland (1.74 km) |
+| Sweden | Anderstorp (4.03 km), Mantorp Park (3.11 km), Karlskoga's Gelleråsen (2.35 km), Ring Knutstorp (2.07 km), Kinnekulle Ring (2.06 km) and Falkenberg (1.84 km) |
+| Estonia | Audru's Porsche Ring (3.17 km) and Tallinn's Pirita-Kose-Kloostrimetsa (5.95 km), raced until 2006 |
+| Poland | Tor Poznań (4.09 km) and Silesia Ring (3.65 km) |
+
+**The old laps run on today's public roads, with the corners that are gone put back.** Those are drawn from what's left:
+
+- Solitude's crossroads at Frauenkreuz has moved 600 m south. The old road's bed still shows in the 1 m heights, and with it the lap comes to 11.38 km, where 11.41 is published.
+- Reims' corners at La Garenne and Thillois are drawn where the roads' lines meet, and at the level the fields have. Today's road dips under the N 31 there.
+- Spa's has three pieces that have gone, and the old bend at Stavelot.
+- Charade's two ends of the old circuit's own road are still there, and the bend between the first and the D 5f is drawn beside today's roundabout.
+
+How wide the old laps were and where their rails stood isn't known, so those are estimates, and the page says so.
+
+The satellite land cover takes the dark asphalt of a paddock for water, and Arctic Circle's was a pond. So within 150 m of a race track's pit lane and pit buildings there's only the water that OpenStreetMap maps.
+
+Five hillclimbs are in the catalogue too. Each is on a public road and built as that road, both ways, with its timed run between the climb's start and finish, which are placed by its published length and heights and may be a little off the event's own.
+
+| Climb | Its road |
+|---|---|
+| Mont Ventoux, France | 21.6 km from Bédoin to the summit, raced from 1902 to 1976 |
+| Turckheim to Trois-Épis, France | 5.95 km of the D11 |
+| Schauinsland, Germany | 12 km from Horben to the top of the pass |
+| Falperra, Portugal | 5.2 km of the EN 309 above Braga |
+| Limanowa, Poland | 5.49 km to the pass called Przełęcz pod Ostrą |
+
+Left out so far: Haute Saintonge (nothing found says where its start line is), the Nürburgring's 24.36 km lap, Bilster Berg's two loops and Magny-Cours' club circuit. The hillclimbs at Rossfeld, in Germany, and Dobšiná, in Slovakia: nothing found says where they start and finish. Denmark's Padborg Park stands where the survey has no heights. Sturup's lap is 7% short of the published one, nothing found says where the Gotland Ring starts or which way it goes, and Kielce, Modlin, Jastrząb, Słomczyn and Toruń are practice grounds, or partly on a main road.
+
+Where OpenStreetMap doesn't say which way a lap goes, a race's regulations do (Audru, Tor Poznań), or the bends are matched to a description of the lap (Kinnekulle, Knutstorp).
 
 ## Their rules of the road
 

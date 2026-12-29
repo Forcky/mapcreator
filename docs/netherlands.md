@@ -36,6 +36,15 @@ Hardly a road has its width mapped. `core/usual_roads.py` has them from its desi
 - **On the clay and peat:** alder, willow, poplar and oak.
 - **Houses** are of brown or orange brick under steep roofs of red or brown tiles. Shares are estimates.
 
+## Race tracks
+
+Two are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. Both are built and looked over, and **neither has been driven yet.**
+
+- **Zandvoort** (4.25 km), with the banking of its third corner and its last. The road leans as the 1 m heights have it: up to 17 degrees in the last corner, which is published as 18.
+- **Assen** (4.55 km), the motorcycles' Grand Prix circuit.
+
+Widths are estimates. So is where a wall or a tyre barrier stands, unless OpenStreetMap maps it.
+
 ## What isn't drawn
 
 - The green between the two lines of a road signed 100.

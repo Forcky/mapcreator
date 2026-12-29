@@ -270,6 +270,20 @@ def test_osm_tags(tags, kind, levels, height, roof):
     assert (b.kind, b.levels, b.height, b.roof) == (kind, levels, height, roof)
 
 
+def test_a_building_on_a_street_circuit_is_cut_back_not_left_out():
+    road = shapely.LineString([(0, 0), (200, 0)]).buffer(7.0, cap_style="flat")
+    front, clear = shapely.box(20, 5, 60, 40), shapely.box(80, 10, 100, 30)
+    over = shapely.box(120, -30, 160, 30)  # above a tunnel of the road's
+    kiosk = shapely.box(170, 4, 175, 9)
+    got = B.cut_back([B.Building(p, levels=6) for p in (front, clear, over, kiosk)], road)
+    assert len(got) == 4 and all(b.levels == 6 for b in got)  # the front, the clear one, and two halves; not the kiosk
+    assert got[1].poly is clear
+    assert not any(b.poly.intersects(road) for b in got)
+    assert got[0].poly.area > 0.9 * front.area
+    line = np.array([(0.0, 0.0), (200.0, 0.0)])
+    assert len(B.select(got, line, road, 300.0)) == 4 and len(B.select([B.Building(front)], line, road, 300.0)) == 0
+
+
 def test_select_counts_how_built_up_each_block_is():
     centre = np.array([[E0, N0], [E0 + 1000, N0]])
     clear = shapely.LineString(centre).buffer(5)
@@ -555,3 +569,12 @@ def test_the_ground_beside_a_road_on_a_bank_is_the_road_s_easing_down():
     ground = mesh.beside_road(xy, np.full(n, 1.5), np.zeros(n), sec, None, lambda e, m: np.zeros(np.shape(e)))
     h = ground(np.full(4, 50.0), np.array([5.0, 8.0, 12.0, 30.0]))
     assert h[0] == pytest.approx(1.38, abs=0.02) and h[0] > h[1] > h[2] > 0 and h[3] == 0
+
+
+def test_two_meshes_can_be_made_of_one_builder_s_faces_until_it_lets_go():
+    b = B._Builder()
+    for i in range(200):  # past SETTLE, so some faces are in arrays already and some aren't
+        b.quad((i, 0, 0), (i + 1, 0, 0), (i + 1, 3, 0), (i, 3, 0), (0, 0, 2.0), [(0, 1), (1, 1), (1, 0), (0, 0)])
+    drawn, solid = b.mesh("PIT_WALL", "walls"), b.mesh("1WALL_PITWALL", "walls", renderable=False, last=True)
+    assert np.array_equal(drawn.positions, solid.positions) and np.array_equal(drawn.triangles, solid.triangles)
+    assert np.array_equal(drawn.normals, solid.normals) and len(drawn.triangles) == 400 and not b.done

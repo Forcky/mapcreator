@@ -143,11 +143,11 @@ def _barriers(venue: Venue, ctx: Context) -> shapely.Geometry:
 
 
 def _taken(venue: Venue, ctx: Context, barriers: shapely.Geometry) -> shapely.Geometry:
-    """What an estimated post keeps off: everything built so far, and the ways and buildings OSM has, built or not. The
-    lap's own ways may lead on past it, on a road that's built too (`paddock.raceways`): a car driven round there is
-    left as much room as one on the lap."""
+    """What an estimated post keeps off: everything built so far, the roads that go under or over the track, and the ways
+    and buildings OSM has, built or not. The lap's own ways may lead on past it, on a road that's built too
+    (`paddock.raceways`): a car driven round there is left as much room as one on the lap."""
     ways = [w for w in venue.ways if w["role"] != "circuit"]
-    return shapely.union_all([*(g for g in ctx.zones.values() if g is not None), barriers,
+    return shapely.union_all([*(g for g in (*ctx.zones.values(), ctx.crossing) if g is not None), barriers,
                               *(g.buffer(BESIDE_M - HUT_M / 2) for g in paddock.raceways(ctx)),
                               *_shapes(ways, WAY_HALF_M), *_shapes(venue.buildings, 0.0)])
 
@@ -345,6 +345,12 @@ def atlas(numbers: Sequence[str]) -> Image.Image:
     return img
 
 
+def _share(i: int, height: int) -> tuple[float, float, float, float]:
+    """An atlas cell in shares of the picture."""
+    x, y = i % COLUMNS, i // COLUMNS * CELL_H
+    return x / COLUMNS, y / height, (x + 1) / COLUMNS, (y + CELL_H) / height
+
+
 def _cell(i: int, height: int, margin: float = 1.0) -> np.ndarray:
     """An atlas cell's corners: bottom left, bottom right, top right, top left as read."""
     x, y, w = i % COLUMNS * CELL_W, i // COLUMNS * CELL_H, CELL_W * COLUMNS
@@ -512,4 +518,5 @@ def build(records: list[dict], ctx: Context) -> Built:
     return Built(meshes=meshes, materials={MATERIAL: material, **spectators.materials(), **marshal_flags.materials()},
                  textures={TEXTURE: image, spectators.TEXTURE: spectators.atlas(),
                            marshal_flags.TEXTURE: marshal_flags.atlas()}, records=out,
-                 zones=shapely.union_all(zones) if zones else None)
+                 zones=shapely.union_all(zones) if zones else None,
+                 words={TEXTURE: [_share(COLUMNS + k, image.height) for k in range(len(numbers))]})

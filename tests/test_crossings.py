@@ -303,6 +303,8 @@ def test_a_built_up_stretch_takes_the_short_way_round_a_lap():
     on = race_track.raised_since(place, lap)
     assert on[:9].all() and on[350:].all() and not on[9:350].any()
     assert not race_track.raised_since(None, lap).any()
+    place = types.SimpleNamespace(facts={"straight_over": [{"xy": [lap[40].tolist(), lap[60].tolist()]}]})
+    assert np.flatnonzero(race_track.raised_since(place, lap)).tolist() == list(range(40, 61))
 
 
 def test_the_profile_stage_takes_the_road_straight_over_a_railway_tunnelled_under_it(tmp_path, monkeypatch):
@@ -466,6 +468,18 @@ def test_a_hillside_on_coarse_heights_is_not_smoothed_back_into_the_fine_stretch
     section_stage.run(job, config.load(), work)
     e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
     assert e.min() > -1e-9 and np.all(np.diff(e[100:]) < 1e-6)  # from the road's 4% to none, and never past it
+
+
+def test_a_bank_leans_on_where_the_heights_are_not_the_road_s_and_over_the_start_line_too():
+    s = np.arange(0.0, 401.0)
+    e = np.where(s < 200, 0.4, 0.2)
+    over = (s >= 180) & (s <= 219)
+    out = sec.leaning_on(s, np.where(over, 0.0, e), over, True)
+    assert out[180] == pytest.approx(0.395, abs=0.001) and out[200] == pytest.approx(0.295, abs=0.01) and np.all(out[~over] == e[~over])
+    over = (s <= 9) | (s >= 390)
+    out = sec.leaning_on(s, np.where(over, 0.0, e), over, True)
+    assert out[0] == pytest.approx(0.3, abs=0.02) and out[395] == pytest.approx(0.25, abs=0.02)
+    assert sec.leaning_on(s, e, np.zeros(401, bool), True) is e
 
 
 def test_the_off_ground_factor_is_nil_on_a_short_bridge_and_eases_back_over_the_ease():

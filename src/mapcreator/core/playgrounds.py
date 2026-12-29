@@ -98,7 +98,7 @@ def settled(found: Iterable[Playground], centre_xy: np.ndarray) -> list[Playgrou
     """The playgrounds near the road, each with the soft ground that's drawn as its shape. None the road runs over."""
     road = shapely.LineString(np.asarray(centre_xy)[:, :2])
     shapely.prepare(road)
-    near = [p for p in found if p.shape.dwithin(road, REACH_M) and not p.shape.intersects(road)]
+    near = [p for p in found if road.dwithin(p.shape, REACH_M) and not road.intersects(p.shape)]
     areas = [replace(p, shape=max(shapely.get_parts(p.shape), key=lambda g: g.area)) for p in near if p.shape.area > 0]
     out: list[Playground] = []
     # The smallest first: of a playground and the one round it, that's the one with the equipment.

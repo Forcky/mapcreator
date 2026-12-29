@@ -163,6 +163,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
             streets += [g for kind in mesh_stage.beside_paths(
                 region, settings, c, sec, section_stage.house_drives(work)).values() for g in kind]
+        if race_track.on_streets(work):
+            records = buildings_core.cut_back(records, building_clear)
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
@@ -428,6 +430,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # place of the building there, and no tree stands in one.
     on_ways = _with(_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone), stops_zone), race_area)
     country, country_meshes, country_summary = _far_country(region, settings, c, dem, frame, attributions)
+    work.write_json(STAGE, FAR_GROUND, country_summary)
     landmark_meshes, landmark_summary, standing = _landmarks(region, settings, job, c, sec, dem, frame, out,
                                                              attributions, on_ways, records, country)
     if standing and footprints:
@@ -1130,6 +1133,7 @@ def _canopy(region, settings: Settings, xy: np.ndarray):
 
 
 CANOPY_KNOWN = 0.97  # of the road, for a canopy model that has gaps to be used
+FAR_GROUND = "far_ground.json"  # its summary: the validate stage warns of what was left out
 HORIZON_CELLS = {"heights": 8, "cover": 32}  # past far_ground.OUT_M: the sources' own copies at 240 m and 320 m
 
 
@@ -1151,7 +1155,7 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         far.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
     except Exception as e:  # noqa: BLE001 - it costs the track its skyline, not the track
         log.warning("no country past the track's edge (%s: %s)", type(e).__name__, e)
-        return None, [], {"source": "unavailable"}
+        return None, [], {"source": "unavailable", "left_out_past_m": 0.0}
     cover = {}
     try:
         classes = worldcover.WorldCover(settings.cache_dir, region.epsg)
@@ -1184,7 +1188,8 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
 
     return Country(country, ground), far_ground.meshes(country, frame), {
         "source": credit.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
-        "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
+        "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}} | (
+        {} if horizon_m else {"left_out_past_m": far_ground.OUT_M})
 
 
 def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Generator, out,

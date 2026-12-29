@@ -391,6 +391,20 @@ def test_a_motorway_s_small_steps_go_and_the_same_ground_on_another_road_stays()
     assert np.allclose(out.z[[0, -1]], prof.z[[0, -1]])
 
 
+def test_a_race_track_keeps_a_deep_hollow_and_loses_a_bridge_kept_as_ground():
+    s = np.arange(0, 601.0)
+    speed, everywhere = np.full(len(s), pf.mend_speed("raceway", None)), np.ones(len(s), bool)
+    hollow = -3.5 * np.exp(-((s - 300) / 30) ** 2)
+    prof = pf.smooth_profile(s, hollow, np.zeros(len(s), bool))
+    assert pf.MEND_G < np.abs(pf.vertical_g(s, prof.z, speed)).max() < pf.MEND_RACE_G
+    assert pf.mend(s, prof, hollow, speed, everywhere, pf.mend_limit("raceway"))[0] is prof
+    assert np.abs(pf.mend(s, prof, hollow, speed, everywhere, pf.mend_limit("trunk"))[1]).max() > 0.5
+    bridge = np.where(np.abs(s - 300) < 6, 3.4, 0.0)
+    prof = pf.mixed_profile(s, bridge, np.zeros(len(s), bool), everywhere)
+    out, _ = pf.mend(s, prof, bridge, speed, everywhere, pf.mend_limit("raceway"))
+    assert np.abs(pf.vertical_g(s, out.z, speed)).max() < 0.25 and np.abs(out.z).max() < 1.0
+
+
 def test_a_mended_motorway_comes_up_to_its_bridge_and_never_lowers_it():
     # Ground older than an overpass: level, with the bridge's two abutments standing up out of it, so the profile climbs
     # sharply to the bridge (Bruce Highway over the Sunshine Motorway, 25 Dec 2026).

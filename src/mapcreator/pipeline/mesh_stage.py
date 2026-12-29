@@ -160,23 +160,25 @@ log = logging.getLogger(__name__)
 PITCH_CLEAR_M = 10.0  # one of the satellite map's cells
 
 
-def _not_pitches(is_water, yards):
+def _not_pitches(is_water, yards, pits=None):
     """The satellite's water less what's on a mapped sports ground: it takes artificial grass for water (a football pitch
-    in Lofoten was a pond, Dec 2026). `yards`: `paved.Roofs`, or None."""
+    in Lofoten was a pond, Dec 2026). `yards`: `paved.Roofs`, or None. `pits`: a race track's pits and paddock
+    (`race_track.pits`), or None, for it takes dark asphalt for water too (Arctic Circle Raceway's paddock)."""
     grounds = [*yards.courts, *yards.ovals] if yards is not None else []
-    if not grounds:
+    dry = [g.buffer(PITCH_CLEAR_M) for g in grounds] + ([pits] if pits is not None else [])
+    if not dry:
         return is_water
-    pitches = shapely.union_all([g.buffer(PITCH_CLEAR_M) for g in grounds])
-    shapely.prepare(pitches)
-    return lambda x, y: is_water(x, y) & ~shapely.contains_xy(pitches, x, y)
+    dry = shapely.union_all(dry)
+    shapely.prepare(dry)
+    return lambda x, y: is_water(x, y) & ~shapely.contains_xy(dry, x, y)
 
 
-def _water(c, rb, dem, settings: Settings, region, extra=None, ground=None, yards=None
+def _water(c, rb, dem, settings: Settings, region, extra=None, ground=None, yards=None, pits=None
            ) -> tuple[list[water_core.WaterBody], np.ndarray]:
     """Lakes, rivers and sea in the terrain corridor, and the terrain's points along their banks: the region's mapped
     water (`Region.waterways`) where it has some, and ESA WorldCover's permanent water class. Water is scenery: a source
     that can't be read is left out. `extra`: the stubs' ground. `ground`: the heights the mapped water goes by, where
-    they aren't the DEM's own. `yards`: as `_not_pitches`."""
+    they aren't the DEM's own. `yards`, `pits`: as `_not_pitches`."""
     corridor, footprint = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)
     water: list[water_core.WaterBody] = []
     if getattr(region, "waterways", None) is not None:
@@ -191,7 +193,7 @@ def _water(c, rb, dem, settings: Settings, region, extra=None, ground=None, yard
         cover = WorldCover(settings.cache_dir, region.epsg)
         cover.load_corridor(c["xy"], TERRAIN_CORRIDOR_M)
         area = corridor.difference(footprint.buffer(0.5))
-        seen = _not_pitches(lambda x, y: cover.classes(x, y) == WATER, yards)
+        seen = _not_pitches(lambda x, y: cover.classes(x, y) == WATER, yards, pits)
         water = water + water_core.bodies(seen, area, dem.sample, known=water)
     except Exception as e:  # noqa: BLE001 - scenery, not the road
         log.warning("no water from WorldCover: unavailable (%s: %s)", type(e).__name__, e)
@@ -444,8 +446,9 @@ def _off_paved(yards, areas) -> tuple[shapely.Geometry | None, shapely.Geometry 
     if yards is None or not areas:
         return None, None
     near = shapely.union_all([shapely.box(*a) for a in areas])
-    ground = [g for g in [*yards.streets, *yards.bare] if g.intersects(near)]
-    paved = ground + [g for g in yards.forecourts if g.intersects(near)]
+    shapely.prepare(near)
+    ground = [g for g in [*yards.streets, *yards.bare] if near.intersects(g)]
+    paved = ground + [g for g in yards.forecourts if near.intersects(g)]
     if not paved:
         return None, None
     streets = shapely.union_all(ground).buffer(-STREET_MIN_M / 2).buffer(STREET_MIN_M / 2 + POST_OFF_PAVED_M)
@@ -732,7 +735,7 @@ def _road_edges(road: dict) -> np.ndarray:
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
                      decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, verge_climb=None,
-                     walls=None, shoulder=None, stays=None):
+                     walls=None, shoulder=None, stays=None, pits=None):
     """The road's ribbon, the stubs (`stubs.build`) and roundabouts (`rb_core.build`), water, and the road, verge, stub,
     ring and terrain meshes for `plan` and `rings`. `crossing`: the roads crossing the route to draw
     (`core.crossing_roads`), kept off the ground the rest takes; what was drawn goes in `crossed["built"]`. `decks`
@@ -743,7 +746,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None.
     `walls` (`retaining_walls.Walls`): the walls the ground stands up behind, or None; what was drawn goes in its
     `records`. `shoulder`: the sealed shoulders' widths per side (`shoulders.widths`), or None. `stays`: what keeps the
-    ground under it beside water on coarse heights (`_stays`), or None where there are none."""
+    ground under it beside water on coarse heights (`_stays`), or None where there are none. `pits`: a race track's pits
+    (`race_track.pits`), or None."""
     ring_pts = rb_core.centres(rings) if rings else None
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
@@ -817,7 +821,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     # the deck's own points hold the ground there.
     carved = bool(decks) and not cut_batters(dem)
     water, bank_points = _water(c, rb, dem, settings, region, extra, decks.ground(dem.sample) if carved else None,
-                                getattr(gmap, "yards", None))
+                                getattr(gmap, "yards", None), pits)
     if decks:  # on fine ground only beside a deck being tried again (`bridges.Decks.tighten`)
         bank_points = decks.clear_of(bank_points, only_tight=not carved)
     water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
@@ -2137,7 +2141,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                            ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
                                                            tunnels=tun, unpainted=unpainted,
                                                            verge_climb=race_track.VERGE_RISE if place is not None else None,
-                                                           walls=walls, shoulder=shoulder, stays=stays)
+                                                           walls=walls, shoulder=shoulder, stays=stays,
+                                                           pits=race_track.pits(place) if place is not None else None)
         closed = None
         if stubs_now or ramps_now:
             # Each stub closed off the stage, and police cars at some of the major closures (`core.stub_closures`),
@@ -2831,7 +2836,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             race_materials |= item.materials
             for name, image in item.textures.items():
                 textures[name] = str(out / f"{name}.png")
-                image.save(textures[name])
+                keep_right.words(region, image, item.words.get(name, ())).save(textures[name])
         race_stats = {k: len(v) for k, v in work.read_json(STAGE, race_track.RECORDS)["records"].items()}
     if gmap is not None and gmap.paved is not None:
         yards = gmap.yards

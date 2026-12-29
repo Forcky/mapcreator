@@ -154,6 +154,10 @@ def kind_of(tags: dict) -> str | None:
 
 
 def is_ford_way(tags: dict) -> bool:
+    """Whether a road is a ford along its whole length. A race circuit never is, whatever the map says (Magny-Cours is
+    tagged as one)."""
+    if tags.get("highway") == "raceway":
+        return False
     return str(tags.get("ford") or "no").strip().lower() not in ("no", "") or tags.get("highway") == "ford"
 
 

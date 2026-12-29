@@ -114,10 +114,11 @@ LANDS = {
                         (-119.0, 35.4), (-121.0, 35.6), (-125.0, 38.5)), _dry_woods((E, E, E, P), tall_m=17.0), STRAW, STUCCO),
     "northwest": Land(((-125.2, 42.0), (-122.0, 42.0), (-121.6, 45.0), (-121.1, 47.2), (-120.8, 49.5), (-125.2, 49.5)),
                       woods.planting((C, C, C, C, D), (C,)), Ground(look=grass.ALPS, bushes=UNDERWOOD, rough_from_m=1850.0)),
-    "desert": Land(((-120.0, 41.9), (-117.0, 42.5), (-112.0, 41.5), (-112.2, 39.5), (-113.7, 37.9), (-113.7, 36.6), (-112.4, 34.6),
-                    (-111.2, 34.4), (-109.6, 33.5), (-107.0, 33.5), (-104.9, 34.5), (-102.5, 31.5), (-101.5, 29.5), (-104.5, 28.8),
-                    (-107.0, 31.0), (-111.2, 31.0), (-115.0, 32.3), (-116.2, 32.4), (-116.2, 33.9), (-118.2, 34.7), (-118.0, 36.0),
-                    (-119.9, 39.3)), _dry_woods((E, E, P), town=(E, E, B, P, FAN)), DESERT_GROUND, STUCCO),
+    "desert": Land(((-120.0, 41.9), (-117.0, 42.5), (-112.0, 41.5), (-112.2, 39.5), (-112.0, 38.65), (-113.7, 37.9),
+                    (-113.7, 36.6), (-112.4, 34.6), (-111.2, 34.4), (-110.5, 34.9), (-108.0, 35.2), (-107.5, 36.3), (-106.0, 35.0),
+                    (-104.9, 34.9), (-104.9, 34.5), (-102.5, 31.5), (-101.5, 29.5), (-104.5, 28.8), (-107.0, 31.0), (-111.2, 31.0),
+                    (-115.0, 32.3), (-116.2, 32.4), (-116.2, 33.9), (-118.2, 34.7), (-118.8, 34.8), (-118.7, 35.7),
+                    (-118.2, 35.6), (-118.0, 36.0), (-119.9, 39.3)), _dry_woods((E, E, P), town=(E, E, B, P, FAN)), DESERT_GROUND, STUCCO),
     # Live oak and juniper
     "texas": Land(((-101.5, 29.5), (-100.5, 28.0), (-97.5, 25.5), (-96.8, 28.0), (-97.0, 31.0), (-97.3, 33.5), (-101.0, 33.5),
                    (-102.5, 31.5)), _dry_woods((E, E, E, E, B), tall=B), replace(STRAW, bushes=woods.DRY_BUSHES), SOUTHERN),
@@ -142,13 +143,18 @@ LANDS = {
                   woods.planting((P, P, P, D, D), (P,)), GREEN, SOUTHERN),
 }
 EAST = Land(((-97.5, 24.0), (-97.5, 49.5), (-66.0, 49.5), (-66.0, 24.0)), woods.planting((D, D, D, D, D, P), (P, P, C)), GREEN, EASTERN)
+WEST_OF = -97.5
 # How high the Rockies' last trees stand, by latitude: New Mexico's, Colorado's, the Beartooth's, Glacier's (round figures).
 TREES_TO = ((35.0, 3650.0), (39.0, 3450.0), (45.0, 2900.0), (48.7, 2050.0))
 
 
 def land(lonlat: tuple[float, float]) -> Land:
+    """The first of LANDS that holds a place. The outlines leave gaps between them: in the West one takes the nearest."""
     at = shapely.Point(lonlat)
-    return next((found for found in LANDS.values() if found.shape.contains(at)), EAST)
+    found = next((found for found in LANDS.values() if found.shape.contains(at)), None)
+    if found is None and lonlat[0] < WEST_OF:
+        found = min(LANDS.values(), key=lambda each: each.shape.distance(at))
+    return found or EAST
 
 
 def _ground(lonlat: tuple[float, float]) -> Ground:

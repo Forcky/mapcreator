@@ -149,7 +149,7 @@ def _vegetation(centre_xy, reach_m: float, settings: Settings):
     return LcdbMap(found, (credit,), elsewhere=PASTURE_CODE if credit is OSM_LAND_COVER else -1)
 
 
-def _grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
+def _grass(centre_xy, reach_m: float, settings: Settings, elevation=None, race: bool = False, along=None):
     from mapcreator.core.lcdb import ground_map
 
     found, credit = _land_cover(centre_xy, settings)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -29,14 +30,14 @@ import numpy as np
 import shapely
 import shapely.ops
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 
 from mapcreator.core import ai_line
 from mapcreator.core.along import Along
 from mapcreator.core.buildings import _Builder
 from mapcreator.core.in_parts import in_parts
 from mapcreator.core.layout import SPAWN_HEIGHT_M
-from mapcreator.core.race import Built, Context, Patch, Venue
+from mapcreator.core.race import Built, Context, Patch, Venue, layouts
 from mapcreator.core.scene import Dummy, Material
 
 ITEM = "pit_lane"
@@ -46,6 +47,7 @@ OLD = re.compile(r"\b(old|former|disused|closed)\b", re.IGNORECASE)
 BIKES = re.compile(r"\b(motor ?cycles?|motor ?bikes?|bikes?)\b", re.IGNORECASE)
 GAP_M = 1.0  # two ways' ends this near each other meet
 MEETS_M = 5.0  # and a lane's end this near the circuit is on it: smoothing moves the circuit a metre or so off OSM's nodes
+ANOTHERS_M = 60.0  # a lane with neither end this near the circuit is another one's: a kart track lies beside many a circuit
 PIECES_MAX = 8  # in one way through the pits
 
 FAST_M = 4.5  # the fast lane, entry and exit: FIM's Standards for Circuits 2024 give a fast lane 3.5 to 5 m
@@ -61,6 +63,9 @@ LIMIT_LINE_M = 0.3  # the limit lines' width, an estimate: in game a line 0.1 m 
 LIMIT_KMH = 40  # Motorsport Australia Circuit Race Standing Regulations 2025, 5.10.1
 PIECE_MIN_M2 = 3.0  # scraps of ground smaller than this are left to the terrain
 SMOOTH_M = 8.0  # the lane's heights are the ground's along it, smoothed this much
+NOTCH_M, NOTCH_DEEP_M = 30.0, 0.6  # a dip no longer than this and at least this deep is a way under the lane, not the lane
+CROSS_M = 20.0  # to the height of another layout's road that crosses it. Rockingham's infield road, made smooth where it
+# climbs to the oval, lies 0.6 m under the way into the pits, which met it with a step.
 BLEND_M = 8.0  # and meet the track's edge height over this distance from it
 
 BOX_MAX = 26
@@ -84,7 +89,11 @@ LEAD_M = 200.0  # of racing line before the entry and past the exit in pit_lane.
 LEAVE_M = 25.0  # the AI starts to turn off this far before the lane's first point
 ON_LANE_M = 15.0  # and is on the drive line this far down it; the same before the exit
 REJOIN_M = 70.0  # back on the racing line this far past the exit: both tracks' rules keep a car to its side for ~75 m
+WIDE_M = 1.5  # further off the racing line than the lane's own end by this, the way to or from it is redrawn (estimate)
 AI_SMOOTH_M = 5.0
+OFF_LAP_M = 15.0  # an end of the lane this far off a layout's lap isn't on it: the AI goes round by the main lap's road
+OFF_LAP_KMH = 120.0  # at this at most (estimate): the racing line has no speeds there
+SHARED_M, SHARED_FOR_M = 1.0, 20.0  # the two laps are one road where they're this near each other for this far
 
 BOARD_M, BOARD_BOTTOM_M, POST_M = 0.6, 1.2, 0.08
 BOARD_OUT_M = 0.7  # from the lane's edge to the board's middle
@@ -173,11 +182,12 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
     """The way through the pits, turned the way the circuit runs beside it: the line along `ways`, joined where they
     share a point and never against a one-way piece, from the circuit back to the circuit. Of several (a second pit
     lane, an exit for motorcycles alone) the one the start line is beside, then the cars', then the longest. None where
-    the ways don't make one line and none of them comes back to the circuit."""
-    pieces = _pieces(ways)
+    the ways don't make one line and none of them comes back to the circuit, or where it's the pit lane of a circuit
+    beside this one (`ANOTHERS_M`)."""
+    route = Line(loop_xy)
+    pieces = _pieces(ways, route)
     if not pieces:
         return None
-    route = Line(loop_xy)
     paths = []
 
     def go(path, nodes):
@@ -199,6 +209,8 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
         if (route.way[np.clip(at.astype(int), 0, len(route.t) - 1)] * line.way[i]).sum() < 0:
             xy = xy[::-1]
         (a, b), off = route.locate(*xy[[0, -1]].T)
+        if np.abs(off).min() > ANOTHERS_M:
+            continue
         ends = int((np.abs(off) <= MEETS_M).sum())
         beside = start_m is not None and (start_m - a) % route.length <= (b - a) % route.length
         score = (ends, beside, -sum(p[1] for p in path), round(line.length, 1), xy.tolist())
@@ -209,9 +221,10 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
     return best[1] if best is not None and (best[0][0] == 2 or best[2] == len(whole)) else None
 
 
-def _pieces(ways: list[dict]) -> list[tuple[int, int, np.ndarray, bool]]:
+def _pieces(ways: list[dict], route: Line) -> list[tuple[int, int, np.ndarray, bool]]:
     """The ways cut where another one's end meets them: (from, to, xy, for motorcycles alone), each way it may be
-    driven. A place where ends lie within GAP_M is one number."""
+    driven. A place where ends lie within GAP_M is one number. A way with an end off the circuit is cut where it first
+    meets the circuit, too: Anglesey's pit lane begins on another circuit and crosses this one."""
     lines = [(np.asarray(w["xy"], dtype=float), w.get("tags") or {}) for w in ways if len(w["xy"]) > 1]
     if not lines:
         return []
@@ -225,6 +238,10 @@ def _pieces(ways: list[dict]) -> list[tuple[int, int, np.ndarray, bool]]:
         return len(places) - 1
 
     ends = [place(xy[i]) for xy, _ in lines for i in (0, -1)]
+    for xy, _ in lines:
+        off = np.abs(route.locate(*xy.T)[1])
+        on = np.flatnonzero(off <= GAP_M)
+        ends += [place(xy[on[i]]) for i in (0, -1) if len(on) and off[i] > MEETS_M]
     out = []
     for k, (xy, tags) in enumerate(lines):
         near = np.array([[np.hypot(*(p - places[e])) <= GAP_M for p in xy[1:-1]] for e in sorted(set(ends))])
@@ -353,12 +370,35 @@ def _work_width(drive: Line, side: float, ground: shapely.Geometry) -> np.ndarra
 
 # -- the ground --------------------------------------------------------------------------------------------------------
 
-def _heights(found: Lane, ctx: Context):
-    """(e, n) -> metres: level across the lane at its smoothed height along, and the track's at the track's edge."""
+def _over_notches(t: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """The heights `h` along a lane, carried straight over any notch NOTCH_DEEP_M deep that rises again within NOTCH_M.
+    Heights measured from the air see into the mouth of a tunnel: Hampton Downs' pit lane crosses one, whose 3.4 m
+    notch left its first two pit boxes on a 12% slope. A pit lane has no such dip of its own."""
+    if len(t) < 3:
+        return h
+    step = float(np.median(np.diff(t)))
+    n = 2 * int(round(NOTCH_M / 2 / step)) + 1
+
+    def filled(a):  # the lowest of the highest nearby: the same on any slope or crest, level across a dip
+        return minimum_filter1d(maximum_filter1d(a, n, mode="nearest"), n, mode="nearest")
+
+    trend = gaussian_filter1d(filled(h), NOTCH_M / step, mode="nearest")  # so a notch in a slope has level shoulders
+    low, out = filled(h - trend) - (h - trend), h.copy()
+    for a, b in _runs(low > 0.05):
+        if low[a:b + 1].max() >= NOTCH_DEEP_M:
+            a, b = max(a - 1, 0), min(b + 1, len(h) - 1)
+            out[a:b + 1] = np.interp(t[a:b + 1], (t[a], t[b]), (h[a], h[b]))
+    return out
+
+
+def _heights(found: Lane, ctx: Context, links: Sequence[Patch] = ()):
+    """(e, n) -> metres: level across the lane at its smoothed height along, and the track's at the track's edge.
+    `links`: the roads of other layouts that cross the lane, whose height it takes there, coming to it over CROSS_M."""
     drive = found.drive
     along = np.asarray(ctx.ground(*drive.xy.T), dtype=float)
     good = np.isfinite(along)
     along = np.interp(drive.t, drive.t[good], along[good]) if good.any() else np.zeros(len(drive.t))
+    along = _over_notches(drive.t, along)
     along = gaussian_filter1d(along, SMOOTH_M, mode="nearest")
     route = Line(ctx.xy)
     s = ctx.s - ctx.s[0]
@@ -376,7 +416,11 @@ def _heights(found: Lane, ctx: Context):
         edge = np.interp(at, s, ctx.z) - fall * np.minimum(np.abs(off), half)
         w = np.clip((np.abs(off) - half) / BLEND_M, 0.0, 1.0)
         w = w * w * (3 - 2 * w)
-        return (edge * (1 - w) + level * w).reshape(shape)
+        out = (edge * (1 - w) + level * w).reshape(shape)
+        for link in links:
+            near = np.clip(1 - shapely.distance(link.outline, shapely.points(e, n)) / CROSS_M, 0.0, 1.0)
+            out = out + near * near * (3 - 2 * near) * (link.height(e, n) - out)
+        return out
 
     return height
 
@@ -385,7 +429,10 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
     found = lane(venue, ctx)
     if found is None:
         return []
-    drive, (a, b), height = found.drive, found.limits, _heights(found, ctx)
+    drive, (a, b) = found.drive, found.limits
+    crossing = [w for w in venue.role("link") if drive.geom.intersects(shapely.LineString(w["xy"]))]
+    height = _heights(found, ctx, [p for p in layouts.patches(venue, ctx) if p.outline.intersects(drive.geom)]
+                      if crossing else ())
     # Cut square across the lane at the limit lines; what's past them goes to the nearer end.
     band = drive.part(a, b).buffer(WORK_REACH_M + LANE_M, cap_style="flat")
     pieces = {"entry": [], "exit": []}
@@ -599,10 +646,42 @@ def build(records: list[dict], ctx: Context) -> Built:
         meshes.append(parts.mesh("PIT_BOARDS", BOARDS))
     zone = shapely.unary_union([shapely.Polygon(head["outline"]).buffer(0),
                                 *[shapely.Point(c).buffer(0.5) for c in spots]])
-    return Built(meshes, materials(), _textures(), records, zone)
+    return Built(meshes, materials(), _textures(), records, zone,
+                 words={BOARDS: [(0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 1.0, 0.5)]})
 
 
 # -- one layout --------------------------------------------------------------------------------------------------------
+
+def _round(ring: Line, end: np.ndarray, ctx: Context, leaving: bool, race, bridge) -> Line | None:
+    """The way between a layout's lap and an end of the pit lane that isn't on it: along the main lap, which has it. From
+    the racing line LEAD_M before the two laps part, or to it as far past where they meet, and on past the lane's end.
+    None where the lane does end on the layout's own lap. Cadwell Park's Club Circuit misses the way into the pits, and
+    its AI's line cut 400 m over the grass."""
+    if ctx.loop is None:
+        return None
+    own = Line(ctx.xy)
+    if abs(float(own.locate(*end)[1][0])) <= OFF_LAP_M:
+        return None
+    loop = Line(ctx.loop.xy)
+    at, off = (float(x[0]) for x in loop.locate(*end))
+    if abs(off) > OFF_LAP_M:
+        return None
+    way = 1.0 if leaving else -1.0  # which way round the main lap the layout's own is looked for
+    t = np.arange(0.0, loop.length, 1.0)
+    shared = np.abs(own.locate(*loop.at((at + way * t) % loop.length).T)[1]) <= SHARED_M
+    runs = [i for i, j in _runs(shared) if j - i >= SHARED_FOR_M]
+    if not runs:
+        return None
+    meets = runs[0] + SHARED_FOR_M / 2  # metres round the main lap from the lane's end
+    beyond = LEAVE_M + REJOIN_M
+    main = loop.at((at + way * np.arange(meets, -beyond, -1.0)) % loop.length)  # from where the laps meet to past the lane
+    d = float(ring.locate(*main[:1].T)[0][0])
+    if leaving:
+        main, lap = main[::-1], race(d + REJOIN_M, d + REJOIN_M + LEAD_M)
+        return Line(np.vstack([main, bridge(main, lap), lap]))
+    lap = race(d - LEAVE_M - LEAD_M, d - LEAVE_M)
+    return Line(np.vstack([lap, bridge(lap, main), main]))
+
 
 def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> ai_line.AiLine:
     """`ai/pit_lane.ai`: the racing line to the entry, the drive line, and the racing line again past the exit, with
@@ -616,7 +695,6 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
     def race(d0, d1):
         return ring.at(np.arange(d0, d1, 1.0) % ring.length)
 
-    before, after = race(a - LEAD_M, a - LEAVE_M), race(b + REJOIN_M, b + REJOIN_M + LEAD_M)
     on = drive.at(np.arange(ON_LANE_M, drive.length - ON_LANE_M, 1.0))
 
     def bridge(p, q):
@@ -628,7 +706,30 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
         return ((2 * u**3 - 3 * u**2 + 1) * p0 + (u**3 - 2 * u**2 + u) * v0 + (3 * u**2 - 2 * u**3) * p1
                 + (u**3 - u**2) * v1)
 
-    raw = Line(np.vstack([before, bridge(before, on), on, bridge(on, after), after]))
+    def joined(p, q, leaving):
+        """`bridge`. Where that swings wide of a bend, the lane to its very end, then along the racing line, closing on
+        it evenly: past Cadwell Park's pits the Club Circuit turns back on itself, and the bridge ran up the bank
+        outside the hairpin."""
+        out, line = bridge(p, q), ends[leaving]
+        if np.abs(line.locate(*out.T)[1]).max() <= np.abs(line.locate(*on[[-1 if leaving else 0]].T)[1])[0] + WIDE_M:
+            return out
+        rest = drive.at(np.arange(0.0, ON_LANE_M, 1.0) if not leaving else
+                        np.arange(drive.length - ON_LANE_M, drive.length + 0.5, 1.0))
+        d, off = (float(x[0]) for x in line.locate(*drive.xy[[-1 if leaving else 0]].T))
+        far = REJOIN_M if leaving else -LEAVE_M
+        u = np.linspace(0.0, 1.0, int(abs(far)) + 1)[1:-1]
+        t = (d + u * far) % line.length
+        out = line.at(t) + line.normal(t) * (off * (1 - u * u * (3 - 2 * u)))[:, None]
+        return np.vstack([rest, out] if leaving else [out[::-1], rest])
+
+    # The road each end of the lane is on: the layout's own lap, or the way between them along the main lap.
+    ways = [_round(ring, end, ctx, leaving, race, bridge) for end, leaving in ((drive.xy[0], False), (drive.xy[-1], True))]
+    ends = [way or ring for way in ways]
+    before = race(a - LEAD_M, a - LEAVE_M) if ways[0] is None else ways[0].at(
+        np.arange(0.0, float(ways[0].locate(*drive.xy[:1].T)[0][0]) - LEAVE_M, 1.0))
+    after = race(b + REJOIN_M, b + REJOIN_M + LEAD_M) if ways[1] is None else ways[1].at(
+        np.arange(float(ways[1].locate(*drive.xy[-1:].T)[0][0]) + REJOIN_M, ways[1].length, 1.0))
+    raw = Line(np.vstack([before, joined(before, on, False), on, joined(on, after, True), after]))
     # Smoothed, but for its ends, which lie on the racing line.
     smooth = gaussian_filter1d(raw.xy, AI_SMOOTH_M, axis=0, mode="nearest")
     hold = np.clip((np.minimum(raw.t, raw.length - raw.t) - 20.0) / 20.0, 0.0, 1.0)[:, None]
@@ -644,6 +745,8 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
     first, last = float(raw.locate(*on[:1].T)[0][0]), float(raw.locate(*on[-1:].T)[0][0])
     own = np.interp(ring.locate(*fine.xy.T)[0], np.append(racing.length, racing.lap) * ring.length / racing.lap,
                     np.append(racing.extra[:, 0], racing.extra[0, 0]))
+    off_lap = np.abs(ring.locate(*fine.xy.T)[1]) > OFF_LAP_M  # on the main lap's road: as fast as its bends allow
+    own = np.where(off_lap, OFF_LAP_KMH / 3.6, own)
     slow = (fine.t >= first) & (fine.t <= last)
     v = np.where(slow, LIMIT_KMH / 3.6, own)
     v = np.minimum(v, ai_line.speed_profile(fine.t, curvature, grade))
@@ -676,7 +779,7 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
     k = np.clip(np.searchsorted(racing.length * ring.length / racing.lap, ring.locate(*xy.T)[0]) - 1, 0, None)
     in_lane = (t > first - ON_LANE_M) & (t < last + ON_LANE_M)
     for col in (5, 6):
-        extra[:, col] = np.where(in_lane, FAST_M / 2, racing.extra[k, col])
+        extra[:, col] = np.where(in_lane | (np.interp(t, fine.t, off_lap) > 0), FAST_M / 2, racing.extra[k, col])
     extra[:, 8] = np.sign(of(curvature))
     extra[:, 9:12] = normal
     extra[:, 12] = np.append(seg, seg[-1])
