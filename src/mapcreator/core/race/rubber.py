@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter1d
 
-from mapcreator.core.race import Built, Context
+from mapcreator.core.race import OVERHEAD_M, Built, Context
 from mapcreator.core.scene import Material, Mesh
 
 ITEM = "rubber"
@@ -78,6 +78,7 @@ def layout(ctx: Context, lay) -> Built:
     across = np.clip(np.linspace(WIDTH_M / 2, -WIDTH_M / 2, COLUMNS)[None], -room[:, 1:], room[:, :1])
     points = xy[:, None] + across[..., None] * left[:, None]
     h = np.asarray(ctx.ground(points[..., 0].ravel(), points[..., 1].ravel()), dtype=float)
+    h[h > np.repeat(lapped(line.pos[:, 1]) + ctx.frame.h0, COLUMNS) + OVERHEAD_M] = np.nan  # under a bridge: none there
     uv = np.stack([0.5 - across / WIDTH_M, np.broadcast_to(dark[:, None], across.shape)], axis=-1)
     uv = 0.01 + 0.98 * uv  # the texture repeats: its two ends mustn't blend
     pos = np.array([ctx.frame.to_ac(a, b, z + LIFT_M) for (a, b), z in zip(points.reshape(-1, 2), h)])

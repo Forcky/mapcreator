@@ -76,12 +76,12 @@ def test_a_loop_rolled_starts_elsewhere_and_stays_the_same_loop():
 
 
 def test_a_loop_meets_itself_at_a_shared_place_or_a_crossing_and_an_oval_never():
-    assert circuit.meets_itself(ring()) is None and circuit.meets_itself(block()) is None
+    assert circuit.crosses_itself(ring()) == circuit.crosses_itself(block()) == ([], [])
     eight = np.array([[0, 0], [100, 100], [200, 0], [200, 100], [100, 0], [0, 100], [0, 0]], float)
-    along, earlier = circuit.meets_itself(eight)
+    along, earlier = circuit.crosses_itself(eight)[0][0]
     assert along > earlier
     shared = np.array([[0, 0], [100, 0], [200, 50], [200, -50], [100, 0], [50, -80], [0, 0]], float)
-    along, earlier = circuit.meets_itself(shared)
+    along, earlier = circuit.crosses_itself(shared)[0][0]
     assert earlier == pytest.approx(100.0) and along > 200
 
 

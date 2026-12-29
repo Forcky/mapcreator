@@ -19,8 +19,8 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
-from mapcreator.core import (ai_line, centreline, ground_patches, package, pit_boxes, race, section, stub_closures,
-                             tunnels, validate)
+from mapcreator.core import (ai_line, centreline, crossings, ground_patches, package, pit_boxes, race, section,
+                             stub_closures, tunnels, validate)
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
@@ -49,7 +49,8 @@ MEETS_M = 0.5  # a node this near the route's line is on it
 # Not the ripple strips, which are laid on it.
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
 # The roads under and over the route (`core.crossing_roads`), and the kerbs of its own bridges, with parapets already.
-CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X", "1ROAD_BK")
+BRIDGE_KERB = "1ROAD_BK"
+CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X", BRIDGE_KERB)
 TUNNEL_WALL_M = 1.0  # what a tunnel's wall and its portal take beyond the ground inside it
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
@@ -475,6 +476,16 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
 STRAIGHT_ON = ("raised_since", "straight_over")
 
 
+def levels(route: osm_graph.Route) -> np.ndarray | None:
+    """Each of the route's segments' level among the roads it crosses (`crossings.level`), for a race track whose lap is
+    known to pass over itself on a bridge (the venue's `over_itself`). None for any other route, which can't: on coarse
+    heights both roads come out at one level."""
+    way = circuit_way(route)
+    if way is None or "over_itself" not in venues.load(way):
+        return None
+    return np.array([crossings.level(w["tags"]) for w in route.ways])[np.asarray(route.seg_way, dtype=int)]
+
+
 def raised_since(place: race.Venue | None, xy: np.ndarray, keys: Sequence[str] = STRAIGHT_ON) -> np.ndarray:
     """The centreline's stations where the heights aren't the lap's: earth moved since it was last raced (Longford's flood
     levee, and a highway's embankment), from the venue's `raised_since`, or a bridge or a tunnel that the survey didn't
@@ -570,17 +581,19 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
     return shapely.union_all(shapely.make_valid(quads))
 
 
+def _outline(meshes: list, frame) -> shapely.Geometry:
+    tri = [np.column_stack(frame.from_ac(m.positions.astype(float))[:2])[m.triangles] for m in meshes]
+    return shapely.union_all(shapely.make_valid(shapely.polygons(np.concatenate(tri))))
+
+
 def _crossing(meshes: list, frame) -> shapely.Geometry | None:
     """The outline of the roads drawn under or over the route, of its own bridges' kerbs (`CROSSING_ROADS`), and of its
     tunnels with TUNNEL_WALL_M round them: a tunnel's own walls stand where a barrier would."""
-    def outline(ms):
-        tri = [np.column_stack(frame.from_ac(m.positions.astype(float))[:2])[m.triangles] for m in ms]
-        return shapely.union_all(shapely.make_valid(shapely.polygons(np.concatenate(tri))))
-
     inside = set(tunnels.inside_meshes([m.name for m in meshes]))
     roads = [m for m in meshes if m.name.startswith(CROSSING_ROADS)]
     boxes = [m for m in meshes if m.name in inside]
-    found = ([outline(roads)] if roads else []) + ([outline(boxes).buffer(TUNNEL_WALL_M)] if boxes else [])
+    found = ([_outline(roads, frame)] if roads else []) + (
+        [_outline(boxes, frame).buffer(TUNNEL_WALL_M)] if boxes else [])
     return shapely.union_all(found) if found else None
 
 
@@ -600,11 +613,13 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
     for w in place.role("link"):  # another layout's road may lead further off
         lo, hi = np.min(w["xy"], axis=0) - LINK_REACH_M, np.max(w["xy"], axis=0) + LINK_REACH_M
         areas.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])))
+    kerbs = [m for m in meshes if m.name.startswith(BRIDGE_KERB)]
     return race.Context(
         s=s, xy=xy, z=c["z"], heading=c["heading"], curvature=c["curvature"], half_left=sec["half_left"],
         half_right=sec["half_right"], slope_left=sec["slope_left"], slope_right=sec["slope_right"], frame=frame,
         ground=TopSurface(meshes, frame, areas, prefixes=GROUND_PREFIXES), start_m=start,
         tarmac=road, road=road, finish_m=finish_m(place, xy), crossing=_crossing(meshes, frame),
+        bridge_kerbs=_outline(kerbs, frame) if kerbs else None,
         corners=race.corners(s, c["curvature"], start, is_closed(xy)))
 
 

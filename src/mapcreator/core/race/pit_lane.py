@@ -37,7 +37,7 @@ from mapcreator.core.along import Along
 from mapcreator.core.buildings import _Builder
 from mapcreator.core.in_parts import in_parts
 from mapcreator.core.layout import SPAWN_HEIGHT_M
-from mapcreator.core.race import Built, Context, Patch, Venue, layouts
+from mapcreator.core.race import OVERHEAD_M, Built, Context, Patch, Venue, layouts
 from mapcreator.core.scene import Dummy, Material
 
 ITEM = "pit_lane"
@@ -101,6 +101,7 @@ SEAL_IN_M = 1.4  # its middle stays this far inside the tarmac: half a wide car 
 SEAL_REACH_M = 6.0  # where there's tarmac that wide no further off than this: a lane may leave the road over grass
 SEAL_EASE_M = 6.0  # it eases over to it, this smoothly
 SEAL_TRIES, SEAL_PUSH, SEAL_NEAR_M = 40, 2.0, 0.05  # rounds at most, how hard one may push, and near enough
+DECK_M = 60.0  # a bridge over the lane is no wider than this along it (estimate)
 OFF_LAP_M = 15.0  # an end of the lane this far off a layout's lap isn't on it: the AI goes round by the main lap's road
 OFF_LAP_KMH = 120.0  # at this at most (estimate): the racing line has no speeds there
 SHARED_M, SHARED_FOR_M = 1.0, 20.0  # the two laps are one road where they're this near each other for this far
@@ -783,6 +784,17 @@ def _on_seal(xy: np.ndarray, free: np.ndarray, sealed: shapely.Geometry | None) 
     return at
 
 
+def _overhead(t: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """Where the top of the ground along a line steps up by OVERHEAD_M and back down within DECK_M: a bridge over it."""
+    out = np.zeros(len(h), dtype=bool)
+    step = np.diff(h, append=h[-1])
+    for i in np.flatnonzero(step > OVERHEAD_M):
+        down = np.flatnonzero((step[i:] < -OVERHEAD_M) & (t[i:] - t[i] <= DECK_M))
+        if len(down):
+            out[i + 1:i + down[0] + 1] = True
+    return out
+
+
 def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> ai_line.AiLine:
     """`ai/pit_lane.ai`: the racing line to the entry, the drive line, and the racing line again past the exit, with
     points as far apart as the racing line's."""
@@ -838,7 +850,7 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
     heading = np.unwrap(np.arctan2(fine.way[:, 1], fine.way[:, 0]))
     curvature = gaussian_filter1d(np.gradient(heading, fine.t), 2.0)
     h = np.asarray(ctx.ground(*fine.xy.T), dtype=float)
-    good = np.isfinite(h)
+    good = np.isfinite(h) & ~_overhead(fine.t, h)
     h = np.interp(fine.t, fine.t[good], h[good])
     grade = np.gradient(gaussian_filter1d(h, 2.0), fine.t)
     # The racing line's own speeds on the racing line, the limit in the lane, and braking down to it in between.

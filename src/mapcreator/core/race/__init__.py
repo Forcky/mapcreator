@@ -96,6 +96,10 @@ class Corner:
     turn_deg: float
 
 
+OVERHEAD_M = 2.0  # the top of the ground this far over the road is another road's: a bridge over it, the lap's own at
+# PF International
+
+
 @dataclass
 class Patch:
     """Ground other than the road, cut into the terrain and joined to the road's edge by the mesh stage."""
@@ -155,6 +159,7 @@ class Context:
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
     finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
     crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, and its bridges' kerbs
+    bridge_kerbs: shapely.Geometry | None = None  # its own bridges' kerbs alone, with their walls on them
     bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
     # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
     sealed: shapely.Geometry | None = None  # the track stage only: the road and every sealed patch the mesh stage cut

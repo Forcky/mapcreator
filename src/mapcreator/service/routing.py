@@ -218,7 +218,8 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
              rings: Sequence[dict] = (), names: Sequence[str | None] | None = None,
              tunnels: Sequence[tuple[float, float]] = (), points_xy: np.ndarray | None = None,
              access: Sequence[dict] = (), fords: int = 0, soft: Sequence[dict] = (), *,
-             circuit: bool = False, classes: Sequence[str | None] | None = None) -> RoutePreview:
+             circuit: bool = False, classes: Sequence[str | None] | None = None,
+             levels: np.ndarray | None = None) -> RoutePreview:
     """The preview for the page; `xy` is the same line in the region's metres, to measure any road driven twice.
     `rings`: the roundabouts it drives, as `roundabouts.preview_notes` takes them (`from_m`, `to_m` along `xy`,
     `radius_m`). `names`: the road each segment of `xy` is on, where the router says (`route_stage.u_turn`).
@@ -227,8 +228,8 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
     on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
     through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`).
     `circuit`: the route goes round a loop, refused as the build refuses one (`_refuse_circuit`). `classes`: the class
-    of road each segment is on."""
-    out = _checked(lon, lat, length_m, xy, rings, names, tunnels, points_xy, access, fords, soft, circuit)
+    of road each segment is on. `levels`: which of them pass over others, where a circuit may (`race_track.levels`)."""
+    out = _checked(lon, lat, length_m, xy, rings, names, tunnels, points_xy, access, fords, soft, circuit, levels)
     if rings and not circuit:
         out["rings"] = [[round(float(r["from_m"]), 1), round(float(r["to_m"]), 1)] for r in rings]
     if classes and not circuit:
@@ -258,7 +259,8 @@ def _main_name(names: Sequence[str | None], xy: np.ndarray) -> str | None:
 
 def _checked(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray, rings: Sequence[dict],
              names: Sequence[str | None] | None, tunnels: Sequence[tuple[float, float]], points_xy: np.ndarray | None,
-             access: Sequence[dict], fords: int, soft: Sequence[dict], circuit: bool) -> RoutePreview:
+             access: Sequence[dict], fords: int, soft: Sequence[dict], circuit: bool,
+             levels: np.ndarray | None) -> RoutePreview:
     """`_preview` without the notes on roundabouts: the line, its other notes, and why no build accepts it."""
     out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
                          "length_m": round(float(length_m), 1)}
@@ -271,7 +273,7 @@ def _checked(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
     if access or fords or soft:
         out["tracks"] = track_notes(lon, lat, xy, access, fords, soft)
     if circuit:
-        _refuse_circuit(out, lon, lat, length_m, xy, [(r["from_m"], r["to_m"]) for r in rings], names, points_xy)
+        _refuse_circuit(out, lon, lat, length_m, xy, [(r["from_m"], r["to_m"]) for r in rings], names, points_xy, levels)
         return out
     # Too short for the start and finish gates: refused before anything else, as the build's route stage does.
     if length_m < route_stage.MIN_LENGTH_M:
@@ -308,7 +310,7 @@ def _checked(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
 
 def _refuse_circuit(out: RoutePreview, lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray,
                     rings: Sequence[tuple[float, float]], names: Sequence[str | None] | None,
-                    points_xy: np.ndarray | None) -> None:
+                    points_xy: np.ndarray | None, levels: np.ndarray | None) -> None:
     """Add to a circuit's preview why no build accepts it, if none does: the route stage's checks of a loop, in its
     order (`route_stage.refusal`). They read the loop started in the middle of its longest segment, so that a turn back
     at the person's first point, where the line starts and ends, is seen like any other; distances are still given from
@@ -353,11 +355,11 @@ def _refuse_circuit(out: RoutePreview, lon: Sequence[float], lat: Sequence[float
     if u is not None:
         refuse(back_at(ls[u]), route_stage.u_turn_message(back_at(ls[u])))
         return
-    met = circuit_core.meets_itself(line)
-    if met is not None:
-        refuse(back_at(met[0]), route_stage.meets_itself_message())
+    meets, over = circuit_core.crosses_itself(line, levels[segment] if levels is not None else None)
+    if meets:
+        refuse(back_at(meets[0][0]), route_stage.meets_itself_message())
         return
-    beside = route_stage.alongside(line, closed=True)
+    beside = route_stage.alongside(line, closed=True, over=over)
     if beside is not None:
         along_m = back_at(ls[beside[0]])
         refuse(along_m, route_stage.alongside_message(along_m, back_at(beside[1])))
@@ -477,7 +479,8 @@ class DevRouter:
                        route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
                        route_stage.route_access_spans(route), route_stage.ford_count(route),
                        route_stage.route_soft_spans(route), circuit=circuit,
-                       classes=[route.ways[w]["tags"].get("highway") for w in route.seg_way])
+                       classes=[route.ways[w]["tags"].get("highway") for w in route.seg_way],
+                       levels=race_track.levels(route) if circuit else None)
         if circuit and not out.keys() & {"too_short", "turns_back"}:
             found = race_track.layouts_on(route_stage.started(route, graph, to_xy, tracks)[0], tracks, to_xy)
             if found is not None:
