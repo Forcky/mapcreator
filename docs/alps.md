@@ -28,6 +28,7 @@ All the heights are read from Mapterhorn's tiles, which have the ground within 0
 `regions/alps.py` has a rough line round the mountains, drawn by eye.
 
 - **In the mountains:** spruce and larch, houses of render, or of dark timber over a rendered ground floor, under low, broad roofs, and from 1,800 m up open land is alpine meadow, with grey scree and rock.
+- **Cobbles** are drawn where they're mapped (`core/cobbles.py`), as on the old road up the Gotthard, the Tremola. They drive like asphalt.
 - **Outside them:** mixed woods, green fields, and rendered houses under steep tiled roofs.
 
 Shares and shapes are estimates. There's no snow outside the game's own winter, though the high passes are shut under it for half the year.
@@ -35,5 +36,4 @@ Shares and shapes are estimates. There's no snow outside the game's own winter, 
 ## What isn't drawn
 
 - The stone blocks and concrete posts at the edge of old pass roads. They have steel guard rail, or none.
-- Cobbles. The old road up the Gotthard, the Tremola, is asphalt here.
 - The open side of an avalanche gallery. It's a closed tunnel here.

@@ -42,6 +42,7 @@ from mapcreator.core import between_roads, circuit, coarse_ground, combined, fur
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
+from mapcreator.core import field_edges
 from mapcreator.core import mapped_fences as mapped_core
 from mapcreator.core import paved as paved_core
 from mapcreator.core import streets as streets_core
@@ -125,6 +126,8 @@ GATES = "gates.json"
 FENCES = "fences.json"
 # The mapped fences, walls and hedges as built (`core.mapped_fences`): their lines, and how much of each kind there is.
 MAPPED_FENCES = "mapped_fences.json"
+# The lines of the hedges, walls and fences made up along fields (`core.field_edges`), which trees and bushes keep off.
+FIELD_EDGES = "field_edges.json"
 # The parking bays, yellow lines and parking signs as drawn (`core.parking`): each post, or why it isn't drawn.
 PARKING = "parking.json"
 # The lane lines and arrows as painted (`core.lane_marks`): each stretch, or why it isn't painted.
@@ -842,6 +845,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         deck_kw = deck_kw | {"lanes": np.logical_or.reduce(no_centre)}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
         deck_kw = deck_kw | {"shade": tunnels.shade()}
+    if "paving" in sec:  # setts, blocks and bricks (`core.cobbles`)
+        deck_kw = deck_kw | {"paving": sec["paving"]}
     shoulder_meshes = []
     if shoulder is not None:  # sealed shoulders in the verge, but where a kerb, a bridge or a side road's mouth is
         away = decks.cut(cut) if decks else cut
@@ -1125,6 +1130,8 @@ def _road_wear(work: WorkDir, job: Job, c, sec, rb, frame: LocalFrame, runs: lis
         clear |= rb_core.cam_mask(rings, s)
     if crossings is not None:
         clear |= crossings["L"] & crossings["R"]
+    if "paving" in sec:
+        clear |= np.asarray(sec["paving"]) > 0
     nothing = np.zeros(n, bool)
     kerbed = np.maximum(sec["kerb_left"], sec["kerb_right"]) > 0 if "kerb_left" in sec else nothing
     return road_wear.build(
@@ -1777,20 +1784,29 @@ def mapped_fences(region, settings: Settings, c, sec) -> tuple[list, shapely.Geo
     return [f for f in found if near.intersects(f.line)], near
 
 
+def field_edge_lines(work: WorkDir) -> list[shapely.LineString]:
+    """The hedges, walls and fences made up along fields (`core.field_edges`), as the mesh stage planned them."""
+    if not (work.stage(STAGE) / FIELD_EDGES).exists():
+        return []
+    return [shapely.LineString(line) for line in work.read_json(STAGE, FIELD_EDGES)["lines"]]
+
+
 def court_fences(region, settings: Settings, c, mapped: list) -> list:
     """The fences round the tennis courts beside the route that have none `mapped` (`core.sports_grounds.fences`)."""
     return sports_grounds.fences(mapped_sports_grounds(region, settings, c["xy"]), [f.line for f in mapped])
 
 
 def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, state: str, meshes: list, *, zones: list,
-                   blocked: np.ndarray, yards: list = ()) -> tuple[mapped_core.Built, list]:
+                   blocked: np.ndarray, yards: list = (), gmap=None) -> tuple[mapped_core.Built, list]:
     """The fences, walls and hedges mapped beside the route (`core.mapped_fences`), on the ground as built, and the
     post-and-wire ones as `fences.Run`s. `kerbs`: the kerbs and footpaths as built, or None; `state`: the police cars' code;
     `zones` and `blocked` as `_fences` has them; `yards`: the lines of those made up between houses (`core.yard_fences`),
-    built with the mapped ones, as tennis courts' are. What can't be read costs the fences, not the track."""
+    built with the mapped ones, as tennis courts' are, and those along fields (`core.field_edges`), which `gmap`'s ground
+    classes find. What can't be read costs the fences, not the track."""
     found, corridor = mapped_fences(region, settings, c, sec)
     courts = court_fences(region, settings, c, found)
-    if not (found or yards or courts):
+    fields = getattr(region, "field_edges", None) if gmap is not None and len(gmap) else None
+    if not (found or yards or courts or fields):
         return mapped_core.Built(), []
     footprints = []
     if region.buildings is not None:
@@ -1798,6 +1814,11 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
             footprints = region.buildings(reach.scenery_box(c["xy"]), settings)
         except Exception as e:  # noqa: BLE001 - nor do the buildings
             log.warning("mapped fences not matched to the buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
+    along = []
+    if fields is not None:
+        edges = fields(tuple(c["xy"][len(c["xy"]) // 2]))
+        along = field_edges.plan(c, sec, edges, gmap.classes, found, footprints, blocked)
+        found = [*found, *along]
     settled = mapped_core.settled(found, c["xy"], footprints, state) + [mapped_core.made_up(line, state) for line in yards]
     settled += [mapped_core.round_a_court(line, sports_grounds.FENCE_M) for line in courts]
     if not settled:
@@ -1811,6 +1832,7 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
     placed, stats = mapped_core.placed(settled, c, sec, verge, shapely.unary_union(zones) if zones else None, blocked)
     built = mapped_core.build(placed, frame, _TopNear(meshes, frame, ("1GRASS",)))
     built.stats = stats | built.stats
+    built.fields = [np.round(shapely.get_coordinates(f.line), 2).tolist() for f in along]
     return built, mapped_core.wires(placed, c)
 
 
@@ -2599,6 +2621,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Fences between the road and the paddocks beside it (`core.fences`), clear of everything that meets the road.
     (out / FENCES).unlink(missing_ok=True)
     (out / MAPPED_FENCES).unlink(missing_ok=True)
+    (out / FIELD_EDGES).unlink(missing_ok=True)
     no_fence = np.zeros(len(c["s"]), bool)
     for key in ("bridge", "tunnel"):
         no_fence |= np.asarray(c[key], bool) if key in c else False
@@ -2630,9 +2653,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if place is None:
         mapped, wires = _mapped_fences(
             region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, jurisdiction, meshes,
-            blocked=off_ground, yards=section_stage.yard_fences(work), zones=not_here + [w.polygon for w in water] + (
+            blocked=off_ground, yards=section_stage.yard_fences(work), gmap=gmap, zones=not_here + [w.polygon for w in water] + (
                 [streets_beside.buffer(mapped_core.CUT_M)] if streets_beside is not None else []))
     fence_lines = mapped.lines + [w.xy for w in wires]
+    if mapped.fields:
+        work.write_json(STAGE, FIELD_EDGES, {"version": field_edges.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
+                                             "lines": mapped.fields})
     fenced, fence_credits = _fences(
         region, settings, c, sec, frame, gmap, meshes, water, blocked=no_fence, mapped=wires,
         drives=[m.junction for m in drive] if place is None else [],

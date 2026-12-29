@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from mapcreator.core import snow
+from mapcreator.core import cobbles, snow
 
 # The kinds, each as the lists it goes in.
 SEAL = ("PUDDLES_MATERIALS", "SOAKING_MATERIALS")
@@ -58,7 +58,7 @@ KINDS = {
     **dict.fromkeys(("track_timber", "track_old"), ROUGH),
     **dict.fromkeys(("track_concrete", "rail_rust"), PLAIN),
     **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal",
-                     "road_hump"), SEAL),
+                     "road_hump", *cobbles.MATERIALS.values()), SEAL),
     **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
                      "road_wear", "paddock_concrete", "hump_paint"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
