@@ -1227,21 +1227,23 @@ class OneRoad:
         return [(self.scene, meshes), *((s, s.meshes) for s in self.scenes[1:])]
 
 
-def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool, key: str = "") -> list[tuple[str, str, np.ndarray, np.ndarray]]:
     """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: where the
     ordinary track's car waits for the start, each way it's driven, then the `pits` of a race track, and the road's highest
-    point. A race track's other layouts go by their own names."""
+    point. A race track's other layouts go by their own names. A road that joins the first has a `key`, and its ends alone."""
     def start(way: beamng_track.Way) -> tuple[np.ndarray, np.ndarray]:
         # The ordinary track's car waits at its side of a race's grid, or in the middle of the road on a lap of streets. Here
         # traffic comes the other way, and a narrow road's edge is close: it's in its lane.
         return way.start if pits else route.in_lane(route.nearest(way.start[0]), route.backwards(way))
 
-    out = [("spawns_default", title, *start(ways[0]))]
+    out = [(f"spawns{key or '_default'}", title, *start(ways[0]))]
     for way in ways[1:]:
         if way.key == "reverse":
-            out.append(("spawns_end", f"{title}: {'the other way round' if way.closed else 'from the other end'}", *start(way)))
+            out.append((f"spawns_end{key}", f"{title}: {'the other way round' if way.closed else 'from the other end'}", *start(way)))
         else:
             out.append((f"spawns_{way.key}", way.title, *start(way)))
+    if key:
+        return out
     out += [("spawns_pits", f"{title}: the pits", *ways[0].pits)] if pits else []
     return [*out, ("spawns_top", f"{title}: the highest point", *route.in_lane(int(np.argmax(route.z)), False))]
 
@@ -1630,8 +1632,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     trees = _forest(level, roads, land, drivable, lighter)
     cover = _grass(level, scene, first.look, land.names)
-    spawns = _spawns(first.route, first.title, first.ways, first.pits) + [
-        (f"spawns{r.key}", r.title, *r.route.in_lane(r.route.nearest(r.ways[0].start[0]), r.route.backwards(r.ways[0]))) for r in roads[1:]]
+    spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
 
     level.objects("terrain", [land.block])
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
@@ -1672,8 +1673,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "country": "United Kingdom" if region.key == "gb" else region.country,
         "region": "europe" if region.north else "asiaPacific",  # by which the game picks its traffic's cars
-        "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
-        "localUnits": "metric"}, indent=1))
+        "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
     level.put("ATTRIBUTION.txt", _notes(work, title))
     level.put("side_roads.geojson", json.dumps(side_roads))
     level.put("centreline.geojson", next((work.root / track_stage.STAGE).glob("*/centreline.geojson")).read_bytes())

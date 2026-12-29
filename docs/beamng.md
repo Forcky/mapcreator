@@ -144,8 +144,9 @@ nearest to it, by the joined track's own rules, and the level is then made of al
 - one terrain, with no seam to hide where two roads' grounds meet;
 - the mapped roads round them all, and an unseen way from the middle of each road to where the next begins, so that the game's small
   map and its traffic have them as one network;
-- a place to start at each road's start, and for each a run against the clock, a rally stage and a race, from its start to its
-  finish. The other way round isn't there yet.
+- a place to start at each end of each road, and each way along it a run against the clock, a rally stage and a race. The joined
+  Assetto Corsa track has a layout a road, one way. So once that's made, each road's own track is made again with both ways
+  (`network.run`), from the same meshes.
 
 ## Where cars drive on the right
 

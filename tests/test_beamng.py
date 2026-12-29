@@ -717,6 +717,7 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
     starts = beamng_level._spawns(route, "The Block", ways, True)
     assert [s[:2] for s in starts[:3]] == [("spawns_default", "The Block"), ("spawns_end", "The Block: the other way round"),
                                            ("spawns_a_link", "The Block: Link circuit")]
+    assert [s[0] for s in beamng_level._spawns(route, "The Block", ways[:2], False, "_r2")] == ["spawns_r2", "spawns_end_r2"]
     made = beamng_level.Level("the_block", tmp_path / "levels" / "the_block")
     picture = io.BytesIO()
     Image.new("RGB", (64, 64)).save(picture, "PNG")
