@@ -15,7 +15,7 @@ from mapcreator.core.beamng import billboards, formats, from_ac
 # Below that the game draws its own picture of the tree, down to the last figure.
 DETAIL_PX, BILLBOARD_PX = (260, 120, 40), 6
 TRUNK_SIDES, TRUNK_HIGH_M = 8, 4.0
-LEAF_FLUTTER = 0.1  # of the most a leaf can tremble (`detailAmp`): the game's own trees have near none
+FLUTTER = (0.3, 0.7)  # how much a leaf trembles near the trunk and at the end of a branch, of the most it can (`detailAmp`)
 # Our pictures of the trees' materials, and how much of a leaf's edge is cut out (`sprites.SOLID_ALPHA`).
 PICTURES = {"bark": lambda: sprites.bark_atlas()[0], "leaves": sprites.leaf_sprays, "fronds": sprites.frond,
             "shrubs": sprites.shrub_sprays, "bush": sprites.bush_sprays, "street": street_models.atlas}
@@ -39,15 +39,16 @@ def trunk(model: treefx.TreeModel, material: str) -> formats.Part | None:
 
 
 def sway(pos: np.ndarray, reach: float, leaf: bool) -> np.ndarray:
-    """How the wind moves each point of a tree, as the colour the game reads it from: red is how much a leaf trembles, green
-    sets when, so that one side of the tree isn't in step with the next, and blue is how far its branch lifts and drops there,
-    none at the trunk and all of it at the end. Green and blue change smoothly over the tree, so leaves stay together. Wood is
-    black, as on the game's own trees: only the whole trunk's bend moves it."""
+    """How the wind moves each point of a tree, as the colour the game reads it from: red is how far its branch lifts and drops
+    there, none at the trunk and all of it at the end, green sets when, so that one side of the tree isn't in step with the
+    next, and blue is how much a leaf trembles. All change smoothly over the tree, so leaves stay together. Wood is black, as
+    on the game's own trees: only the whole trunk's bend moves it."""
     if not leaf:
         return np.zeros((len(pos), 3))
     out = np.hypot(pos[:, 0], pos[:, 1])
     green = 0.5 + 0.5 * np.sin(2 * np.arctan2(pos[:, 1], pos[:, 0]) + 3 * pos[:, 2] / reach)
-    return np.column_stack([np.full(len(pos), LEAF_FLUTTER), green, np.clip((out - 0.1 * reach) / (0.9 * reach), 0, 1)])
+    along = np.clip((out - 0.1 * reach) / (0.9 * reach), 0, 1)
+    return np.column_stack([along, green, np.interp(along, (0, 1), FLUTTER)])
 
 
 def shape(model: treefx.TreeModel, materials: dict[str, str]) -> str:
@@ -76,8 +77,8 @@ def definition(name: str, shape_file: str, model: treefx.TreeModel) -> dict:
     tall = min(model.box[0] / 20.0, 1.0)
     return {"name": name, "class": "TSForestItemData", "internalName": name, "shapeFile": shape_file,
             "collidable": model.name not in treefx.SHRUBS, "radius": round(max(treefx.trunk_radius(model), 0.1), 2),
-            "snapRotationToTerrain": False, "windScale": 0.3, "trunkBendScale": round(0.03 - 0.02 * tall, 3), "branchAmp": 0.05,
-            "detailAmp": 0.1, "detailFreq": 0.5, "mass": 10, "rigidity": 10, "tightnessCoefficient": 1, "dampingCoefficient": 0.2}
+            "snapRotationToTerrain": False, "windScale": 0.5, "trunkBendScale": round(0.05 - 0.03 * tall, 3), "branchAmp": 0.1,
+            "detailAmp": 0.2, "detailFreq": 0.5, "mass": 10, "rigidity": 10, "tightnessCoefficient": 1, "dampingCoefficient": 0.2}
 
 
 # How tall each piece of the grass atlas stands (m), least and most: ours, for the plants they're drawn from.
