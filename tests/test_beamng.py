@@ -1368,6 +1368,7 @@ def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
     about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
     told = about["missionTypeData"]
     assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
+    assert {"vehicleGroupByClass", "vehicleFilters", "damageLimit", "stoppedLimit", "damageFailText"} <= set(told)  # the game warns without
     grid = [p for p in race["startPositions"] if p["name"].startswith(races.GRID)]
     assert [p["name"] for p in grid] == [f"{races.GRID} {k + 1}" for k in range(len(grid))] and len(grid) > told["maxRacerCount"] >= told["racerCount"] >= 1
     (folder / "aiRace/forward" / told["raceFile"].split("/")[-1]).resolve(strict=True)
