@@ -136,8 +136,12 @@ class BlockRaster:
         keys = [k for k in self.blocks_for(corridor) if k not in self.blocks]
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             for key, arr in zip(keys, pool.map(self._read_block, keys)):
-                self.blocks[key] = arr
+                self.blocks[key] = self._held(arr)
         return len(self.blocks)
+
+    def _held(self, arr: np.ndarray):
+        """A tile as it's held in memory: anything that gives `arr[rows, cols]`."""
+        return arr
 
     # -- sampling ------------------------------------------------------------
 
@@ -154,14 +158,17 @@ class BlockRaster:
         out = np.full(rows.shape, fill, dtype=dtype)
         b = self.block
         bx, by = cols // b, rows // b
-        keys = by * 1_000_000 + bx
-        for key in np.unique(keys):
-            k = (int(key % 1_000_000), int(key // 1_000_000))
+        keys = (by * 1_000_000 + bx).ravel()
+        # Each tile's points at once, in the order given: looked for tile by tile, the preview's million points in 2,400
+        # tiles took most of a minute (29 Dec 2026).
+        order = np.argsort(keys, kind="stable")
+        tiles, first = np.unique(keys[order], return_index=True)
+        flat, rows, cols = out.reshape(-1), rows.ravel(), cols.ravel()
+        for key, m in zip(tiles.tolist(), np.split(order, first[1:])):
+            k = (key % 1_000_000, key // 1_000_000)
             arr = self.blocks.get(k)
-            if arr is None:
-                continue
-            m = keys == key
-            out[m] = arr[rows[m] - k[1] * b, cols[m] - k[0] * b]
+            if arr is not None:
+                flat[m] = arr[rows[m] - k[1] * b, cols[m] - k[0] * b]
         return out
 
     def sample(self, x, y) -> np.ndarray:

@@ -109,11 +109,38 @@ class Mapterhorn(BlockRaster):
         cache.save_npy(path, out)
         return out
 
+    def _held(self, arr: np.ndarray):
+        return Packed.of(arr)
+
     def sample(self, x, y) -> np.ndarray:
         out = super().sample(x, y)
         if self.cover is not None:
             out[~self.cover(np.asarray(x, float), np.asarray(y, float))] = np.nan
         return out
+
+
+class Packed:
+    """A tile's heights in half the room, and exactly: they're whole 256ths of a metre, and few tiles hold 256 m between
+    their lowest and highest. 51 km of motorway reads 800 of them, a megabyte each, in both of the stages that run side by
+    side (Manchester's M60, Dec 2026)."""
+
+    __slots__ = ("base", "steps")
+
+    def __init__(self, base: float, steps: np.ndarray):
+        self.base, self.steps = base, steps
+
+    @classmethod
+    def of(cls, arr: np.ndarray) -> Packed | np.ndarray:
+        """`arr` packed, or as it is where it doesn't fit: a cliff higher than that, or no heights."""
+        base = float(arr.min())  # NaN with any missing
+        if not np.isfinite(base) or float(arr.max()) - base >= 256.0:
+            return arr
+        steps = (arr.astype(np.float64) - base) * 256.0
+        whole = steps.astype(np.uint16)
+        return cls(base, whole) if np.array_equal(whole, steps) else arr
+
+    def __getitem__(self, at) -> np.ndarray:
+        return self.base + self.steps[at] / 256.0
 
 
 def heights(tile: bytes) -> np.ndarray:
