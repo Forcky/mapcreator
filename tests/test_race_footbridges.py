@@ -152,6 +152,16 @@ def test_faces_turn_outwards():
         assert (np.einsum("ij,ij->i", face, m.normals[t[:, 0]].astype(float))[big] > 0).all(), m.name
 
 
+def test_a_deck_that_curls_round_has_a_length_to_every_panel():
+    # A promenade's end, a loop 9 m across: its inner side is much shorter than its middle.
+    a = np.linspace(0.0, 1.8 * np.pi, 20)
+    loop = np.column_stack([104.5 - 4.5 * np.cos(a), 40.0 + 4.5 * np.sin(a)])
+    line = np.vstack([[100.0, -12.0], loop])
+    for side in (1.0, -1.0):
+        for piece in footbridges._frame(line, 5.0, 1.8, side):
+            assert np.linalg.norm(piece.nrm, axis=1) == pytest.approx(1.0)
+
+
 def test_what_isnt_a_footbridge_over_the_track_is_passed_over():
     under = crossing(STRAIGHT, 12.0, relation="under")
     rail = crossing(STRAIGHT, 12.0, kind="railway")
