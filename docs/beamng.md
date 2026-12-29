@@ -215,7 +215,11 @@ how the game's own levels do it.
 - **A `DecalRoad`** is a picture on the ground, with no grip or shape of its own: a car feels the terrain's material under it, and the
   game's ground cover grows by that material too. So the makers of the game's levels paint asphalt under their sealed roads and
   gravel or dirt under the others †. We do the same (`_under_side_roads`).
-- **`speedLimit`** on a `DecalRoad` is in metres a second, and 0 lets the game make one up from the road †.
+- **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
+  Where cars keep left (`roadRules.rightHandDrive` in `info.json`), the left ones go along the points and the right ones against
+  them. So a one-way street has lanes on its left only: on its right they'd make it one way backwards †.
+- **`speedLimit`** on a `DecalRoad` is in metres a second, as text: the game passes over a number. 0 lets it make one up from the
+  road †.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
 - **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and

@@ -766,14 +766,14 @@ def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: f
                 lanes: tuple[int, int] = (1, 1), limit: float = 0, over_objects: bool = False, priority: int = 10,
                 looped: bool = False) -> dict:
     """One road the game's traffic knows. `width` is one for all of it or one a point, `lanes` how many there are its own way
-    and the other (none: it's one way), and `limit` its speed limit in km/h, 0 for the game to make one up."""
+    and the other (none: it's one way), and `limit` its speed limit in km/h, 0 for the game to make one up. Where cars keep left,
+    as in every country we have, the lanes on the left go the road's own way, also on a one-way street."""
     nodes = np.column_stack([xy, z, np.broadcast_to(width, len(xy))])
-    one_way = not lanes[1]
     return {"class": "DecalRoad", "name": name, "position": formats.rounded(nodes[0, :3]), "material": material,
             "nodes": [formats.rounded(n) for n in nodes], "textureLength": 12, "breakAngle": 3, "renderPriority": priority,
             "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "drivability": drivability,
-            "autoLanes": False, "lanesLeft": 0 if one_way else lanes[0], "lanesRight": lanes[0] if one_way else lanes[1],
-            "oneWay": one_way, "speedLimit": round(limit / 3.6, 2),
+            "autoLanes": False, "lanesLeft": lanes[0], "lanesRight": lanes[1], "oneWay": not lanes[1],
+            "speedLimit": f"{limit / 3.6:.2f}",  # as text: the game passes over a number
             "startEndFade": [0, 0], "distanceFade": [0, 0], "looped": looped}
 
 

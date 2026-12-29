@@ -781,9 +781,9 @@ def test_traffic_keeps_to_the_real_limits_and_lanes(tmp_path):
                              limits=[[0.0, 80, 80], [100.0, None, None], [250.0, 60, 60]])
     sec = {"half_left": np.where(c["run"] == 1, 7.0, 3.5), "half_right": np.full(len(c["s"]), 3.5)}
     roads = beamng_level._route_roads(beamng_level.Level("x", tmp_path), work, c, sec, frame, [133.0], "m")
-    assert [round(o["speedLimit"] * 3.6) for o in roads] == [80, 0, 60, 60, 60]
+    assert [round(float(o["speedLimit"]) * 3.6) for o in roads if isinstance(o["speedLimit"], str)] == [80, 0, 60, 60, 60]
     assert [(o["lanesLeft"], o["lanesRight"], o["oneWay"]) for o in roads] == [
-        (1, 1, False), (1, 1, False), (2, 1, False), (0, 2, True), (1, 1, False)]  # no more than it's wide enough for
+        (1, 1, False), (1, 1, False), (2, 1, False), (2, 0, True), (1, 1, False)]  # no more than it's wide enough for
     nodes = [np.array(o["nodes"]) for o in roads]
     assert all(np.array_equal(a[-1], b[0]) for a, b in zip(nodes, nodes[1:]))  # each begins where the one before it ends
     assert 133.0 in nodes[1][:, 1]  # where another road meets it
@@ -1357,11 +1357,11 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
     (root / "art/road/side_road.color.dds").write_bytes(b"")
     path = root / "main/MissionGroup/roads/items.level.json"
-    road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone"}
+    road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone", "speedLimit": 13.9, "oneWay": True, "lanesRight": 1}
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
     for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
-                  "two objects are called theTerrain", "has no material gone", "two materials are called the_block_texture_set"):
+                  "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "two materials are called the_block_texture_set"):
         assert words in found
