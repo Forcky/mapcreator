@@ -109,6 +109,32 @@ def test_one_on_the_verge_is_moved_out_to_its_edge_and_one_further_in_is_left_ou
     assert not got and stats["on_the_road_m"] == pytest.approx(100, abs=3)
 
 
+@pytest.mark.parametrize("look", [mf.DRYSTONE, mf.HEDGE, mf.TIMBER])
+@pytest.mark.parametrize("y", [3.5, 5.0, 5.3])
+def test_a_wall_goes_round_behind_the_signs_at_the_verge_s_edge(look, y):
+    wall = mf.Mapped(line((100, y), (300, y)), look, 1.2)
+    board = shapely.LineString([(E0 + 200, N0 + 5.0 - 0.225), (E0 + 200, N0 + 5.0 + 0.225)])  # 2 m past the edge
+    (plain,), _ = placed(wall)
+    (behind,), _ = placed(wall, signs=np.array([[E0 + 200, N0 + 5.0, 0.225], [E0 + 150, N0 - 5.0, 0.225]]))
+    half = mf.THICK_M.get(look, 0.0) / 2
+    assert board.distance(shapely.LineString(plain.xy)) < half + 0.05
+    assert half + 0.03 < board.distance(shapely.LineString(behind.xy)) < half + 0.15
+    # Only there: elsewhere it stands where it did, and the sign over the road moves nothing.
+    before, after = (shapely.LineString(f.xy) for f in (plain, behind))
+    for x in (110, 150, 190, 210, 290):
+        across = line((x, 0), (x, 12))
+        assert before.intersection(across).distance(after.intersection(across)) < 0.03
+    assert after.length < before.length + 0.3  # round it in a gentle bow
+
+
+def test_a_wall_well_behind_a_sign_stays_and_one_across_the_road_s_side_too():
+    signs = np.array([[E0 + 200, N0 + 5.0, 0.3]])
+    for wall in (mf.Mapped(line((100, 6.0), (300, 6.0)), mf.DRYSTONE, 1.2), mf.Mapped(line((203, 5.5), (203, 30)), mf.DRYSTONE, 1.2)):
+        (a,), _ = placed(wall)
+        (b,), _ = placed(wall, signs=signs)
+        assert np.allclose(a.xy, b.xy)
+
+
 def test_one_across_the_road_stops_at_the_verge_on_both_sides():
     got, _ = placed(fence((150, -40), (150, 40), look=mf.SHEET, height=1.8))
     assert len(got) == 2
