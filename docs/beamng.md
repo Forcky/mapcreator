@@ -34,7 +34,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). On a race track with several layouts, the main one alone: the others' roads aren't on the map the game's cars drive by. |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
-| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. Their leaves move in a light breeze, most at a branch's end. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
@@ -212,7 +212,9 @@ how the game's own levels do it.
   `speedTrapType` of "speed", its limit in metres a second as text and the name of a `SpotLight` that flashes †. It counts only cars that
   drive along its own +y †, so a camera has one for each way. It goes off over 1.1 times the limit †.
 - **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
-  `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †.
+  `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †. The area is as long as
+  it's wide: one that was 0.6 m along the island missed a car 1.6 m beside the pump, on an island 29 degrees off the map's axes.
+- **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
@@ -262,9 +264,10 @@ how the game's own levels do it.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
 - **Wind** moves a tree by its points' colours: red for how far a branch lifts and drops, green for when, blue for how much a leaf
-  trembles. Wood is black †. One `ForestWindEmitter` makes the wind. Only trees within 25 m of the camera move †.
-- **Shade** gets its colour from the `ScatterSky`: its `...GradientFile`s name the game's own pictures of how the light changes with
-  the sun's height, as all of the game's levels do †. Without them it's the sky's bare blue.
+  trembles. Wood is black †. One `ForestWindEmitter` makes the wind. On the one PC
+  tried so far no tree moves whatever the numbers, those of the game's own levels neither.
+- **Shade** on a road is a cold blue in the game's own levels too, more so than in ours: blue is 1.7 to 1.85 times red here, and 2 to
+  2.5 times in its Italy. Naming the game's own pictures of the light (a `ScatterSky`'s `...GradientFile`s) changes nothing.
 - **Water** (`core/beamng/water.py`) is a `WaterBlock` (a box whose `position` is the middle of its top †), a `River` (a ribbon
   through `nodes` of eight numbers: a place on its surface, a width, a depth and a way up) or a `WaterPlane` (the sea, without an
   end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand
@@ -306,10 +309,11 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
 - **Baskerville**, a race circuit: five cars ran five laps, and none left the track.
 - **Dyers Pass** near Christchurch, 8.5 km: loads in 31 seconds, driven both ways at the limits, with nothing damaged. The harbour
   below it is at the right height.
-
 - **The Great Alpine Road at Mount Hotham**, 12 km, in winter: loads in 30 seconds, and driven from end to end with nothing damaged.
   From 47 km/h a car stops in 11 m on the cleared road and in 34 m in the snow beside it. The warmest of them on a long drive.
+- **Canterbury Road** in Sydney, 1.4 km: driven both ways, with nothing damaged. Both side roads' bridges were crossed at up to 70 and
+  79 km/h with four whole tyres, and the route's own two can't be felt. The speed camera flashes from 67 km/h.
 
-Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, speed cameras, petrol stations, autumn and spring.
+Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
 
-Still to do: the trees stand still, and a tuft here and there grows at a paved edge.
+Still to do: a tuft here and there grows at a paved edge.
