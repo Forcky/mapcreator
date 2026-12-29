@@ -264,11 +264,11 @@ def deck(line: np.ndarray, top: np.ndarray, width: float, depth: float) -> Piece
     return sweep(line, top, ((-w, -depth), (w, -depth), (w, 0.0), (-w, 0.0)))
 
 
-def barrier(line: np.ndarray, top: np.ndarray, width: float) -> tuple[list[Piece], list[Piece]]:
-    """The generic parapet on both edges of a deck: a concrete barrier with one steel rail on posts. Returns the
-    (concrete, steel) pieces."""
+def barrier(line: np.ndarray, top: np.ndarray, width: float, sides=(1.0, -1.0)) -> tuple[list[Piece], list[Piece]]:
+    """The generic parapet on both edges of a deck, or on one of its `sides` (1 is the left): a concrete barrier with one
+    steel rail on posts. Returns the (concrete, steel) pieces."""
     concrete, steel = [], []
-    for side in (1.0, -1.0):
+    for side in sides:
         # The profile runs inwards from the deck's edge: on the left that's to the right, and the other way round.
         prof = [(side * (width / 2 - u), v) for u, v in BARRIER_PROFILE]
         concrete.append(sweep(line, top, prof))

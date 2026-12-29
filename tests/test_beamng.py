@@ -13,12 +13,12 @@ import pytest
 import shapely
 from PIL import Image
 from scipy import ndimage
-from test_circuit import ROUND_THE_BLOCK, built, made_up_region, town  # noqa: F401 - `built` is a fixture
+from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import beamng_level, beamng_track
@@ -456,6 +456,17 @@ def test_the_ordinary_track_s_posts_stop_a_car_and_its_walls_don_t():
         assert not f"1WALL_{name}_000".startswith(beamng_level.POSTS)
 
 
+def test_the_game_s_drivers_find_the_main_road_as_firm_as_the_side_roads(level):
+    # They go by the ground model of the terrain under a road, which is out of sight there: over grass it's a longer way round.
+    root = level[0] / "levels" / "the_block"
+    _, layers, names = formats.read_ter((root / "theTerrain.ter").read_bytes())
+    block = next(o for o in check.objects(root) if o["class"] == "TerrainBlock")
+    route = np.array(next(o for o in check.objects(root) if o["name"] == "route")["nodes"])
+    at = ((route[:, :2] - block["position"][:2]) / block["squareSize"]).astype(int)
+    feels = {m["internalName"]: m["groundmodelName"] for m in check.materials(root) if m["class"] == "TerrainMaterial"}
+    assert {feels[names[k]] for k in layers[at[:, 1], at[:, 0]]} == {"ASPHALT"}
+
+
 def test_a_car_feels_a_side_road_and_no_grass_grows_in_it(level):
     root = level[0] / "levels" / "the_block"
     grid, _, layers = land_of(root)
@@ -809,6 +820,109 @@ def test_a_railway_leaves_a_side_road_clear_but_for_its_rails():
     assert area(off) + area(on) == pytest.approx(96 * 3) and np.allclose(on.pos[:, 2], on.pos[:, 0] * 0.1 + 0.02)
     beside = dataclasses.replace(bed, pos=pos + [0, 60, 0])  # past the road's end
     assert beamng_level._railway(beside, land, streets, steel=True) == (beside, None)
+
+
+def creek(xy, half=10.0, deep=4.0, slope=1.0):
+    """Ground at 0 with a creek along y, whose banks go down from `half` m off x = 0."""
+    return -np.clip((half - np.abs(np.asarray(xy, float)[:, 0])) * slope, 0, deep)
+
+
+def a_way(points, nodes, width=6.0, bridge=False):
+    return side_bridges.Way(np.array(points, float), tuple(nodes), width, bridge)
+
+
+def test_a_side_road_s_bridge_goes_from_bank_to_bank():
+    # The map has the bridge a little short: its ends are down the banks.
+    ways = [a_way([(-60, 0), (-8, 0)], (1, 2)), a_way([(8, 0), (-8, 0)], (3, 2), bridge=True), a_way([(8, 0), (30, 0), (60, 5)], (3, 4, 5))]
+    b, = side_bridges.find(ways, creek)
+    assert b.ways == [1] and sorted(b.onto) == [0, 2] and b.width == 6
+    assert 10 <= -b.line[:, 0].min() < 13 and 10 <= b.line[:, 0].max() < 13
+    assert (b.top >= creek(b.line)).all() and np.ptp(b.top) < 0.3 and b.gap.max() == pytest.approx(4, abs=0.3)
+    up = b.height(np.array([(0, 0), (-9, 0), (0, 4), (-40, 0)]))
+    assert np.isfinite(up[:2]).all() and np.isnan(up[2:]).all()  # on its middle line alone
+    # A barrier all along both sides.
+    rails = np.concatenate([p.pos for p in side_bridges.pieces(b)[2]])
+    for side in (rails[rails[:, 1] > 3], rails[rails[:, 1] < -3]):
+        assert np.ptp(side[:, 0]) > np.ptp(b.line[:, 0]) - 1.5 and side[:, 2].min() > 0
+    # Height data with the bridge's own top in it needs none, and a road that goes through the water isn't one.
+    assert not side_bridges.find(ways, lambda xy: np.zeros(len(xy)))
+    assert not side_bridges.find([dataclasses.replace(w, bridge=False) for w in ways], creek)
+
+
+def test_a_string_pulled_tight_lies_over_every_bump():
+    s = np.arange(7.0)
+    assert np.allclose(side_bridges.tight(s, np.array([0, -5, -5, 2, -5, -5, 1.0])), [0, 2 / 3, 4 / 3, 2, 5 / 3, 4 / 3, 1])
+    assert np.allclose(side_bridges.tight(s, np.full(7, 3.0)), 3)
+
+
+def test_bridges_that_meet_over_the_water_meet_at_one_height():
+    high = lambda xy: np.where(xy[:, 0] < 0, 0, 6) + creek(xy, 50.0, 20.0)  # noqa: E731
+    ways = [a_way([(-70, 0), (-52, 0)], (1, 2)), a_way([(-52, 0), (0, 0)], (2, 3), bridge=True), a_way([(0, 0), (52, 0)], (3, 4), 10, bridge=True),
+            a_way([(52, 0), (70, 0)], (4, 5)), a_way([(-52, 40), (0, 0)], (6, 3), bridge=True), a_way([(-70, 40), (-52, 40)], (7, 6))]
+    found = side_bridges.find(ways, high)
+    assert len(found) == 3
+    there = [float(b.height(np.array([[0.0, 0.0]]))[0]) for b in found]
+    assert np.ptp(there) < 0.01 and 1.5 < there[0] < 4.5
+    # Another's asphalt has no barrier across it.
+    main = next(b for b in found if b.ways == [1])
+    _, concrete, steel = side_bridges.pieces(main)
+    other = shapely.LineString([(-52, 40), (0, 0)]).buffer(2.9)
+    rails = np.concatenate([p.pos for p in steel])
+    assert not shapely.contains_xy(other, rails[:, 0], rails[:, 1]).any()
+    assert rails[:, 0].min() < -50
+
+
+def test_a_bridge_s_columns_stand_beside_the_road_below():
+    ways = [a_way([(-90, 0), (-60, 0)], (1, 2)), a_way([(-60, 0), (60, 0)], (2, 3), bridge=True), a_way([(60, 0), (90, 0)], (3, 4))]
+    b, = side_bridges.find(ways, lambda xy: creek(xy, 60.0, 8.0))
+    feet = lambda below: sorted({round(float(p.pos[:, 0].mean())) for p in side_bridges.pieces(b, below)[1]  # noqa: E731
+                                 if np.ptp(p.pos[:, 2]) > 5 and np.ptp(p.pos[:, 0]) < 3})
+    assert len(feet(None)) == 5 and 0 in feet(None)
+    assert feet(shapely.LineString([(0, -50), (0, 50)]).buffer(4)) == [x for x in feet(None) if x]
+
+
+def test_a_road_is_cut_where_it_meets_the_route_and_not_where_it_goes_over():
+    line, beside = shapely.LineString([(0, -50), (0, 50)]), shapely.box(-100, -6, 100, 6)
+    cut = lambda met, clear: [(round(p.length), *m) for p, *m in beamng_level._cut_where_met(line, np.array(met), beside, lambda part: clear)]  # noqa: E731
+    assert cut([50.0], False) == cut([50.0], True) == [(44, False, True), (44, True, False)]
+    assert cut([], True) == [(100, False, False)]  # over it
+    assert cut([], False) == [(44, False, False), (44, False, False)]  # it ought to be, but there's no room
+
+
+def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  # noqa: F811
+    work, _ = built
+    scene, region = Scene.load(work.root / "04_mesh"), made_up_region(ROUTE.waypoints)
+    centre, sec = work.arrays("02_profile", "centreline.npz"), work.arrays("03_section", "section.npz")
+    c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
+    grid = ground.fitting(c["xy"] - (scene.frame.e0, scene.frame.n0))
+    # The town's south street is in a cutting 9 m deep at x = 100, and in one of 4 m at x = 300: the first alone has room for a road
+    # over it. A creek crosses the side road off its south side.
+    x, y = (v + o for v, o in zip(grid.points(), (scene.frame.e0 - E0, scene.frame.n0 - N0)))
+    c["z"], level_z = np.full(len(c["z"]), scene.frame.h0 + 20), 20.0
+    off = np.clip((np.abs(y) - 9) / 2, 0, 1)
+    top = level_z + off * (9 * (np.abs(x - 100) < 40) + 4 * (np.abs(x - 300) < 40)) - 3 * (np.abs(y + 100) < 6)
+    land = beamng_level.Land(grid, {}, top, [], None, top, {}, None, None, None)
+    over = {"highway": "tertiary", "bridge": "yes", "layer": "1"}
+    street = block()
+    data = osm((street[:25], STREET), (street[24:], STREET),
+               ([(100, -60), (100, -15)], SIDE), ([(100, -15), (100, 15)], over), ([(100, 15), (100, 60)], SIDE),
+               ([(300, -60), (300, -15)], SIDE), ([(300, -15), (300, 15)], over), ([(300, 15), (300, 60)], SIDE),
+               ([(210, 0), (210, -90)], SIDE), ([(210, -90), (210, -110)], over), ([(210, -110), (210, -150)], SIDE))
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(osm_roads, "for_bbox", lambda *a, **k: data)
+        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), work, config.load(), region, scene, c, sec, land, "x")
+    side = [r for r in roads if r["name"].startswith("road_")]
+    by_place = lambda px, py: [r for r in side if shapely.LineString(np.array(r["nodes"])[:, :2]).distance(  # noqa: E731
+        shapely.Point(px + E0 - scene.frame.e0, py + N0 - scene.frame.n0)) < 0.5]
+    up, = by_place(100, 0)
+    assert up["material"].endswith("_unseen") and up["overObjects"]
+    assert min(n[2] for n in up["nodes"]) == pytest.approx(level_z + 9, abs=0.2)
+    assert not by_place(300, 0) and by_place(300, -30)  # no room: it stops on both sides
+    creek_, = (r for r in by_place(210, -100) if r["material"].endswith("_unseen"))
+    assert min(n[2] for n in creek_["nodes"]) == pytest.approx(level_z, abs=0.2)
+    assert {m.material for m in bridges.meshes} == {"road_side_bridge", "bridge_concrete", "rail"} <= set(bridges.materials)
+    tri = np.concatenate([np.asarray(m.positions)[np.asarray(m.triangles)] for m in bridges.meshes])
+    assert len(tri) > 100
 
 
 @pytest.mark.parametrize("tags, is_", [
