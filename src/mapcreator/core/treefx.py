@@ -915,11 +915,14 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  HEATH_SHRUB: {"BRIGHTNESS": "0.6"},
                  # As heath, with little of the sky's light and shine: its cards went grey-blue and caught a pale gleam.
                  MANUKA_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"},
-                 # At 0.5, on darker leaves, it was a third as bright as the moor round it (Snake Pass, Dec 2026).
-                 GORSE_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
+                 # At 0.5, on darker leaves, it was a third as bright as the moor round it, and at 0.65 half (Snake Pass,
+                 # Dec 2026).
+                 GORSE_SHRUB: {"BRIGHTNESS": "0.9", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
 MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2", MANUKA_SHRUB: "0.2"}
+# How dark the blot Tree FX draws on the ground under a model is. Under a bush it shows between the stems.
+MODEL_SHADOW = {GORSE_SHRUB: "0.5"}
 # Models whose LODs end at distances of their own, not at shares of ten heights.
 MODEL_LOD_ENDS_M = {TREE_FERN: FERN_LOD_ENDS_M, HEATH_SHRUB: SHRUB_LOD_ENDS_M, GORSE_SHRUB: SHRUB_LOD_ENDS_M,
                     MANUKA_SHRUB: SHRUB_LOD_ENDS_M,
@@ -938,7 +941,7 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("SHADING", SHADING | MODEL_SHADING.get(model, {})),
         ("NORMALS", {"BOOST": "0.9", "SPHERE": MODEL_SPHERE.get(model, "1.0")}),
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
-        ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
+        ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": MODEL_SHADOW.get(model, "1.0")}),
     ]
     last = min(height * 10, LOD_REACH_M)
     ends = MODEL_LOD_ENDS_M.get(model) or [last * (i + 1) / len(mesh_names) for i in range(len(mesh_names))]
