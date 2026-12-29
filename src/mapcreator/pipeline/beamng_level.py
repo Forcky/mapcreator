@@ -20,7 +20,7 @@ import zipfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -437,6 +437,7 @@ class Land:
     water: np.ndarray  # the height of its ponds, rivers and lakes, NaN where there's none
     sea: float | None = None  # how high the sea stands (`_sea`)
     of_sea: frozenset[str] = frozenset()  # the names of the track's meshes that are part of it
+    lakes: np.ndarray | None = None  # which of the far ground's lakes each post is in, by number (`ground.far_lakes`)
 
 
 def _own(m) -> bool:
@@ -484,7 +485,8 @@ SEA_NEAR_M = 0.3  # other water this little higher or lower than the sea is part
 SEA_FAR_M, SEA_OVER_M = 1.5, 0.15  # the far country's sea is this near it, and lies this far under
 SEA_CLEAR_M, SEA_SHARE = 0.2, 0.02  # the sea has no end: only where the road is this far over it, and this little dry ground isn't
 WET_M = 0.05  # ground this far under water is its bed
-HELD = 0.8  # a pond of which the game's own water holds less than this is drawn as the ordinary track's
+CAUSEWAY_M = 6.0  # a lake keeps this far from a side road's edge, or a post of the terrain
+HELD, LAKE_HELD = 0.8, 0.97  # a pond, or a lake, of which the game's own water holds less than this is drawn as the ordinary track's
 
 
 def _ponds(scene: Scene) -> list:
@@ -518,19 +520,28 @@ def _sea(scene: Scene, far: Scene, laid: np.ndarray, built: np.ndarray, ponds: n
     return top, mine
 
 
-def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
-    """The game's own water for the track's, and the names of the track's meshes it stands in for."""
+def _in(region: shapely.Geometry, xy: np.ndarray) -> np.ndarray:
+    return shapely.contains_xy(region, xy[:, 0], xy[:, 1])
+
+
+def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometry] | None = None) -> tuple[list[dict], set[str]]:
+    """The game's own water for the track's, and the names of the track's meshes it stands in for. `on_land`: where the side roads
+    run on the ground, for no water to go over one."""
     grid = land.grid
     own = _corners(m for m in scene.meshes if _own(m))
     own_from, own_to = own[..., :2].min(axis=1), own[..., :2].max(axis=1)
     out, done = [] if land.sea is None else [water.sea("sea", land.sea)], set(land.of_sea)
 
     # Each water of the terrain's as one, with the whole of its lake.
+    roads = None
+    if on_land is not None:
+        shapely.prepare(region := on_land(0.0))
+        roads = partial(_in, region)
     names, _ = ndimage.label(np.isfinite(land.water), np.ones((3, 3)))
-    found, seen = ndimage.find_objects(names), set()
+    found, seen, held_to = ndimage.find_objects(names), set(), set()
 
-    def look(tri: np.ndarray, top: float) -> tuple[ground.Grid, np.ndarray, np.ndarray] | None:
-        """A level water and the ground round it, on a grid of its own; nothing for one seen already."""
+    def look(tri: np.ndarray, top: float) -> tuple[ground.Grid, np.ndarray, np.ndarray, tuple[int, int]] | None:
+        """A level water and the ground round it, on a grid of its own, and which one it is; nothing for one seen already."""
         mine = names * np.isfinite(ground.rasterise(grid, tri)[0])
         k = int(np.bincount(mine[mine > 0]).argmax()) if mine.any() else 0
         this = k, round(top / water.FLAT_M)  # two at different heights may touch
@@ -553,7 +564,7 @@ def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
             some = own[((own_to >= lo) & (own_from <= hi)).all(axis=1)]
             mine = ground.rasterise(near, some)[0]
             round_it = np.where(np.isfinite(mine), mine, round_it)
-        return near, surface, round_it
+        return near, surface, round_it, this
 
     level_at = {m.name: float(m.positions[:, 1].mean()) for m in _ponds(scene) if _level(m)}
     meshes = [(m.name, _corners([m])) for m in _ponds(scene)]
@@ -563,21 +574,37 @@ def _waters(scene: Scene, land: Land) -> tuple[list[dict], set[str]]:
             continue
         if n in level_at:
             seen_to = look(tri, level_at[n])
-            blocks, lines, held = ([], [], 1.0) if seen_to is None else water.ponds(*seen_to)
-            if held >= HELD:
-                out += [water.block(f"{name}_{k}", b) for k, b in enumerate(blocks)]
-                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, water.POND)]
+            blocks, lines, held = ([], [], 1.0) if seen_to is None else water.ponds(*seen_to[:3], roads)
+            kind = water.still(seen_to[1], seen_to[0].cell) if seen_to else water.POND
+            if held >= (LAKE_HELD if kind == water.LAKE else HELD):
+                held_to |= {seen_to[3]} if seen_to else set()
+                out += [water.block(f"{name}_{k}", b, kind) for k, b in enumerate(blocks)]
+                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, kind)]
                 done.add(n)
         elif lines := water.ribbons(tri):
             out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_{k}", water.widened(line), water.RIVER)]
             done.add(n)
+    # The far ground's lakes, but for those that one of the track's own waters goes on into.
+    for n, (rows, cols) in enumerate(ndimage.find_objects(land.lakes) if land.lakes is not None else [], 1):
+        here = land.lakes[rows, cols] == n
+        top = float(land.water[rows, cols][here][0])
+        if (int(names[rows, cols][here][0]), round(top / water.FLAT_M)) in held_to:
+            continue
+        near = water.around(np.array([[grid.x0 + c * grid.cell, grid.y0 + r * grid.cell] for r, c in ((rows.start, cols.start), (rows.stop, cols.stop))]))
+        xy = np.stack(near.points(), axis=-1)
+        i, j = (np.round((xy[..., a] - o) / grid.cell).astype(int).clip(0, grid.size - 1) for a, o in ((1, grid.y0), (0, grid.x0)))
+        blocks, lines, held = water.ponds(near, np.where(land.lakes[i, j] == n, top, np.nan), grid.height(land.z, xy), roads)
+        if held >= HELD:
+            out += [water.block(f"lake_{n}_{k}", b, water.LAKE) for k, b in enumerate(blocks)]
+            out += [o for k, line in enumerate(lines) for o in water.river(f"lake_{n}_r{k}", line, water.LAKE)]
     return out, done
 
 
-def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, side_of: Callable[[np.ndarray], beds.Beds] | None = None) -> Land:
+def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, side_of: Callable[[np.ndarray], beds.Beds] | None = None,
+             on_land: Callable[[float], shapely.Geometry] | None = None) -> Land:
     """The terrain block, its files and materials. `dem` is read for a level with a height every metre: past the track's own
     ground a coarser one has the far ground's heights. It's levelled across under the side roads: `side_of` has those that
-    lie on ground of such heights."""
+    lie on ground of such heights. `on_land`: where they run on the ground, for a lake to leave them dry."""
     own = [m for m in scene.meshes if _own(m)]
     built, _ = ground.rasterise(grid, ground.without_slivers(_corners(own)))
     over = [m for m in scene.meshes if _laid(m)]
@@ -591,8 +618,24 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
     holes = ground.squares(grid, _corners(m for m in over if m.name.startswith(LID)))
     mine, covered, ends = {}, np.zeros_like(holes), np.zeros(0, complex)
 
+    lakes = None
+    far_water = _corners(m for m in far.meshes if m.name.startswith(FAR) and m.material == far_ground.WATER)
+
     def beyond() -> np.ndarray:
         return ground.rasterise(grid, _corners(m for m in far.meshes if m.name.startswith(FAR)))[0]
+
+    def with_lakes(data: np.ndarray, ponds: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """The track's ponds with the whole of their lakes, the heights round those, and which of the far ground's each post is in."""
+        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off)
+        there = np.isfinite(ground.rasterise(grid, far_water)[0]) if len(far_water) else np.zeros(ponds.shape, bool)
+        there &= ~np.isfinite(ponds) & ~np.isfinite(built)
+        if not there.any():
+            return ponds, data, None
+        dry = np.zeros(there.shape, bool)
+        if on_land is not None:
+            shapely.prepare(region := on_land(max(CAUSEWAY_M, grid.cell)))
+            dry[there] = shapely.contains_xy(region, *(p[there] for p in grid.points()))
+        return ground.far_lakes(grid, data, ponds, level_ones | in_sea, there, np.isfinite(built), sea, dry)
 
     if grid.cell == 1:
         try:
@@ -600,7 +643,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
         except Exception as e:  # noqa: BLE001 - land past the track's own, which the far ground has too, more coarsely
             log.warning("no height data past the track's own ground (%s: %s); the far ground's instead", type(e).__name__, e)
             data = ground.joined(built, beyond(), grid.cell)
-        ponds = ground.whole_lakes(grid, ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds, level_ones, off)
+        ponds, data, lakes = with_lakes(ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds)
         top = z = ground.heights(grid, data, built, laid, ponds)
         if side_of is not None:
             top = z = _levelled(grid, z, side_of(z), np.isfinite(laid) | np.isfinite(ponds) | holes, [scene, far])
@@ -608,8 +651,9 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
     else:
         flat = ground.under_decks(laid, built)
         z = ground.joined(np.where(np.isfinite(flat), flat, built), beyond(), grid.cell)
-        ponds = ground.whole_lakes(grid, z, ponds, level_ones, off)
-        side = side_of(z) if side_of is not None else None
+        ponds, z, lakes = with_lakes(z, ponds)
+        # A bridge over a lake has to know that there's no ground at the water's height.
+        side = side_of(z if lakes is None else np.where(lakes > 0, ponds - ground.WATER_BED[2], z)) if side_of is not None else None
         mine = _laid_over(grid, own, laid_on, side)
         own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         covered = ground.squares(grid, own_on)
@@ -670,7 +714,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
              "maxHeight": span, "screenError": 16, "castShadows": True}
     # What the game has after rounding, for everything that stands on it.
     z = stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low
-    return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea))
+    return Land(grid, block, z, names, beside, z if grid.cell == 1 else top, mine, ends, covered, ponds, sea, frozenset(of_sea), lakes)
 
 
 def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarray, scenes: list[Scene], own: Sequence[Mesh] = (),
@@ -1246,6 +1290,10 @@ class Mapped:
         return side_bridges.find(self.ways, lambda xy: grid.height(z, xy), {
             n: (float(road_z(xy[None])[0]), half) for w in self.ways for n, xy in zip(w.nodes, w.line)
             if n in self.of_route and min(line.distance(shapely.Point(xy)) for line in near) < JOINS_M})
+
+    def on_land(self, beside: float):
+        """Where a side road runs on the ground, in plan, and as far as `beside` past its edges: a causeway through a lake, say."""
+        return shapely.union_all([shapely.buffer(shapely.LineString(w.line), w.width / 2 + beside) for w in self.ways if not w.bridge])
 
     def beds(self, grid: ground.Grid, z: np.ndarray, roads: list[OneRoad]) -> beds.Beds:
         """The side roads that lie on the ground, of the heights `z`, for it to be levelled across under them. So does a bridge
@@ -2115,8 +2163,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.across = (grid.size - 1) * grid.cell
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
         mapped = Mapped.read(roads, settings, region, grid)
-        land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far, lambda z: mapped.beds(grid, z, roads))
-        waters, as_water = _waters(scene, land)
+        land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far, lambda z: mapped.beds(grid, z, roads), mapped.on_land)
+        waters, as_water = _waters(scene, land, mapped.on_land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)

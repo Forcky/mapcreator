@@ -51,7 +51,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
 | Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
-| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. No grass grows on its bed. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through one stays dry. No grass grows on its bed. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
@@ -424,7 +424,11 @@ how the game's own levels do it.
   end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand
   over lower land, as below a dam's wall, the pond is a level river with its own outline. The sea is a plane only where the road
   is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
-  pictures are the game's own, by name, from folders any level may use †.
+  pictures are the game's own, by name, from folders any level may use †. A river is at most 1 km wide, the documentation says, so a
+  wider lake is several side by side, in pieces up to 50 m long. No ribbon goes over a road that's lower than its water, in a
+  cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes.
+- **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
+  Burbury, a reservoir. `ground.far_lakes` takes the near one for all of it, and raises any shore that would lie under it.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
   low sun. Water keeps that.

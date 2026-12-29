@@ -24,6 +24,9 @@ MESH_TO_M, DATA_FROM_M = 40.0, 90.0
 HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past its edge
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
 LAKE_FLAT, LAKE_OFF_M, LAKE_GAP = 0.01, 0.3, 4  # a lake in the height data: its slope, how far off the track's level, and posts between
+# A lake of the far ground: the least there is, how level its heights are, and how far off the track's level where the two are one.
+LAKE_M2, LAKE_LEVEL_M, LAKE_OFF_AT_MOST_M = 10_000.0, 1.5, 8.0
+SHORE_M, SHORE_UP_M = 40.0, 0.3  # as far round one no ground is lower than so much over it
 # The game's largest terrain with every feature of it working, in posts a side, and how far apart its posts may be (m).
 MOST, CELLS_M = 4096, (1.0, 2.0, 4.0, 8.0, 16.0)
 # How far from the road and all that's laid the track's own ground lies over the terrain too, by the metres between posts:
@@ -198,6 +201,41 @@ def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarr
     # Up to its shore: the squares beside it aren't flat, but as low.
     more = ndimage.binary_dilation(more, iterations=LAKE_GAP) & ~np.isfinite(water) & (data <= top)
     return np.where(more, top, water)
+
+
+def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray, far: np.ndarray, own: np.ndarray,
+              sea: float | None = None, dry: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The lakes that lie further out than the track's own water, or go on from it, as the far ground has them (`far`). Returns
+    `water` with them, `data` with no shore lower than its lake, and which lake each post is in, by number.
+
+    One that goes on from a level water of the track's (`level`) is as high as that. The far heights come from another survey, and
+    a reservoir is seldom as full twice: Lake Burbury is 3.4 m lower in the one than in the other. `own`: where the track's own
+    ground is, which stays as it is. What's as high as the `sea` is part of that already. `dry`: where a road is, which the land cover
+    is too coarse to show on a causeway: it's land, and as high as the shore."""
+    names, _ = ndimage.label(far & ~np.isfinite(water) & ~own & (True if dry is None else ~dry), np.ones((3, 3)))
+    was, lakes, number = water, np.zeros(water.shape, np.int32), 0
+    water, out = water.copy(), data.copy()
+    room = max(LAKE_GAP, int(np.ceil(SHORE_M / grid.cell))) + 1
+    for k, (rows, cols) in enumerate(ndimage.find_objects(names), 1):
+        where = tuple(slice(max(s.start - room, 0), s.stop + room) for s in (rows, cols))
+        here, height = names[where] == k, data[where]
+        low, top, high = np.percentile(height[here], (10, 50, 90))
+        if here.sum() * grid.cell**2 < LAKE_M2 or high - low > LAKE_LEVEL_M or sea is not None and abs(top - sea) <= LAKE_LEVEL_M:
+            continue  # a pond nobody sees from the road, a river, or the sea
+        here &= height <= top + LAKE_LEVEL_M  # the land cover's shore is a little out, and may be up its bank
+        track_s = ndimage.binary_dilation(here, iterations=LAKE_GAP) & np.isfinite(was[where]) & level[where]
+        if track_s.any() and abs((joined := float(np.median(was[where][track_s]))) - top) <= LAKE_OFF_AT_MOST_M:
+            top = joined
+            here |= ndimage.binary_dilation(here, iterations=LAKE_GAP) & ndimage.binary_dilation(track_s, iterations=LAKE_GAP) & ~own[where]
+        here &= True if dry is None else ~dry[where]
+        here &= ~np.isfinite(water[where])
+        if not here.any():
+            continue
+        number += 1
+        water[where][here], lakes[where][here] = top, number
+        shore = ndimage.binary_dilation(here, iterations=max(1, round(SHORE_M / grid.cell))) & ~np.isfinite(water[where]) & ~own[where]
+        out[where][shore] = np.maximum(out[where][shore], top + SHORE_UP_M)
+    return water, out, lakes
 
 
 def under_decks(laid: np.ndarray, built: np.ndarray) -> np.ndarray:
