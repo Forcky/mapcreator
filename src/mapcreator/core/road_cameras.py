@@ -51,6 +51,7 @@ FRAME_M = 6.0  # what a view is high, at the car
 CAR_M = 0.6  # the height looked at, over the AI line
 SAMPLE_M = 20.0
 RAY = np.linspace(0.08, 0.9, 10)
+VIEWS_AT_ONCE = 2_000_000  # views times trees worked out together: about 0.2 GB
 TRUNK_M = 0.7  # a view passing this near a trunk's middle is hidden by it
 LEAVES_FROM, LEAVES_OUT = 2.0, 90.0  # a crown starts above this percentage of its leaves and reaches past this many
 
@@ -196,14 +197,22 @@ def _seen(cams: np.ndarray, cars: np.ndarray, near: Surroundings, trees: _Trees 
         ends = np.vstack([cams, cars])
         by = trees.near(ends[:, :2])
         by = by[(by[:, 3] < ends[:, 2].max()) & (by[:, 4] > ends[:, 2].min())]
-        if len(by):
-            flat = way[..., :2]
-            to = by[None, :, :2] - cams[:, None, :2]
-            t = np.einsum("sci,spi->scp", flat, to) / np.maximum((flat ** 2).sum(axis=2), 1e-6)[..., None]
+        # A few trees at a time, and only for the views none has hidden yet: past a tunnel one camera has the cars of
+        # kilometres, and through a wooded city all of them at once took 13 GB (Sydney's M4, Dec 2026).
+        k = 0
+        while k < len(by):
+            i, j = np.nonzero(clear)
+            if not len(i):
+                break
+            some = by[k:k + max(VIEWS_AT_ONCE // len(i), 1)]
+            k += len(some)
+            flat = way[i, j, :2]
+            to = some[None, :, :2] - cams[i, None, :2]
+            t = np.einsum("ci,cpi->cp", flat, to) / np.maximum((flat ** 2).sum(axis=1), 1e-6)[:, None]
             t = np.clip(t, 0.0, 1.0)
-            gap = to[:, None] - t[..., None] * flat[:, :, None]
-            z = cams[:, None, None, 2] + t * way[..., 2:]  # the height the view passes each at its nearest
-            clear &= ~(((gap ** 2).sum(axis=3) < by[:, 2] ** 2) & (z > by[:, 3]) & (z < by[:, 4])).any(axis=2)
+            gap = to - t[..., None] * flat[:, None]
+            z = cams[i, None, 2] + t * way[i, j, 2:]  # the height the view passes each at its nearest
+            clear[i, j] = ~(((gap ** 2).sum(axis=2) < some[:, 2] ** 2) & (z > some[:, 3]) & (z < some[:, 4])).any(axis=1)
     i, j = np.nonzero(clear)
     rays = cams[i, None] + way[i, j, None] * RAY[None, :, None]
     over = np.asarray(near.ground(rays[..., 0], rays[..., 1]), float)
