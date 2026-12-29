@@ -133,6 +133,32 @@ def test_britain_s_counties_are_the_ones_people_know():
     assert [name for name, _ in make_place_names.counties(areas)] == ["Powys", "Derbyshire", "Norfolk"]
 
 
+def test_other_countries_places_are_told_apart_by_their_region():
+    def area(level, name, **tags):
+        return {"boundary": "administrative", "admin_level": level, "name": name} | {
+            k.replace("_", "-").replace("ISO", "ISO3166-"): v for k, v in tags.items()}
+
+    region = make_place_names._region
+    assert region(area("4", "Uri", ISO2="CH-UR")) == ("region CH", "Uri")
+    assert region(area("5", "Επαρχία Πάφου", ISO2="CY-05") | {"name:en": "Paphos District"}) == ("region CY", "Paphos")
+    assert region(area("6", "Canton Echternach", ISO2="LU-EC")) == ("region LU", "Echternach")
+    assert region(area("2", "Liechtenstein", ISO1="LI")) == ("region LI", "Liechtenstein")
+    for other in (area("2", "Schweiz", ISO1="CH"), area("6", "Trento", ISO2="IT-TN"), area("8", "Bern", ISO2="CH-BE"),
+                  area("4", "Tasmania", ISO2="AU-TAS"), area("4", "Uri"),
+                  {"boundary": "administrative", "name": "Uri"}):
+        assert region(other) == ("", "")
+    square = shapely.box(8, 46, 9, 47)
+    assert make_place_names.counties([("region CH", "Uri", square)]) == [("Uri", square)]
+    assert make_place_names.countries({"Uri", "Paphos"}, ["Switzerland", "Cyprus"]) == "Cyprus and Switzerland"
+
+
+def test_other_countries_road_numbers():
+    for number in ("B 500", "D 902", "US 129", "F617", "S-10", "B500a"):
+        assert re.fullmatch(make_place_names.NUMBER_ABROAD, number)
+    for number in ("63", "Autobahn 8", "B 500 Süd"):
+        assert not re.fullmatch(make_place_names.NUMBER_ABROAD, number)
+
+
 def test_a_british_main_road_s_number():
     for number, is_one in (("A57", True), ("B6105", True), ("M6", True), ("A1(M)", True), ("C12", False), ("A57 East", False)):
         assert bool(re.fullmatch(make_place_names.NUMBER, number)) is is_one

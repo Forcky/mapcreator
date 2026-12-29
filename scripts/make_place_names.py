@@ -20,7 +20,8 @@ other, or a few kilometres on a main road, which often has another name through 
 passes, from OpenStreetMap's boundaries (`admin_level=9`), so that 300 George Streets can be told apart. New Zealand's
 and Britain's suburbs have none, so there a road passes the suburbs, towns and hamlets it's nearest to (`shares`). What
 tells two Newtons apart is the state in Australia, and the county in Britain (`counties`), whose main roads are found by
-their numbers too: many have no other name. Places are the
+their numbers too: many have no other name. In the other countries it's their canton, province or the like (`REGIONS_OF`),
+and roads go by their numbers there too, written without a space: B500, D902. Places are the
 cities, towns, villages, suburbs, hamlets and named spots, and the suburbs that have a boundary alone.
 
 **How they're cut up.** By word, in order, like the volumes of an encyclopaedia: one file runs from "gem" to "gib", say,
@@ -64,6 +65,15 @@ ROADS = frozenset(c for c in DRIVABLE.split("|") if not c.endswith("_link")) | {
 MAIN_ROADS = frozenset(("motorway", "trunk", "primary", "secondary"))
 CLOSED = frozenset(("private", "no"))
 NUMBER = r"[ABM]\d+(\(M\))?"  # a British main road's: A57, B6105, M6, A1(M)
+NUMBER_ABROAD = r"[A-Z]{1,3}[ -]?\d+[a-z]?"  # elsewhere: B 500, D 902, US 129. Digits alone are no name to look for
+# The other countries, and the `admin_level` of the areas that tell their places apart, as counties do in Britain: cantons,
+# provinces, départements. 2 is the country itself, where the areas are too small for that or there are none.
+REGIONS_OF = {
+    "AT": ("Austria", "4"), "BE": ("Belgium", "6"), "CA": ("Canada", "4"), "CH": ("Switzerland", "4"), "CY": ("Cyprus", "5"),
+    "DE": ("Germany", "4"), "DK": ("Denmark", "4"), "EE": ("Estonia", "6"), "FR": ("France", "6"), "LI": ("Liechtenstein", "2"),
+    "LU": ("Luxembourg", "6"), "NL": ("the Netherlands", "4"), "NO": ("Norway", "4"), "PL": ("Poland", "4"),
+    "PT": ("Portugal", "6"), "SE": ("Sweden", "4"), "SI": ("Slovenia", "8"), "SK": ("Slovakia", "4"),
+    "US": ("the United States", "4")}
 # The kinds of place, the most important first, and how far round one to show, in 100 m. A locality is any named spot
 # without houses: The Sideling and Galston Gorge are two.
 PLACES = {"city": 60, "town": 25, "village": 12, "suburb": 12, "hamlet": 10, "locality": 10}
@@ -90,7 +100,8 @@ class Extract:
     roads: list[tuple[str, str, np.ndarray]] = field(default_factory=list)  # name, class, lon and lat of each point
     places: list[tuple[str, str, float, float]] = field(default_factory=list)  # kind, name, lon, lat
     suburbs: list[tuple[str, object, str]] = field(default_factory=list)  # name, polygon, `place` tag
-    states: list[tuple[str, object]] = field(default_factory=list)  # code (NSW) or Britain's county, polygon
+    states: list[tuple[str, object]] = field(default_factory=list)  # code (NSW) or the county or region, polygon
+    abroad: list[str] = field(default_factory=list)  # the names of the countries in `REGIONS_OF` that are in it
 
 
 @dataclass
@@ -295,7 +306,8 @@ def list_places(extract: Extract, state_of: list[str]) -> list[list]:
     state, and the nearest city or town, if it isn't one itself."""
     tree = shapely.STRtree([shape for _, shape, _ in extract.suburbs])
     shapes = [shape for _, shape, _ in extract.suburbs]
-    towns = [(name, lon, lat) for kind, name, lon, lat in extract.places if kind in ("city", "town")]
+    towns = list({(lon, lat): (name, lon, lat) for kind, name, lon, lat in extract.places  # its last name: the English one
+                  if kind in ("city", "town")}.values())
     known = [p for p in extract.places if p[0] in PLACES and words(p[1])]
     out, have = [], set()
 
@@ -399,23 +411,37 @@ def _county(tags) -> tuple[str, str]:
     return (council, name) if council in ("S", "W", "E") else ("", "")
 
 
-CEREMONIAL = "ceremonial"
+CEREMONIAL, REGION = "ceremonial", "region "
+
+
+def _region(tags) -> tuple[str, str]:
+    """What a boundary is in one of `REGIONS_OF`, as `_county` says it, with its country's code; and its name, in English
+    where it has one."""
+    level = tags.get("admin_level", "")
+    code = (tags.get("ISO3166-1:alpha2") or tags.get("ISO3166-1", "")) if level == "2" else tags.get("ISO3166-2", "")
+    if tags.get("boundary") != "administrative" or code[:2] not in REGIONS_OF or REGIONS_OF[code[:2]][1] != level:
+        return "", ""
+    name = tags.get("name:en") or tags.get("name", "")
+    plain = re.sub(r"^(Canton( of)?|Region of|Province of|District of) | (District|Region|County|Province|Voivodeship)$", "", name)
+    return REGION + code[:2], plain
 
 
 def counties(areas: list[tuple[str, str, object]]) -> list[tuple[str, object]]:
     """Britain's counties as people know them, from what `_county` says each area is: the councils' in Scotland and Wales, and
-    in England the ceremonial ones (Derbyshire has Derby in it), or the council's where the map has none."""
+    in England the ceremonial ones (Derbyshire has Derby in it), or the council's where the map has none. Another country's
+    regions are what `_region` says."""
     def outside(shape, others: list) -> bool:
         return not any(shapely.contains(other, shapely.point_on_surface(shape)) for _, other in others)
 
     of = {kind: [(name, shape) for k, name, shape in areas if k == kind] for kind in ("S", "W", "E", CEREMONIAL)}
-    councils = of["S"] + of["W"]
+    councils = of["S"] + of["W"] + [(name, shape) for kind, name, shape in areas if kind.startswith(REGION)]
     england = [(name, shape) for name, shape in of[CEREMONIAL] if outside(shape, councils)]
     return councils + england + [(name, shape) for name, shape in of["E"] if outside(shape, england)]
 
 
-def _boundaries(path: str) -> tuple[list, list, list]:
-    """The suburbs that have a boundary, the states, and the places drawn as areas of their own (`boundary=place`)."""
+def _boundaries(path: str) -> tuple[list, list, list, list]:
+    """The suburbs that have a boundary, the states, the places drawn as areas of their own (`boundary=place`), and the
+    names of the countries in `REGIONS_OF` that are there."""
     import osmium
 
     rels = []
@@ -423,7 +449,7 @@ def _boundaries(path: str) -> tuple[list, list, list]:
         t = o.tags
         state = _state(t)
         suburb = t.get("boundary") == "administrative" and (state or t.get("admin_level") == SUBURB_LEVEL)
-        county, name = _county(t)
+        county, name = _county(t) if _county(t)[0] else _region(t)
         if t.get("name") and (suburb or county or t.get("boundary") == "place" and t.get("place") in PLACES):
             if county:
                 state = COUNTY
@@ -440,7 +466,8 @@ def _boundaries(path: str) -> tuple[list, list, list]:
     return ([(name, shape, place) for state, name, shape, place in shapes if not state],
             [(state, shape) for state, _, shape, _ in shapes if state and state not in (PLACE_AREA, COUNTY)]
             + counties([(kind, name, shape) for state, name, shape, kind in shapes if state == COUNTY]),
-            [(place, name, at.x, at.y) for place, name, at in middles])
+            [(place, name, at.x, at.y) for place, name, at in middles],
+            sorted({REGIONS_OF[kind.removeprefix(REGION)][0] for _, _, _, kind in shapes if kind.startswith(REGION)}))
 
 
 PLACE_AREA, COUNTY = "a place", "a county"  # in with the states' codes while the boundaries are read
@@ -450,12 +477,12 @@ def _coords(way) -> np.ndarray:
     return np.array([(n.lon, n.lat) for n in way.nodes if n.location.valid()], dtype=float).reshape(-1, 2)
 
 
-def all_names(tags) -> list[str]:
-    """What a road is found by: its name, its other one (`alt_name`), and the English one where its name is in Greek
+def all_names(tags, other: str = "alt_name") -> list[str]:
+    """What a road is found by: its name, its other one (`alt_name`), and the English one, last, where its name is in Greek
     letters, as in Cyprus."""
     name = tags["name"]
     english = "" if re.search("[a-z]", "".join(words(name))) else tags.get("name:en", "")
-    names = f"{name};{tags.get('alt_name', '')};{english}".split(";")
+    names = f"{name};{tags.get(other, '')};{english}".split(";")
     return [n for n in dict.fromkeys(n.strip() for n in names) if words(n)]
 
 
@@ -473,11 +500,12 @@ def _roads_and_places(path: str) -> tuple[list, list, list]:
             continue
         if o.is_node():
             if t.get("place") in PLACES:
-                places.append((t["place"], name, o.location.lon, o.location.lat))
+                places.extend((t["place"], n, o.location.lon, o.location.lat) for n in all_names(t, other=""))
         elif t.get("highway") in ROADS and t.get("access") not in CLOSED:
             points = _coords(o)
             if len(points) > 1:
-                numbered.extend((n, t["highway"], points) for n in number.split(";") if re.fullmatch(NUMBER, n))
+                numbered.extend((re.sub("[ -]", "", n), t["highway"], points) for n in map(str.strip, number.split(";"))
+                                if re.fullmatch(f"{NUMBER}|{NUMBER_ABROAD}", n))
             if len(points) > 1 and name:
                 roads.extend((n, t["highway"], points) for n in all_names(t))
     return roads, places, numbered
@@ -487,15 +515,15 @@ def read(path: str) -> Extract:
     with concurrent.futures.ProcessPoolExecutor(2) as pool:
         areas = pool.submit(_boundaries, path)
         roads, places, numbered = pool.submit(_roads_and_places, path).result()
-        suburbs, states, drawn = areas.result()
+        suburbs, states, drawn, abroad = areas.result()
     land = [shape for state, shape in states if state == "NZ" or not state.isupper()]
     if land:  # New Zealand's or Britain's: some places are only drawn as areas, and the suburbs have no boundaries
         have = {name for _, name, _, _ in places}
         places += [p for p in drawn if p[1] not in have]
         suburbs = shares(places, land)
     if any(not state.isupper() for state, _ in states):  # half of Britain's main roads go by their number alone
-        roads += numbered
-    return Extract(roads, places, suburbs, states)
+        roads += [r for r in numbered if abroad or re.fullmatch(NUMBER, r[0])]
+    return Extract(roads, places, suburbs, states, abroad)
 
 
 def together(extracts: list[Extract]) -> Extract:
@@ -518,11 +546,11 @@ def label(name: str, state: str) -> str:
     return f"{name}{' ' if state.isupper() else ', '}{state}" if state else name
 
 
-def countries(states: set[str]) -> str:
-    """Whose names are in the files, from the states'."""
+def countries(states: set[str], abroad: list[str] = ()) -> str:
+    """Whose names are in the files, from the states' and `Extract.abroad`."""
     codes = {state for state in states if state.isupper()}
     here = [name for name, any_ in (("Australia", codes - {"NZ"}), ("New Zealand", "NZ" in codes),
-                                    ("Britain", states - codes)) if any_]
+                                    ("Britain", states - codes and not abroad)) if any_] + sorted(set(abroad))
     return " and ".join([", ".join(here[:-1]), here[-1]] if here[1:] else here)
 
 
@@ -573,7 +601,7 @@ def main() -> int:
     extract = together([read(path) for path in args.extract])
     files = make(extract)
     files["LICENCE.txt"] = NOTICE.format(source=args.source or " and ".join(map(source, args.extract)),
-                                         countries=countries({state for state, _ in extract.states}))
+                                         countries=countries({state for state, _ in extract.states}, extract.abroad))
     args.out.mkdir(parents=True, exist_ok=True)
     for old in args.out.glob("*.json"):
         old.unlink()
