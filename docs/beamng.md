@@ -141,6 +141,31 @@ each such stretch, or the computer's cars would stay on the main lap. A stretch 
 Queensland Raceway, is open both ways. A layout that takes part of the main lap the other way has no race, as the lap is a one-way
 road to them.
 
+## Drift zones
+
+`core/beamng/drift_zones.py` picks up to four stretches of a road, each at most 350 m, that turn 200 degrees or more in bends tighter
+than 150 m: a hairpin and a bend, say. The game scores a slide through one, from either end. Each is a folder in the level's
+`driftSpots`, which the game finds by itself. A town's straight streets have none.
+
+- It lies between two boxes across the road, and starts when a car goes in through one sideways. So they're 10 m inside its first tight
+  bend and its last, where a slide is under way, and not on the straight before †. Orange paint across the road shows where.
+- Leaving the road by more than 8 m, stopping or turning round ends it.
+- Gold is 25 points a metre, about the middle of the game's own zones, silver half of that and bronze a quarter †.
+
+## Bus routes
+
+`core/beamng/bus_routes.py` makes a route each way along a road with three real bus stops or more on that side, for the game's own
+bus. The stops are the ones the track has, from OpenStreetMap, by their names: Canterbury Road's route calls at "Canterbury Rd at
+Park St" and goes to Canterbury Station. A stop within 150 m of the last is passed by, a route has twelve at most, and there's none
+against a one-way street. The game's bus has its doors on the right, so where cars keep left they open to the road.
+
+## Road names and limits on the screen
+
+The game shows a street's name on its map alone, and a speed limit nowhere in free roam. So each level brings a small app of its own
+(`core/beamng/road_app.py`): the name, the number and the speed limit of the road the car is on, side roads too, with an amber edge
+when the car is over the limit. A player adds "MapCreator Roads" once from the game's list of UI apps. It reads the level's
+`road_names.json` and where the car is, and changes nothing. A side road's limit is the mapped one, or a town street's usual 50.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
@@ -250,6 +275,14 @@ how the game's own levels do it.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
+- **Bus routes** are listed in `buslines/routes.buslines.json`. The stops, by the names of `BeamNGTrigger`s of the `type` `busstop`, are
+  6 by 22 m, in a group that has to be called `busstops` †. The game shows no route without a template in `scenarios/bus/` †.
+- **Drift zones** are folders in `driftSpots/`, each with `spot.driftSpot.json` (the two lines, and where the game's map puts a car),
+  `race.race.json` (the way through), `bounds.sites.json` (what a car mustn't leave), `info.json` and a picture. A line's `scl` is half
+  the size of its box. The game divides by it before it turns the box, so ours lie square with the map and are as long as they're
+  wide †. `startDir` is the way in, and `markerObjects` names what in the level shows the line. Ours
+  is painted as the lanes' lines are, on a thin shape a little over the road (`_two_lines`): a `DecalRoad` shows on a shape only where
+  the shape's `decalType` lets it, even with `overObjects`, and ours let none, or the side roads would be drawn over the route's own †.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
@@ -294,6 +327,13 @@ how the game's own levels do it.
     another, and not beside the route or a bridge, which keep their heights.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+- **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
+  road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
+  Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
+  at its rim as whatever is round it.
+- **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
+  `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
+  asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
   about a metre higher on both sides it found neither edge, took the road to be endless, and lost every other road of the level in it:

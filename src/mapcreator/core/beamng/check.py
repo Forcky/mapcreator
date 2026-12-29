@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import billboards, dds, formats, freeroam, races, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import billboards, bus_routes, dds, drift_zones, formats, freeroam, races, rally, road_app, street_names, timed_runs, traffic_lights, water
 
 NOTES = "ATTRIBUTION.txt"
 SPARE_IS_FINE = (NOTES, "centreline.geojson", "side_roads.geojson", "combined_data.geojson", "power.geojson")  # the data's licences ask for these
@@ -147,9 +147,18 @@ def problems(root: Path) -> list[str]:
     found += rally.problems(missions, root.name)
     found += races.problems(missions, root.name, [o["nodes"] for o in everything if o["class"] == "DecalRoad"])
 
+    found += drift_zones.problems(root, names)
+    used |= {p.relative_to(root).as_posix() for p in root.glob(f"{drift_zones.FOLDER}/*/*") if p.name in drift_zones.FILES}
+
+    found += bus_routes.problems(root, everything)
+    if (root / road_app.FILE).exists():
+        found += [f"the zip has no {n}" for n in road_app.FILES if not (root.parent.parent / n).is_file()]
+    used |= {road_app.FILE, bus_routes.FILE, bus_routes.TEMPLATE, bus_routes.PICTURE}
+
     if (root / NOTES).exists():
         found += [f"{NOTES} tells of {n}, which isn't there" for n in
                   re.findall(r"^(\S+\.(?:geo)?json) holds", (root / NOTES).read_text(encoding="utf-8"), re.MULTILINE) if not (root / n).is_file()]
+
     known = ("info.json", "art/forest/managedItemData.json", *SPARE_IS_FINE)
     for path in sorted(root.rglob("*")):
         local = path.relative_to(root).as_posix()
