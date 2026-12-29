@@ -39,7 +39,7 @@ The original Assetto Corsa on PC, with [Custom Shaders Patch](https://acstuff.cl
 - **Several joined roads,** up to 6 of them and 40 km in one track, to explore: turn from one onto another at their real junctions. Each road is a layout to pick, and the timing and the computer's cars keep to it. [docs/joined-roads.md](docs/joined-roads.md) has the details.
 - **A real race track or hillclimb.** The map page offers more than 90 in Australia and New Zealand by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. A bit over a third of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
 
-On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
+On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR. New, and still rough at the edges: choose BeamNG.drive as the game and you get the same road as a map for that, with side roads you can turn off into and the game's own traffic ([how it works](docs/beamng.md)).
 
 The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.html) as well, rebuilt every week, and puts up a road of the week every Monday.
 
@@ -142,7 +142,7 @@ Fixes, ideas and fault reports are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) s
 
 ## Not affiliated
 
-This project is not affiliated with or endorsed by Kunos Simulazioni. Assetto Corsa is a trademark of its owner. Custom tracks work in the original Assetto Corsa on PC only.
+This project is not affiliated with or endorsed by Kunos Simulazioni or BeamNG GmbH. Assetto Corsa and BeamNG.drive are trademarks of their owners. Custom tracks work in the original Assetto Corsa on PC only.
 
 ## Licence
 
