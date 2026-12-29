@@ -106,7 +106,9 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     bend = np.abs(road.curvature[:-1]) > 1.0 / BEND_RADIUS_M
     k = int(BEND_NEAR_M / step)
     bend = np.convolve(np.concatenate([bend[-k:], bend, bend[:k]]), np.ones(2 * k + 1), mode="valid") > 0
-    line_points, turns = cKDTree(line.pos[:, [0, 2]]), bends(line)
+    line_xz = line.pos[:, [0, 2]]
+    line_way = np.roll(line_xz, -1, axis=0) - np.roll(line_xz, 1, axis=0)
+    line_points, turns = cKDTree(line_xz), bends(line)
     along, across = (a.ravel() for a in np.meshgrid(np.linspace(-HALF_LENGTH_M, HALF_LENGTH_M, 5),
                                                     np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
     level = np.column_stack([along, across, np.ones(len(along))])
@@ -128,6 +130,9 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             i = line_points.query(plan(xy))[1]
             towards = side * turns[[i - 1, i, (i + 1) % len(turns)]]  # and either side, should the game take the next one
             if towards[1] < BENDS_MIN or towards.min() <= 0:
+                continue
+            away = plan(xy) - line_xz[i]  # `beside`: inside a hairpin its other leg may be the nearer, on the other side
+            if side * (away[0] * line_way[i, 1] - away[1] * line_way[i, 0]) <= 0:
                 continue
             feet = xy + along[:, None] * way + across[:, None] * out
             path = xy - np.arange(0.0, off + 0.5, PATH_STEP_M)[:, None] * out
