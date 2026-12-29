@@ -17,12 +17,11 @@ import time
 from pathlib import Path
 
 import numpy as np
-import rasterio
 from rasterio.enums import Resampling
 from rasterio.windows import Window
 
 from mapcreator.providers import cache, patience
-from mapcreator.providers.raster import GDAL_ENV, BlockRaster
+from mapcreator.providers.raster import GDAL_ENV, BlockRaster, reading
 
 log = logging.getLogger(__name__)
 
@@ -115,10 +114,9 @@ class Mosaic(BlockRaster):
         name = sheet_name(row, column)
         if name not in self.sheets():
             return np.full((b, b), np.nan, dtype=np.float32)
-        with rasterio.Env(**ENV), rasterio.open(f"{self.at}/{name}.tiff") as ds:
-            raw = ds.read(1, window=Window(col0 * k, row0 * k, b * k, b * k), out_shape=(b, b),
-                          resampling=Resampling.average if k > 1 else Resampling.nearest)
-            nodata = ds.nodata
+        raw, nodata = reading(f"{self.at}/{name}.tiff", lambda ds: (
+            ds.read(1, window=Window(col0 * k, row0 * k, b * k, b * k), out_shape=(b, b),
+                    resampling=Resampling.average if k > 1 else Resampling.nearest), ds.nodata), ENV)
         out = raw.astype(np.float32)
         out[(raw == nodata) | (out < -1000)] = np.nan
         return out

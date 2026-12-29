@@ -211,7 +211,8 @@ def _next_way(ways: dict[int, LineWay], ends: dict[int, list[int]], node: int, c
     return best
 
 
-def _ends_index(ways: dict[int, LineWay]) -> dict[int, list[int]]:
+def ends_index(ways: dict[int, LineWay]) -> dict[int, list[int]]:
+    """The ways that end at each node, for `structure`: made once for all of a route's bridges."""
     out: dict[int, list[int]] = {}
     for wid, w in ways.items():
         if len(w.nodes) >= 2:
@@ -260,8 +261,8 @@ def _cut(line: np.ndarray, from_m: float, to_m: float) -> np.ndarray:
     return np.vstack([ends[0][None], inner, ends[1][None]])
 
 
-def structure(ways: dict[int, LineWay], way_id: int, at) -> dict:
-    """The bridge a crossing way is part of, and what's on from it.
+def structure(ways: dict[int, LineWay], way_id: int, at, ends: dict[int, list[int]] | None = None) -> dict:
+    """The bridge a crossing way is part of, and what's on from it. `ends`: `ends_index(ways)`, if it's made already.
 
     - `deck`: the way joined end to end with the bridge ways of its kind that carry it on (`_next_way`), at most
       MAX_DECK_M, centred on the crossing point `at` if longer; None for a way that isn't a bridge.
@@ -272,7 +273,7 @@ def structure(ways: dict[int, LineWay], way_id: int, at) -> dict:
     w = ways[way_id]
     if not crossings_core.is_bridge(w.tags):
         return {"deck": None}
-    ends = _ends_index(ways)
+    ends = ends_index(ways) if ends is None else ends
     back = _walk(ways, ends, way_id, True, MAX_DECK_M, True)
     ahead = _walk(ways, ends, way_id, False, MAX_DECK_M, True)
     deck = np.vstack([np.array(back[0][::-1]), w.xy[1:-1], np.array(ahead[0])])
@@ -305,13 +306,16 @@ def roads_crossed(line: np.ndarray, net, *, route_ways=()) -> list[dict]:
     if len(line) < 2 or not len(net.seg_a):
         return []
     a, b = np.asarray(net.xy)[net.seg_a], np.asarray(net.xy)[net.seg_b]
+    # Only those near it: a city's hundreds of thousands, set up for each bridge, took a second or two a time.
+    near = np.flatnonzero(((np.maximum(a, b) >= line.min(axis=0)) & (np.minimum(a, b) <= line.max(axis=0))).all(axis=1))
+    a, b, seg_way = a[near], b[near], np.asarray(net.seg_way)[near]
     segs = shapely.linestrings(np.stack([a, b], axis=1))
     tree = shapely.STRtree(segs)
     s = cumulative(line)
     out, seen = [], set()
     for j in range(len(line) - 1):
         piece = shapely.LineString(line[j:j + 2])
-        for k in tree.query(piece, predicate="intersects"):
+        for k in np.sort(tree.query(piece, predicate="intersects")):
             hit = shapely.intersection(piece, segs[k])
             if shapely.get_type_id(hit) != 0:
                 continue
@@ -319,7 +323,7 @@ def roads_crossed(line: np.ndarray, net, *, route_ways=()) -> list[dict]:
             if min(np.hypot(*(p - q)) for q in (line[j], line[j + 1])) < 0.05 and \
                     min(np.hypot(*(p - q)) for q in (a[k], b[k])) < 0.05:
                 continue  # a node the two share: they meet there, the road isn't under it
-            wi = int(net.seg_way[k])
+            wi = int(seg_way[k])
             at = float(s[j] + np.hypot(*(p - line[j])))
             key = (wi, round(at, 1))
             if key in seen:

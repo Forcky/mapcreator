@@ -24,7 +24,7 @@ from rasterio.windows import Window
 from mapcreator.config import Settings
 from mapcreator.providers import cache
 from mapcreator.providers.base import Attribution
-from mapcreator.providers.raster import GDAL_ENV, BlockRaster
+from mapcreator.providers.raster import GDAL_ENV, BlockRaster, reading
 
 BUCKET = "/vsicurl/https://canelevation-dem.s3.ca-central-1.amazonaws.com"
 EPSG = 3979
@@ -79,8 +79,8 @@ class Mosaic(BlockRaster):
         if name in self._none:
             return nothing
         try:
-            with rasterio.Env(**ENV), rasterio.open(f"{self.at}/{name}-mosaic-{self.metres}m-dtm.tif") as ds:
-                raw = ds.read(1, window=Window(col0, row0, BLOCK, BLOCK))
+            raw = reading(f"{self.at}/{name}-mosaic-{self.metres}m-dtm.tif",
+                          lambda ds: ds.read(1, window=Window(col0, row0, BLOCK, BLOCK)), ENV)
         except rasterio.errors.RasterioIOError as e:
             if not any(said in str(e) for said in ("404", "does not exist", "No such file")):
                 raise

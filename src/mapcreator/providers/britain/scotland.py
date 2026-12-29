@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import rasterio
 import shapely
 from rasterio.enums import Resampling
 from rasterio.windows import from_bounds
@@ -35,7 +34,7 @@ from mapcreator.providers.base import Attribution
 from mapcreator.providers.britain.grid import ToGrid
 from mapcreator.providers.feathered import Feathered, laid
 from mapcreator.providers.linz.sheets import ENV as LINZ_ENV
-from mapcreator.providers.raster import BlockRaster
+from mapcreator.providers.raster import BlockRaster, reading
 from mapcreator.providers.tas_list.canopy import Crowns
 
 log = logging.getLogger(__name__)
@@ -179,19 +178,25 @@ class Surveys(BlockRaster):
         west, south = self._corner(key)
         side = BLOCK * CELL_M
         out = np.full((BLOCK, BLOCK), np.nan, dtype=np.float32)
-        with rasterio.Env(**ENV), rasterio.open(f"{self.at}/{name}") as ds:
+
+        def part_of(ds) -> tuple | None:
             left, bottom, right, top = (round(v) for v in ds.bounds)
             left, right = max(left, west), min(right, west + side)
             bottom, top = max(bottom, south), min(top, south + side)
             if left >= right or bottom >= top:
-                return out
+                return None
             shape = int(round((top - bottom) / CELL_M)), int(round((right - left) / CELL_M))
             window = from_bounds(left, bottom, right, top, ds.transform).round_offsets().round_lengths()
-            raw = ds.read(1, window=window, out_shape=shape, masked=True, boundless=False,
-                          resampling=Resampling.average if ds.res[0] < CELL_M else Resampling.nearest)
+            return left, top, ds.read(1, window=window, out_shape=shape, masked=True, boundless=False,
+                                      resampling=Resampling.average if ds.res[0] < CELL_M else Resampling.nearest)
+
+        found = reading(f"{self.at}/{name}", part_of, ENV)
+        if found is None:
+            return out
+        left, top, raw = found
         part = np.where(np.ma.getmaskarray(raw) | (raw.data < -1000), np.nan, raw.data).astype(np.float32)
         row, col = int(round((south + side - top) / CELL_M)), int(round((left - west) / CELL_M))
-        out[row:row + shape[0], col:col + shape[1]] = part
+        out[row:row + part.shape[0], col:col + part.shape[1]] = part
         return out
 
 

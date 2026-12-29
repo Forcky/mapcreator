@@ -83,6 +83,12 @@ SPEED_HUMPS = "speed_humps.json"
 BRIDGE_RECORDS = "bridge_records.json"
 # The sources this stage used beyond OSM, for the track's ATTRIBUTION.txt (the bridge records', where one matched).
 ATTRIBUTIONS = "attributions.json"
+# How much road lies within NEAR_M of the route (`roads_near_km`). Above CITY_KM the stages that take the most memory run one
+# after the other (`pipeline.runner`): 51 km of Manchester's M60 has 384 km near it, 25 km of Glasgow's M8 260 and 8 km across
+# Dartmoor 11. Glasgow's took 3.5 GB with the two side by side.
+ROADS_NEAR = "roads_near.json"
+NEAR_M = 300.0
+CITY_KM = 300.0
 RECORDS_MARGIN_M = 200.0  # the bridge records are read in the route's box with this much more round it
 
 
@@ -953,6 +959,24 @@ def _way_ids(route: osm_graph.Route) -> list[int]:
     return [w for i, w in enumerate(ids) if i == 0 or ids[i - 1] != w]
 
 
+def roads_near_km(g: osm_graph.RoadGraph, xy: np.ndarray) -> float:
+    """The length of all the roads whose pieces lie within NEAR_M of the route, its own among them: how much town a build
+    has to hold in memory."""
+    if not len(g.seg_a):
+        return 0.0
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    at = np.linspace(0.0, s[-1], int(s[-1] // (NEAR_M / 6)) + 2)
+    a, b = np.asarray(g.xy)[g.seg_a], np.asarray(g.xy)[g.seg_b]
+    far = cKDTree(np.column_stack([np.interp(at, s, xy[:, 0]), np.interp(at, s, xy[:, 1])])).query((a + b) / 2)[0]
+    return float(np.hypot(*(a - b).T)[far < NEAR_M].sum()) / 1000.0
+
+
+def in_a_city(work: WorkDir) -> bool:
+    """Whether the route has so many roads near it that the mesh and scenery stages can't be held in memory together."""
+    path = work.root / STAGE / ROADS_NEAR
+    return path.exists() and work.read_json(STAGE, ROADS_NEAR)["km"] > CITY_KM
+
+
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
@@ -1047,6 +1071,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                    "overpass_service_filter": osm_roads.SERVICE_SELECTION})
     (work.stage(STAGE) / ATTRIBUTIONS).unlink(missing_ok=True)
     (work.stage(STAGE) / BRIDGE_RECORDS).unlink(missing_ok=True)
+    summary["roads_near_km"] = round(roads_near_km(g, route.xy), 1)
+    work.write_json(STAGE, ROADS_NEAR, {"within_m": NEAR_M, "km": summary["roads_near_km"]})
     records, records_state = _bridge_records(route, region, settings)
     summary |= _write_crossings(g, route, region, work, records)
     road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02), moved) if raceway is None else (None, None)
@@ -1467,10 +1493,11 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
                                             w.get("tags") or {})
             for w in line_ways if len(w["nodes"]) >= 2 and all(n in where for n in w["nodes"])}
     route_tags = {w["id"]: w.get("tags") or {} for w in road_ways}
+    ends = rail_and_paths.ends_index(ways)
     for c in found["crossings"]:
         if "maxheight" in route_tags.get(c["route"]["way_id"], {}):
             c["route"]["maxheight"] = route_tags[c["route"]["way_id"]]["maxheight"]  # a signed clearance, for the notes
-        st = (rail_and_paths.structure(ways, c["way_id"], c["xy"])
+        st = (rail_and_paths.structure(ways, c["way_id"], c["xy"], ends)
               if c["relation"] == "over" and c["way_id"] in ways else {"deck": None})
         c["structure"] = st
         if st.get("deck"):
