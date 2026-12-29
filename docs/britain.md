@@ -2,7 +2,7 @@
 
 England, Wales and Scotland. For now a road there is built from a job file only (`mapcreator build job.json`); the service refuses one until `COUNTRIES` in `regions/__init__.py` has it on ("Hosting it", below). A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
 
-Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **None has been driven in the game yet.**
+Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **Snake Pass has been driven in the game:** a car at the limit felt nothing over 0.21 g, and all six computer-driven cars finished. The others haven't been yet.
 
 **Race tracks.** 21 circuits and six hillclimbs are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers them once Britain is on. Until then their job files are in `examples/`.
 

@@ -8,7 +8,7 @@ The north isn't in it. The laser survey went no further than the buffer zone, an
 
 | | From |
 |---|---|
-| Heights | the Department of Lands and Surveys' laser survey of 2019, 1 m apart, over all of the south but one square north of Athienou, read from Mapterhorn's tiles |
+| Heights | the Department of Lands and Surveys' laser survey of 2019, 1 m apart, over all of the south but one square north of Athienou, read from Mapterhorn's tiles. Their zero is the sea's: in six places tried they're within 0.7 m of the 30 m model's |
 | Everything else | as in Britain: OpenStreetMap, ESA WorldCover and Copernicus GLO-30 |
 
 Licences are in `docs/data-sources.md`, "Cyprus". Coordinates are in WGS 84 / UTM zone 36N (EPSG:32636). The tiles have the ground at its true place, so nothing is put right as Britain's is.

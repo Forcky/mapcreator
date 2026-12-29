@@ -1018,6 +1018,8 @@ def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, o
 def _under(look: str, base: str) -> tuple[str, float, float]:
     """What a house, a shop or an office on a slope stands on, by its walls and its `Plan.base`: the material, and how wide
     and high one repeat of its texture is."""
+    if look == "half_timbered":
+        look = "harling"  # its frame stands on a plastered foot
     return (_plain(look), houses.BAY_M, houses.STOREY_M) if look in houses.WALLS else (base, BAY_M[base], BASE_COURSES_M)
 
 

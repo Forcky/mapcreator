@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import io
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
+import shapely
 from PIL import Image
+from pyproj import Transformer
 
 from mapcreator.providers import cache
 from mapcreator.providers.base import Attribution
@@ -38,19 +40,23 @@ HALF = math.pi * 6378137.0  # the square's half side, in EPSG:3857's metres
 # The tiles read are kept, 1 MB each and about 90 for a road of 12 km, so building one again needs no download. At most this
 # much, and never the disk's last LEAVE_FREE: the oldest go first, and are read again if a road needs them.
 MOST_KEPT, LEAVE_FREE = 3 * 2 ** 30, 3 * 2 ** 30
+PARTS_M = 1000.0  # the land beside a road that has the survey's heights
 Cover = Callable[[np.ndarray, np.ndarray], np.ndarray]
 TILES = Attribution(dataset="Mapterhorn terrain tiles, which hold the national surveys", holder="Mapterhorn",
                     licence="as the surveys in them", licence_url="https://mapterhorn.com/attribution")
 
 
 class Mapterhorn(BlockRaster):
-    """One country's survey, as one of `NationalElevation`'s fine sources."""
+    """One country's survey, as one of `NationalElevation`'s fine sources. `parts`: where each owner's part of it lies, in
+    longitude and latitude, where it has several: those within PARTS_M of the road are credited, and `credit` if none is."""
 
     def __init__(self, cache_dir: Path, region_epsg: int, *, name: str, zoom: int, credit: Attribution,
                  resolution_m: float = 1.0, place=None, cover: Cover | None = None, base: str = "",
-                 user_agent: str = "mapcreator", workers: int = 8):
+                 user_agent: str = "mapcreator", workers: int = 8,
+                 parts: Sequence[tuple[shapely.Geometry, Attribution]] = ()):
         self.zoom, self.name, self.attribution, self.resolution_m = zoom, name, credit, resolution_m
-        self.cover = cover
+        self.cover, self.parts, self._epsg = cover, tuple(parts), region_epsg
+        self._credits: tuple[Attribution, ...] = (credit,)
         self._files: dict[str, PmTiles] = {}
         self._base, self._cache_dir, self._agent = base or BASE, Path(cache_dir), user_agent
         super().__init__(f"mapterhorn#{zoom}", cache_dir, region_epsg=region_epsg, block=SIDE, cache_name="mapterhorn",
@@ -60,7 +66,7 @@ class Mapterhorn(BlockRaster):
 
     @property
     def attributions(self) -> tuple[Attribution, ...]:
-        return self.attribution, TILES
+        return *self._credits, TILES
 
     def _header(self) -> dict:
         n = SIDE * 2 ** self.zoom
@@ -80,6 +86,10 @@ class Mapterhorn(BlockRaster):
     def load_corridor(self, line_xy, buffer_m: float) -> int:
         if self.cover is not None and not self.cover(*np.asarray(line_xy, float).T).any():
             return len(self.blocks)  # none of its ground: no need to ask
+        if self.parts:
+            degrees = Transformer.from_crs(self._epsg, 4326, always_xy=True).transform
+            near = shapely.transform(shapely.LineString(line_xy).simplify(20.0).buffer(PARTS_M), degrees, interleaved=False)
+            self._credits = tuple(owner for land, owner in self.parts if land.intersects(near)) or (self.attribution,)
         tiles = super().load_corridor(line_xy, buffer_m)
         cache.trim(self.cache, most=MOST_KEPT, leave_free=LEAVE_FREE)
         return tiles

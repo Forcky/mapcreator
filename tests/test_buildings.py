@@ -486,7 +486,8 @@ def test_gables_parapets_and_short_walls_have_the_wall_s_own_bricks(look):
     tall = np.ptp(up[m.triangles], axis=1)
     assert np.ptp(v[m.triangles], axis=1)[tall > 0.1] == pytest.approx(tall[tall > 0.1] / p.storey_m)
     plain, wall = (np.asarray(B.texture(f"wall_{x}{look}")).astype(int) for x in ("plain_", ""))
-    assert (plain[:4] == wall[:4]).all() and (plain[128] != wall[128]).any() and np.ptp(plain[128], axis=0).max() < 160
+    most = 190 if look == "half_timbered" else 160  # its beams are darker beside the plaster than any brick by its mortar
+    assert (plain[:4] == wall[:4]).all() and (plain[128] != wall[128]).any() and np.ptp(plain[128], axis=0).max() < most
 
 
 def test_a_floor_stands_over_the_ground_as_drawn_beside_the_road():
