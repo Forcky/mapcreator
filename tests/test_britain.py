@@ -28,16 +28,17 @@ TO_WORK = Transformer.from_crs(4258, grid.EPSG, always_xy=True)
 # -- the region ----------------------------------------------------------------------------------------------------------
 
 
-def test_a_job_file_can_ask_for_britain_and_the_service_doesn_t_offer_it(monkeypatch):
+def test_a_job_file_can_ask_for_britain_and_the_service_offers_it(monkeypatch):
     from types import SimpleNamespace
 
     points = [SimpleNamespace(lon=lon, lat=lat) for lon, lat in (SNAKE_PASS, (-1.85, 53.44))]
     assert regions.job_region(points) is britain.BRITAIN
-    with pytest.raises(regions.OutOfArea):
-        regions.region_for(*SNAKE_PASS)
-    monkeypatch.setitem(regions.COUNTRIES, "britain", True)
     assert regions.region_for(*SNAKE_PASS) is britain.BRITAIN
     assert regions.supported() == "Australia, New Zealand and Britain"
+    monkeypatch.setitem(regions.COUNTRIES, "britain", False)  # a service without its maps
+    with pytest.raises(regions.OutOfArea):
+        regions.region_for(*SNAKE_PASS)
+    assert regions.job_region(points) is britain.BRITAIN
 
 
 def test_its_box_holds_some_of_its_neighbours_and_it_does_not():

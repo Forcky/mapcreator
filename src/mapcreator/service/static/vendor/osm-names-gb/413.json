@@ -1,0 +1,19 @@
+{"places":[
+["Milkmead Copse",5,-13350,509472,10,"Hampshire","Eastleigh"],
+["Milkwall",2,-26046,517792,12,"Gloucestershire","Coleford"],
+["Milkwell",4,-21149,510109,10,"Wiltshire","Shaftesbury"],
+["Milky Law",5,-31777,557168,10,"Scottish Borders","Peebles"]
+],"roads":[
+["Milkstone Place",[-21564,536095,1,10485]],
+["Milkstone Road",[-21549,536085,5,10485,30821]],
+["Milkwell Close",[-17062,548576,1,33250]],
+["Milkwell Gardens",[338,516042,1,40698]],
+["Milkwell Lane",[-20146,549812,5,8919]],
+["Milkwood Court",[-15175,509181,1,16159],[-15687,545376,1,18259]],
+["Milkwood Grove",[-21703,534584,1,14895]],
+["Milkwood Road",[-1025,514584,6,17162,22744]],
+["Milkwort Way",[2509,508474,1,40821]],
+["Milky Down Back Lane",[-17571,508458,5,17608]],
+["Milky Way",[-9379,509722,3,5828],[-3492,537481,1,34273]],
+["Milky Whey",[11412,510902,1,7472]]
+]}

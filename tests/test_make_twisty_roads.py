@@ -18,7 +18,7 @@ from mapcreator.regions import region_for
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "src/mapcreator/service/static"
-TWISTY = STATIC / "vendor/osm-twisty"
+TWISTY, BRITISH = STATIC / "vendor/osm-twisty", STATIC / "vendor/osm-twisty-gb"
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 import find_twisty_roads as finder  # noqa: E402
 import make_twisty_roads as maker  # noqa: E402
@@ -257,19 +257,27 @@ def test_the_page_has_what_the_script_looks_for_and_the_key_has_the_maps_colours
 
 # ----- the file in the repository -----
 
+def listed(folder):
+    return json.loads((folder / "roads.json").read_text(encoding="utf-8"))["roads"]
+
+
 @pytest.fixture(scope="module")
 def roads():
-    return json.loads((TWISTY / "roads.json").read_text(encoding="utf-8"))["roads"]
+    return listed(TWISTY)
 
 
-def test_every_road_in_the_file_can_be_sent_as_a_job(roads):
-    for name, where, score, bends, km, whole_km, points, line in roads:
+@pytest.mark.parametrize("folder", [TWISTY, BRITISH], ids=["australia and new zealand", "britain"])
+def test_every_road_in_the_file_can_be_sent_as_a_job(folder):
+    for name, where, score, bends, km, whole_km, points, line in listed(folder):
         at = np.array(points).reshape(-1, 2).cumsum(axis=0) / 1e5
         assert len(at) <= MAX_WAYPOINTS, name
         job = Job.model_validate({"track_id": "t", "waypoints": [{"lon": x, "lat": y} for x, y in at.tolist()]})
         assert region_for(job.waypoints[0].lon, job.waypoints[0].lat) is not None
         assert score >= maker.LEAST and maker.SHORTEST_M / 1000 <= km <= 20.1 and km < whole_km + 0.15 and bends > 2, name
-        assert re.search(r"(^| )(NSW|VIC|QLD|TAS|SA|WA|ACT|NT|NZ)$", where), (name, where)
+        if folder == TWISTY:
+            assert re.search(r"(^| )(NSW|VIC|QLD|TAS|SA|WA|ACT|NT|NZ)$", where), (name, where)
+        else:
+            assert region_for(*at[0]).country == "Britain" and where, name
         # Its line on the map is the road its points are on.
         drawn = shapely.LineString(np.array(line).reshape(-1, 2).cumsum(axis=0) / 1e4)
         assert max(drawn.distance(shapely.Point(p)) for p in at) < 0.001, name
@@ -286,7 +294,15 @@ def test_the_file_has_both_countries_roads_the_twistiest_first(roads):
     assert (TWISTY / "roads.json").stat().st_size < 700_000
 
 
-def test_the_file_goes_into_the_package_with_its_licence():
+def test_britain_s_file_has_its_well_known_roads():
+    roads = listed(BRITISH)
+    assert len(roads) > 900 and [r[2] for r in roads] == sorted((r[2] for r in roads), reverse=True)
+    assert {"Hardknott Pass", "Duke's Pass (A821)", "Bealach na Bà", "A4069"} <= {r[0] for r in roads}
+    assert (BRITISH / "roads.json").stat().st_size < 700_000
+
+
+@pytest.mark.parametrize("TWISTY", [TWISTY, BRITISH], ids=["australia and new zealand", "britain"])
+def test_the_file_goes_into_the_package_with_its_licence(TWISTY):
     package = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]["package-data"]
     for path in (TWISTY / "roads.json", TWISTY / "LICENCE.txt", STATIC / "twisty.js"):
         inside = PurePosixPath(path.relative_to(STATIC.parent).as_posix())
