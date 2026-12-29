@@ -290,9 +290,10 @@ def test_grass_takes_the_ground_s_colour_and_keeps_its_own_stalks():
 
 
 def test_light_comes_through_a_leaf():
-    m = formats.material("grass", "/c.png", leaf=True)
+    m = formats.material("grass", "/c.png", both_sides=True, leaf=True)
     assert m["subSurface"] is True and m["subSurfaceIntensity"] == 1 and m["invertBackFaceNormals"] is True
     assert "subSurface" not in formats.material("road", "/c.png")
+    assert formats.material("fence", "/c.png", both_sides=True)["invertBackFaceNormals"] is True  # its back is lit too
 
 
 def test_ground_cover_grows_where_grass_does():
@@ -791,6 +792,14 @@ def test_traffic_keeps_to_the_real_limits_and_lanes(tmp_path):
     assert [o["name"] for o in roads[:2]] == ["route", "route_2"]
 
 
+@pytest.mark.parametrize("lanes, kept", [(3, 3), (4, 2), (5, 3), (6, 2)])
+def test_traffic_has_the_middle_of_a_wide_one_way_street(tmp_path, lanes, kept):
+    work, c, frame = a_route(tmp_path, [({"highway": "primary", "oneway": "yes", "lanes": str(lanes)}, False)])
+    sec = {k: np.full(len(c["s"]), 1.6 * lanes) for k in ("half_left", "half_right")}
+    (road,) = beamng_level._route_roads(beamng_level.Level("x", tmp_path), work, c, sec, frame, [], "m")
+    assert (road["lanesLeft"], road["lanesRight"]) == (kept, 0) and road["nodes"][3][3] == pytest.approx(3.2 * kept, abs=0.05)
+
+
 def test_the_small_map_knows_the_streets_names(tmp_path):
     work, c, frame = a_route(tmp_path, [({}, False)], names=[[0.0, "Long Road", "A1"], [600.0, "Short Street", ""]])
     sec = {"half_left": np.full(len(c["s"]), 3.5), "half_right": np.full(len(c["s"]), 3.5)}
@@ -842,12 +851,19 @@ def test_a_side_road_s_stop_line_follows_its_bend(tmp_path):
 
     bent = road("road_1_0", (-30, 530), (-9, 505), (0, 500))  # from the north-west, where the lights' record has it from the west
     others = [road("route", (0, 0), (0, 1000)), road("road_2_0", (-9, 480), (-9, 520)), road("road_3_0", (0, 500), (-40, 500), lanes=(1, 0))]
-    (j,) = beamng_level._on_side_roads(crossroads(tmp_path), [*others, bent])
+    (j,) = beamng_level._on_the_roads(crossroads(tmp_path), [*others, bent])
     _, ahead, side = j.ways_in
     along = np.array([9, -5]) / np.hypot(9, 5)
     assert side.along == pytest.approx(along) and ahead.along == pytest.approx([0, 1])
     line = shapely.LineString([p[:2] for p in bent["nodes"]])
     assert line.distance(shapely.Point(side.stop[:2])) == pytest.approx(beamng_track.SIDE_LANE_M, abs=0.05)
+
+
+def test_a_one_way_street_s_lights_are_obeyed_at_its_middle(tmp_path):
+    level = beamng_level.Level("town", tmp_path / "levels" / "town")
+    road = beamng_level._decal_road(level, "route", np.array([[1.0, 0.0], [1.0, 1000.0]]), np.zeros(2), 6.0, "seal", 0.8, lanes=(2, 0))
+    _, ahead, side = beamng_level._on_the_roads(crossroads(tmp_path), [road])[0].ways_in
+    assert ahead.stop[:2] == pytest.approx([1.0, 490.0]) and side.stop[0] == pytest.approx(-9, abs=0.1)
 
 
 def test_traffic_lights_take_turns_and_cars_obey_no_walker_s(tmp_path):
@@ -1245,6 +1261,12 @@ def test_signs_shine_back_and_walls_don_t(tmp_path):
     mats = {n: Material(n, "asphalt") for n in ("sign_retro", "furniture_reflector", "sign")}
     names = [beamng_level._mesh_material(level, Scene(None, [], mats), m) for m in mats.values()]
     assert ["retroreflectivity" in level.materials["art/shapes/world"][n]["Stages"][0] for n in names] == [True, True, False]
+
+
+def test_wear_on_a_road_is_only_as_shiny_as_it_can_be_seen(tmp_path):
+    level, clear = beamng_level.Level("x", tmp_path), Scene(None, [], {n: Material(n, "road_wear", kind="alpha_blend") for n in ("road_wear", "water")})
+    names = [beamng_level._mesh_material(level, clear, m) for m in clear.materials.values()]
+    assert [level.materials["art/shapes/world"][n]["translucentBlendOp"] for n in names] == ["LerpAlpha", "PreMulAlpha"]
 
 
 # -- pictures ---------------------------------------------------------------------------
