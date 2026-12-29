@@ -247,6 +247,19 @@ def test_a_bush_reaches_the_ground_below_it_on_a_slope(name):
         assert np.hypot(low[:, 0], low[:, 2]).min() >= 0.68 * radius
 
 
+def test_gorse_takes_the_sun_but_not_much_of_a_level_beam():
+    """Pale as it is, it was white in the headlights when it faced them."""
+    def lit(name, light):
+        leaves = treefx.shrub_model(name).lods[0]["shrubs"]
+        near = leaves.pos[:, 2] > 0.3  # the side a driver sees
+        return np.clip(leaves.nrm[near] @ np.array(light), 0, None).mean()
+
+    beam, sun, sun_ahead = (0, 0, 1), (0, 0.77, 0.64), (0, 0.77, -0.64)
+    assert lit(treefx.GORSE_SHRUB, beam) < 0.5 * lit(treefx.HEATH_SHRUB, beam)
+    assert lit(treefx.GORSE_SHRUB, sun) > 0.8 and lit(treefx.GORSE_SHRUB, sun_ahead) > 0.5
+    assert float(treefx.MODEL_SHADING[treefx.GORSE_SHRUB]["BRIGHTNESS"]) <= 0.65  # at 0.9 it was white all the same
+
+
 def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path):
     """The mesh stage builds them beside the scenery stage, and can finish after it."""
     work, line, listed = WorkDir(tmp_path), [[400.0, 12.0], [420.0, 12.0], [800.0, 14.0]], {}
