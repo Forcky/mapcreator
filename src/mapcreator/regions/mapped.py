@@ -24,6 +24,7 @@ from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 from mapcreator.providers.copernicus import glo30
+from mapcreator.providers.mapterhorn import Mapterhorn
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,12 @@ class Country:
     bushes: dict = field(default_factory=lambda: woods.BUSHES, hash=False)
     outline: shapely.Polygon | None = field(default=None, hash=False)  # its land, where the box holds another country's too
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
+
+
+def survey(name: str, credit: Attribution, zoom: int = 16) -> Callable[[Settings, int | str], list]:
+    """A country's `fine` heights where one survey of 1 m or finer holds all of it, in Mapterhorn's tiles."""
+    return lambda settings, epsg: [Mapterhorn(settings.cache_dir, epsg, name=name, zoom=zoom, credit=credit,
+                                              user_agent=settings.user_agent)]
 
 
 def region(country: Country) -> regions.Region:

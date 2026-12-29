@@ -26,7 +26,9 @@ STATIONS_FILE = "facilities/facilities.facilities.json"
 BEFORE_M = 27.0  # a camera's trigger lies this far before it, as the game's own do
 TRIGGER = 9.0, 8.0  # its length along the road and its height
 CLEAR_M = 0.5  # its light is this far in front of it, or the camera's own box would stand in the way
-PUMP_REACH = 2.4, 0.6, 1.0  # half the size of the box a car stops in: to either side of a pump, along it, and up
+# Half the size of the box a car stops in: to either side of a pump, along its island, and up. As far along as to the sides:
+# where it served a car and where it didn't, the game seems to turn the box the other way from a shape.
+PUMP_REACH = 2.4, 2.4, 1.0
 BAY = 2.6, 5.5, 3.0  # a bay's width, length and height. Over 3 by 8 m the game leaves it out
 FIRST_BAY = 5001  # each has a number of its own, clear of the zones' in the same file
 MOST_BAYS = 1000

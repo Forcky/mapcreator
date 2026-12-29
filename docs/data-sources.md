@@ -347,6 +347,19 @@ What their roads are built from (`docs/alps.md`), where it isn't what a British 
 | Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
 | Tree heights (not used yet) | swisstopo's swissSURFACE3D Raster and BEV's ALS-DSM | As their ground models | They'd put each tree where it stands, as in Scotland |
 
+## Norway, Belgium, Luxembourg and Slovakia
+
+What their roads are built from (`docs/europe.md`), where it isn't what a British one is. Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, Norway (in use) | Norwegian Mapping Authority (Kartverket), national height model, DTM, 1 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | CC BY 4.0 | The whole mainland |
+| Elevation, Flanders and Brussels (in use) | Digitaal Vlaanderen, Digitaal Hoogtemodel Vlaanderen II, DTM, raster, 1 m, in the same tiles | [Modellicentie Gratis Hergebruik v1.0](https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik): free to use, change and pass on, commercially too, with the source named | The tiles don't say whose a height is, so a Belgian track names both owners |
+| Elevation, Wallonia (in use) | Service public de Wallonie, Relief de la Wallonie, MNT 2021-2022, in the same tiles | CC BY 4.0 | All of Wallonia |
+| Elevation, Luxembourg (in use) | Administration du cadastre et de la topographie, LiDAR 2019, MNT, 0.5 m, in the same tiles | CC0 | All of the country |
+| Elevation, Slovakia (in use) | Geodesy, Cartography and Cadastre Authority (ÚGKK SR), DMR 5.0, 1 m, in the same tiles | CC BY 4.0 | All of the country |
+| Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.

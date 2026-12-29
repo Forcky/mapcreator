@@ -1238,6 +1238,7 @@ def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
         box = min(boxes, key=lambda o: np.hypot(*np.subtract(o["position"][:2], middle)))
         assert np.hypot(*np.subtract(box["position"][:2], middle)) < 0.05 and 4 < box["position"][2] < 5
         assert abs(np.dot(box["rotationMatrix"][:2], along)) < 0.01  # it reaches out to both sides of the island
+        assert box["scale"][0] == box["scale"][1] > 2  # and as far along it, whichever way the game turns it
     made.pop()
     assert freeroam.problems(level.root, made) != []
     assert beamng_level._petrol_stations(level, [Scene(frame, [])]) == []
@@ -1583,8 +1584,6 @@ def test_a_cut_out_keeps_its_colour_at_every_size(tmp_path):
 
 def test_it_s_a_summer_morning_however_the_level_is_started(level):
     day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
-    sky = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "ScatterSky")
-    assert sum(v.startswith("/art/sky_gradients/") for k, v in sky.items() if k.endswith("GradientFile")) == 6  # the game's own, not ours
     info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
     assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9

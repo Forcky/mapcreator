@@ -21,10 +21,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 WIDTH = "mapcreator:width"  # metres, as `width` would be
-LINES = "mapcreator:lines"  # NONE, CENTRE or EDGED
+LINES = "mapcreator:lines"  # NONE, CENTRE, EDGED or BROKEN
 TAGS = (WIDTH, LINES)
 NONE, CENTRE, EDGED = "none", "centre", "edged"
-KINDS = ("", NONE, CENTRE, EDGED)  # in section.npz, by number; "": the road's texture has its lines
+BROKEN = "broken"  # broken edge lines and nothing down the middle, as on narrow roads in Norway and Slovakia
+KINDS = ("", NONE, CENTRE, EDGED, BROKEN)  # in section.npz, by number; "": the road's texture has its lines
 MILE_KM = 1.609344
 ONE_WAY = ("yes", "true", "1", "-1")
 LOCAL = ("residential", "living_street", "road")
@@ -40,6 +41,12 @@ class UsualRoads:
     edged_from_m: float = 6.0  # ...from this wide
     # A two-way road mapped with one lane, where mappers mean there's no line down its middle, not that one car fits.
     shared_m: Mapping[str, float] | None = None
+    # Roads out of town with BROKEN edge lines where they're too narrow for a centre line, from this wide.
+    broken: tuple[str, ...] = ()
+    broken_from_m: float = 0.0
+    # A road whose `lane_markings` say it has no lines, by class, where mappers say it of the narrower ones. With one of these a
+    # road that has lines is taken for two lanes too, whether or not they're counted.
+    unlined_m: Mapping[str, float] | None = None
 
     def width(self, tags: Mapping[str, str]) -> float:
         base = tags.get("highway", "").removesuffix("_link")
@@ -48,6 +55,11 @@ class UsualRoads:
             if int(lanes) > 1:
                 return int(lanes) * lane
             return (self.single_m if self.shared_m is None or tags.get("oneway") in ONE_WAY else self.shared_m)[base]
+        said = tags.get("lane_markings") if self.unlined_m is not None and tags.get("oneway") not in ONE_WAY else None
+        if said == "yes":
+            return 2 * lane
+        if said == "no" and base in self.unlined_m:
+            return self.unlined_m[base]
         if tags.get("oneway") in ONE_WAY:
             return lane * (1 if tags["highway"].endswith("_link") else 2) + (0.5 if tags["highway"].endswith("_link") else 0.0)
         # A minor road people pay to drive, as the Grossglockner's is, was built for coaches full of visitors. An estimate. A
@@ -56,10 +68,9 @@ class UsualRoads:
 
     def lines(self, tags: Mapping[str, str], width_m: float) -> str:
         base, said = tags.get("highway", "").removesuffix("_link"), tags.get("lane_markings")
-        if said == "no" or str(tags.get("lanes") or "") == "1" and tags.get("oneway") not in ONE_WAY:
-            return NONE
-        if said is None and (base in LOCAL or width_m < self.line_from_m):
-            return NONE
+        narrow = str(tags.get("lanes") or "") == "1" and tags.get("oneway") not in ONE_WAY
+        if said == "no" or narrow or said is None and (base in LOCAL or width_m < self.line_from_m):
+            return BROKEN if base in self.broken and width_m >= self.broken_from_m and out_of_town(tags) else NONE
         return EDGED if base in self.edged and width_m >= self.edged_from_m and out_of_town(tags) else CENTRE
 
 
@@ -139,3 +150,45 @@ SLOVENIA = UsualRoads(
     single_m={**ALPS.single_m, "tertiary": 3.5, "residential": 3.5},
     unsaid_m={**ALPS.unsaid_m, "secondary": 5.5, "tertiary": 4.5, "unclassified": 3.2, "residential": 3.7, "road": 3.2},
     line_from_m=5.5)
+# Norway's (3,900 mapped widths, 21 Dec 2026): a main road with two lanes 7 m wide, a county road 5 to 5.5 m, a municipal one
+# 3 to 5. Mappers there say of a road whether it has lines, and it's the ones under 6 m that don't have one down the middle.
+NORWAY = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.5, "primary": 3.4, "secondary": 3.2, "tertiary": 3.0, "unclassified": 2.6,
+            "residential": 2.8, "living_street": 2.5, "road": 2.6},
+    single_m={"motorway": 4.5, "trunk": 4.5, "primary": 4.2, "secondary": 4.0, "tertiary": 3.7, "unclassified": 3.2,
+              "residential": 3.8, "living_street": 3.5, "road": 3.2},
+    unsaid_m={"motorway": 7.5, "trunk": 7.0, "primary": 5.6, "secondary": 5.0, "tertiary": 4.8, "unclassified": 3.7,
+              "residential": 4.6, "living_street": 4.5, "road": 3.7}, line_from_m=6.0,
+    shared_m={"motorway": 7.0, "trunk": 4.2, "primary": 4.0, "secondary": 3.8, "tertiary": 3.7, "unclassified": 3.2,
+              "residential": 3.8, "living_street": 3.5, "road": 3.2},
+    broken=("trunk", "primary", "secondary", "tertiary"), broken_from_m=3.5,
+    unlined_m={"trunk": 5.8, "primary": 5.4, "secondary": 5.0, "tertiary": 4.8})
+# Belgium's (24,000 mapped widths, many of them rounded to a metre): a main road 6 to 7 m, a tertiary one 5, a lane between
+# fields 3, a street 4 to 5.6. A centre line needs lanes of 2.75 m.
+BELGIUM = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.5, "primary": 3.3, "secondary": 2.95, "tertiary": 2.75, "unclassified": 2.4,
+            "residential": 2.7, "living_street": 2.5, "road": 2.4},
+    single_m={"motorway": 4.5, "trunk": 4.5, "primary": 4.0, "secondary": 3.8, "tertiary": 3.6, "unclassified": 3.0,
+              "residential": 3.8, "living_street": 3.5, "road": 3.0},
+    unsaid_m={"motorway": 7.5, "trunk": 7.0, "primary": 6.6, "secondary": 5.8, "tertiary": 5.2, "unclassified": 3.2,
+              "residential": 5.0, "living_street": 4.5, "road": 3.2}, line_from_m=5.5,
+    shared_m={"motorway": 7.0, "trunk": 6.0, "primary": 5.5, "secondary": 4.5, "tertiary": 4.2, "unclassified": 3.0,
+              "residential": 4.0, "living_street": 3.8, "road": 3.0})
+# Luxembourg has 900 mapped widths, of its lesser roads, as wide as Belgium's. Its main roads' are estimates.
+LUXEMBOURG = UsualRoads(
+    lane_m={**BELGIUM.lane_m, "primary": 3.4}, single_m=BELGIUM.single_m,
+    unsaid_m={**BELGIUM.unsaid_m, "primary": 6.8, "tertiary": 5.0, "residential": 4.8}, line_from_m=5.5,
+    shared_m=BELGIUM.shared_m)
+# Slovakia's (2,700 mapped widths, most of them streets'): its tertiary roads 5 to 6 m. The two classes above are by its
+# standard road widths, as an estimate.
+SLOVAKIA = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.5, "primary": 3.5, "secondary": 3.25, "tertiary": 3.0, "unclassified": 2.5,
+            "residential": 2.7, "living_street": 2.5, "road": 2.5},
+    single_m={"motorway": 4.5, "trunk": 4.5, "primary": 4.2, "secondary": 4.0, "tertiary": 3.5, "unclassified": 3.0,
+              "residential": 3.7, "living_street": 3.5, "road": 3.0},
+    unsaid_m={"motorway": 7.5, "trunk": 7.5, "primary": 7.2, "secondary": 6.5, "tertiary": 5.5, "unclassified": 3.4,
+              "residential": 4.5, "living_street": 4.8, "road": 3.4}, line_from_m=6.0,
+    edged=("motorway", "trunk", "primary", "secondary", "tertiary"),
+    shared_m={"motorway": 7.0, "trunk": 5.5, "primary": 5.0, "secondary": 4.5, "tertiary": 4.0, "unclassified": 3.0,
+              "residential": 3.8, "living_street": 3.8, "road": 3.0},
+    broken=("trunk", "primary", "secondary", "tertiary"), broken_from_m=5.0)

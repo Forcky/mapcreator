@@ -351,7 +351,7 @@ def unmarked_street(tags: dict) -> bool:
     estimate.
     """
     if usual_roads.LINES in tags:  # another country's own rule
-        return tags[usual_roads.LINES] == usual_roads.NONE
+        return tags[usual_roads.LINES] in (usual_roads.NONE, usual_roads.BROKEN)  # no lines of the texture's
     if tags.get("highway") not in LOCAL_STREETS:
         return False
     if tags.get("lane_markings"):
@@ -397,6 +397,12 @@ class RunSection:
     paving: str = ""  # setts, blocks or bricks (`cobbles.KINDS`), which have no painted lines; "" for any other surface
 
 
+def _own_lines(tags: dict, bare: bool, paved: bool) -> str:
+    """A sealed run's `RunSection.lines`, once it's settled whether it's `bare`."""
+    own = tags.get(usual_roads.LINES, "")
+    return usual_roads.NONE if own and bare and (paved or own != usual_roads.BROKEN) else own
+
+
 def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     """Surface, width and look for each OSM run, given the metres of road each one covers.
 
@@ -424,8 +430,7 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
         paving[a:b] = settle(paving[a:b], lengths[a:b], [""] * (b - a), cobbles.MIN_RUN_M)
     bare = [none or bool(p) for none, p in zip(bare, paving)]
     return [RunSection(s, o is not None, w, src, style_for(s, one), none and not loose(s),
-                       "" if loose(s) else usual_roads.NONE if none and usual_roads.LINES in t else
-                       t.get(usual_roads.LINES, ""), "" if loose(s) else p)
+                       "" if loose(s) else _own_lines(t, none, bool(p)), "" if loose(s) else p)
             for s, o, (w, src), one, none, p, t in zip(surface, own, widths, single, bare, paving, tags)]
 
 

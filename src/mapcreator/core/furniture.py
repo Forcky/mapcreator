@@ -175,6 +175,9 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
     if rules.post_left[0] != "post":
         _marker_posts(d, cell)
+    if "reflector_orange" in (rules.post_left[1], rules.post_right[1]):
+        x0, y0, x1, y1 = cell("reflector_orange", 7, 0, 0.25)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 120, 16))
     elif "reflector_twin" in (rules.post_left[1], rules.post_right[1]):  # two round ones, one over the other
         x0, y0, x1, y1 = cell("reflector_twin", 7, 0, 0.25)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(20, 20, 20))
@@ -304,7 +307,7 @@ def narrowing(s, half) -> np.ndarray:
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
-              floodways=(), posted=None, ramps=None, legs=None, humps=(),
+              floodways=(), posted=None, ramps=None, legs=None, humps=(), no_posts=None,
               rules: RoadRules = AUSTRALIA) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
@@ -329,7 +332,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `humps`: the stations of the speed humps with a sign (`core.speed_humps.signed`), one facing each way's traffic.
     `legs`: {"L", "R"}, half way to another leg of the route beside the road (`core.own_legs.half_way`), or None: in the
     narrow median between them everything stands short of half way, not on the other leg's road.
-    `rules`: the country's own marker posts and speed signs.
+    `rules`: the country's own marker posts and speed signs. `no_posts`: the stations of roads that have no posts there.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -466,7 +469,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
                 continue
             waiting = False
             last = s[i]
-            if rails[side][i] or cam_zone[side][i] or gravel[i]:
+            if rails[side][i] or cam_zone[side][i] or gravel[i] or (no_posts is not None and no_posts[i]):
                 continue
             if kerbed(i, side):  # a kerbed town street has no guide posts
                 kerb_posts[0] += 1

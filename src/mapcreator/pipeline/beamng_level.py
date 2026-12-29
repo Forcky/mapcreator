@@ -92,7 +92,6 @@ GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough
 ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
              ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
 SHINY = 0.3  # under this roughness what's see-through shines however clear it is, as water does
-METALLIC = (("rail", 0.8), ("power_metal", 0.6))
 BOTH_SIDES = ("fence", "power_cable", "farm")
 
 # Side roads drawn and driven by the game's traffic, and how willingly its drivers use them (0 to 1).
@@ -241,7 +240,7 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", sn
     colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, _in_the_sun(im)), "")
     return level.material("art/shapes/world", formats.material(
         name, colour, opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
-        metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend", shiny=_first(ROUGHNESS, mat.name, 0.9) < SHINY,
+        alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend", shiny=_first(ROUGHNESS, mat.name, 0.9) < SHINY,
         both_sides=cut or mat.name.startswith(BOTH_SIDES), retro=mat.name.endswith(RETRO),
         ground=DAMP_MODELS.get(damp_step) or _first(GROUND_MODELS, mat.name, "")))
 
@@ -1290,7 +1289,7 @@ def _speed_cameras(level: Level, roads: list[OneRoad]) -> list[dict]:
     if not looks:
         return []
     folder, grey = "art/shapes/speed_camera", Image.new("RGB", (16, 16), POLE_COLOUR)
-    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, metallic=0.3, ground="METAL"))
+    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, ground="METAL"))
     level.put(f"{folder}/speed_camera.dae", formats.dae([(1, [formats.boxes(material, POLE)])]))
     seen = {which: (foot, ahead) for which, foot, ahead in poles}
     return freeroam.cameras(looks) + [
@@ -1500,14 +1499,6 @@ def _date(at: seasons.Look) -> dict[str, int]:
     return {"year": at.day.year, "month": at.day.month, "day": at.day.day}
 
 
-# The game's own pictures of how the light changes with the sun's height, which its own levels use as they are. Without them the
-# shade gets the sky's bare blue.
-SKY_LIGHT = {f"{what}GradientFile": f"/art/sky_gradients/default/gradient_{of}.png" for what, of in (
-    ("ambientScale", "ambient"), ("night", "ambient"), ("colorize", "colorize"), ("fogScale", "fog"), ("nightFog", "fog"),
-    ("sunScale", "sunscale"))}
-SKY_BRIGHTNESS = 40
-
-
 def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
     """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
     return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), **_date(at),
@@ -1515,7 +1506,7 @@ def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
             {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
              "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap",  # the game's own spelling, and sky
              **({"temperatureCurveC": SNOW_DAY_C} if at.snowfall else {})},
-            {"class": "ScatterSky", "name": "sunsky", "skyBrightness": SKY_BRIGHTNESS, "enableFogFallBack": False, **SKY_LIGHT},
+            {"class": "ScatterSky", "name": "sunsky"},
             # A few clouds, drawn with the game's own picture, and rain for a player who turns it on: the level has none falling.
             # It snows instead on a road among snow, as the game's slider for rain moves the first of these it finds.
             {"class": "CloudLayer", "name": "clouds", "texture": "art/skies/clouds/clouds_normal_displacement.png", "coverage": 0.8 if at.snowfall else 0.35,

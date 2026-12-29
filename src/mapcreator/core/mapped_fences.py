@@ -78,7 +78,7 @@ PREFIX, OPEN_PREFIX, COLLIDER = "FENCING", "FENCING_OPEN", "1WALL_FENCE"
 SHUT, OPEN, DRY, DRY_BUFF = "fencing", "fencing_open", "fencing_drystone", "fencing_drystone_buff"
 KN5 = {SHUT: {"ksAmbient": 0.38, "ksDiffuse": 0.46, "ksSpecular": 0.03, "ksSpecularEXP": 12.0},
        OPEN: {"ksAmbient": 0.4, "ksDiffuse": 0.45, "ksSpecular": 0.05, "ksSpecularEXP": 15.0}}
-KN5[DRY] = KN5[DRY_BUFF] = KN5[SHUT]
+KN5[DRY] = KN5[DRY_BUFF] = {**KN5[SHUT], "ksAmbient": 0.5}  # more of the sky's light: in game its shaded side was near black
 NAMES = {SHUT: PREFIX, OPEN: OPEN_PREFIX, DRY: "FENCING_DRYSTONE", DRY_BUFF: "FENCING_DRYSTONE_BUFF"}  # their meshes'
 DRY_LOOKS = {DRYSTONE: DRY, DRYSTONE_BUFF: DRY_BUFF}
 TILE_M = 4.8  # one repeat of the textures along a fence

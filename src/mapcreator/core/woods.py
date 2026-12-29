@@ -37,7 +37,7 @@ def planting(wood: tuple[str, ...], planted: tuple[str, ...] = (C, C, C, P)) -> 
     """A country's: `wood`, the trees of a wood nobody has said the leaves of, and `planted`, a conifer plantation's."""
     farm = (D, D, D, D, D, D, D, W)
     return Planting(
-        families={**dict.fromkeys(TOWN, (D, D, D, D, C)), **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), farm),
+        families={**dict.fromkeys(TOWN, (D, D, D, D, D, D, D, C)), **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), farm),
                   WOOD: wood, BROADLEAVED: (D,), NEEDLELEAVED: planted, MARSH: (W,), SALTMARSH: (W,), BOG: (*wood, P)},
         wild=wood, scrub=(D,), tall_m={W: 20.0}, tall=C, street=species.DECIDUOUS)
 
@@ -50,6 +50,15 @@ ALPINE = replace(planting((C, C, C, C, D), (C,)), families={
     **planting((C, C, C, C, D), (C,)).families, **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), (D, D, C))})
 FORELAND = planting((D, D, C), (C, C, C, C, P))
 ALPINE_BUSHES = {ROUGH: (0.35, 1.5, shrubs.BUSH), HEATH: (0.12, 0.8, shrubs.BUSH)}
+
+
+# Norway: spruce and pine, with birch (`species.DECIDUOUS`) among them, along the fields and highest up the hills. Juniper, dwarf
+# birch and willow on the open fell.
+B = species.DECIDUOUS
+NORDIC = Planting(
+    families={**dict.fromkeys(TOWN, (B, B, B, C, P)), **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), (B, B, B, C)),
+              WOOD: (C, C, P, P, B), BROADLEAVED: (B,), NEEDLELEAVED: (C, C, P), MARSH: (W, B), SALTMARSH: (B,), BOG: (P, B)},
+    wild=(C, C, P, B, B), scrub=(B,), tall_m={B: 18.0}, tall=C, street=B)
 
 
 # Round the Mediterranean. Pine forest (Aleppo, Calabrian and black pine) as `species.PINE`; golden and holm oak, olive and
