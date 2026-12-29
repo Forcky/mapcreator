@@ -22,6 +22,7 @@ road's edge, except at a post-and-rail fence or anything under SOLID_LEAST_M hig
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 import numpy as np
 import shapely
@@ -38,7 +39,8 @@ TIMBER, METAL, SHEET, MESH = "timber", "metal", "sheet", "mesh"
 BARS, PICKET, RAILS, WIRE = "bars", "picket", "rails", "wire"
 BRICK, STONE, RENDER, NOISE, HEDGE, WALL = "brick", "stone", "render", "noise", "hedge", "wall"
 # A field's wall of stones laid with no mortar, and a wall nobody has said more of in a country where most out of town are.
-DRYSTONE, FIELD_WALL = "drystone", "field_wall"
+# The second is of a limestone that weathers to honey rather than grey.
+DRYSTONE, DRYSTONE_BUFF, FIELD_WALL = "drystone", "drystone_buff", "field_wall"
 
 # -- what they are
 HOME_M, HOME_SHARE, HOME_M2 = 15.0, 0.4, (50.0, 600.0)
@@ -47,7 +49,7 @@ FRONT_REACH_M, PAST_HOUSE_M = 30.0, 8.0  # from the road's middle; how far it go
 ALONG_DEG = 35.0  # a fence nearer the road's own direction than this runs along it
 SHEET_SHARE = {"vic": 0.6, "nsw": 0.62, "qld": 0.37, "sa": 0.7, "wa": 0.65, "tas": 0.3, "nt": 0.84, "act": 0.65}
 HEIGHT_M = {TIMBER: 1.8, SHEET: 1.8, MESH: 2.0, BARS: 1.8, PICKET: 1.1, RAILS: 1.1, WIRE: 1.2, BRICK: 1.0, STONE: 1.0,
-            RENDER: 1.0, NOISE: 4.0, HEDGE: 1.5, DRYSTONE: 1.2}
+            RENDER: 1.0, NOISE: 4.0, HEDGE: 1.5, DRYSTONE: 1.2, DRYSTONE_BUFF: 1.2}
 FRONT_HEIGHT_M = 1.2
 LEAST_M, MOST_M = 0.4, 6.0  # a lower or taller one is a slip or not a fence
 
@@ -67,26 +69,30 @@ MAX_GRADE = 0.8
 SINK_M = 0.15
 CHUNK_M = 250.0
 LOD_M, OPEN_LOD_M = 700.0, 350.0
-THICK_M = {TIMBER: 0.06, SHEET: 0.06, BRICK: 0.24, STONE: 0.4, RENDER: 0.2, NOISE: 0.2, HEDGE: 0.9, DRYSTONE: 0.5}
+THICK_M = {TIMBER: 0.06, SHEET: 0.06, BRICK: 0.24, STONE: 0.4, RENDER: 0.2, NOISE: 0.2, HEDGE: 0.9, DRYSTONE: 0.5,
+           DRYSTONE_BUFF: 0.5}
 SOLID_M, SOLID_LEAST_M, SOLID_TOP_M = 25.0, 0.6, 1.2
 PREFIX, OPEN_PREFIX, COLLIDER = "FENCING", "FENCING_OPEN", "1WALL_FENCE"
 
-SHUT, OPEN, DRY = "fencing", "fencing_open", "fencing_drystone"  # the materials, and their textures
+# The materials, and their textures.
+SHUT, OPEN, DRY, DRY_BUFF = "fencing", "fencing_open", "fencing_drystone", "fencing_drystone_buff"
 KN5 = {SHUT: {"ksAmbient": 0.38, "ksDiffuse": 0.46, "ksSpecular": 0.03, "ksSpecularEXP": 12.0},
        OPEN: {"ksAmbient": 0.4, "ksDiffuse": 0.45, "ksSpecular": 0.05, "ksSpecularEXP": 15.0}}
-KN5[DRY] = KN5[SHUT]
-NAMES = {SHUT: PREFIX, OPEN: OPEN_PREFIX, DRY: "FENCING_DRYSTONE"}  # their meshes'
+KN5[DRY] = KN5[DRY_BUFF] = KN5[SHUT]
+NAMES = {SHUT: PREFIX, OPEN: OPEN_PREFIX, DRY: "FENCING_DRYSTONE", DRY_BUFF: "FENCING_DRYSTONE_BUFF"}  # their meshes'
+DRY_LOOKS = {DRYSTONE: DRY, DRYSTONE_BUFF: DRY_BUFF}
 TILE_M = 4.8  # one repeat of the textures along a fence
 WIDE_PX = 1024
 # Each texture is bands, one over another: (look, how many tones it has, pixels high).
 BANDS = {SHUT: ((TIMBER, 3, 128), (SHEET, 4, 128), (BRICK, 2, 256), (STONE, 1, 256), (RENDER, 2, 64), (NOISE, 1, 128),
                 (HEDGE, 1, 128)),
          OPEN: ((MESH, 1, 256), (BARS, 2, 128), (PICKET, 2, 128), (RAILS, 1, 128)),
-         DRY: ((DRYSTONE, 1, 512),)}
-TALL_PX = {SHUT: 2048, OPEN: 1024, DRY: 512}
+         DRY: ((DRYSTONE, 1, 512),), DRY_BUFF: ((DRYSTONE_BUFF, 1, 512),)}
+TALL_PX = {SHUT: 2048, OPEN: 1024, DRY: 512, DRY_BUFF: 512}
 UPRIGHTS = (256 / 1024, 896 / 1024)  # the part of OPEN's height that's bars, pickets and posts, kept however far off
 PAD_PX = 4
-SCALED_M = {BRICK: 2.5, STONE: 2.5, HEDGE: 2.5, DRYSTONE: 2.0}  # looks drawn to scale: how high their band is, and a taller one stretches it
+# Looks drawn to scale: how high their band is, and a taller one stretches it.
+SCALED_M = {BRICK: 2.5, STONE: 2.5, HEDGE: 2.5, DRYSTONE: 2.0, DRYSTONE_BUFF: 2.0}
 
 
 @dataclass(frozen=True)
@@ -120,7 +126,7 @@ class Built:
         used = {m.material for m in self.meshes}
         return {m: Material(m, m, kind="alpha_test" if m == OPEN else "opaque", properties=dict(KN5[m]),
                             uprights=UPRIGHTS if m == OPEN else None)
-                for m in (SHUT, OPEN, DRY) if m in used}
+                for m in NAMES if m in used}
 
     @property
     def textures(self) -> dict[str, Image.Image]:
@@ -388,7 +394,7 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
     for f in placed_:
         if f.look == WIRE:
             continue
-        material = DRY if f.look == DRYSTONE else SHUT if f.look in THICK_M else OPEN
+        material = DRY_LOOKS[f.look] if f.look in DRY_LOOKS else SHUT if f.look in THICK_M else OPEN
         chunk = int(f.s // CHUNK_M)
         for xy, z in _stand(f.xy, ground):
             count += 1
@@ -499,10 +505,10 @@ def _stone(px: int, _tone: int) -> np.ndarray:
     return _masonry("fieldrock", px)
 
 
-def _drystone(px: int, _tone: int) -> np.ndarray:
+def _drystone(px: int, _tone: int, look: str = DRYSTONE, cope_colour=(122.0, 120.0, 110.0)) -> np.ndarray:
     """Stones laid with no mortar in rough courses, the row along the top on edge (cope stones); lichen here and there."""
-    high = SCALED_M[DRYSTONE]
-    tile = masonry("drystone", 1024)
+    high = SCALED_M[look]
+    tile = masonry(look, 1024)
     a = np.asarray(tile.resize((round(WIDE_PX * 4.0 / TILE_M), round(px * 4.0 / high)), Image.Resampling.LANCZOS), float)
     wide = np.concatenate([a, a], axis=1)[:, :WIDE_PX]
     fade = np.clip((np.arange(WIDE_PX) - (WIDE_PX - 48)) / 48, 0, 1)[None, :, None]
@@ -510,7 +516,7 @@ def _drystone(px: int, _tone: int) -> np.ndarray:
     cope = round(px * 0.22 / high)
     stone, across = _columns(0.12)
     tone = 1.0 + 0.3 * np.random.default_rng(95).uniform(-1, 1, stone.max() + 1)[stone]
-    img[:cope] = np.array([122.0, 120.0, 110.0]) * (np.where(across < 0.14, 0.4, tone)[None] *
+    img[:cope] = np.array(cope_colour) * (np.where(across < 0.14, 0.4, tone)[None] *
                                                     (1.0 + 0.5 * (tileable_noise((cope, WIDE_PX), 0.8, 96) - 0.5)))[..., None]
     img[cope:cope + 2] *= 0.45
     lichen = np.clip((tileable_noise((px, WIDE_PX), 1.0, 97) - 0.66) * 6.0, 0.0, 0.6)[..., None]
@@ -610,4 +616,5 @@ def _rails(px: int, _tone: int) -> np.ndarray:
 
 
 _DRAW = {TIMBER: _timber, SHEET: _sheet, BRICK: _brick, STONE: _stone, RENDER: _render, NOISE: _noise, HEDGE: _hedge,
-         MESH: _mesh, BARS: _bars, PICKET: _picket, RAILS: _rails, DRYSTONE: _drystone}
+         MESH: _mesh, BARS: _bars, PICKET: _picket, RAILS: _rails, DRYSTONE: _drystone,
+         DRYSTONE_BUFF: partial(_drystone, look=DRYSTONE_BUFF, cope_colour=(152.0, 138.0, 108.0))}

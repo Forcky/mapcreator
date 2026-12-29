@@ -188,6 +188,9 @@ class RoadModel:
     kerb_left: np.ndarray | None = None
     kerb_right: np.ndarray | None = None
     closed: bool = False  # a circuit: the last station is the first again (`core.circuit`)
+    # How much of each half is a passing place's (`core.passing_places`), where the AI cars' line doesn't go; None for none.
+    aside_left: np.ndarray | None = None
+    aside_right: np.ndarray | None = None
     start_m: float = GATE_FROM_END_M  # the start gate's place, before anything in its way moves it
     race_grid: RaceGrid | None = None  # a race track's painted grid
     taken: frozenset[int] = frozenset()  # grid spots left out, as something solid stands too near (`leave_out_taken`)
@@ -209,16 +212,17 @@ class RoadModel:
 
     @classmethod
     def from_arrays(cls, s, xy, z, heading, curvature, grade, half_l, half_r, slope_l, slope_r,
-                    reverse: bool, kerb_l=None, kerb_r=None) -> "RoadModel":
+                    reverse: bool, kerb_l=None, kerb_r=None, aside_l=None, aside_r=None) -> "RoadModel":
         closed = circuit.is_closed(xy)
         if not reverse:
             road = cls(s - s[0], xy[:, 0], xy[:, 1], z, heading, half_l, half_r, slope_l, slope_r, curvature, grade,
-                       kerb_l, kerb_r, closed)
+                       kerb_l, kerb_r, closed, aside_l, aside_r)
         else:
             r = slice(None, None, -1)
             road = cls(s[-1] - s[r], xy[r, 0], xy[r, 1], z[r], heading[r] + np.pi, half_r[r], half_l[r],
                        slope_r[r], slope_l[r], -curvature[r], -grade[r],
-                       kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None, closed)
+                       kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None, closed,
+                       aside_r[r] if aside_r is not None else None, aside_l[r] if aside_l is not None else None)
         if not closed:
             road.start_m = start_place(road)
             queue = queue_m(road)
@@ -241,30 +245,36 @@ class RoadModel:
 
         road = RoadModel(np.arange(len(k)) * step, of(self.e), of(self.n), of(self.z), np.unwrap(of(self.heading)),
                          of(self.half_left), of(self.half_right), of(self.slope_left), of(self.slope_right),
-                         of(self.curvature), of(self.grade), of(self.kerb_left), of(self.kerb_right))
+                         of(self.curvature), of(self.grade), of(self.kerb_left), of(self.kerb_right),
+                         aside_left=of(self.aside_left), aside_right=of(self.aside_right))
         return road, start - first * step
 
     def _kerb(self, side: str) -> np.ndarray:
         k = self.kerb_left if side == "L" else self.kerb_right
         return np.zeros(len(self.d)) if k is None else np.asarray(k, float)
 
+    def _lane(self, side: str) -> np.ndarray:
+        """That side's half without a passing place's room."""
+        half, aside = (self.half_left, self.aside_left) if side == "L" else (self.half_right, self.aside_right)
+        return half if aside is None else half - aside
+
     @property
     def face_left(self) -> np.ndarray:
         """From the centreline to the left edge the AI is told of: the kerb face where kerbed, else the road's edge."""
-        return self.half_left + kerbs.CHANNEL_M * self._kerb("L")
+        return self._lane("L") + kerbs.CHANNEL_M * self._kerb("L")
 
     @property
     def face_right(self) -> np.ndarray:
-        return self.half_right + kerbs.CHANNEL_M * self._kerb("R")
+        return self._lane("R") + kerbs.CHANNEL_M * self._kerb("R")
 
     @property
     def line_left(self) -> np.ndarray:
         """The left edge the racing line keeps its margin from: the kerb face, less AI_EXTRA_M, where kerbed (Q11)."""
-        return self.half_left + (kerbs.CHANNEL_M - kerbs.AI_EXTRA_M) * self._kerb("L")
+        return self._lane("L") + (kerbs.CHANNEL_M - kerbs.AI_EXTRA_M) * self._kerb("L")
 
     @property
     def line_right(self) -> np.ndarray:
-        return self.half_right + (kerbs.CHANNEL_M - kerbs.AI_EXTRA_M) * self._kerb("R")
+        return self._lane("R") + (kerbs.CHANNEL_M - kerbs.AI_EXTRA_M) * self._kerb("R")
 
     @property
     def length(self) -> float:

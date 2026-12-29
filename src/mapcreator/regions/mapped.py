@@ -33,8 +33,8 @@ class Country:
     name: str
     epsg: int
     bbox: tuple[float, float, float, float]  # west, south, east, north (lon/lat)
-    fine: Callable[[Settings], list]  # its own heights, the best first, as `NationalElevation` takes them
-    credits: tuple[Attribution, ...]  # theirs
+    # Its own heights, the best first, as `NationalElevation` takes them; that credits the ones a road used.
+    fine: Callable[[Settings], list]
     rules: RoadRules
     planting: Planting
     height_datum: str
@@ -54,7 +54,7 @@ def region(country: Country) -> regions.Region:
         **dict(
             key=country.key, name=country.name, epsg=epsg, bbox=country.bbox, outline=country.outline, country=country.name,
             height_datum=country.height_datum, rules=country.rules,
-            elevation=lambda settings: _elevation(country, settings), attributions=(OSM, *country.credits),
+            elevation=lambda settings: _elevation(country, settings), attributions=(OSM,),
             far_heights=lambda settings, epsg, overview: (glo30.Glo30(settings.cache_dir, epsg, overview=overview),
                                                           glo30.ATTRIBUTION),
             canopy=country.canopy, building_records=lambda bbox, settings: _building_records(country, bbox, settings),
@@ -65,7 +65,8 @@ def region(country: Country) -> regions.Region:
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
             streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg),
             fences=lambda bbox, settings: _fences(country, bbox, settings),
-            road_barriers=r._osm_road_barriers(epsg), mapped_trees=r._osm_trees(epsg),
+            road_barriers=r._osm_road_barriers(epsg), passing_places=r._osm_passing_places(epsg),
+            mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),
             grass=lambda xy, reach_m, settings, elevation=None: _grass(country, xy, settings, elevation),
@@ -94,12 +95,16 @@ def _houses_at(country: Country, x: float, y: float) -> Houses:
 
 
 def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
-    stone_towns = False
+    from mapcreator.core.mapped_fences import DRYSTONE, DRYSTONE_BUFF
+
+    drystone, stone_towns = DRYSTONE if country.drystone else "", False
     if country.drystone and country.houses:
         walls = _houses_at(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2).walls
         stone, brick = (sum(share for look, share in walls if look.startswith(of)) for of in ("stone", "brick"))
         stone_towns = stone > brick
-    return regions._osm_fences(country.epsg, drystone=country.drystone, stone_towns=stone_towns)(bbox, settings)
+        if stone_towns and dict(walls).get("stone_buff", 0.0) > stone / 2:
+            drystone = DRYSTONE_BUFF
+    return regions._osm_fences(country.epsg, drystone=drystone, stone_towns=stone_towns)(bbox, settings)
 
 
 def _building_records(country: Country, bbox: tuple, settings: Settings) -> list:

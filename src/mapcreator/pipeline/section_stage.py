@@ -32,6 +32,7 @@ from mapcreator.core import lane_marks
 from mapcreator.core import own_legs
 from mapcreator.core import parking as parking_core
 from mapcreator.core import retaining_walls as retaining_walls_core
+from mapcreator.core import passing_places as passing_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
@@ -214,6 +215,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
     folding = crown if speed is None else wrap.back(sec.steady_crown(wrap.s, wrap.out(e), wrap.out(crown), speed))
     slope_l, slope_r = sec.half_slopes(e, folding, keep=kept, most=most)
+    aside_l, aside_r = _passing_places(region, settings, work, job, c, runs, half_l, half_r,
+                                       (kerb_plan.kerb["L"] > 0) | (kerb_plan.kerb["R"] > 0), dem.sample, fine)
+    half_l, half_r = half_l + aside_l, half_r + aside_r
     joined = joins.load(work)
     if joined is not None:
         half_l, half_r, slope_l, slope_r = joined.across(c["s"], half_l, half_r, slope_l, slope_r)
@@ -234,6 +238,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **({"bare": bare} if bare.any() else {}),
+                        **({"aside_left": aside_l, "aside_right": aside_r} if (aside_l + aside_r).any() else {}),
                         # The country's own lines, by `usual_roads.KINDS`: the mesh stage paints them.
                         **({"own_lines": own_lines} if own_lines.any() else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
@@ -423,6 +428,32 @@ def road_survey(work: WorkDir) -> survey_core.Along | None:
         return None
     with np.load(path) as f:
         return survey_core.Along.from_arrays({k: f[k] for k in f.files})
+
+
+def _passing_places(region, settings: Settings, work: WorkDir, job: Job, c, runs: list[dict], half_l, half_r, kerbed,
+                    sample, fine) -> tuple[np.ndarray, np.ndarray]:
+    """How much wider the road is on each side at the passing places mapped along it (`core.passing_places`)."""
+    import shapely
+
+    source, places = getattr(region, "passing_places", None), []
+    (work.stage(STAGE) / PASSING).unlink(missing_ok=True)
+    if source is not None:
+        x0, y0, x1, y1 = shapely.LineString(c["xy"]).bounds
+        out = passing_core.NEAR_M
+        places = source((x0 - out, y0 - out, x1 + out, y1 + out), settings)
+    blocked = np.array(kerbed, bool)
+    for key in ("bridge", "tunnel"):
+        if key in c:
+            blocked |= c[key]
+    aside_l, aside_r, records = passing_core.plan(
+        places, c["s"], c["xy"], c["heading"], half_l, half_r,
+        backwards=np.array([bool(r.get("reversed")) for r in runs])[c["run"]], blocked=blocked,
+        junctions_m=[jn._station(c["xy"], c["s"], np.asarray(j["xy"], float), float(j["at_m"]))
+                     for j in route_stage.junctions(work, job)] if places else (),
+        sample=sample, fine=fine)
+    if records:
+        work.write_json(STAGE, PASSING, {"version": 1, "places": records})
+    return aside_l, aside_r
 
 
 def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None,
@@ -976,6 +1007,7 @@ SURVEY_PAD_M = survey_core.DRIFT_M + 50.0  # the surveys are read this far round
 # The kerb plan's summary and its sources' credits (`core.kerbs`), for the later stages.
 KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"
+PASSING = "passing_places.json"
 
 
 def _to_kerb(half: np.ndarray) -> np.ndarray:

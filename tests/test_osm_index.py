@@ -258,7 +258,7 @@ COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 3, "paths": 
           "landmark": 0,
           "fuel": 0, "car_park": 0, "barrier": 0, "street_lamp": 0, "place": 0,
           "platform": 1, "road_barrier": 0, "playground": 0, "shelter": 0, "street_item": 0, "memorial": 0, "rest_area": 0,
-          "speed_camera": 0, "bare_ground": 0, "land_cover": 0, "open_land": 0}
+          "speed_camera": 0, "bare_ground": 0, "land_cover": 0, "open_land": 0, "passing_place": 0}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
