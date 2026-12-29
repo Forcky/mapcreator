@@ -242,9 +242,11 @@ def price_boards(stations: list, canopies: list, centre_xy: np.ndarray, clear: s
         if roofs.is_empty or not ground.dwithin(roofs, 0.5):
             continue
         near = [walls.geometries[k] for k in walls.query(ground)]
-        free = ground.buffer(-BOARD_INSET_M).difference(clear.buffer(BOARD[0] / 2))
+        # Only what's round the station: all of a city's streets widened anew for each one took minutes (Dec 2026).
+        beside = clear.intersection(shapely.box(*shapely.bounds(ground)).buffer(BOARD_REACH_M + BOARD[0], join_style="mitre"))
+        free = ground.buffer(-BOARD_INSET_M).difference(beside.buffer(BOARD[0] / 2))
         free = free.difference(shapely.union_all([*near, roofs]).buffer(2.0))
-        if free.is_empty or not free.dwithin(clear, BOARD_REACH_M):
+        if free.is_empty or not free.dwithin(beside, BOARD_REACH_M):
             continue
         at, on = (shapely.get_coordinates(shapely.shortest_line(free, line)))
         away = at - on

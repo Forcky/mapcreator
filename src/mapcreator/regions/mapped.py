@@ -9,8 +9,11 @@ and signs with towns' names, distances and school hours.
 from __future__ import annotations
 
 import logging
+import pickle
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -178,21 +181,51 @@ def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
     return regions._osm_fences(country.epsg, drystone=drystone, stone_towns=stone_towns)(bbox, settings)
 
 
+@dataclass(frozen=True)
+class _Packed:
+    """A box's buildings, kept small between those who ask for them."""
+
+    records: bytes
+    outlines: np.ndarray  # each as well-known binary
+    sources: frozenset
+
+
+def _packed_buildings(country: Country, bbox: tuple, settings: Settings) -> _Packed:
+    """The box's buildings, read once in a build. A dozen things ask for the same ones, and a city's take a while: the
+    376,000 round a 54 km road through London took half a minute each time (Dec 2026). Kept packed, 100 MB of those, so
+    each asker unpacks buildings of its own."""
+    from mapcreator.core import measured_buildings
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.osm import index
+
+    def load() -> _Packed:
+        found = [replace(b, source="") for b in
+                 measured_buildings.combine([], index.building_records(settings.osm_index, bbox, country.epsg))]
+        found = rows(found) if country.houses else found
+        return _Packed(zlib.compress(pickle.dumps(found, protocol=pickle.HIGHEST_PROTOCOL), 1),
+                       shapely.to_wkb(np.array([b.poly for b in found], dtype=object)), frozenset(b.source for b in found))
+
+    path = Path(settings.osm_index)
+    changed = path.stat().st_mtime_ns if path.exists() else None
+    key = ("mapped_buildings", country.key, country.epsg, bool(country.houses), tuple(map(float, bbox)), str(path), changed)
+    return corridor_memo.shared(key, load)
+
+
 def _building_records(country: Country, bbox: tuple, settings: Settings) -> list:
     if not settings.osm_index:
         return []
-    from mapcreator.core import measured_buildings
-    from mapcreator.providers.osm import index
-
-    found = [replace(b, source="") for b in
-             measured_buildings.combine([], index.building_records(settings.osm_index, bbox, country.epsg))]
-    return rows(found) if country.houses else found
+    return pickle.loads(zlib.decompress(_packed_buildings(country, bbox, settings).records))
 
 
 def _footprints(country: Country, bbox: tuple, settings: Settings) -> list:
     from mapcreator.core.buildings import Footprints
 
-    return Footprints(_building_records(country, bbox, settings))
+    out = Footprints([])
+    if settings.osm_index:
+        kept = _packed_buildings(country, bbox, settings)
+        out.extend(shapely.from_wkb(kept.outlines).tolist())
+        out.sources = set(kept.sources)
+    return out
 
 
 def _land_cover(country: Country, centre_xy, settings: Settings) -> list | None:

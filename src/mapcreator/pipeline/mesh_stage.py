@@ -446,8 +446,9 @@ def _off_paved(yards, areas) -> tuple[shapely.Geometry | None, shapely.Geometry 
     if yards is None or not areas:
         return None, None
     near = shapely.union_all([shapely.box(*a) for a in areas])
-    ground = [g for g in [*yards.streets, *yards.bare] if g.intersects(near)]
-    paved = ground + [g for g in yards.forecourts if g.intersects(near)]
+    shapely.prepare(near)
+    ground = [g for g in [*yards.streets, *yards.bare] if near.intersects(g)]
+    paved = ground + [g for g in yards.forecourts if near.intersects(g)]
     if not paved:
         return None, None
     streets = shapely.union_all(ground).buffer(-STREET_MIN_M / 2).buffer(STREET_MIN_M / 2 + POST_OFF_PAVED_M)

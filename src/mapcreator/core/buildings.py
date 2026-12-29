@@ -640,7 +640,11 @@ PLAIN = ("weatherboard", "brick_red", "brick_cream", "render", "office_brick", "
 
 
 class _Builder:
-    """Faces for one mesh: walls corner by corner, and roofs' many triangles at once, in the order they come."""
+    """Faces for one mesh: walls corner by corner, and roofs' many triangles at once, in the order they come. The corners go
+    into arrays SETTLE at a time: as Python's numbers they take five times the room, which for the buildings along 54 km
+    of London was 2 GB (Dec 2026)."""
+
+    SETTLE = 256
 
     def __init__(self) -> None:
         self.pos: list = []
@@ -657,6 +661,8 @@ class _Builder:
         i = self.count
         self.tri.extend([[i, i + 1, i + 2], [i, i + 2, i + 3]])
         self.count += 4
+        if len(self.pos) >= self.SETTLE:
+            self._settle()
 
     def triangle(self, a, b, c, normal, uvs) -> None:
         self.pos.extend([a, b, c])
@@ -665,6 +671,8 @@ class _Builder:
         i = self.count
         self.tri.append([i, i + 1, i + 2])
         self.count += 3
+        if len(self.pos) >= self.SETTLE:
+            self._settle()
 
     def triangles(self, pos: np.ndarray, normals: np.ndarray, uvs: np.ndarray) -> None:
         """Many at once: corners (n, 3, 3), a normal each (n, 3), and UVs (n, 3, 2)."""
@@ -680,9 +688,13 @@ class _Builder:
                               np.array(self.uv, dtype=float), np.array(self.tri, dtype=np.int64)))
             self.pos, self.nrm, self.uv, self.tri = [], [], [], []
 
-    def mesh(self, name: str, material: str, renderable: bool = True) -> Mesh:
+    def mesh(self, name: str, material: str, renderable: bool = True, last: bool = False) -> Mesh:
+        """The faces as a mesh. `last`: the builder lets go of them, for one with a city's worth. Without it another
+        mesh can be made of the same faces, such as a wall's collider."""
         self._settle()
         pos, nrm, uv, tri = (np.concatenate(part) for part in zip(*self.done))
+        if last:
+            self.done = []
         nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
         p0, p1, p2 = pos[tri[:, 0]], pos[tri[:, 1]], pos[tri[:, 2]]
         flip = (np.cross(p1 - p0, p2 - p0) * nrm[tri].mean(axis=1)).sum(axis=1) < 0
@@ -825,13 +837,13 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             canopies.Drawer(grouped(*board[0]), collider, heights, ac, ac_dir), board)
     out = []
     if collider.count:
-        out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False))  # solid: cars stop at buildings
+        out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False, last=True))  # solid: cars stop at buildings
     names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT", "canopy": "BUILDING_OPEN",
              "light": "BUILDING_LIGHT", "solar": "BUILDING_SOLAR"}
     for (kind, material, cell), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
         if g.count:
             short = material.removeprefix("roof_").removeprefix("wall_").upper()
-            out.append(g.mesh(f"{names[kind]}_{short}_{_cell_name(cell)}", material))
+            out.append(g.mesh(f"{names[kind]}_{short}_{_cell_name(cell)}", material, last=True))
     if summary is not None:
         summary.update(counts)
     return split(out)

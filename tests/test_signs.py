@@ -199,6 +199,26 @@ def _long(extra_tags=None, divided=False):
     return signs.find(g, route.xy, [], junctions.find(g, route.xy)["junctions"])
 
 
+def test_the_other_carriageway_is_found_among_the_roads_near_as_among_them_all():
+    rng = np.random.default_rng(5)
+    a = np.vstack([[[0.0, 12.0]], rng.uniform(-400, 400, (3000, 2))])
+    b = np.vstack([[[-60.0, 14.0]], a[1:] + rng.uniform(-60, 60, (3000, 2))])
+    n = len(a)
+    one = rng.random(n) < 0.7
+    g = SimpleNamespace(xy=np.vstack([a, b]), seg_a=np.arange(n), seg_b=np.arange(n) + n, seg_way=np.arange(n),
+                        seg_fwd=np.r_[True, np.ones(n - 1, bool)], seg_rev=np.r_[False, ~one[1:]],
+                        ways=[{"tags": {"name": "High Street" if k % 3 == 0 else "Low Street"}} for k in range(n)])
+    found = 0
+    for at in np.vstack([[0.0, 0.0], rng.uniform(-300, 300, (40, 2))]):
+        got = signs._opposite(g, at, np.array([1.0, 0.0]), {"name": "High Street"}, signs.DIVIDED_M)
+        away = shapely.distance(shapely.linestrings(np.stack([a, b], axis=1)), shapely.Point(at))
+        along = (b - a)[:, 0] / np.hypot(*(b - a).T)
+        want = np.flatnonzero((away <= signs.DIVIDED_M) & ~g.seg_rev & (along < -0.5) & (np.arange(n) % 3 == 0))
+        assert got == want.tolist()
+        found += len(got)
+    assert found > 20
+
+
 def test_one_way_repeaters_along_a_long_block_but_not_on_a_divided_road():
     reps = [s for s in _kinds(_long(), "one_way") if s.get("repeater")]
     # 1.55 km with no junction: a repeater every ONE_WAY_REPEAT_M or so, none within END_CLEAR_M of the ends.

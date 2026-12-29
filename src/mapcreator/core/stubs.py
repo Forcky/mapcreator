@@ -582,6 +582,9 @@ def _fit(cand: _Candidate, m: _Mainline, kept: list[_Candidate]) -> tuple[_Candi
         ka, kb = k.record["mouth"]["rows"]
         if k.record["side"] == cand.record["side"] and a < kb and ka < b:
             return None, "overlaps"
+    kept = _beside([cand], kept)
+    if not kept:
+        return cand, None
     bodies = shapely.unary_union([k.body for k in kept])
     if cand.throat.intersection(shapely.union(bodies, shapely.unary_union([k.throat for k in kept]))).area > 0.01 \
             or cand.throat.buffer(mesh.VERGE_M).intersects(bodies):
@@ -593,6 +596,19 @@ def _fit(cand: _Candidate, m: _Mainline, kept: list[_Candidate]) -> tuple[_Candi
         if cand is None:
             return None, "overlaps"
     return cand, None
+
+
+def _beside(those: list[_Candidate], kept: list[_Candidate]) -> list[_Candidate]:
+    """The kept stubs near enough to touch any of `those`, by their boxes: joining all of a city road's thousand for
+    each new one took minutes."""
+    if not kept:
+        return []
+    x0, y0, x1, y1 = shapely.total_bounds([g for k in those for g in (k.throat, *_body(k))])
+    box = np.stack([shapely.bounds([k.throat for k in kept]), shapely.bounds([k.body for k in kept])])
+    by = 2 * mesh.VERGE_M
+    near = (np.fmin(*box[..., 0]) <= x1 + by) & (np.fmin(*box[..., 1]) <= y1 + by) \
+        & (np.fmax(*box[..., 2]) >= x0 - by) & (np.fmax(*box[..., 3]) >= y0 - by)
+    return [k for k, yes in zip(kept, near) if yes]
 
 
 # -- clusters: stubs whose mouths share the road's rows, drawn as one patch ------------------------------------------
@@ -716,6 +732,7 @@ def _merge(cand: _Candidate, m: _Mainline, kept: list[_Candidate], redraw, avoid
         strip = shapely.LineString(k.flare_points[name]).buffer(mesh.VERGE_M).difference(throat)
         if any(_body_poly(o).intersection(strip).area > OVERLAP_M2 for o in members if o is not k):
             return None
+    others = _beside(members, others)
     if others:  # against the other kept stubs, as `_fit` judges a stub on its own
         bodies = shapely.unary_union([o.body for o in others])
         pieces = shapely.union(bodies, shapely.unary_union([o.throat for o in others]))

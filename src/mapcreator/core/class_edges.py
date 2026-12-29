@@ -24,6 +24,7 @@ MOST_PASSES = 12
 # No cut closer to an edge's end than this share of it, or it leaves a sliver.
 LEAST_CUT = 0.1
 _MOST_POINTS = 2**31  # so that two points' numbers make one int64
+_LOT = 1 << 18  # triangles whose shares are added up at once
 
 
 def _edges(tri: np.ndarray) -> np.ndarray:
@@ -137,10 +138,12 @@ def smooth(pts: np.ndarray, tri: np.ndarray, code: np.ndarray, fixed: np.ndarray
     area = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
     share = np.zeros((len(pts), len(kinds)))
     np.add.at(share, (tri.ravel(), np.repeat(own, 3)), np.repeat(area, 3))
+    del a, b, c, area
     share /= np.maximum(share.sum(axis=1, keepdims=True), 1e-12)
     round_it = coo_matrix((np.ones(2 * len(i)), (np.concatenate([i, j]), np.concatenate([j, i]))),
                           shape=(len(pts), len(pts))).tocsr()
     share = (share + (round_it @ share) / np.maximum(np.diff(round_it.indptr), 1)[:, None]) / 2
+    del round_it
     lean = share.argmax(axis=1)
 
     kept = np.zeros(len(edges), bool)
@@ -164,6 +167,8 @@ def smooth(pts: np.ndarray, tri: np.ndarray, code: np.ndarray, fixed: np.ndarray
     low = np.where(old, lean[out], len(kinds)).min(axis=1)
     one = old.any(axis=1) & (np.where(old, lean[out], low[:, None]) == low[:, None]).all(axis=1)
     new = np.where(one, low, 0)
-    new[~one] = share[out[~one]].sum(axis=1).argmax(axis=1)
+    rest = np.flatnonzero(~one)
+    for some in np.split(rest, range(_LOT, len(rest), _LOT)):  # a city's all at once took half a gigabyte
+        new[some] = share[out[some]].sum(axis=1).argmax(axis=1)
     new = np.where(fixed[parent], own[parent], new)
     return with_cuts(pts), out, parent, kinds[new], *(with_cuts(x) for x in values)

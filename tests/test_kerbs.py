@@ -608,6 +608,27 @@ def test_a_footpath_s_and_its_grass_s_texture_lies_on_the_ground_at_any_easting_
     assert all(np.spacing(np.abs(m.uvs).max()) < 1e-4 for m in (path, ground))
 
 
+def test_a_long_street_s_kerbs_hold_only_their_own_rows():
+    """Each piece once held the whole road's rows, so memory went by the square of the road's length: 54 km of London
+    took 5 GB for its kerbs alone (Dec 2026)."""
+    n = 6001  # six windows
+    s, rb, _ = kerbed_road(n)
+    p = np.zeros(n)
+    p[1500:1503] = 1.0  # a pram ramp's level foot
+    cols = kerbs.ribbon_columns(rb, "L", np.ones(n), np.zeros(n), np.full(n, 1.0), p)
+    win = kerbs.windows(s)
+    pieces, alone = kerbs.Pieces.empty(), kerbs.Pieces.empty()
+    kerbs.add_strip(pieces, cols, np.ones(n - 1, bool), s, win, np.zeros(n - 1, bool), p)
+    most = np.bincount(win).max() + 1
+    kinds = (pieces.visual, pieces.ramp, pieces.pram, pieces.tgsi, pieces.paths, pieces.grass)
+    assert all(kinds) and len(set(win)) > 3
+    assert all(len(pos) <= 2 * most for kind in kinds for ps in kind.values() for pos, _, _ in ps)
+    for w in np.unique(win):  # window by window comes to the same meshes
+        kerbs.add_strip(alone, cols, win == w, s, win, np.zeros(n - 1, bool), p)
+    for a, b in zip(kerbs.meshes(pieces, FRAME), kerbs.meshes(alone, FRAME), strict=True):
+        assert a.name == b.name and np.array_equal(a.positions, b.positions) and np.array_equal(a.uvs, b.uvs)
+
+
 def test_the_ramp_is_hidden_road_sharing_the_road_s_edge_and_the_footpath_s_vertices():
     s, rb, kb = kerbed_road()
     pieces = kerbs.Pieces.empty()
