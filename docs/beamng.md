@@ -224,6 +224,8 @@ how the game's own levels do it.
   a road only touches have a twin of their ground without its grass, whose tufts would stand in the road.
 - **Trees on side roads.** An ordinary track has only the first few metres of a side road, so its trees keep off no more than that.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
+- **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
+  metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
 - **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
   Where cars keep left (`roadRules.rightHandDrive` in `info.json`), the left ones go along the points and the right ones against
   them. So a one-way street has lanes on its left only: on its right they'd make it one way backwards †.

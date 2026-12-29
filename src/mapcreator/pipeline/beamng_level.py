@@ -32,7 +32,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, police_car, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
+from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job
@@ -114,6 +114,8 @@ LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and
 LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
 TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first trunk
+TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that it crosses
+RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -252,6 +254,26 @@ def _lying(level: Level, scene: Scene, part: formats.Part, mat: Material, mesh: 
 
 def _part(m, material: str) -> formats.Part:
     return formats.Part(material, from_ac(m.positions), from_ac(m.normals), np.asarray(m.uvs, float), np.asarray(m.triangles))
+
+
+def _side_roads(roads: list[dict], beside: float):
+    """The ground that the side `roads` cover in plan, and as far as `beside` past their edges."""
+    clear = shapely.union_all([shapely.buffer(shapely.LineString(np.array(r["nodes"])[:, :2]), r["nodes"][0][3] / 2 + beside)
+                               for r in roads if r["name"].startswith("road_")])
+    shapely.prepare(clear)
+    return clear
+
+
+def _railway(part: formats.Part, land: Land, streets, steel: bool) -> tuple[formats.Part | None, formats.Part | None]:
+    """A railway's track off the side roads (`streets`, in plan), and what lies in them: its rails, let into the road as a real
+    level crossing's are. An ordinary track has cars on the ground under it: here they'd meet a step as high as its bed."""
+    off, on = ground.parted(part, streets)
+    if on is None or not steel:
+        return off, None
+    pos = np.array(on.pos)
+    pos[:, 2] = land.grid.height(land.top, pos) + RAILS_UP_M
+    top = shapely.area(shapely.polygons(pos[on.tri][:, :, :2])) > 1e-6  # a rail's sides are nothing when it lies in the road
+    return off, replace(on, pos=pos, nrm=np.tile([0.0, 0.0, 1.0], (len(pos), 1)), tri=on.tri[top])
 
 
 def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Grid, beside: np.ndarray, names: list[str]) -> list[formats.Part]:
@@ -693,15 +715,6 @@ def _terrain_materials(level: Level, scene: Scene, names: list[str]) -> None:
 
 # -- trees and grass -------------------------------------------------------------------
 
-def _on_side_roads(roads: list[dict], at: np.ndarray) -> np.ndarray:
-    """Which places are on a side road, or so near that a tree there would reach over it. An ordinary track has only the start of
-    each, so its trees keep off no more than that."""
-    drawn = [r for r in roads if r["name"].startswith("road_")]
-    clear = shapely.union_all([shapely.buffer(shapely.LineString(np.array(r["nodes"])[:, :2]), r["nodes"][0][3] / 2 + TREES_OFF_M) for r in drawn])
-    shapely.prepare(clear)
-    return shapely.contains_xy(clear, at[:, 0], at[:, 1])
-
-
 def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list[tuple[float, float]], roads: list[dict],
             lighter: bool = False) -> dict[str, int]:
     """The trees, stood on the ground this level has, less those at `without` (our x and z) and on the side `roads`, and with
@@ -720,7 +733,7 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
         stand = built(pos[:, [0, 2]])
         pos[:, 1] = np.where(np.isfinite(stand), stand, pos[:, 1])
     pos, grid = from_ac(pos), land.grid
-    keep &= ~_on_side_roads(roads, pos)
+    keep &= ~shapely.contains_xy(_side_roads(roads, TREES_OFF_M), pos[:, 0], pos[:, 1])  # an ordinary track has only their start
     on_terrain = grid.inside(pos)  # and not on the track's own ground laid over it
     at = np.floor((pos[on_terrain, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int)
     on_terrain[on_terrain] = ~land.covered[at[:, 1], at[:, 0]]
@@ -1347,6 +1360,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     waters, as_water = _waters(scene, land)
     log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
 
+    roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
+    open_road = _side_roads(roads, TRACK_OFF_M)
     with tempfile.TemporaryDirectory() as scratch:
         added, ways = beamng_track.read(work, frame, {m.name for s in (scene, far) for m in s.meshes}, Path(scratch))
         # The trees an ordinary track leaves out: one whose trunk stands on the road, or that hides a sign, or in a farm's rows.
@@ -1377,13 +1392,17 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                         wide += _lying(level, s, left, s.materials[m.material], m.name)
                     if use is not None and use.any():
                         solid += _lying(level, s, ground.dipped(grid, land.z, part, use, land.ends), s.materials[m.material], m.name)
+                elif m.name.startswith("RAILWAY") and not m.material.startswith(railways.FLUSH):
+                    off, on = _railway(_part(m, ""), land, open_road, m.material.startswith("rail"))
+                    for part, kind in ((off, solid), (on, marks)):
+                        if part is not None:
+                            kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
                 elif not m.name.startswith(LEFT_OUT):
                     part = _part(m, "")
                     of_verge = s is scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else small if m.name.startswith(NOT_FELT) or any(s is e for e in extras) else solid
                     kind.extend(_verge_parts(level, s, part, grid, land.beside, land.names) if of_verge else
                                 _lying(level, s, part, s.materials[m.material], m.name))
-    roads, side_roads, streets = _roads(level, work, settings, region, scene, c, sec, land, title)
     _under_side_roads(level, land, roads, look)
     if (bays := _bays(work, frame, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))

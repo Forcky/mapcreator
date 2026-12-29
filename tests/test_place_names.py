@@ -75,6 +75,116 @@ def test_where_suburbs_have_no_boundary_a_road_is_in_the_nearest():
     assert make_place_names._state({"ISO3166-2": "NZ-OTA"}) == "NZ" and make_place_names._state({"ISO3166-2": "AU-TAS"}) == "TAS"
 
 
+def test_a_long_coast_is_cut_up_and_nothing_of_it_is_lost():
+    """Britain's has a million corners, and each suburb on it needs only those near it."""
+    turn = np.linspace(0, 2 * np.pi, 20_001)[:-1]
+    island = shapely.Polygon(np.column_stack([np.cos(turn), np.sin(turn)]) * (1 + 0.05 * np.sin(400 * turn))[:, None] + [-3, 54])
+    pieces = make_place_names._small(island)
+    assert len(pieces) > 5 and max(shapely.get_num_coordinates(p) for p in pieces) <= 2000
+    assert sum(p.area for p in pieces) == pytest.approx(island.area)
+    places = [("village", f"V{i}", -3 + 0.8 * np.cos(i), 54 + 0.8 * np.sin(i)) for i in range(6)]
+    cells = make_place_names.shares(places, [island])
+    assert len(cells) == 6 and sum(shape.area for _, shape, _ in cells) == pytest.approx(island.area)
+    assert make_place_names.states_at([("Fife", island), ("Kent", shapely.box(0, 51, 1, 52))],
+                                      shapely.points([(-3, 54), (0.5, 51.5), (9, 9)])) == ["Fife", "Kent", ""]
+
+
+def test_points_are_looked_up_a_part_at_a_time(monkeypatch):
+    whole = make_place_names.make(british())
+    monkeypatch.setattr(make_place_names, "AT_ONCE", 7)
+    assert make_place_names.make(british()) == whole
+
+
+def british():
+    """Two Hopes, one of them in Derbyshire beside Bamford, and a road from there to Bamford."""
+    derby, flint = shapely.box(-2.0, 53.0, -1.0, 54.0), shapely.box(-3.5, 53.0, -2.5, 54.0)
+    places = [("village", "Hope", -1.75, 53.35), ("village", "Bamford", -1.70, 53.35), ("village", "Hope", -3.05, 53.12),
+              ("town", "Mold", -3.14, 53.17)]
+    return make_place_names.Extract(
+        [way("Edge Road", -1.74, 53.35, -1.71, 53.35, "tertiary"), way("Hill Lane", -3.05, 53.12, -3.045, 53.12)],
+        places, make_place_names.shares(places, [derby, flint]), [("Derbyshire", derby), ("Clwyd", flint)])
+
+
+def test_britain_s_places_are_told_apart_by_their_county(tmp_path):
+    files = make_place_names.make(british())
+    assert [s[0] for s in json.loads(files["index.json"])["suburbs"]] == [
+        "Bamford, Derbyshire", "Hope, Clwyd", "Hope, Derbyshire", "Mold, Clwyd"]
+    assert make_place_names.label("Carlton", "VIC") == "Carlton VIC" and make_place_names.label("Orewa", "") == "Orewa"
+    for states, want in (({"VIC", "NSW"}, "Australia"), ({"VIC", "NZ"}, "Australia and New Zealand"), ({"Kent"}, "Britain"),
+                         ({"Kent", "NZ", "TAS"}, "Australia, New Zealand and Britain")):
+        assert make_place_names.countries(states) == want
+
+
+def test_britain_s_counties_are_the_ones_people_know():
+    def council(name, gss, level="6"):
+        return {"boundary": "administrative", "admin_level": level, "name": name, "ref:gss": gss}
+
+    kinds = {"Derbyshire": {"boundary": "ceremonial", "name": "Derbyshire"}, "Derby": council("City of Derby", "E06000015"),
+             "Norfolk": council("Norfolk", "E10000020"), "Powys": council("Powys", "W06000023"),
+             "Leicester": council("Leicester City", "E06000016"), "Highland": council("Highland", "S12000017"),
+             "Greater Manchester": council("Greater Manchester", "E11000001", "5")}
+    assert {make_place_names._county(t)[1] for t in kinds.values()} == set(kinds)
+    assert [make_place_names._county(t)[0] for t in kinds.values()] == ["ceremonial", "E", "E", "W", "E", "S", "E"]
+    for other in (council("Tasmania", ""), council("Trafford", "E08000009", "8"), {"boundary": "place", "name": "Hope"}):
+        assert make_place_names._county(other)[0] == ""
+    box = shapely.box
+    areas = [("ceremonial", "Derbyshire", box(0, 0, 4, 4)), ("E", "Derby", box(1, 1, 2, 2)), ("E", "Norfolk", box(5, 0, 8, 4)),
+             ("W", "Powys", box(-4, 0, 0, 4)), ("ceremonial", "Old Powys", box(-3, 1, -1, 3))]
+    assert [name for name, _ in make_place_names.counties(areas)] == ["Powys", "Derbyshire", "Norfolk"]
+
+
+def test_a_british_main_road_s_number():
+    for number, is_one in (("A57", True), ("B6105", True), ("M6", True), ("A1(M)", True), ("C12", False), ("A57 East", False)):
+        assert bool(re.fullmatch(make_place_names.NUMBER, number)) is is_one
+    assert make_place_names.words("A1(M)") and make_place_names.words("A57") == ["a57"]
+
+
+def test_the_page_looks_in_the_part_of_the_world_on_the_map(files, tmp_path):
+    for folder, made in (("osm-names", files), ("osm-names-gb", make_place_names.make(british()))):
+        (tmp_path / folder).mkdir()
+        for name, text in made.items():
+            (tmp_path / folder / name).write_text(text, encoding="utf-8")
+    script = """
+const fs = require("fs");
+const [names, folder] = process.argv.slice(1);
+const asked = new Set();
+globalThis.fetch = async (url) => {
+  asked.add(url.split("/")[1]);
+  const text = fs.readFileSync(`${folder}/${url.split("/").slice(1).join("/")}`, "utf8");
+  return { ok: true, json: async () => JSON.parse(text) };
+};
+const places = require(names);
+const [victoria, derbyshire] = [[144, -38, 146, -36], [-2, 53, -1, 54]];
+(async () => {
+  const out = [];
+  const look = async (text, view) => {
+    asked.clear();
+    const { rows } = await places.search(text, null, view);
+    out.push([rows.map((r) => `${r.name}: ${r.where}`), [...asked].sort()]);
+  };
+  await look("hope", derbyshire); // the service doesn't build there
+  places.offer([victoria, derbyshire]);
+  await look("edge road", derbyshire);
+  await look("hope", derbyshire);
+  await look("hill lane clwyd", victoria); // nothing there, so further off
+  await look("hope derbyshire", null);
+  await look("westham", victoria);
+  console.log(JSON.stringify(out));
+})();"""
+    if shutil.which("node") is None:
+        pytest.skip("node isn't installed")
+    done = subprocess.run(["node", "-e", script, str(STATIC / "names.js"), str(tmp_path)],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    shut, road, both, far, one, home = json.loads(done.stdout)
+    assert shut == [[], ["osm-names"]]
+    assert road == [["Edge Road: Hope, Bamford, Derbyshire"], ["osm-names-gb"]]
+    assert sorted(both[0]) == ["Hope: Village near Mold, Clwyd", "Hope: Village near Mold, Derbyshire"]
+    assert far[0] == ["Hill Lane: Hope, Clwyd"]
+    assert one[0] == ["Hope: Village near Mold, Derbyshire"]
+    assert home[0] == ["Westham: Suburb near Eastham, VIC"]
+
+
 def rows(files, part):
     return [row for name, text in files.items() if name[0].isdigit() for row in json.loads(text)[part]]
 

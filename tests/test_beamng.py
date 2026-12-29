@@ -789,6 +789,32 @@ def a_route(tmp_path, runs, limits=(), names=(), length=1000):
     return work, c, Frame
 
 
+def test_a_railway_leaves_a_side_road_clear_but_for_its_rails():
+    # A bed a quarter of a metre high along x, in pieces of 4 m, and a road of 6 m across it on ground that rises with x.
+    grid = ground.Grid(-50.0, -50.0, 1.0, 100)
+    x, _ = grid.points()
+    land = beamng_level.Land(grid, {}, x * 0.1, [], None, x * 0.1, {}, None, None, None)
+    streets = beamng_level._side_roads([{"name": "road_1_0", "nodes": [[1, -40, 0, 6.0], [1, 40, 0, 6.0]]},
+                                        {"name": "route", "nodes": [[-40, -40, 0, 6.0], [-40, 40, 0, 6.0]]}], 0.3)
+    at = np.arange(-48, 49, 4.0)
+    pos = np.array([(a, side, a * 0.1 + 0.25) for a in at for side in (-1.5, 1.5)])
+    tri = np.array([t for i in range(0, len(pos) - 2, 2) for t in ((i, i + 2, i + 3), (i, i + 3, i + 1))])
+    bed = formats.Part("x", pos, np.tile([0.0, 0.0, 1.0], (len(pos), 1)), pos[:, :2], tri)
+
+    def area(p):
+        rings = shapely.linearrings(p.pos[p.tri][:, :, :2])
+        assert shapely.is_ccw(rings).all()  # seen from above
+        return shapely.area(shapely.polygons(rings)).sum()
+    off, on = beamng_level._railway(bed, land, streets, steel=False)
+    assert on is None and area(off) == pytest.approx(96 * 3 - 6.6 * 3, abs=1.5)
+    left = off.pos[np.unique(off.tri)]
+    assert np.abs(left[:, 0] - 1).min() > 2.8 and np.allclose(left[:, 2], left[:, 0] * 0.1 + 0.25) and np.allclose(off.uv, off.pos[:, :2])
+    off, on = beamng_level._railway(bed, land, streets, steel=True)
+    assert area(off) + area(on) == pytest.approx(96 * 3) and np.allclose(on.pos[:, 2], on.pos[:, 0] * 0.1 + 0.02)
+    beside = dataclasses.replace(bed, pos=pos + [0, 60, 0])  # past the road's end
+    assert beamng_level._railway(beside, land, streets, steel=True) == (beside, None)
+
+
 @pytest.mark.parametrize("tags, is_", [
     ({"highway": "residential"}, (5.8, False, (1, 1))),
     ({"highway": "tertiary", "width": "3.5", "lanes": "2"}, (3.5, False, (1, 1))),
