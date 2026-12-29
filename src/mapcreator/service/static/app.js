@@ -23,6 +23,7 @@
   // A road's points, for sending to someone: each one's latitude and longitude, all in a row. Only digits, dots, commas
   // and minus signs, so that no chat app cuts the link short.
   const ROUTE_HASH = /^#(road|circuit)=([-0-9.,]{1,900})$/;
+  const ROUTE_ADDRESS = /^#(roads?|circuit)=/;
   const ROADS_HASH = /^#roads=([-0-9.,]{1,6000})$/; // several joined roads, two commas between them
   const PLACE_DELAY_MS = 150;
   const PLACES_SHOWN = 30;
@@ -151,7 +152,7 @@
     track: null, // the race track chosen
     looking: false, // at the map of twisty roads; the road's points are kept meanwhile, too
     twisty: null, // the road chosen from it
-    loadingRoads: false, // drawing several from a link, or again without one of them
+    loadingRoads: null, // the drawing of several from a link, or again without one of them, while it goes on
     placeTimer: null,
     placeSeq: 0,
     placeMarker: null, // the name on the map of the road or place found by it
@@ -608,10 +609,15 @@
   // What the page's address would be with this route in it, or this race track.
   function routeHash() {
     if (state.race) return `#track=${state.track.key}`;
-    if (joined.all().length) {
-      return `#roads=${drawnRoads().map((points) => points.map((p) => `${p.lat},${p.lng}`).join(",")).join(",,")}`;
-    }
+    if (joined.all().length) return roadsHash(drawnRoads());
     return `#${el.circuit.checked ? "circuit" : "road"}=${state.points.map((p) => `${p.lat},${p.lng}`).join(",")}`;
+  }
+
+  // These roads as an address, but for one with only a point yet: a road by itself is a link to one road.
+  function roadsHash(roads) {
+    const whole = roads.filter((points) => points.length > 1);
+    return `#road${whole.length > 1 ? "s" : ""}=` +
+      whole.map((points) => points.map((p) => `${p.lat},${p.lng}`).join(",")).join(",,");
   }
 
   const BAD_LINK = "That link doesn't hold a route this page can read. Ask for it to be copied again.";
@@ -684,6 +690,7 @@
     const roads = drawnRoads();
     const drawing = state.points.length > 0;
     roads.splice(i, 1);
+    if (ROUTE_ADDRESS.test(window.location.hash)) setHash(roadsHash(roads));
     loadRoads(roads, drawing);
   }
 
@@ -699,31 +706,40 @@
   }
 
   // Draw these roads, checking each against those before it. The last is left as the one being drawn where `drawing`, or
-  // else the first that no longer joins the others.
+  // else the first that no longer joins the others. The page's address stays as it is until they're all there, so
+  // opening it again, or trying a link again whose roads couldn't be checked, brings them back.
   async function loadRoads(roads, drawing) {
+    const loading = {};
+    state.loadingRoads = loading; // a click on the map now would be a point of whichever road is being checked
+    const done = () => {
+      if (state.loadingRoads === loading) state.loadingRoads = null;
+    };
     showTwistyCard(null);
     joined.set([]);
     setRoute([], false);
     const seq = state.previewSeq;
-    state.loadingRoads = true; // a click on the map now would be a point of whichever road is being checked
     el.routeInfo.textContent = "Finding the roads…";
     const last = drawing ? roads.length - 1 : roads.length;
     for (let i = 0; i < last; i++) {
       setPoints(roads[i]);
       state.routeUsable = false;
       await runPreview(); // one after another: each road joins those before it
-      if (seq !== state.previewSeq) return; // something else has been drawn meanwhile
+      if (seq !== state.previewSeq) { // something else has been drawn meanwhile
+        done();
+        updateShare();
+        return;
+      }
       if (!state.routeUsable || !state.route) {
         // What the server refused is in the error already, and what the road itself lacks is beside its points.
         const why = el.error.hidden ? `Road ${i + 1} needs changing: see below its points.` : `Road ${i + 1}: ${el.error.textContent}`;
         showError(why + (i + 1 < roads.length ? " The roads after it were left out." : ""));
-        state.loadingRoads = false;
+        done();
         updateRoads();
         return;
       }
       joined.set([...joined.all(), thisRoad()]);
     }
-    state.loadingRoads = false;
+    done();
     setPoints(drawing ? roads[last] : []);
     schedulePreview();
   }
@@ -742,12 +758,13 @@
     el.twistyOpen.hidden = Boolean(state.twisty) || !offersTwisty() || many;
     el.layoutsChoice.hidden = many;
     el.joinedNote.hidden = !many;
+    joined.total(state.routeUsable ? state.routeM : null);
     const room = limit && limit.max_length_km * 1000 - joined.lengthM() - state.routeM;
     el.join.hidden = !limit || state.race || state.looking || el.circuit.checked || Boolean(state.raceTrack) ||
       !state.routeUsable || !state.route || n + 1 >= limit.max_roads || !(room > 0);
     el.joinAdd.textContent = many ? "Add another road" : "Add a road that joins this one";
     el.joinHint.hidden = many;
-    el.joinBack.hidden = !many || state.points.length > 0 || state.loadingRoads;
+    el.joinBack.hidden = !many || state.points.length > 0 || Boolean(state.loadingRoads);
     el.joinBack.textContent = `Go back to road ${n}`;
   }
 
@@ -778,11 +795,17 @@
   // Offer the link once there's a route to send. The address keeps up with the points only if it holds a route already:
   // it may hold a job, and nobody should send their own street on by copying the page's address.
   function updateShare() {
-    el.share.hidden = !isDrawn();
-    el.shareCopy.textContent = `Copy a link to ${state.race ? "this race track" : joined.all().length ? "these roads" : "this route"}`;
+    if (state.loadingRoads) {
+      el.share.hidden = true;
+      return;
+    }
+    const some = isDrawn() || (!state.race && !state.looking && joined.all().length > 0);
+    el.share.hidden = !some;
+    el.shareCopy.textContent = `Copy a link to ${state.race ? "this race track"
+      : joined.all().length + (isDrawn() ? 1 : 0) > 1 ? "these roads" : "this route"}`;
     el.shareLink.hidden = true;
     el.shareStatus.textContent = "";
-    if (!state.race && /^#(roads?|circuit)=/.test(window.location.hash)) setHash(isDrawn() ? routeHash() : "");
+    if (!state.race && ROUTE_ADDRESS.test(window.location.hash)) setHash(some ? routeHash() : "");
   }
 
   async function copyLink() {
