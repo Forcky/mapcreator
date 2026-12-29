@@ -61,7 +61,7 @@ from scipy.optimize import linprog
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator.core import centreline as cl
-from mapcreator.core import circuit
+from mapcreator.core import circuit, cobbles
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mesh
@@ -491,7 +491,8 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
         "junction": j["id"], "name": j.get("name"), "highway": j.get("highway"), "closure": j.get("closure"),
         "side": j["side"], "station_m": round(at, 2), "angle_deg": round(angle, 1),
         "surface": surface, "style": sec.STYLES[style], "width_m": round(width, 3), "width_mapped_m": round(mapped, 2),
-        **({"bare": True} if not unsealed and sec.unmarked_street(tags) else {}),
+        **({"bare": True} if not unsealed and (sec.unmarked_street(tags) or cobbles.kind(tags)) else {}),
+        **({"paving": cobbles.kind(tags)} if not unsealed and cobbles.kind(tags) else {}),
         "width_source": source, "crown": crown, "length_m": float(n_rows - 1), "ends": j.get("ends"),
         "ribbon_from_m": float(first), "blend_m": round(blend, 1),
         "mouth": {"from_m": round(float(m.s[a]), 2), "to_m": round(float(m.s[b]), 2), "rows": [a, b]},
@@ -1737,6 +1738,11 @@ def _rising(leg: _Leg, i: int, outer, leg_of, legs: list[_Leg]) -> _Leg:
     return leg_of(next(k for k, other in enumerate(legs) if other is leg), sides) if sides else leg
 
 
+def _material(leg: _Leg) -> str:
+    """What a side road's drawn in: its setts, blocks or bricks (`core.cobbles`), or its style's own."""
+    return cobbles.MATERIALS.get(leg.st.get("paving", ""), leg.material)
+
+
 def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, dem_sample, *, skirt: bool,
           main_xy: np.ndarray, name_tag: str = "", kerbs: "kerbs_core.Kerbs | None" = None,
           pram: dict | None = None, corners: np.ndarray | None = None) -> Built:
@@ -1796,7 +1802,7 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         cut[leg.side][leg.a:leg.b] = True
         edge_break[leg.side][leg.a + 1:leg.b] = True
         ribbons.append(leg.sb)
-        roads.setdefault((leg.material, leg.window), []).append(leg.pieces[0])
+        roads.setdefault((_material(leg), leg.window), []).append(leg.pieces[0])
         for piece in leg.pieces[1:]:
             grass.setdefault(leg.window, []).append(piece)
 
@@ -1813,7 +1819,7 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
                 more = tri
             if len(more) and more.max() >= len(pts):  # not the fallback without inner points
                 tri, pts, hts = more, np.vstack([pts, fold]), np.concatenate([hts, fold_h])
-        roads.setdefault((lead.material, lead.window), []).append(
+        roads.setdefault((_material(lead), lead.window), []).append(
             (np.column_stack([pts, hts]), _throat_uv(pts, lead), tri))
         patches.append(ring)
 
@@ -1879,8 +1885,9 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     meshes: list[Mesh] = kerbs_core.meshes(kerb_pieces, frame, tag=f"J{name_tag}")
     letter = {"road": "", "road_plain": "N", "gravel": "", "gravel_narrow": "N", "dirt": "", "dirt_narrow": "N"}
     for (material, window), pieces in sorted(roads.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        key = sec.mesh_key(sec.STYLES.index(material))
-        meshes += mesh.soup_meshes(f"{key}_J{name_tag}{window:03d}{letter[material]}", material, pieces, frame)
+        key = sec.mesh_key(sec.STYLES.index(material)) if material in letter else sec.mesh_key(0)
+        name = f"{key}_J{name_tag}{window:03d}{letter.get(material, material.removeprefix('road_')[:2].upper())}"
+        meshes += cobbles.lay(mesh.soup_meshes(name, material, pieces, frame))
     for window, pieces in sorted(grass.items()):
         # As the mainline's verges: AC x and z over 6 m, so they meet without a seam.
         pieces = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / 6.0, t) for p, _, t in pieces]

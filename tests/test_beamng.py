@@ -3,9 +3,11 @@
 import dataclasses
 import io
 import json
+import os
 import shutil
 import struct
 import zipfile
+from pathlib import Path
 from xml.etree import ElementTree
 
 import numpy as np
@@ -869,6 +871,52 @@ def test_a_side_road_s_bridge_goes_from_bank_to_bank():
     assert not side_bridges.find([dataclasses.replace(w, bridge=False) for w in ways], creek)
 
 
+def test_a_side_road_s_deck_doesn_t_burst_tyres():
+    # In the game a tyre pressed 3 cm into the asphalt was pushed on down by its underside, and all four burst.
+    ways = [a_way([(-60, 0), (-10, 0)], (1, 2)), a_way([(-10, 0), (10, 0)], (2, 3), bridge=True), a_way([(10, 0), (60, 0)], (3, 4))]
+    b, = side_bridges.find(ways, creek)
+    seal, concrete, _ = side_bridges.pieces(b)
+    assert all((p.nrm[p.tri, 2] > 0.9).all() for p in seal)
+    top = max(p.pos[:, 2].max() for p in seal)
+    for p in concrete:
+        z = p.pos[p.tri][..., 2][(p.nrm[p.tri[:, 0], 2] < -0.5) & (np.abs(p.pos[p.tri][..., 1]).max(axis=1) < b.width / 2)]
+        assert not len(z) or z.max() < top - 0.3
+    # It lies on the ground at both ends, and the concrete is under it all the way.
+    ends = np.concatenate([p.pos[np.unique(p.tri)] for p in seal])
+    ends = ends[np.isin(ends[:, 0], (ends[:, 0].min(), ends[:, 0].max()))]
+    assert np.allclose(ends[:, 2], creek(ends), atol=0.01)
+    assert concrete[0].pos[:, 2].max() < top - 0.04
+
+
+@pytest.mark.parametrize("turn_deg, width", [(3, 14.0), (25, 6.0), (40, 14.0)])
+def test_a_bridge_s_deck_doesn_t_fold_at_a_corner(turn_deg, width):
+    on = np.array([np.cos(np.radians(turn_deg)), np.sin(np.radians(turn_deg))])
+    corner = np.array([2.03, 0.0])  # close to one of the points along it
+    ways = [a_way([(-60, 0), (-15, 0)], (1, 2), width), a_way([(-15, 0), corner, corner + 13 * on], (2, 3, 4), width, bridge=True),
+            a_way([corner + 13 * on, corner + 60 * on], (4, 5), width)]
+    b, = side_bridges.find(ways, lambda xy: creek(xy, 10.0, 3.0))
+    seal, concrete, _ = side_bridges.pieces(b)
+    for piece, looks_down in ((seal[0], False), (concrete[0], True)):
+        p = piece.pos[piece.tri]
+        up = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 2] / 2
+        assert (up[up > 0].sum() == pytest.approx(-up[up < 0].sum(), rel=0.01)) if looks_down else (up > 0).all()
+    assert shapely.distance(shapely.LineString(b.line), shapely.Point(corner)) < 1.0
+
+
+def test_a_bridge_ends_past_the_lip_of_its_bank():
+    # The ground goes on up past the bridge's end: by 0.22 m within a metre on one side, and by 0.4 m over 4 m on the other.
+    def bank(xy):
+        x = np.asarray(xy, float)[:, 0]
+        return creek(xy) + 0.22 * np.clip(-x - 11, 0, 1) + 0.1 * np.clip(x - 11, 0, 4)
+    ways = [a_way([(-60, 0), (-10, 0)], (1, 2)), a_way([(-10, 0), (10, 0)], (2, 3), bridge=True), a_way([(10, 0), (60, 0)], (3, 4))]
+    b, = side_bridges.find(ways, bank)
+    assert -13 <= b.line[:, 0].min() <= -12 and 14 <= b.line[:, 0].max() <= 15.5
+    assert b.top[[0, -1]] == pytest.approx(sorted([0.22, 0.4], reverse=b.line[0, 0] > 0), abs=0.03)
+    # A road that climbs steadily from the water is met where the bank ends.
+    b, = side_bridges.find(ways, lambda xy: creek(xy) + 0.08 * np.clip(np.abs(np.asarray(xy, float)[:, 0]) - 10, 0, None))
+    assert np.abs(b.line[:, 0]).max() < 12
+
+
 def test_a_string_pulled_tight_lies_over_every_bump():
     s = np.arange(7.0)
     assert np.allclose(side_bridges.tight(s, np.array([0, -5, -5, 2, -5, -5, 1.0])), [0, 2 / 3, 4 / 3, 2, 5 / 3, 4 / 3, 1])
@@ -931,15 +979,15 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
     grid = ground.fitting(c["xy"] - (scene.frame.e0, scene.frame.n0))
     # The town's south street is in a cutting 9 m deep at x = 100, and in one of 4 m at x = 300: the first alone has room for a road
-    # over it. A creek crosses the side road off its south side.
+    # over it. A creek crosses the side road off its south side, and another the street itself, on a bridge that's the track's.
     x, y = (v + o for v, o in zip(grid.points(), (scene.frame.e0 - E0, scene.frame.n0 - N0)))
     c["z"], level_z = np.full(len(c["z"]), scene.frame.h0 + 20), 20.0
     off = np.clip((np.abs(y) - 9) / 2, 0, 1)
-    top = level_z + off * (9 * (np.abs(x - 100) < 40) + 4 * (np.abs(x - 300) < 40)) - 3 * (np.abs(y + 100) < 6)
+    top = level_z + off * (9 * (np.abs(x - 100) < 40) + 4 * (np.abs(x - 300) < 40)) - 3 * (np.abs(y + 100) < 6) - 3 * (np.abs(x - 180) < 6)
     land = beamng_level.Land(grid, {}, top, [], None, top, {}, None, None, None)
     over = {"highway": "tertiary", "bridge": "yes", "layer": "1"}
     street = block()
-    data = osm((street[:25], STREET), (street[24:], STREET),
+    data = osm((street[:25], STREET | {"bridge": "yes"}), (street[24:], STREET | {"bridge": "yes"}),
                ([(100, -60), (100, -15)], SIDE), ([(100, -15), (100, 15)], over), ([(100, 15), (100, 60)], SIDE),
                ([(300, -60), (300, -15)], SIDE), ([(300, -15), (300, 15)], over), ([(300, 15), (300, 60)], SIDE),
                ([(210, 0), (210, -90)], SIDE), ([(210, -90), (210, -110)], over), ([(210, -110), (210, -150)], SIDE))
@@ -958,6 +1006,8 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert {m.material for m in bridges.meshes} == {"road_side_bridge", "bridge_concrete", "rail"} <= set(bridges.materials)
     tri = np.concatenate([np.asarray(m.positions)[np.asarray(m.triangles)] for m in bridges.meshes])
     assert len(tri) > 100
+    drawn = from_ac(tri.reshape(-1, 3))[:, :2] - (E0 - scene.frame.e0, N0 - scene.frame.n0)
+    assert all(np.hypot(*(drawn - at).T).min() < 5 for at in ((100, 0), (210, -100))) and np.hypot(*(drawn - (180, 0)).T).min() > 30
 
 
 @pytest.mark.parametrize("tags, is_", [
@@ -1575,12 +1625,16 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     (root / "art/terrains/white.data.png").unlink()
     Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
     (root / "art/road/side_road.color.dds").write_bytes(b"")
+    first, other = sorted((root / "art/shapes/trees").glob("*.dae"))[:2]
+    os.utime(f"{first}.imposter.dds", (0, 0))
+    Path(f"{other}.asset.json").unlink()
     path = root / "main/MissionGroup/roads/items.level.json"
     road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone", "speedLimit": 13.9, "oneWay": True, "lanesRight": 1}
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
-    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
+    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
+                  f"{other.name}.asset.json, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
                   "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "two materials are called the_block_texture_set"):
         assert words in found

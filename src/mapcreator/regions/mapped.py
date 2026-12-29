@@ -42,6 +42,8 @@ class Country:
     rough_from_m: float = TUSSOCK_FROM_M  # open land no map says anything of is farmed below this and wild from it
     rail_rise_m: float = 0.76  # a platform's height above the rails
     canopy: Callable[[Settings, int | str], object] | None = None  # likewise
+    edges: Callable[[tuple[float, float]], tuple[float, float, float, float]] | None = None  # at a longitude and latitude: how
+    # many of the field roadsides have a hedge, a wall or a fence, and the share of each (`core.field_edges`)
     drystone: bool = False  # whether a field's walls are of stone laid with no mortar
     houses: Callable[[tuple[float, float]], Houses] | None = None  # how houses look at a longitude and latitude
     look: grass.Look = field(default=grass.EUROPE, hash=False)
@@ -72,6 +74,7 @@ def region(country: Country) -> regions.Region:
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
             streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg),
             fences=lambda bbox, settings: _fences(country, bbox, settings),
+            field_edges=(lambda at: _field_edges(country, at)) if country.edges else None,
             road_barriers=r._osm_road_barriers(epsg), passing_places=r._osm_passing_places(epsg),
             mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
@@ -103,16 +106,31 @@ def _middle(country: Country, route_xy) -> tuple[float, float]:
     return _lonlat(country, *np.asarray(route_xy, float)[len(route_xy) // 2, :2])
 
 
-def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
+def _stone(country: Country, lonlat: tuple[float, float]) -> tuple[str, bool]:
+    """The look of a field's stone wall there ("" for a country without them), and whether its towns are of stone too."""
     from mapcreator.core.mapped_fences import DRYSTONE, DRYSTONE_BUFF
 
     drystone, stone_towns = DRYSTONE if country.drystone else "", False
     if country.drystone and country.houses:
-        walls = country.houses(_lonlat(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)).walls
+        walls = country.houses(lonlat).walls
         stone, brick = (sum(share for look, share in walls if look.startswith(of)) for of in ("stone", "brick"))
         stone_towns = stone > brick
         if stone_towns and dict(walls).get("stone_buff", 0.0) > stone / 2:
             drystone = DRYSTONE_BUFF
+    return drystone, stone_towns
+
+
+def _field_edges(country: Country, at: tuple[float, float]):
+    from mapcreator.core import field_edges, mapped_fences
+
+    lonlat = _lonlat(country, *at)
+    some, hedge, wall, fence = country.edges(lonlat)
+    stone = _stone(country, lonlat)[0] or mapped_fences.STONE
+    return field_edges.Edges(some, ((mapped_fences.HEDGE, hedge), (stone, wall), (mapped_fences.WIRE, fence)))
+
+
+def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
+    drystone, stone_towns = _stone(country, _lonlat(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2))
     return regions._osm_fences(country.epsg, drystone=drystone, stone_towns=stone_towns)(bbox, settings)
 
 

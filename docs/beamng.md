@@ -179,6 +179,17 @@ how the game's own levels do it.
   level's texture set gives.
 - **Collada:** `base00/start01`, then meshes whose names end in the height in pixels they're drawn from. `Colmesh-1` is felt
   and not seen. An empty `bb_autobillboard<pixels>` in `base00`, before `start01`, asks for the far picture of a tree †.
+- **Far pictures of a tree** (`core/beamng/billboards.py`), all measured in the game †. They're beside `<shape>.dae`, and no older than
+  it, or the game draws its own: on a map's first load, with the empty part of some of them solid, which showed as dark squares on
+  the far hills. `<shape>.dae.asset.json` says how many there are: ours has 16 round the tree, of 128 dots a side.
+  - They go left to right, four in a row, then down. The first is seen from the shape's +x, and the next from further round towards +y.
+  - Each is a square as wide as the box round all of the shape's details is from corner to corner, with that box's middle in its own,
+    seen without perspective.
+  - `<shape>.dae.imposter.dds` is DXT3: the material's own colours, unlit, solid or empty. The colour runs on into the empty part.
+  - `<shape>.dae.imposter_normals.dds` is DXT5: a normal's part to the right in the alpha and its part upwards in the green, both
+    from 0 for -1 to 255 for 1, and 128 where it's empty.
+    A leaf that's seen from behind keeps its normal as it is.
+  - Our smaller sizes keep as much of a tree solid as the first has, or a pine would be a bare trunk from afar.
 - **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
   is its start's own -y †.
 - **`GroundCover`:** a list of `Types`, one object a kind of plant †.
@@ -228,6 +239,10 @@ how the game's own levels do it.
   ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that
   meet in the air, such as a motorway's ramps, meet at one height. The shape is the ordinary track's generic one, not the real
   bridge's. The road on it is a `DecalRoad` that isn't drawn, with `overObjects`, for the game's traffic and its small map.
+  - The asphalt is its top alone, level with the ground at both ends. A tyre is pressed a few centimetres into what it rolls on, and a
+    face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
+  - It ends past the lip of its bank, or a car hits the ground's edge as a step.
+  - The route's own bridges are the track's, and get no second deck.
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
@@ -282,7 +297,17 @@ Hobart's Davey Street, 2.3 km of one-way street with traffic lights:
 - The game's cars go the right way, at the real limits, and wait at the lights: of eight that met a red, one went through.
 - Street lights light the road at night, and the small map has the streets' names.
 
-Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, speed cameras, petrol stations and any season but
-summer.
+With the frames held to 30 a second, as a gaming PC runs coolest:
+
+- **Macquarie Pass**, 15.4 km of escarpment forest in New South Wales: loads in 27 seconds, and driven down from end to end and up as a
+  rally stage, with nothing damaged. It's the heaviest on the card.
+- **Baskerville**, a race circuit: five cars ran five laps, and none left the track.
+- **Dyers Pass** near Christchurch, 8.5 km: loads in 31 seconds, driven both ways at the limits, with nothing damaged. The harbour
+  below it is at the right height.
+
+- **The Great Alpine Road at Mount Hotham**, 12 km, in winter: loads in 30 seconds, and driven from end to end with nothing damaged.
+  From 47 km/h a car stops in 11 m on the cleared road and in 34 m in the snow beside it. The warmest of them on a long drive.
+
+Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, speed cameras, petrol stations, autumn and spring.
 
 Still to do: the trees stand still, and a tuft here and there grows at a paved edge.

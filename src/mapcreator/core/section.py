@@ -45,7 +45,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.ndimage import binary_dilation, uniform_filter1d
 
-from mapcreator.core import usual_roads
+from mapcreator.core import cobbles, usual_roads
 
 CROWN = 0.025
 # NATSPEC AUS-SPEC 0052 (geometric rural road design, unsealed): "Minimum cross-fall: More than 4%".
@@ -283,7 +283,7 @@ def lane_width(tags: dict, source: str, unsealed: bool) -> float:
 def surface_class(tags: dict) -> str | None:
     """SEALED, UNSEALED or DIRT from OSM's `surface`, or None when it's missing or a value outside the lists."""
     v = str(tags.get("surface") or "").strip().lower()
-    if v in SEALED_SURFACES or v.startswith("concrete:"):
+    if v in SEALED_SURFACES or v.startswith("concrete:") or cobbles.kind(tags):
         return SEALED
     if v in UNSEALED_SURFACES:
         return UNSEALED
@@ -394,6 +394,7 @@ class RunSection:
     bare: bool = False  # sealed, with no painted lines at all (`unmarked_street`)
     # A country's own lines, where it has rules for them (`usual_roads.LINES`); "" where the road's texture has them.
     lines: str = ""
+    paving: str = ""  # setts, blocks or bricks (`cobbles.KINDS`), which have no painted lines; "" for any other surface
 
 
 def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
@@ -416,13 +417,16 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     widths = [width_from_tags(t, loose(s)) for t, s in zip(tags, surface)]
     single = [single_lane(t, w, loose(s)) for t, (w, _), s in zip(tags, widths, surface)]
     bare = [unmarked_street(t) for t in tags]
+    paving = [cobbles.kind(t) if o is not None else None for o, t in zip(own, tags)]
     for _, a, b, _ in _stretches(surface, lengths):
         single[a:b] = settle(single[a:b], lengths[a:b], single[a:b])
         bare[a:b] = settle(bare[a:b], lengths[a:b], bare[a:b])
+        paving[a:b] = settle(paving[a:b], lengths[a:b], [""] * (b - a), cobbles.MIN_RUN_M)
+    bare = [none or bool(p) for none, p in zip(bare, paving)]
     return [RunSection(s, o is not None, w, src, style_for(s, one), none and not loose(s),
                        "" if loose(s) else usual_roads.NONE if none and usual_roads.LINES in t else
-                       t.get(usual_roads.LINES, ""))
-            for s, o, (w, src), one, none, t in zip(surface, own, widths, single, bare, tags)]
+                       t.get(usual_roads.LINES, ""), "" if loose(s) else p)
+            for s, o, (w, src), one, none, p, t in zip(surface, own, widths, single, bare, paving, tags)]
 
 
 def run_lengths(s: np.ndarray, run: np.ndarray, n_runs: int) -> np.ndarray:
