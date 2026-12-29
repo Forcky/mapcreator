@@ -376,9 +376,9 @@ how the game's own levels do it.
   - The route's own bridges are the track's, and get no second deck.
   - Over water it's drawn however low it is, and lies at least 0.3 m above it: ramps along Brisbane's river dipped into it.
   - The heights are the ground's, with neither a viaduct nor a motorway's ramps in them: of a hundred places in Brisbane where such a
-    bridge crosses another road, 61 had no room for a car. So a deck is lifted 4.6 m clear of the roads that the map has under it, or
-    3 m where there's no more room, with a ramp no steeper than 1 in 6 (`over_roads`). 11 of the hundred are too near a bridge's end.
-  - One that crosses the route is lifted over it in the same way. One with no room over it or under it is left out.
+    bridge crosses another road, 61 had no room for a car. So a deck is lifted 4.6 m clear of the roads that the map has under it, or 3.8
+    or 3 m where there's no more room, with a ramp no steeper than 1 in 6 (`over_roads`). 11 of the hundred are too near a bridge's end.
+  - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass

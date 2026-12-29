@@ -38,7 +38,7 @@ LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
 DEPTH_M = 0.8  # an estimate, as the spans are
-CLEAR_M = (4.6, 3.0)  # the room under a deck lifted over a road: for a truck, or else for a car
+CLEAR_M = (4.6, 3.8, 3.0)  # the room under a deck lifted over a road: for any truck, for most, or else for a car
 STEEPEST, CREST_M, EASE_M = 1 / 6, 75.0, 12.0  # no steeper than this, how tight its crest is, and how long the curve at its foot
 PIER_EVERY_M, PIER_GAP_M, PIER_OFF_M = 20.0, 2.5, 1.5  # columns this far apart, where the ground is so far below, and off a road
 

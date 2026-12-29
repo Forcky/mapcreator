@@ -1435,8 +1435,10 @@ class Mapped:
             return b
         at = shapely.MultiPoint(b.line[over])
         mine, its = (min(some, key=lambda i: at.distance(shapely.LineString(self.ways[i].line)), default=None) for some in (b.ways, routed))
-        if its is not None and layers[mine] > layers[its] and (higher := side_bridges.lifted(b, over, road)) is not None:
-            return higher
+        if its is not None and layers[mine] > layers[its]:
+            for room in side_bridges.CLEAR_M[:-1]:
+                if (higher := side_bridges.lifted(b, over, road, room)) is not None:
+                    return higher
         return b if (-up).min() - crossing_roads.DECK_DEPTH_M >= crossing_roads.CLEARANCE_M else None
 
     def is_theirs(self, b: side_bridges.Bridge) -> bool:
