@@ -21,7 +21,7 @@ from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, ma
 from mapcreator import config
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season
@@ -1019,6 +1019,41 @@ def test_a_road_is_cut_where_it_meets_the_route_and_not_where_it_goes_over():
     assert cut([], False) == [(44, False, False), (44, False, False)]  # it ought to be, but there's no room
 
 
+def test_a_side_road_along_a_hillside_is_level_across():
+    """A hillside 40 % steep, with a road along it that climbs 5 %."""
+    def hill(p):
+        return 0.4 * p[:, 1] + 0.05 * p[:, 0]
+
+    side = beds.Beds.of([(np.array([[0.0, 0], [100, 0]]), 6.0)]).standing(hill)
+    at = np.array([[50.3, y] for y in np.arange(-16, 16.5)])
+    before = hill(at)
+    after = side.levelled(np.column_stack([at, before]), np.ones(len(at)), 1.0)
+    on, middle = np.abs(at[:, 1]) <= 3, 0.05 * 50.3
+    assert np.abs(after[on] - middle).max() < 3 * beds.CAMBER + 0.01  # its middle stays where it was, and its edges come to it
+    assert np.abs(np.diff(after)).max() <= beds.BANK + 0.01 and np.abs(after - before)[np.abs(at[:, 1]) > 14].max() == 0
+    flat = np.column_stack([at, 0.05 * at[:, 1] + middle])
+    assert (side.levelled(flat, np.ones(len(at))) == flat[:, 2]).all()  # level enough as it was
+    assert (side.levelled(np.column_stack([at, before]), np.zeros(len(at))) == before).all()  # beside something laid
+    past = np.array([[101.0, y] for y in range(-4, 5)])  # where it ends, which may be a bridge's bank
+    assert (side.levelled(np.column_stack([past, hill(past)]), np.ones(len(past))) == hill(past)).all()
+    assert not len(beds.Beds.of([]).xy)
+
+
+def test_the_ground_is_levelled_but_for_what_s_laid_and_a_fence_goes_down_with_it():
+    grid = ground.Grid(-64.0, -64.0, 1.0, 128)
+    x, y = grid.points()
+    z, still = 0.4 * y, np.abs(x) < 3  # the route crosses it, north to south
+    base = np.column_stack([np.full(3, 30.0), [5.0, 5.0, 40.0], 0.4 * np.array([5.0, 5.0, 40.0])]) + [[0, 0, 0], [0, 0, 1.5], [0, 0, 0]]
+    fence = Mesh("FENCE_0", "fence", (base[:, [0, 2, 1]] * (1, 1, -1)).astype(np.float32), np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    side = beds.Beds.of([(np.array([[-60.0, 0], [60, 0]]), 6.0)])
+    after = beamng_level._levelled(grid, z, side, still, [Scene(None, [fence], {})])
+    assert (after[still] == z[still]).all() and (after[np.abs(y) > 20] == z[np.abs(y) > 20]).all()
+    row = after[:, 94]  # at x = 30
+    assert np.ptp(row[(y[:, 94] >= -3) & (y[:, 94] <= 3)]) < 0.4 < 2.4 == pytest.approx(np.ptp(z[61:68, 94]))
+    down = after[69, 94] - z[69, 94]
+    assert down < -0.5 and fence.positions[:, 1] == pytest.approx([2 + down, 3.5, 16], abs=0.01)  # its foot, not its top
+
+
 def test_the_outside_of_a_bend_between_two_side_roads_is_filled(tmp_path):
     level_ = beamng_level.Level("x", tmp_path)
     road = lambda name, *nodes, material="seal": {"name": name, "material": material, "nodes": [[*xy, 0.0, 6.0] for xy in nodes]}  # noqa: E731
@@ -1054,7 +1089,8 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
                ([(210, 0), (210, -90)], SIDE), ([(210, -90), (210, -110)], over), ([(210, -110), (210, -150)], SIDE))
     with pytest.MonkeyPatch.context() as m:
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: data)
-        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), [road], config.load(), region, land, "x")
+        mapped = beamng_level.Mapped.read([road], config.load(), region, grid)
+        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), [road], mapped, region, land, "x")
     side = [r for r in roads if r["name"].startswith("road_")]
     by_place = lambda px, py: [r for r in side if shapely.LineString(np.array(r["nodes"])[:, :2]).distance(  # noqa: E731
         shapely.Point(px + E0 - scene.frame.e0, py + N0 - scene.frame.n0)) < 0.5]
