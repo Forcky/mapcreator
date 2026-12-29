@@ -1394,6 +1394,7 @@ class Mapped:
     of_route: set[int]  # the points on the ways that a route takes
     theirs: set[int] = field(default_factory=set)  # the ways whose bridges over a route are its track's
     no_room: set[int] = field(default_factory=set)  # those on bridges that aren't drawn, by their place among the `ways`
+    cuts: int = 0  # in how many places a bridge has been cut
 
     @classmethod
     def read(cls, roads: list[OneRoad], settings: Settings, region, grid: ground.Grid) -> Mapped:
@@ -1469,6 +1470,24 @@ class Mapped:
                     return higher
         return b if (-up).min() - crossing_roads.DECK_DEPTH_M >= crossing_roads.CLEARANCE_M else None
 
+    def _cut(self, bridges: list[side_bridges.Bridge]) -> bool:
+        """Makes a road on the ground of each stretch of the `bridges` that's level with a road it crosses. As a deck it was flat across
+        while the ground wasn't, and cars stopped at a step of up to 0.9 m at its side. Returns whether there was any."""
+        on = {i: b for b in bridges if b.level and not self.is_theirs(b) for i in b.ways}
+        drawn, ways = [], []
+        for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
+            parts = side_bridges.on_the_ground(on[i], whole, self._new_node) if i in on else [whole]
+            for k, part in enumerate(parts):
+                one = way if whole.bridge == part.bridge else way | {"tags": {a: b for a, b in way["tags"].items() if a not in ("bridge", "layer")}}
+                drawn.append(one | {"key": way.get("key", 10 ** 12 + way["id"]) * 100 + k} if len(parts) > 1 else one)  # as no way of the map's is called
+                ways.append(part)
+        self.drawn, self.ways = drawn, ways
+        return bool(on)
+
+    def _new_node(self) -> int:
+        self.cuts += 1
+        return -10 ** 9 - self.cuts
+
     def is_theirs(self, b: side_bridges.Bridge) -> bool:
         """Whether the bridge is one of a route's own track."""
         return bool(self.theirs & {self.drawn[i]["id"] for i in b.ways})
@@ -1482,7 +1501,12 @@ class Mapped:
     def beds(self, grid: ground.Grid, z: np.ndarray, roads: list[OneRoad], over: np.ndarray | None = None) -> beds.Beds:
         """The side roads that lie on the ground, of the heights `z`, for it to be levelled across under them. So does a bridge
         whose own top is in the heights, from here on. Not beside the routes, whose own ground is as the track has it."""
-        up = {i for b in self.bridges(grid, z, roads, over) for i in b.ways}
+        found = self.bridges(grid, z, roads, over)
+        for _ in range(3):  # one that's shorter for it can have less room over the next road
+            if not self._cut(found):
+                break
+            found = self.bridges(grid, z, roads, over)
+        up = {i for b in found for i in b.ways}
         down = {i for i, w in enumerate(self.ways) if w.bridge} - up
         # One that there's no room for is still a bridge to those it meets, or a viaduct came down to the ground where its ramp does.
         self.ways = [replace(w, bridge=False) if i in down - self.no_room else w for i, w in enumerate(self.ways)]
@@ -1562,7 +1586,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                     joins[k].append(routes[k].project(p))
                     middle = shapely.get_coordinates(routes[k].interpolate(joins[k][-1]))
                     nodes, z = (np.concatenate(some if end == 0 else some[::-1]) for some in ((middle, nodes), (road_z(middle), z)))
-            out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, z, width, unseen if on_bridge else loose if gravel else seal, used,
+            out.append(_decal_road(level, f"road_{way.get('key', way['id'])}_{i}", nodes, z, width, unseen if on_bridge else loose if gravel else seal, used,
                                    lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width),
                                    priority=LOOSE_OVER if gravel else SEAL_OVER))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
@@ -1586,7 +1610,7 @@ def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
     ranks = list(reversed(SIDE_ROADS))
     known = [side_lines.Road(whole.line, whole.nodes, whole.width, len(ranks) - 1 - ranks.index(way["tags"]["highway"].removesuffix("_link")),
                              way["tags"].get("name", "")) for way, whole in zip(mapped.drawn, mapped.ways)]
-    arms, of_way = side_lines.meetings(known), {str(way["id"]): k for k, way in enumerate(mapped.drawn)}
+    arms, of_way = side_lines.meetings(known), {str(way.get("key", way["id"])): k for k, way in enumerate(mapped.drawn)}
     near = [shapely.LineString(r.route.xy).simplify(0.1) for r in roads]
     half = [float(np.max(r.sec["half_left"] + r.sec["half_right"])) / 2 for r in roads]
     rules, out, over = region.rules.centre, [], []
@@ -2083,7 +2107,7 @@ def _road_names(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
             ahead, back = next((row[1:] for row in reversed(known["limits"]) if row[0] <= a), (0, 0))
             wide = float((r.sec["half_left"] + r.sec["half_right"])[i:j + 1].max())
             found.append(road_app.Road(name, number, line[i:j + 1], wide, ahead or 0, back or 0))
-    tags = {str(way["id"]): way["tags"] for way in mapped.drawn}
+    tags = {str(way.get("key", way["id"])): way["tags"] for way in mapped.drawn}
     for o in drivable:
         if (way := re.fullmatch(r"road_(\d+)_\d+", o["name"])) and way[1] in tags:
             nodes, limit = np.array(o["nodes"]), _limit(tags[way[1]], mph)
