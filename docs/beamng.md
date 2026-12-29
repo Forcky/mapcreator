@@ -417,8 +417,9 @@ how the game's own levels do it.
   They meet at a point they share, where the road is straightest.
 - **A city's side roads share out their asphalt** (`_shared_out`). The game also draws only so much of one material on the roads of a
   level. In Brisbane, with 5.3 million m2 of side roads and posts 2 m apart, the roads were asphalt up to 2.0 million m2 in the
-  file's order, and past 2.2 million most were bare grass between white lines. The same road with another material was drawn at once.
-  So the same asphalt goes under several names, each for 1.2 million m2 at the most, or half that where the posts are 1 m apart.
+  file's order, but for one, and past 2.2 million most were bare grass between white lines. Of 24 roads picked at random 9 were
+  whole, and all 24 with the same asphalt under five names. So it goes under several names, each for a million m2 at the most, or
+  half that where the posts are 1 m apart, as a road there is drawn half as far.
 - **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
   one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
   roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle

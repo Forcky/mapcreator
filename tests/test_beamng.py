@@ -1473,15 +1473,15 @@ def test_a_city_s_side_roads_share_out_their_asphalt(tmp_path):
         level.material("art/road", formats.material(name, "/levels/city/art/road/x.color.png", roughness=0.9) | formats.LAID)
     roads = [{"name": f"road_{k}_0", "material": name, "nodes": [[0.0, 9.0 * k, 0.0, 6.0], [1000.0, 9.0 * k, 0.0, 6.0]]}
              for k, name in enumerate(["city_side_road", "city_unseen"] * 450 + ["city_side_road_gravel"])]
-    for cell, copies in ((1.0, 5), (2.0, 3)):
+    for cell, copies in ((1.0, 6), (2.0, 3)):
         got = beamng_level._shared_out(level, roads, cell)
         assert [o | {"material": ""} for o in got] == [o | {"material": ""} for o in roads]
         used = collections.Counter(o["material"] for o in got)
         assert set(used) == {"city_unseen", "city_side_road", "city_side_road_gravel", *(f"city_side_road_{k}" for k in range(2, copies + 1))}
-        assert max(n for name, n in used.items() if name != "city_unseen") * 6000 <= 1.2e6 * cell / 2
+        assert max(n for name, n in used.items() if name != "city_unseen") * 6000 <= 1.0e6 * cell / 2 + 6000
     made = level.materials["art/road"]
     assert made["city_side_road_2"]["mapTo"] == "city_side_road_2" and made["city_side_road_2"]["Stages"] == made["city_side_road"]["Stages"]
-    assert len({m["persistentId"] for m in made.values()}) == len(made) == 3 + 4
+    assert len({m["persistentId"] for m in made.values()}) == len(made) == 3 + 5
 
 
 def test_a_city_s_furthest_side_roads_are_left_out():
