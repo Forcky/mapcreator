@@ -1026,6 +1026,25 @@ def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
         assert words in found
 
 
+def test_a_narrow_road_s_cars_start_clear_of_its_edges():
+    """The ordinary track's grid has cars 2.3 m from the middle, which is over the edge line where half the road is 3.2 m."""
+    route = straight(300.0)
+    half = float(route.sec["half_left"][0])
+    for x in (-half, -half + 0.5, half - 0.5):
+        at = route.on_road(np.array([x, 100.0, 0.0]))
+        assert abs(at[0]) == pytest.approx(half - beamng_level.CAR_M) and at[0] * x > 0 and list(at[1:]) == [100.0, 0.0]
+    assert list(route.on_road(np.array([-1.5, 100.0, 0.0]))) == [-1.5, 100.0, 0.0]
+    way = beamng_track.Way("forward", {}, (np.array([0.6 - half, 100.0, 0.0]), np.array([0.0, 1.0, 0.0])), None)
+    _, _, at, _ = beamng_level._spawns(route, "A road", [way], False)[0]
+    assert at[:2] == pytest.approx([-0.45 * half, 100.0])  # the middle of its lane
+    assert beamng_level._spawns(route, "A road", [dataclasses.replace(way, pits=way.start)], True)[0][2] is way.start[0]  # a grid is one
+
+
+def test_white_paint_isn_t_a_glare():
+    out = np.asarray(beamng_level._in_the_sun(Image.fromarray(np.uint8([[[255, 240, 90, 255], [20, 190, 200, 0]]]), "RGBA")))
+    assert out[0, 0].tolist() == [226, 218, 90, 255] and out[0, 1].tolist() == [20, 190, 196, 0]
+
+
 # -- rally stages --------------------------------------------------------------------------------------------------------
 
 def driven(pieces, z=lambda s: 0 * s, **where):
@@ -1098,6 +1117,9 @@ def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
     notes = folder / "rallyStage/forward" / rally.NOTES_FILE
     book = json.loads(notes.read_text())
     assert [n["triggerType"] for n in book["pacenotes"][:3]] == [rally.AT_ONCE, rally.IN_TIME, rally.IN_TIME]
+    end, stop = (np.array(p["pos"]) for p in (book["pacenotes"][-1]["pacenoteWaypoints"][-1], json.loads(
+        (folder / "rallyStage/forward/race.race.json").read_text())["startPositions"][-1]))
+    assert 1 < stop[0] - end[0] < 4  # the last note ends before the stop control: the game sees no road past it
     book["pacenotes"].reverse()
     notes.write_text(json.dumps(book))
     (folder / "rallyStage/reverse/info.json").unlink()
