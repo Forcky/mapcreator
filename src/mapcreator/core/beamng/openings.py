@@ -32,6 +32,7 @@ PAST_M = 0.6  # it goes on this far past the last
 MOST_M = 40.0  # a longer one is a road along a footpath, not across it
 ROUND_M = 5.0  # its corners' radius
 RIM_M, GRID_M = 0.5, 0.75  # how far apart its points are, round it and inside
+STEEP = 0.35  # one that's mostly steeper than this is against a bank, and no way in
 OVER_M = 0.03  # and how far over the ground they are at least
 CUT_IN_M, FINE_M = 0.1, 0.2  # what's round it goes on this far under its rim, and is cut this finely
 
@@ -116,6 +117,9 @@ def opening(shape: shapely.Polygon, road: shapely.Geometry, height: Callable, fl
     """What's drawn in an outline beside the `road`. `height` is of whatever is there now, and `floor` of the ground."""
     pos, tri = skin(shape, height, floor)
     if not len(tri):
+        return None
+    up = np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]])
+    if up[np.hypot(up[:, 0], up[:, 1]) > STEEP * up[:, 2], 2].sum() > up[:, 2].sum() / 2:
         return None
     beside = shapely.intersection(road, shapely.buffer(shape, 1.0))
     cut = shapely.intersection(shapely.buffer(shapely.union(shapely.buffer(shape, 0.02), beside), -CUT_IN_M - 0.02), shapely.buffer(shape, 0.3))

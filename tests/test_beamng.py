@@ -1172,6 +1172,8 @@ def test_a_side_road_the_track_has_no_opening_for_gets_one():
     way = shapely.get_coordinates(shapely.line_interpolate_point(shapely.LineString(line), np.arange(a, b, 0.25)))
     along = validate._Cover(at[made.tri][:, :, [0, 2, 1]]).top(way)
     assert np.isfinite(along[1:-1]).all() and np.nanmax(np.abs(np.diff(along))) < 0.05  # no kerb in the middle of it
+    assert openings.opening(made.outline, road, lambda xy: height(xy) * 4, lambda xy: height(xy) * 4 - 0.2) is not None
+    assert openings.opening(made.outline, road, lambda xy: np.maximum(xy[:, 1] - 4, 0), lambda xy: xy[:, 1] - 5) is None  # up a bank
     assert made.cut.contains(shapely.Point(2.3, 4.05)) and not made.cut.intersects(shapely.Point(20, 5))
     assert not openings.runs(line, lambda xy: np.zeros(len(xy), bool), on_road) and not openings.runs(line, lambda xy: xy[:, 1] > 4, on_road)
 
