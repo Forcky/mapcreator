@@ -466,11 +466,19 @@ def test_a_car_feels_a_side_road_and_no_grass_grows_in_it(level):
     assert roads
     for o in roads:
         nodes = np.array(o["nodes"])
-        middle = shapely.get_coordinates(shapely.segmentize(shapely.LineString(nodes[:, :2]), 1.0))
+        line = shapely.LineString(nodes[:, :2])
+        middle = shapely.get_coordinates(shapely.segmentize(line, 1.0))
         x, y = np.floor((middle - (grid.x0, grid.y0)) / grid.cell).astype(int).T
         under = [names[k] for k in layers[y, x]]
         assert {feels[n] for n in under} <= {"GRAVEL" if o["material"].endswith("gravel") else "ASPHALT", "ASPHALT", "GRAVEL"}
         assert not grass_on & set(under)
+        half = float(nodes[0, 3]) / 2
+        edges = np.concatenate([shapely.get_coordinates(shapely.segmentize(shapely.offset_curve(line, side * (half - 0.05)), 0.5)) for side in (1, -1)])
+        x, y = np.floor((edges - (grid.x0, grid.y0)) / grid.cell).astype(int).T
+        assert not grass_on & {names[k] for k in layers[y, x]}
+    clear = shapely.union_all([shapely.buffer(shapely.LineString(np.array(o["nodes"])[:, :2]), o["nodes"][0][3] / 2 + 1) for o in roads])
+    trees = [json.loads(ln)["pos"][:2] for f in root.glob("forest/*.forest4.json") for ln in f.read_text().splitlines()]
+    assert trees and not shapely.contains_xy(clear, np.array(trees)).any()
 
 
 def test_a_strip_covers_the_squares_with_their_middle_in_it():
