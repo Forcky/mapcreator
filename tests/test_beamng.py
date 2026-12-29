@@ -614,6 +614,8 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     assert sum(o["class"] == "DecalRoad" for o in objects) > 1
     geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
     assert geo["features"] and all(f["properties"]["license"] == "ODbL-1.0" for f in geo["features"])
+    sides = [o["nodes"][0][3] for o in objects if o["name"].startswith("road_")]
+    assert sides == [f["properties"]["width_m"] for f in geo["features"]]
 
 
 @pytest.fixture(scope="module")
@@ -785,6 +787,18 @@ def a_route(tmp_path, runs, limits=(), names=(), length=1000):
     class Frame:
         e0 = n0 = h0 = 0.0
     return work, c, Frame
+
+
+@pytest.mark.parametrize("tags, is_", [
+    ({"highway": "residential"}, (5.8, False, (1, 1))),
+    ({"highway": "tertiary", "width": "3.5", "lanes": "2"}, (3.5, False, (1, 1))),
+    ({"highway": "unclassified", "surface": "gravel"}, (5.0, True, (1, 1))),
+    ({"highway": "primary", "lanes": "4"}, (13.6, False, (2, 2))),
+    ({"highway": "secondary", "lanes": "2", "oneway": "yes"}, (6.4, False, (2, 0))),
+    ({"highway": "primary", "lanes": "5", "oneway": "-1"}, (17.0, False, (3, 0))),  # no more than obey its traffic lights
+])
+def test_a_side_road_is_as_wide_as_it_s_mapped(tags, is_):
+    assert beamng_level._side_road(tags) == is_
 
 
 def test_traffic_keeps_to_the_real_limits_and_lanes(tmp_path):
