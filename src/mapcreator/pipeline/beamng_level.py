@@ -1229,7 +1229,7 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0 and _on_ground(o):
             line, width = np.array(o["nodes"])[:, :2], o["nodes"][0][3]
-            for a, b in openings.runs(line, lambda xy: np.isfinite(closed.top(xy)), lambda xy: np.isfinite(road.top(xy))):
+            for a, b in openings.runs(line, lambda xy: np.isfinite(closed.top(xy)), lambda xy: np.isfinite(road.top(xy)), width):
                 along = shapely.buffer(shapely.ops.substring(shapely.LineString(line), a, b), width + 5 * openings.ROUND_M)
                 shapes[SIDE_GRAVEL if o["material"].endswith("gravel") else SIDE_BRIDGE].append(openings.outline(line, a, b, width, sealed_near(along)))
     pieces: dict[str, list[decks.Piece]] = {}

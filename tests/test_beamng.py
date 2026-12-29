@@ -1339,6 +1339,29 @@ def test_a_side_road_the_track_has_no_opening_for_gets_one():
     assert not openings.runs(line, lambda xy: np.zeros(len(xy), bool), on_road) and not openings.runs(line, lambda xy: xy[:, 1] > 4, on_road)
 
 
+def test_an_opening_goes_on_as_far_as_the_footpath_is_under_the_roads_edge():
+    """Side roads 6 m wide that leave a road along x, 8 m wide, beside whose kerb a footpath runs to y = 7."""
+    on_road = lambda xy: np.abs(xy[:, 1]) <= 4  # noqa: E731
+    shut = lambda xy: (xy[:, 1] > 4) & (xy[:, 1] < 7)  # noqa: E731
+
+    def clear(line: np.ndarray, part: float) -> float:  # how far along until what's at this part of its width is off the path
+        way = (line[1] - line[0]) / np.linalg.norm(line[1] - line[0])
+        return float((7 - part * 6 * way[0]) / way[1])
+    square, flat = np.array([[0.0, 0], [0, 60]]), np.array([[0.0, 0], [60, 20]])
+    for line in (square, flat):
+        (a, b), = openings.runs(line, shut, on_road, 6.0)
+        (_, middle), = openings.runs(line, shut, on_road)
+        assert b == pytest.approx(clear(line, -0.45) + openings.PAST_M, abs=0.5)
+        assert b >= middle - 0.3
+        assert line is square or b > middle + 6
+        back = openings.runs(line[::-1], shut, on_road, 6.0)  # drawn the other way, it's the same stretch
+        assert back[0] == pytest.approx((shapely.LineString(line).length - b, shapely.LineString(line).length - a), abs=0.3)
+    beside = np.array([[0.0, 0], [8, 4.5], [60, 10.5]])  # one that goes on beside the path, never quite clear of it
+    (a, b), = openings.runs(beside, shut, on_road, 6.0)
+    (_, middle), = openings.runs(beside, shut, on_road)
+    assert middle + 6 < b < middle + openings.ALONG_M + 1
+
+
 def test_only_the_signs_that_stand_in_an_opening_go():
     sign = np.array([[0, 0, 0], [0.1, 0, 0], [0, 0, 2.0], [0.6, 0, 2.0]])
     pos = np.concatenate([sign, sign + [5.0, 0, 0]])

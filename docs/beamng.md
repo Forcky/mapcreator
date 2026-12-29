@@ -382,7 +382,8 @@ how the game's own levels do it.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
-  at its rim as whatever is round it.
+  at its rim as whatever is round it. Where the road leaves at a flat angle that goes on for as long as the footpath is under its
+  edge: a footpath doesn't show a `DecalRoad`, and its corners looked like dark wedges in the asphalt (McRobies Road, Tasmania) †.
 - **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
   `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
