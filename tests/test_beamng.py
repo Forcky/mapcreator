@@ -1790,6 +1790,31 @@ def test_a_pond_with_a_bank_all_round_has_its_own_outline():
     assert (line[:, 2] == 0).all() and not water._folds(line) and spilt(line, land, 0) < 0.05
 
 
+def test_no_ribbon_goes_over_a_road_that_s_lower_than_the_water():
+    """A road in a cutting 160 m behind the Swan's shore in Perth was under two metres of it: so little ground doesn't count beside
+    a lake of kilometres."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 300)
+    x, y = grid.points()
+    shore = 1500 + 300 * np.sin(x / 130)  # with bays that a ribbon cuts across
+    lake = (y < shore) & (y > 300) & (x > 200) & (x < 2800)
+    land = np.where(lake, -3.0, np.where((x < 240) | (x > 2760), -1.0, 1.0)).astype(np.float32)  # lower at both ends, so that no box will do
+    cutting = (np.abs(x - 1430) < 12) & (y > 1290) & (y < 1500)
+    land[cutting] = -2.0
+
+    def over(roads):
+        _, lines, held = water.ponds(grid, np.where(lake, 0.0, np.nan), land, roads)
+        return held, sum((water._covered(grid, line[:, [0, 1, 3]]) & cutting).sum() for line in lines)
+    assert over(None)[1] > 0
+    held, flooded = over(lambda xy: (np.abs(xy[:, 0] - 1430) < 12) & (xy[:, 1] > 1290))
+    assert held > 0.8 and not flooded
+    # Nor does one leave the ground that was looked at, as this one did by 160 m: nobody knows what's under it there.
+    x, y = (grid := ground.Grid(-20.0, -20.0, 10.0, 156)).points()
+    lake = shapely.contains_xy(shapely.Polygon([(13, 0), (22, 587), (181, 652), (248, 870), (393, 998), (587, 864), (1499, 514), (1499, 0)]), x, y)
+    low = (np.hypot(x - 1000, y - 780) < 40) | (np.hypot(x - 80, y - 680) < 40)  # so that one box won't do
+    boxes, lines, held = water.ponds(grid, np.where(lake, 0.0, np.nan), np.where(lake, -3.0, np.where(low, -2.0, 2.0)).astype(np.float32))
+    assert held > 0.98 and 1 < len(boxes) <= water.LAKE_EACH and all(grid.inside(water.outline(line)).all() for line in lines)
+
+
 def test_a_river_goes_down_and_round_its_island():
     around = shapely.LineString([(0, 0), (150, 0)]).buffer(6).union(shapely.Point(75, 0).buffer(35)).difference(shapely.Point(75, 0).buffer(25))
     flat = np.array([np.array(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(around).geoms])
@@ -1820,6 +1845,69 @@ def test_a_lake_is_whole_past_where_the_track_s_water_ends():
     lake = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen)))
     assert lake[60, 95] and not lake[60, 105] and not lake[60, 116]
     assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
+
+
+def test_the_far_ground_s_lakes_are_water_too():
+    """Lake Burbury was water as far as the ordinary track's goes, and from there to its far shore a paddock."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 160)
+    x, y = grid.points()
+    off = np.hypot(x - 700, y - 700)
+    data = np.where(off < 500, 8.0, 8.0 + (off - 500) / 50).astype(np.float32)  # a lake at 8 m in the far heights
+    own = x < 500
+    seen = np.where((off < 500) & own, 5.0, np.nan)  # and at 5 m in the track's
+    data[20:30, 130:150] = np.where(np.arange(20) < 18, 30.0, 31.0)  # one up a hill, by itself, on a shore that's as low
+    data[130:150, 20:24], data[3, 100:] = np.linspace(20, 40, 20)[:, None], 12.0  # a river that falls, and a creek
+    far = (off < 505) | (data >= 30) & (y < 310) | np.isin(np.arange(160), range(20, 24)) & (y >= 1300) & (y < 1500) | (y == 30) & (x >= 1000)
+    water_, land, lakes = ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own)
+    assert set(np.unique(lakes)) == {0, 1, 2}
+    big, small = (lakes == lakes[at] for at in ((70, 100), (25, 135)))
+    assert (water_[big] == 5).all() and big.sum() == pytest.approx(((off < 505) & ~own).sum(), abs=20)  # all of it, as high as the near part
+    assert (water_[small] == 30).all() and np.isnan(water_[140, 21]) and np.isnan(water_[3, 120]) and np.array_equal(water_[own], seen[own], equal_nan=True)
+    beside = ndimage.binary_dilation(small, iterations=4) & ~small
+    assert (land[beside] >= 30 + ground.SHORE_UP_M - 1e-3).all() and data[beside].min() < 20 and np.array_equal(land[own], data[own])
+    # A causeway stays land, as high as the shore, and parts the lake in two as high as each other.
+    road = np.abs(y - 700) < 15
+    water_, land, lakes = ground.far_lakes(grid, data - 6, seen, np.isfinite(seen), far, own, dry=road)
+    assert np.isnan(water_[road & ~own]).all() and (land[road & ~own & (off < 500)] >= 5 + ground.SHORE_UP_M - 1e-3).all()
+    assert (water_[(off < 495) & ~own & ~road] == 5).all() and len({lakes[60, 100], lakes[80, 100]} - {0}) == 2
+    # At another level altogether it's another lake, and the sea's own water has what's as high as that.
+    assert ground.far_lakes(grid, data, seen - 20, np.isfinite(seen), far, own)[0][70, 100] == pytest.approx(8)
+    assert ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, sea=7.5)[2].max() == 1
+
+
+def test_a_slow_river_goes_on_past_the_track_s_as_a_lake_does():
+    """Round Kangaroo Point in Brisbane, and at Burswood in Perth, the river was grass: its heights there differ by 3 to 4 m."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 160)
+    x, y = grid.points()
+    river = np.abs(y - 800) < 60
+    data = np.where(river, 3.0 - x / 400, 8.0).astype(np.float32)  # falls 3 m from x = 400 on
+    data[river & (np.abs(x - 1000) < 15)] = 9.0  # and a bridge that's in the heights
+    own = x < 400
+    seen = np.where(river & own, 3.0 - x / 400, np.nan)  # the track's own part falls too, to 2 m
+    water_, _, lakes = ground.far_lakes(grid, data, seen, np.zeros(own.shape, bool), river, own)
+    there = river & ~own
+    assert lakes.max() == 1 and np.isfinite(water_[there & (np.abs(y - 800) < 30)]).all()  # under the bridge too
+    assert np.nanmax(water_[there]) == np.nanmin(water_[there]) == pytest.approx(2, abs=0.1)
+    steep = np.where(river, 9.0 - x / 160, 12.0).astype(np.float32)  # one that falls 7 m isn't level
+    assert ground.far_lakes(grid, steep, np.full_like(seen, np.nan), np.zeros(own.shape, bool), river, own)[2].max() == 0
+
+
+def test_a_lake_leaves_the_roads_on_the_ground_dry():
+    across, bridge = (side_bridges.Way(np.array([[0.0, y], [100.0, y]]), (1, 2), 6.0, up) for y, up in ((0.0, False), (50.0, True)))
+    dry = beamng_level.Mapped([], [across, bridge], set()).on_land(5.0)
+    assert shapely.contains_xy(dry, [50, 50, 50], [7.9, 8.1, 50.0]).tolist() == [True, False, False]
+
+
+def test_a_lake_wider_than_the_game_makes_a_ribbon_is_several():
+    line = np.column_stack([np.linspace(0, 6000, 30), 40 * np.sin(np.arange(30) / 5), np.zeros(30), 200 + 2300 * np.sin(np.linspace(0, np.pi, 30))])
+    pieces = water.river("lake", line, water.LAKE)
+    assert len(pieces) == 3 and not water.problems(pieces) and max(p["segmentLength"] for p in pieces) == pytest.approx(42, abs=1)
+    assert len({p["name"] for p in pieces}) == 3
+    rings = [shapely.Polygon(np.vstack([(e := water.outline(np.array(p["nodes"])[:, :4]))[0], e[1][::-1]])) for p in pieces]
+    whole = shapely.Polygon(np.vstack([(e := water.outline(line))[0], e[1][::-1]]))
+    assert shapely.union_all(rings).symmetric_difference(whole).area < 0.03 * whole.area  # out to both shores, without a gap
+    assert sum(r.area for r in rings) < 1.03 * whole.area
+    assert water.problems([pieces[0] | {"nodes": [[0, 0, 0, 1200, 5, 0, 0, 1]] * 2}])
 
 
 def sheet(name, x0, x1, z, material="m"):  # AC's axes: east, up, south
