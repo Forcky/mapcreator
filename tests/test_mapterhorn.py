@@ -116,6 +116,20 @@ def test_what_isn_t_a_pmtiles_file_is_refused(tmp_path):
         pmtiles.entries(b"\x05\x01\x01")
 
 
+def test_a_whole_file_sent_for_a_part_is_left_unread(tmp_path, monkeypatch):
+    """Now and then the store answers with all of it, gigabytes, and the right thing when asked again."""
+    class Whole(httpx.SyncByteStream):
+        def __iter__(self):
+            raise AssertionError("read")
+
+    server = Server({"a.pmtiles": file({(3, 1, 1): b"tile"})})
+    first = iter([httpx.Response(200, stream=Whole())])
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: next(first, None) or server(request)))
+    waits = []
+    monkeypatch.setattr(pmtiles.patience.time, "sleep", waits.append)
+    assert pmtiles.PmTiles("https://tiles.test/a.pmtiles", tmp_path, client=client).tile(3, 1, 1) == b"tile" and len(waits) == 1
+
+
 # -- heights ------------------------------------------------------------------------------------------------------------
 
 
