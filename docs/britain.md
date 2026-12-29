@@ -1,10 +1,10 @@
 # Britain
 
-England, Wales and Scotland. For now a road there is built from a job file only (`mapcreator build job.json`); the service refuses one until `COUNTRIES` in `regions/__init__.py` has it on ("Hosting it", below). A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
+England, Wales and Scotland. A service offers it once what "Hosting it" (below) lists is in place; until then set `COUNTRIES` in `regions/__init__.py` to leave it out, and a job file (`mapcreator build job.json`) still builds a road there. A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
 
-Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **Snake Pass has been driven in the game:** a car at the limit felt nothing over 0.21 g, and all six computer-driven cars finished. The others haven't been yet.
+Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **Four have been driven in the game and pass:** Snake Pass, where a car at the limit felt nothing over 0.21 g and all six computer-driven cars finished, the one across Dartmoor, the street in Bath and the Bealach na Bà. The others haven't been.
 
-**Race tracks.** 24 circuits, 17 kart tracks and six hillclimbs are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers them once Britain is on. Until then their job files are in `examples/`.
+**Race tracks.** 24 circuits, 17 kart tracks and six hillclimbs are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`). Their job files are in `examples/`.
 
 - Circuits: Silverstone (Grand Prix, International and National), Brands Hatch, Donington Park, Oulton Park, Snetterton, Thruxton, Cadwell Park, Croft, Castle Combe, Goodwood, Knockhill, Lydden Hill, Mallory Park, Anglesey, Pembrey, Rockingham as it was until 2018, Llandow, Three Sisters, Aintree, Darley Moor, Blyton Park, East Fortune and Oliver's Mount, the motorcycles' road circuit above Scarborough.
 - Kart tracks: Whilton Mill, Buckmore Park, Rowrah, Larkhall, Shenington, Clay Pigeon, Glan y Gors, Warden Law, Hooton Park, Bayford Meadows, Mansell Raceway at Dunkeswell, Kimbolton, Rye House, Littleferry, Crail, Teesside and Ellough Park.
@@ -98,7 +98,7 @@ What a service needs before it can offer Britain.
 1. **The router** needs Britain's roads.
 2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use. Britain's took 58 minutes and 6.4 GB of memory, and is 10.7 GB. A country's neighbours join the same way (`docs/deploy.md`).
 3. **The worker's allowlist** needs three more hosts, each of which serves the one thing: `download.mapterhorn.com` (heights), `srsp-open-data.s3.eu-west-2.amazonaws.com` (Scotland's newer heights, and its trees) and `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` (30 m heights).
-4. **The switch** is `COUNTRIES` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
+4. **The switch** is `COUNTRIES` in `regions/__init__.py`, which has Britain on. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
 5. **The map page's names and twisty roads.** Each is in a folder of Britain's own under `service/static/vendor/`, which the page reads only where the service offers Britain, so nobody else's search gets slower. With osmium's Python package (`pip install -e ".[osm]"`), from Britain's extract:
 
    ```
@@ -106,7 +106,7 @@ What a service needs before it can offer Britain.
    python scripts/make_twisty_roads.py --britain great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-twisty-gb
    ```
 
-   They aren't in the repository yet. When they go in, `THIRD_PARTY_NOTICES.md`, `docs/data-sources.md` ("OpenStreetMap") and `docs/data-flows.md` have to say so, and so do the page's words that name the countries.
+   The ones here have 849,000 roads, 76,000 places and 979 twisty roads, from the planet file of 21 December 2026.
 
    Two places of one name are told apart by county, as people there do. Main roads are listed under their numbers as well as their names, because many have no other name: the twisty roads list calls one "Snake Road (A57)".
 6. **Roads driven in the game.**

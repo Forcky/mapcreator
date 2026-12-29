@@ -106,6 +106,60 @@ def test_an_s_bend_gets_cams_on_each_bend_s_own_outside():
     assert info["cam_curves"] == 2
 
 
+def _arrows(monkeypatch, k):
+    """Each arrow board's station and side of the road, in order, on a road that curves by `k`."""
+    r, out, sign = road(k), [], furniture._Builder.sign
+
+    def noted(self, e, n, h, along, board, bottom, front, back, **kw):
+        if front.startswith("cam_"):
+            out.append((float(r["s"][np.argmin(np.hypot(*(r["xy"] - [e, n]).T))]), "R" if front == "cam_left" else "L"))
+        return sign(self, e, n, h, along, board, bottom, front, back, **kw)
+
+    monkeypatch.setattr(furniture._Builder, "sign", noted)
+    build(r)
+    return sorted(out)
+
+
+@pytest.mark.parametrize("between", [0, 5, 20, 60])
+def test_quick_left_right_bends_keep_their_arrows_apart(monkeypatch, between):
+    k = np.zeros(800)
+    k[300:350], k[350 + between:400 + between], k[400 + 2 * between:450 + 2 * between] = 1 / 25.0, -1 / 25.0, 1 / 25.0
+    arrows = _arrows(monkeypatch, k)
+    sides = "".join(side for _, side in arrows)
+    first, second = sides.index("L"), sides.rindex("L") + 1
+    assert set(sides[:first]) == {"R"} and set(sides[first:second]) == {"L"} and set(sides[second:]) == {"R"}
+    s = np.array([at for at, _ in arrows])
+    assert np.diff(s).min() >= 10.0  # and no two stand together
+    for (a, b), mine in zip([(300, 350), (350 + between, 400 + between), (400 + 2 * between, 450 + 2 * between)],
+                            (s[:first], s[first:second], s[second:])):
+        assert ((mine >= a - 17) & (mine <= b + 17)).all() and ((mine > a - 1) & (mine < b + 1)).sum() >= 2
+
+
+def test_two_bends_the_same_way_have_no_arrows_a_metre_or_two_apart(monkeypatch):
+    k = np.zeros(800)
+    k[300:350], k[370:420] = 1 / 25.0, 1 / 25.0
+    arrows = _arrows(monkeypatch, k)
+    assert {side for _, side in arrows} == {"R"}
+    assert 8.0 < np.diff([at for at, _ in arrows]).min() and np.diff([at for at, _ in arrows]).max() < 30.0
+
+
+def test_a_bend_alone_has_all_its_arrows(monkeypatch):
+    k = np.zeros(800)
+    k[300:350] = 1 / 25.0
+    alone = _arrows(monkeypatch, k)
+    k[450:500] = -1 / 25.0  # far enough on
+    assert _arrows(monkeypatch, k)[:len(alone)] == alone
+    assert alone[0][0] < 300 and alone[-1][0] > 340
+
+
+def test_every_board_is_listed_with_half_its_width():
+    k = np.zeros(1001)
+    k[400:450] = 1 / 30.0
+    _, info, _ = build(road(k))
+    assert len(info["boards"]) == info["cams"] + info["speed_signs"] > 3
+    assert {half for _, _, half in info["boards"]} == {furniture.CAM_BOARD[0] / 2, furniture.SIGN_BOARD[0] / 2}
+
+
 def test_a_gentle_curve_gets_no_cams():
     _, info, _ = build(road(np.full(500, 1 / 500.0)))
     assert info["cams"] == 0
@@ -130,7 +184,9 @@ def test_in_a_narrow_median_posts_and_signs_stand_short_of_the_other_leg():
     args = (r["s"], r["xy"], r["z"], r["heading"], r["curvature"], r["half_l"], r["half_r"], r["slope_l"], r["slope_r"],
             r["superelevation"], np.full(n, 80.0), FRAME)
     meshes, info, _ = furniture.furniture(*args, legs=legs)
-    assert info == furniture.furniture(*args)[1] and info["cams"] >= furniture.CAM_MIN  # nothing's left out
+    before = furniture.furniture(*args)[1]
+    assert len(info.pop("boards")) == len(before.pop("boards"))
+    assert info == before and info["cams"] >= furniture.CAM_MIN  # nothing's left out
     pos = np.vstack([m.positions for m in meshes]).astype(float)
     e, nn, _ = FRAME.from_ac(pos)
     i = np.argmin(np.hypot(r["xy"][:, None, 0] - e, r["xy"][:, None, 1] - nn), axis=0)
@@ -156,6 +212,72 @@ def cam_stations(meshes, r, around=(300.0, 1000.0)):
     i = np.argmin(np.hypot(r["xy"][:, None, 0] - e[high], r["xy"][:, None, 1] - n[high]), axis=0)
     s = r["s"][i]
     return s[(s > around[0]) & (s < around[1])]
+
+
+def _beside(r, height, side=None):
+    """Ground that lies as the road's edge says, but for `height(metres past the edge)` over it, on `side` (+1: left) alone
+    if given."""
+    def ground(e, n):
+        at = np.argmin(np.hypot(r["xy"][:, 0] - np.asarray(e)[:, None], r["xy"][:, 1] - np.asarray(n)[:, None]), axis=1)
+        left = np.column_stack([-np.sin(r["heading"][at]), np.cos(r["heading"][at])])
+        off = ((np.column_stack([e, n]) - r["xy"][at]) * left).sum(axis=1)
+        half = np.where(off > 0, r["half_l"][at], r["half_r"][at])
+        beyond = np.maximum(np.abs(off) - half, 0.0)
+        edge = r["z"][at] - np.where(off > 0, r["slope_l"][at], r["slope_r"][at]) * half
+        there = np.where((side is None) | (np.sign(off) == side), height(beyond), 0.0)
+        return edge - beyond * furniture.VERGE_FALL + there
+    return ground
+
+
+def _stood(r, height, monkeypatch):
+    """Each arrow board on a left bend beside such ground: (metres past the road's edge, height over the edge's level there,
+    its foot's) and the summary."""
+    out, put = [], furniture._Builder.sign
+
+    def sign(self, e, n, h, along, board, bottom, front, back, back_reflects=True, foot=None):
+        i = int(np.argmin(np.hypot(*(r["xy"] - (e, n)).T)))
+        beyond = float(np.hypot(*(r["xy"][i] - (e, n)))) - r["half_r"][i]
+        level = r["z"][i] - r["slope_r"][i] * r["half_r"][i] - beyond * furniture.VERGE_FALL
+        if back_reflects:  # not a speed sign
+            out.append((round(float(beyond), 2), round(float(h - level), 2), round(float(foot - level), 2)))
+        return put(self, e, n, h, along, board, bottom, front, back, back_reflects, foot)
+
+    with monkeypatch.context() as m:
+        m.setattr(furniture._Builder, "sign", sign)
+        _, stats, _ = build(r, ground=None if height is None else _beside(r, height))
+    return out, stats
+
+
+def test_an_arrow_beside_a_steep_bank_stands_at_its_foot_not_inside_it(monkeypatch):
+    r = bend_road()
+    level, _ = _stood(r, None, monkeypatch)
+    assert {b[0] for b in level} == {furniture.CAM_OFFSET_M}
+    same, stats = _stood(r, lambda d: 0.2 * (d > 1.0), monkeypatch)  # nearly level: all as it was
+    assert same == level and stats["steep"] == {"nearer": 0, "left_out": 0}
+    bank, stats = _stood(r, lambda d: np.maximum(d - 1.0, 0.0), monkeypatch)
+    assert len(bank) == len(level) and {b[0] for b in bank} == {1.2}  # 0.2 m up there, 1 m at the usual place
+    assert {b[1:] for b in bank} == {(0.0, 0.0)} and stats["steep"]["nearer"] >= len(bank)
+    sheer, stats = _stood(r, lambda d: 4.0 * (d > 0.3), monkeypatch)  # a wall by the road: nowhere to stand
+    assert sheer == [] and stats["steep"]["left_out"] >= len(level)
+
+
+def test_an_arrow_over_a_drop_keeps_its_height_and_its_post_reaches_the_ground(monkeypatch):
+    r = bend_road()
+    level, _ = _stood(r, None, monkeypatch)
+    drop, _ = _stood(r, lambda d: -1.0 * (d > 0.5), monkeypatch)
+    assert len(drop) == len(level) and {b[1:] for b in drop} == {(0.0, -1.0)}
+    bridge, stats = _stood(r, lambda d: -20.0 * (d > 0.2), monkeypatch)  # far below is a bridge's: as it was
+    assert bridge == level and stats["steep"] == {"nearer": 0, "left_out": 0}
+
+
+def test_guide_posts_beside_a_bank_stand_nearer_the_road_on_the_ground():
+    r = road(np.zeros(1001))
+    plain, _, _ = build(r)
+    meshes, stats, _ = build(r, ground=_beside(r, lambda d: 2.0 * np.maximum(d - 0.4, 0.0), side=-1.0))
+    assert posts_by_side(plain, r) and stats["guide_posts"]["R"] == stats["guide_posts"]["L"]
+    lateral = lambda ms: sorted({round(float(v), 1) for m in ms if m.material == furniture.REFLECTOR_MATERIAL  # noqa: E731
+                                 for v in m.positions[:, 2]})
+    assert lateral(meshes) != lateral(plain) and stats["steep"]["nearer"] == stats["guide_posts"]["R"] + 1  # and the sign
 
 
 def test_gravel_gets_no_guide_posts_and_no_cams_but_keeps_its_speed_signs():
@@ -269,9 +391,26 @@ def test_retroreflective_faces_have_their_own_material():
     # Retroreflective: a reflector on each face of a post; both faces of a CAM board and a speed sign's face.
     assert len(_quads(meshes, furniture.REFLECTOR_MATERIAL)) == 2 * posts
     assert len(_quads(meshes, furniture.RETRO_MATERIAL)) == 2 * cams + signs
-    # The rest: each post's four sides; each pole's four and a board's two edges, and a speed sign's back.
-    assert len(_quads(meshes, furniture.MATERIAL)) == 4 * posts + 6 * cams + 7 * signs
+    # The rest: each post's four sides; each pole's four, and each board's two edges and its back (a CAM has two boards).
+    assert len(_quads(meshes, furniture.MATERIAL)) == 4 * posts + 10 * cams + 7 * signs
     assert {"post", "reflector_red", "reflector_white"} <= set(tex.cells) and "post_red" not in tex.cells
+
+
+def test_nothing_stands_in_front_of_an_arrow_seen_from_either_way():
+    k = np.zeros(1001)
+    k[400:450] = 1 / 30.0
+    meshes, info, _ = build(road(k), limits=np.full(1001, np.nan))  # no speed signs: every bright face is an arrow
+    faces, rest = _quads(meshes, furniture.RETRO_MATERIAL), _quads(meshes, furniture.MATERIAL)
+    assert info["cams"] and len(faces) == 2 * info["cams"]
+    corners = rest.reshape(-1, 3)
+    for face in faces:
+        across, up = face[1] - face[0], face[3] - face[0]
+        out = np.cross(across, up)
+        out /= np.linalg.norm(out)
+        off = corners - face[0]
+        near = np.linalg.norm(off, axis=1) < 3.0
+        within = (off @ across > 1e-3) & (off @ across < across @ across - 1e-3) & (off[:, 2] > 1e-3)
+        assert not (near & within & (off @ out > 1e-3)).any()  # the post is behind both
 
 
 def test_a_guide_post_reflector_sits_on_its_face_in_the_black_band():

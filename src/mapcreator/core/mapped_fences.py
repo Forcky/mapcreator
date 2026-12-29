@@ -57,6 +57,10 @@ LEAST_M, MOST_M = 0.4, 6.0  # a lower or taller one is a slip or not a fence
 REACH_M = 60.0
 PUSH_M = 2.5
 OUT_M = 0.15  # beyond the verge's or footpath's edge
+# A sign stands at the verge's edge too, and a dry stone wall is half a metre thick: at Snake Pass one swallowed the lower
+# half of a bend's arrow boards (Dec 2026). So beside a sign the fence goes round behind it, this clear of its edge: as
+# far out as it needs within AWAY_M[0] along the road, and back to its own line by AWAY_M[1].
+SIGN_CLEAR_M, AWAY_M = 0.08, (2.5, 7.0)
 SHORTEST_M = 1.5
 CUT_M = 0.4  # from a street's or driveway's edge
 INTO_M = 0.3  # a fence ends this far inside a house's wall
@@ -252,14 +256,37 @@ def _fronts(mid: np.ndarray, along: np.ndarray, centre: np.ndarray, tree: shapel
     return out
 
 
+class _Signs:
+    """The signs beside a road (`placed`), and how far out each stands."""
+
+    def __init__(self, signs: np.ndarray, centre: np.ndarray, heading: np.ndarray, sec):
+        self.xy = signs[:, :2]
+        edge, at = scenery.edge_distance(self.xy, centre, heading, sec["half_left"], sec["half_right"])
+        self.behind = edge + signs[:, 2] + SIGN_CLEAR_M
+        self.left = ((self.xy - centre[at]) * np.column_stack([-np.sin(heading[at]), np.cos(heading[at])])).sum(axis=1) > 0
+        self.tree = shapely.STRtree(shapely.points(self.xy))
+
+    def past(self, xy: np.ndarray, edge: np.ndarray, left: np.ndarray, thick: float) -> np.ndarray:
+        """How much further from the road each point of a fence goes, to stand behind those near it. `edge`, `left`: how far
+        out the fence is there, and on which side."""
+        more = np.zeros(len(xy))
+        for k in self.tree.query(shapely.linestrings(xy), predicate="dwithin", distance=AWAY_M[1]):
+            away = np.hypot(*(xy - self.xy[k]).T)
+            share = np.where(left == self.left[k], np.clip((AWAY_M[1] - away) / (AWAY_M[1] - AWAY_M[0]), 0.0, 1.0), 0.0)
+            more = np.maximum(more, (self.behind[k] + thick / 2 - edge) * share)
+        return more
+
+
 def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: shapely.Geometry | None = None,
-           blocked: np.ndarray | None = None) -> tuple[list[Fence], dict]:
+           blocked: np.ndarray | None = None, signs: np.ndarray | None = None) -> tuple[list[Fence], dict]:
     """The settled fences where they can stand. `c`: the centreline (s, xy, heading); `sec` its half widths; `verge`: how far
     beyond the road's edge the verge or footpath reaches, per side ("L", "R") and station; `keep_out`: the ground no fence
-    crosses; `blocked`: stations beside which none stands on the road's own ground (a bridge, a tunnel)."""
+    crosses; `blocked`: stations beside which none stands on the road's own ground (a bridge, a tunnel); `signs`: the signs
+    beside the road (easting, northing, half their width), which a fence along it stands behind."""
     s, centre, heading = np.asarray(c["s"], float), np.asarray(c["xy"], float), np.asarray(c["heading"], float)
     stats = {"mapped": sum(not f.made_up for f in found), "moved_m": 0.0, "on_the_road_m": 0.0}
     out = []
+    boards = _Signs(signs, centre, heading, sec) if signs is not None and len(signs) else None
     clear = {}  # the ground kept clear, for each thickness of fence
     if keep_out is not None:
         for thick in {THICK_M.get(f.look, 0.0) for f in found}:
@@ -286,6 +313,9 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
         near = edge < need
         move = near & along & ~ends & (edge > need - PUSH_M) & (np.abs(off) > 0.1)
         xy = xy + np.where(move[:, None], nrm * (np.sign(off) * (need - edge))[:, None], 0.0)
+        if boards is not None:
+            more = boards.past(xy, np.where(move, need, edge), off > 0, THICK_M.get(f.look, 0.0))
+            xy = xy + np.where((along & ~ends & (~near | move))[:, None], nrm * (np.sign(off) * more)[:, None], 0.0)
         ok = (edge <= REACH_M) & (~near | move)
         if blocked is not None:
             ok &= ~(np.asarray(blocked, bool)[at] & (edge < need + 2.0))

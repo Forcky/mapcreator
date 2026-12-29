@@ -370,7 +370,7 @@ CUT_GREY = ((116.0, 112.0, 98.0), (78.0, 84.0, 58.0), (146.0, 142.0, 130.0))
 CUT_SANDSTONE = ((190.0, 130.0, 96.0), (138.0, 90.0, 68.0), (212.0, 174.0, 140.0))  # in Utah's (`grass.RED_ROCK`)
 
 
-def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY) -> Image.Image:
+def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY, drawn: float = 6.0) -> Image.Image:
     """A cut batter's bare earth (`grass.CUT`): clay brown, with darker streaks washed down the face, paler
     weathered bands, and stones. One texture a look (`CUT_RED` in the arid one): nothing in the pipeline says what
     rock a cutting is in.
@@ -379,15 +379,18 @@ def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY) -
     cut's 16 m repeat), so every piece of a face 5 m long has a fair share of them. Left to the noise, one 5 m
     piece of the tile had 7 % streaks to the tile's 25 %, and where a short cut stood framed by darker forest floor
     it read as a flat, pale tan panel (Strickland Avenue, 24 Nov 2026). The pale bands are narrow and few for the
-    same reason."""
+    same reason.
+
+    `drawn` is how many times longer than wide the streaks are. Europe's are moss, which grows in patches: six times as
+    long, they looked like grass pulled down the bank (the Furka Pass, Dec 2026)."""
     grain = 0.55 * tileable_noise(size, 1.5, seed) + 0.45 * tileable_noise(size, 0.4, seed + 1)
     earth, streak, band = colours
     rgb = _mix(np.array(earth), grain, np.full(3, 0.4)).astype(float)
-    wash = _streaks(size, 0.9, 6.0, seed + 2)
+    wash = _streaks(size, 0.9, drawn, seed + 2)
     wash = _uniform(wash - uniform_filter(wash, size // 6, mode="wrap"))
     dark = np.clip((wash - 0.75) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]  # about a quarter, in streaks
     rgb = rgb * (1 - 0.8 * dark) + _mix(np.array(streak), grain, np.full(3, 0.3)) * 0.8 * dark
-    pale = np.clip((_uniform(_streaks(size, 1.1, 6.0, seed + 3)) - 0.92) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]
+    pale = np.clip((_uniform(_streaks(size, 1.1, drawn, seed + 3)) - 0.92) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]
     rgb = rgb * (1 - 0.6 * pale) + _mix(np.array(band), grain, np.full(3, 0.3)) * 0.6 * pale
     pebbles = _uniform(tileable_noise(size, 0.8, seed + 4))
     for colour, lo, hi in (((178, 170, 156), 0.96, 1.0), ((62, 56, 50), 0.0, 0.03)):  # pale and dark stones
@@ -1102,7 +1105,7 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
            "ground_bush": ground_bush, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
-           "ground_cut_grey": partial(ground_cut, seed=277, colours=CUT_GREY),
+           "ground_cut_grey": partial(ground_cut, seed=277, colours=CUT_GREY, drawn=2.0),
            "ground_cut_sandstone": partial(ground_cut, seed=281, colours=CUT_SANDSTONE),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {"tgsi_buff": partial(tgsi, base=(178.0, 150.0, 108.0), top=(206.0, 178.0, 134.0)),

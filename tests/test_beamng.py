@@ -1,5 +1,6 @@
 """A finished track as a BeamNG.drive level (`docs/beamng.md`): the files it's written in, and that they agree."""
 
+import collections
 import dataclasses
 import io
 import itertools
@@ -1556,6 +1557,24 @@ def test_a_long_side_road_is_drawn_in_pieces():
     assert beamng_level._in_pieces(road | {"material": "level_unseen"}, 1.0) == [road | {"material": "level_unseen"}]
     far = beamng_level._decal_road(None, "road_8_0", np.array([[0.0, 0], [900, 0], [1800, 0]]), np.zeros(3), 7.0, "level_side_road", 0.8)
     assert len(beamng_level._in_pieces(far, 1.0)) == 2
+
+
+def test_a_city_s_side_roads_share_out_their_asphalt(tmp_path):
+    """The game drew the first 2,000,000 m2 or so of one material in a level, and then no more of it."""
+    level = beamng_level.Level("city", tmp_path, grass.TASMANIA)
+    for name in ("city_side_road", "city_side_road_gravel", "city_unseen"):
+        level.material("art/road", formats.material(name, "/levels/city/art/road/x.color.png", roughness=0.9) | formats.LAID)
+    roads = [{"name": f"road_{k}_0", "material": name, "nodes": [[0.0, 9.0 * k, 0.0, 6.0], [1000.0, 9.0 * k, 0.0, 6.0]]}
+             for k, name in enumerate(["city_side_road", "city_unseen"] * 450 + ["city_side_road_gravel"])]
+    for cell, copies in ((1.0, 6), (2.0, 3)):
+        got = beamng_level._shared_out(level, roads, cell)
+        assert [o | {"material": ""} for o in got] == [o | {"material": ""} for o in roads]
+        used = collections.Counter(o["material"] for o in got)
+        assert set(used) == {"city_unseen", "city_side_road", "city_side_road_gravel", *(f"city_side_road_{k}" for k in range(2, copies + 1))}
+        assert max(n for name, n in used.items() if name != "city_unseen") * 6000 <= 1.0e6 * cell / 2 + 6000
+    made = level.materials["art/road"]
+    assert made["city_side_road_2"]["mapTo"] == "city_side_road_2" and made["city_side_road_2"]["Stages"] == made["city_side_road"]["Stages"]
+    assert len({m["persistentId"] for m in made.values()}) == len(made) == 3 + 5
 
 
 def test_a_city_s_furthest_side_roads_are_left_out():

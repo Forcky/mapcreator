@@ -342,6 +342,39 @@ def test_what_grows_on_a_steep_slope_is_drawn_upright():
     assert share[along < 35] == pytest.approx(1 / np.hypot(1, 0.2)) and share[along > 40].min() > 0.9
 
 
+def test_with_no_map_grass_stands_upright_on_a_steep_bank(cut_road):
+    # The Furka Pass on a computer without the map index (Dec 2026): stripes of grass down the bank's whole height.
+    frame, _ = cut_road
+    t = np.linspace(0, 1200, 120)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    sl, sr = sec.half_slopes(np.zeros(len(line.s)))
+
+    def shares(ground):
+        z = ground(line.xy[:, 0], line.xy[:, 1])
+        rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, sl, sr, ground)
+        out = {}
+        for tile, prefix, built in ((6.0, "1GRASS_V", mesh.ribbon_meshes(rb, line.s, frame)),
+                                    (10.0, "1GRASS_T", mesh.terrain_meshes(rb, 120.0, ground, frame, uv_m=10.0))):
+            steep = []
+            for m in (m for m in built if m.name.startswith(prefix)):
+                m.validate()
+                p, uv = m.positions[m.triangles].astype(float), m.uvs[m.triangles].astype(float) * tile
+                n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+                one, two = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+                size = np.linalg.norm(n, axis=1)
+                on = (size > 0.05) & (np.abs(n[:, 1]) < 0.6 * size)  # over 53 degrees
+                steep.append((np.abs(one[:, 0] * two[:, 1] - one[:, 1] * two[:, 0]) / np.maximum(size, 1e-9))[on])
+            out[prefix] = np.concatenate(steep)
+        return out
+
+    def bank(e, n):  # level to 5.5 m from the middle, then 63 degrees up to 14 m over the road
+        return 100.0 + np.clip(2.0 * (np.asarray(n, float) - N0 - 5.5), 0.0, 14.0)
+
+    for share in shares(bank).values():
+        assert len(share) and np.median(share) > 0.85  # from above, 0.45 of the face's own metres
+
+
 def test_without_a_cut_material_steep_ground_keeps_its_class(cut_road):
     frame, _ = cut_road
     t = np.linspace(0, 1200, 120)
@@ -526,6 +559,14 @@ def test_the_cut_texture_is_tileable_bare_earth_with_streaks_down_the_face():
     # Streaks: brightness changes more across the columns (along the road) than down them (up the face).
     lum = a.mean(axis=2)
     assert np.abs(np.diff(lum, axis=1)).mean() > 1.2 * np.abs(np.diff(lum, axis=0)).mean()
+
+
+def test_the_moss_on_europe_s_cuts_isn_t_drawn_out_down_the_face():
+    def drawn(name):  # how much more the brightness changes across the columns than down them
+        lum = np.asarray(textures.LIBRARY[name]()).astype(float).mean(axis=2)
+        return np.abs(np.diff(lum, axis=1)).mean() / np.abs(np.diff(lum, axis=0)).mean()
+
+    assert drawn("ground_cut_grey") < 1.15 < 1.2 < drawn("ground_cut")
 
 
 def test_the_cut_grows_no_grass_and_is_listed_with_the_bare_ground():

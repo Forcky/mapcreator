@@ -2138,7 +2138,7 @@ def australia(zone: int) -> Region:
 # The countries besides Australia, each a module here with its region in capitals, and whether the hosted service offers it.
 # A job file can ask for a road there either way. "Hosting it" in docs/new-zealand.md and docs/britain.md has what must be
 # in place for a country to be True.
-COUNTRIES = {"new_zealand": True, "britain": False, "cyprus": False, "switzerland": False, "austria": False,
+COUNTRIES = {"new_zealand": True, "britain": True, "cyprus": False, "switzerland": False, "austria": False,
              "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False,
              "germany": False, "france": False, "portugal": False, "denmark": False, "sweden": False, "estonia": False,
              "poland": False, "usa": False, "canada": False, "netherlands": False}

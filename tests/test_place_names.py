@@ -353,6 +353,26 @@ def test_the_files_are_whole_and_small_enough_for_a_phone(index):
     assert new_zealand > 60_000
 
 
+def test_britain_s_files_are_whole():
+    folder = STATIC / "vendor/osm-names-gb"
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    first, roads = index["first"], 0
+    assert first == sorted(set(first)) and all(re.fullmatch(r"[a-z0-9]+", w) for w in first)
+    assert {p.name for p in folder.iterdir()} == {f"{i:03}.json" for i in range(len(first))} | {"index.json", "LICENCE.txt"}
+    assert (folder / "index.json").stat().st_size < 1_400_000  # 270 KB compressed
+    assert "Britain" in (folder / "LICENCE.txt").read_text(encoding="utf-8")
+    for i in range(len(first)):
+        path = folder / f"{i:03}.json"
+        assert path.stat().st_size < 220_000, path.name
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for name, *found in data["roads"]:
+            roads += len(found)
+            for lon, lat, reach, *suburbs in found:
+                assert -8.7 < lon / 1e4 < 1.8 and 49.8 < lat / 1e4 < 60.9 and reach > 0, name
+                assert suburbs and max(suburbs) < len(index["suburbs"]), name
+    assert roads > 800_000
+
+
 def test_the_files_go_into_the_package_with_their_licence():
     package = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]["package-data"]
     globs = package["mapcreator.service"]

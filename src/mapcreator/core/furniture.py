@@ -9,7 +9,8 @@ cite it), the way the road markings are:
 - **Curve alignment markers** (CAMs, black chevrons on yellow) on the outside of a curve whose advisory
   speed is at least 15 km/h below the speed limit, at least three per curve so three are in view, boards
   back to back for both directions. Their spacing here is an approximation: the AS 1742.2 table isn't
-  openly published. None on unsealed road: a bend partly on gravel counts only by its sealed part.
+  openly published. Where another bend follows close, each has only what fits short of the other. None on
+  unsealed road: a bend partly on gravel counts only by its sealed part.
 - **Speed limit signs** where the limit changes along the route, and once near each layout's start, on the left
   for each direction of travel. The limit is a State road's own speed zone where one covers the route, else
   OpenStreetMap's `maxspeed` (`core.speed_zones`); a zone may differ by direction (a buffer zone before a town),
@@ -56,6 +57,14 @@ GUIDE_POST_HEIGHT_M = 1.0
 GUIDE_POST_W, GUIDE_POST_D = 0.10, 0.05
 VERGE_FALL = 0.06  # the verge falls this much per metre from the road's edge (as `roadside` assumes)
 VERGE_M = 2.0  # as `mesh.VERGE_M`
+# Beside a steep bank or drop the ground isn't where the road's edge says: on the Furka Pass boards stood wholly inside the
+# bank, others with their foot 2 m in the air (Dec 2026). A board or post then goes nearer the road, where the ground is.
+LEVEL_M = 0.3  # ground this near the height the road's edge gives is level enough
+UNEVEN_M = 0.5  # beside steep ground, the first place where it's this near will do
+NEARER_M = (1.6, 1.2, 0.8)  # where a board may go instead, metres past the road's edge
+POST_NEARER_M = (0.6, 0.45)  # and a guide post
+TOO_HIGH_M = 1.0  # nothing stands on ground further than this over the road's edge
+REACH_M = 3.0  # a sign's post reaches down to ground as far under it as this; further down, it's a bridge
 CURVATURE_SMOOTH_M = 20.0
 
 CAM_SPEED_DROP_KMH = 15.0  # a curve gets CAMs when its advisory speed is at least this far below the limit
@@ -348,7 +357,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
               floodways=(), posted=None, ramps=None, legs=None, humps=(), no_posts=None,
-              rules: RoadRules = AUSTRALIA) -> tuple[list[Mesh], dict, Atlas]:
+              rules: RoadRules = AUSTRALIA, ground=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -359,7 +368,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     signs as mapped). `mouth_l`/`mouth_r` are side roads' mouths on that side (`core.junctions.masks`): nothing
     stands in one. A guide post due in a mouth goes up just past it, a CAM there is left out, and a speed sign moves
     to the nearest station clear of it. Left is left of the direction the stations run (the forward layout).
-    `no_cams`: stations where no CAM stands on either side, the route's arc of a roundabout (`core.roundabouts`):
+    `no_cams`: stations where no CAM stands on either side (counted as `cams_ruled_out`): a road with no centre line in
+    some countries (`road_rules`), and the route's arc of a roundabout (`core.roundabouts`):
     nothing on a ring points the way to go. Guide posts there stand as anywhere.
     `kerbs` (`core.kerbs.Kerbs`): on a kerbed town stretch there are no guide posts (Q10), and CAMs and speed signs
     stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face. `ramps`: the ground the pram ramps on those
@@ -373,6 +383,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `legs`: {"L", "R"}, half way to another leg of the route beside the road (`core.own_legs.half_way`), or None: in the
     narrow median between them everything stands short of half way, not on the other leg's road.
     `rules`: the country's own marker posts and speed signs. `no_posts`: the stations of roads that have no posts there.
+    `ground`: the height of the ground as built at points (e, n), NaN where there's none, or None: guide posts, CAMs and
+    speed signs then stand on it beside steep banks and drops (counted under `steep`), not at the height the road's edge
+    gives.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -381,7 +394,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         "R": np.zeros(n, bool) if mouth_r is None else np.asarray(mouth_r, bool)}
     in_mouth = {"posts_moved": 0, "cams_left_out": 0, "signs_moved": 0}
     on_paths, kerb_posts = [0], [0]
-    on_rings = 0
+    ruled_out = 0
     k = uniform_filter1d(np.asarray(curvature, dtype=float), max(int(CURVATURE_SMOOTH_M / step), 1), mode="nearest")
     radius = 1.0 / np.maximum(np.abs(k), 1e-6)
     tangent = np.column_stack([np.cos(heading), np.sin(heading)])
@@ -428,6 +441,42 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         e, nn = xy[i] + left[i] * (sign[side] * off)
         return e, nn, h
 
+    steep = {"nearer": 0, "left_out": 0}
+
+    def stand(i, side, beyond, nearer, wide=0.0, clear=np.inf, aside=aside):
+        """Region (e, n), height and foot of something `wide` metres across that's due `beyond` metres past the edge: where
+        `point` says, or where the ground as built is steep, at the first of the places `nearer` the road where it isn't,
+        else the least uneven one. It stands on ground that's higher than the road's edge gives, and keeps its height
+        over ground that's lower (its foot is down there). `clear`: how far over its foot the ground beside it may reach.
+        None where the ground is too high everywhere."""
+        e, nn, h = point(i, side, beyond, aside)
+        if ground is None or kerbed(i, side):
+            return e, nn, h, h
+        out = left[i] * sign[side]
+        due, best, found = (e, nn, h, h), None, False
+        for k, at in enumerate((beyond, *(b for b in nearer if b < beyond))):
+            if k:
+                e, nn, h = point(i, side, at, aside)
+            under, beside = (float(v) for v in ground(*(np.array([e, nn]) + np.outer([0.0, wide / 2], out)).T))
+            if not np.isfinite(under) or h - under > REACH_M:  # no ground, or a bridge's far below
+                continue
+            found = True
+            off = under - h
+            fits = not (np.isfinite(beside) and beside > max(under, h) + clear)
+            if fits and abs(off) <= (UNEVEN_M if k else LEVEL_M):
+                best = (abs(off), k, e, nn, h, under)
+                break
+            if fits and off <= TOO_HIGH_M and (best is None or abs(off) < best[0]):
+                best = (abs(off), k, e, nn, h, under)
+        if not found:
+            return due
+        if best is None:
+            steep["left_out"] += 1
+            return None
+        off, k, e, nn, h, under = best
+        steep["nearer"] += k > 0
+        return (e, nn, h, h) if off <= LEVEL_M else (e, nn, max(h, under), under)
+
     ramp_moves = {"moved": 0, "left_out": 0}
 
     def off_ramps(i, side, taken=(), blocked=None) -> int | None:
@@ -462,18 +511,12 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     tight &= ~gravel
     # Each bend on its own: an S-bend's two halves have their outsides on opposite sides.
     bends = [(i0, i1, True) for i0, i1 in _runs(tight & (k > 0))] + [(i0, i1, False) for i0, i1 in _runs(tight & (k < 0))]
-    for i0, i1, turn_left in sorted(bends):
-        if s[i1] - s[i0] < CAM_MIN_CURVE_M:
-            continue
+    bends = [b for b in sorted(bends) if s[b[1]] - s[b[0]] >= CAM_MIN_CURVE_M]
+    for bend, (i0, i1, turn_left) in enumerate(bends):
         side = "R" if turn_left else "L"  # turning left, the outside is on the right
         r_min = float(radius[i0:i1 + 1].min())
         gap = min(max(CAM_SPACING_FACTOR * _spacing(r_min, True), 12.0), 40.0)
-        lead = gap  # one marker before and after the curve itself, so three are in view on the way in
-        stations = np.arange(s[i0] - lead, s[i1] + lead + 0.1, gap)
-        if len(stations) < CAM_MIN:
-            stations = np.linspace(s[i0] - lead, s[i1] + lead, CAM_MIN)
-        elif len(stations) > CAM_MAX:
-            stations = np.linspace(s[i0] - lead, s[i1] + lead, CAM_MAX)
+        stations = _cam_stations(s, bends, bend, gap)
         idx = np.clip(np.searchsorted(s, stations), 0, n - 1)
         cam_zone[side][max(idx[0] - 1, 0):idx[-1] + 2] = True
         for i in np.unique(idx[~gravel[idx]]):
@@ -481,15 +524,19 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
                 in_mouth["cams_left_out"] += 1
                 continue
             if no_cams is not None and no_cams[i]:
-                on_rings += 1
+                ruled_out += 1
                 continue
             i = off_ramps(i, side, taken=idx, blocked=gravel | no_cams if no_cams is not None else gravel)
             if i is None:
                 continue
-            e, nn, h = point(i, side, CAM_OFFSET_M)
+            spot = stand(i, side, CAM_OFFSET_M, NEARER_M, CAM_BOARD[0], CAM_BOTTOM_M)
+            if spot is None:
+                continue
+            e, nn, h, foot = spot
             builder.sign(e, nn, h, tangent[i], CAM_BOARD, CAM_BOTTOM_M,
                          front="cam_left" if turn_left else "cam_right",  # seen by forward traffic
-                         back="cam_right" if turn_left else "cam_left")  # the same curve turns the other way
+                         back="cam_right" if turn_left else "cam_left",  # the same curve turns the other way
+                         foot=foot)
             cams += 1
         curves += 1
 
@@ -518,7 +565,11 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             if kerbed(i, side):  # a kerbed town street has no guide posts
                 kerb_posts[0] += 1
                 continue
-            e, nn, h = point(i, side, post_offset(i, side), aside=None)
+            spot = stand(i, side, post_offset(i, side), POST_NEARER_M, aside=None)
+            if spot is None:
+                continue
+            e, nn, h, foot = spot
+            h = foot if h - foot <= UNEVEN_M else h  # it goes down with the ground, not down a bridge's side
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
             seen = (rules.post_left, rules.post_right)
             builder.guide_post(e, nn, h, tangent[i], *(seen if side == "L" else seen[::-1]), rules.post_height_m,
@@ -552,19 +603,22 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         if i is None:
             continue
         standing[side].append(float(s[i]))
-        e, nn, h = point(i, side, SIGN_OFFSET_M)
+        spot = stand(i, side, SIGN_OFFSET_M, NEARER_M, rules.disc_m or board[0], SIGN_BOTTOM_M)
+        e, nn, h, foot = spot if spot is not None else (*point(i, side, SIGN_OFFSET_M), None)
         sign_posts.append((float(e), float(nn)))
         if rules.disc_m:
-            builder.disc(e, nn, h, tangent[i] * facing, rules.disc_m, SIGN_BOTTOM_M, face)
+            builder.disc(e, nn, h, tangent[i] * facing, rules.disc_m, SIGN_BOTTOM_M, face, foot=foot)
         else:
             builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
-                         back="metal", back_reflects=False)
+                         back="metal", back_reflects=False, foot=foot)
         signs += 1
     flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
     hump_signs = _hump_signs(humps, np.asarray(s, float), tangent, mouths, standing, point, builder)
     meshes = builder.meshes(frame)
     stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known,
-             "sign_posts": sign_posts}
+             "sign_posts": sign_posts, "boards": builder.boards}
+    if ground is not None:
+        stats["steep"] = steep
     if posted is not None:
         stats["made_up_speed_signs"] = [(i, int(facing), int(face.removeprefix("speed_")))
                                         for i, _, face, facing, _ in made_up]
@@ -575,7 +629,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     if mouths is not None:
         stats["side_road_mouths"] = in_mouth
     if no_cams is not None:
-        stats["cams_left_off_roundabouts"] = on_rings
+        stats["cams_ruled_out"] = ruled_out
     if kerbs is not None:
         stats["kerbed"] = {"guide_posts_left_out": kerb_posts[0], "on_footpath": on_paths[0]}
     if ramps is not None:
@@ -644,6 +698,25 @@ def _hump_signs(humps, s, tangent, mouths, standing, point, builder) -> int:
     return count
 
 
+def _cam_stations(s: np.ndarray, bends: list[tuple[int, int, bool]], bend: int, gap: float) -> np.ndarray:
+    """Where along the road the markers of one of the `bends` (first and last station, and whether it turns left) go, `gap`
+    metres apart: one before and one after the curve itself as well, so three are in view on the way in. Where the next
+    bend is near, they end half a gap short of the middle between the two. Else each bend's stood among the other's: on
+    the other side of the road and pointing the other way where it turns the other way (Schauinsland and Trollstigen, Dec
+    2026), or a metre or two apart where it doesn't."""
+    i0, i1, _ = bends[bend]
+    start, end = s[i0] - gap, s[i1] + gap
+    if bend:
+        start = max(start, (s[bends[bend - 1][1]] + s[i0] + gap) / 2)
+    if bend + 1 < len(bends):
+        end = min(end, (s[i1] + s[bends[bend + 1][0]] - gap) / 2)
+    if end - start < s[i1] - s[i0] + 2 * gap - 1e-6:  # no room for all
+        fit = int(max(end - start, 0.0) / gap) + 1
+        return np.linspace(start, end, min(fit, CAM_MAX)) if fit > 1 else np.array([(start + end) / 2])
+    stations = np.arange(start, end + 0.1, gap)
+    return stations if CAM_MIN <= len(stations) <= CAM_MAX else np.linspace(start, end, min(max(len(stations), CAM_MIN), CAM_MAX))
+
+
 def _clear_station(i: int, blocked: np.ndarray) -> int:
     """The station nearest `i` that isn't `blocked` (`i` itself if nothing is clear)."""
     clear = np.flatnonzero(~blocked)
@@ -661,6 +734,7 @@ class _Builder:
 
     def __init__(self, tex: Atlas):
         self.tex = tex
+        self.boards = []  # (e, n, half its width) of each board, for what must stand clear of them
         # positions, normals, uvs, triangles
         self.parts = {m: ([], [], [], []) for m in (MATERIAL, REFLECTOR_MATERIAL, YELLOW_REFLECTOR_MATERIAL,
                                                 RETRO_MATERIAL)}
@@ -711,13 +785,19 @@ class _Builder:
             self._quad([c + sx + lo, c - sx + lo, c - sx + hi, c + sx + hi], a * facing, cell,
                        YELLOW_REFLECTOR_MATERIAL if cell == "reflector_yellow" else REFLECTOR_MATERIAL)
 
-    def sign(self, e, n, h, along, board, bottom, front, back, back_reflects=True):
-        """A board on a post, its face towards the traffic coming along `along`, and the other face behind it.
-        The face is retroreflective, and so is the back when it's a board too (a CAM's)."""
+    def sign(self, e, n, h, along, board, bottom, front, back, back_reflects=True, foot=None):
+        """A board on a post, its face towards the traffic coming along `along`, and `back` behind it. The face is
+        retroreflective, and so is the back when it's a face too (a CAM's): then that's a second board, on the post's other
+        side. One board alone had the post in front of its back, over half the arrow (Dec 2026). `foot`: the ground under
+        it, where that's lower than `h`."""
         w, hgt = board
-        self._box(e, n, h - 0.4, h + bottom + hgt * 0.5, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
+        self.boards.append((float(e), float(n), w / 2))
+        self._box(e, n, min(h, h if foot is None else foot) - 0.4, h + bottom + hgt * 0.5, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
         self._box(e - along[0] * 0.05, n - along[1] * 0.05, h + bottom, h + bottom + hgt, along, w, 0.02,
-                  (front, back, "metal"), (RETRO_MATERIAL, RETRO_MATERIAL if back_reflects else MATERIAL))
+                  (front, "metal" if back_reflects else back, "metal"), (RETRO_MATERIAL, MATERIAL))
+        if back_reflects:
+            self._box(e + along[0] * 0.05, n + along[1] * 0.05, h + bottom, h + bottom + hgt, along, w, 0.02,
+                      ("metal", back, "metal"), (MATERIAL, RETRO_MATERIAL))
 
     def diamond(self, e, n, h, along, side, bottom, front):
         """A square board on its corner, on a post, its face towards the traffic coming along `along`."""
@@ -731,11 +811,12 @@ class _Builder:
             right = x * facing
             self._quad([c - up, c + right, c + up, c - right], a * facing, cell, material, diamond=True)
 
-    def disc(self, e, n, h, along, across, bottom, front):
+    def disc(self, e, n, h, along, across, bottom, front, foot=None):
         """A round board on a post, its face towards the traffic coming along `along`: DISC_SIDES sides, cut into quads
-        across it, over the round face that fills its atlas cell."""
+        across it, over the round face that fills its atlas cell. `foot` as in `sign`."""
         r = across / 2
-        self._box(e, n, h - 0.4, h + bottom + r, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
+        self.boards.append((float(e), float(n), r))
+        self._box(e, n, min(h, h if foot is None else foot) - 0.4, h + bottom + r, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
         a = np.array([along[0], along[1], 0.0])
         x = np.array([-along[1], along[0], 0.0])  # to the left of the traffic that reads it
         turn = np.arange(DISC_SIDES) * 2 * np.pi / DISC_SIDES
