@@ -233,13 +233,14 @@ def seam_for(start_m: float, length: float) -> float:
 
 
 def tagged(runs: list[dict], facts: dict) -> list[dict]:
-    """The route's runs with the venue's own width and name on its raceways, where OSM gives none."""
+    """The route's runs with the venue's own width and name on its raceways, where OSM gives none. A width that says
+    `over_osm` counts where OSM has one too: a hollow bank is built as wide as its middle, that a flat road can follow."""
     out = []
     for r in runs:
         tags = dict(r["tags"])
         if tags.get("highway") == RACEWAY:
-            if "width" in facts:
-                tags.setdefault("width", f"{facts['width']['value_m']:g}")
+            if "width" in facts and ("width" not in tags or facts["width"].get("over_osm")):
+                tags["width"] = f"{facts['width']['value_m']:g}"
             if "name" in facts:
                 tags.setdefault("name", facts["name"]["value"])
         out.append({**r, "tags": tags})
@@ -300,8 +301,9 @@ def on_the_bank(route: osm_graph.Route, facts: dict, region, settings: Settings)
     dem.load_corridor(route.xy, bank_core.REACH_M)
     if getattr(dem, "resolution_m", 2.0) > section.RACE_READ_ACROSS_M:
         return route
-    usual = (facts.get("width") or {}).get("value_m")
-    widths = [section.width_from_tags(t)[0] if "width" in t or not usual else usual
+    own = facts.get("width") or {}
+    usual = own.get("value_m")
+    widths = [section.width_from_tags(t)[0] if ("width" in t and not own.get("over_osm")) or not usual else usual
               for t in (route.ways[int(w)]["tags"] for w in route.seg_way)]
     xy, seg = bank_core.fit(route.xy, dem.sample, float(np.median(widths)) / 2)
     return osm_graph.Route(xy=xy, seg_way=route.seg_way[seg].copy(), ways=route.ways, retraced_m=route.retraced_m)

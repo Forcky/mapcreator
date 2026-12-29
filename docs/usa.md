@@ -54,10 +54,11 @@ Forty-eight are in the catalogue by name (`providers/venues/catalogue.py`, `docs
 | South | Circuit of the Americas (5.50 km, and its short course), Road Atlanta (4.09 km, with the motorcycles' and the short course), Barber (3.72 km), Sebring (5.86 km), Daytona's road course (5.72 km), NOLA (4.44 km) and Carolina Motorsports Park (3.67 km) |
 | East | Watkins Glen (5.47 km, and the short course), Virginia International Raceway (5.26 km), Lime Rock (2.37 km, and by either chicane), Summit Point's main circuit (3.22 km) and Shenandoah (3.38 km), New Jersey's Thunderbolt (3.50 km) and Lightning (3.00 km), and New Hampshire's road course (2.58 km) |
 | Ovals | Daytona (4.01 km), Talladega (4.30 km), Indianapolis (4.07 km), Pocono (4.06 km), Michigan (3.24 km), Charlotte, Texas, Las Vegas, Kansas and Homestead-Miami (2.36 to 2.48 km), Darlington (2.10 km), Gateway (2.04 km), New Hampshire, Phoenix and Dover (1.66 km), Iowa (1.43 km), Richmond (1.18 km), Bristol (0.85 km) and Martinsville (0.83 km) |
+| Hillclimb | Mount Washington's Auto Road (12.0 km, up 1,430 m) |
 
 **The ovals' banking is read from the ground.** The 1 m heights show it as it's published: 31 degrees at Daytona with 18 on the front straight, 33 at Talladega, 26 to 28 at Bristol. `docs/race-tracks.md` ("Banking") says how the road is kept to the middle of it. How wide each is was read from them too. The concrete wall and fence round the outside are ours, a metre from the road's edge.
 
-Left out so far: Atlanta's oval (rebuilt steeper in 2022, and the heights are from before), Thompson's road course (its one-way arrows in OpenStreetMap disagree), Palmer (a gap in its lap there), Pittsburgh (closed), Blackhawk Farms (its pieces don't close into the published lap), Buttonwillow (not looked at closely yet), and the hillclimbs: Pikes Peak has no 1 m heights over part of its road.
+Left out so far: Atlanta's oval (rebuilt steeper in 2022, and the heights are from before), Thompson's road course (its one-way arrows in OpenStreetMap disagree), Palmer (a gap in its lap there), Pittsburgh (closed), Blackhawk Farms (its pieces don't close into the published lap), Buttonwillow (not looked at closely yet), and the Pikes Peak hillclimb (no 1 m heights over part of its road).
 
 Where OpenStreetMap doesn't say which way a lap goes: Willow Springs' is matched to the operator's description of its bends, Chuckwalla is driven both ways, and nothing found settles NOLA's and Lightning's.
 

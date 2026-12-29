@@ -886,3 +886,12 @@ def test_a_hillclimb_on_a_public_road_is_named_for_the_climb():
         assert track_stage._title(runs, "x", None, points) == "Huntley Hillclimb"
     moved = [Waypoint(lon=climb.waypoints[0].lon + 1e-4, lat=climb.waypoints[0].lat), *climb.waypoints[1:]]
     assert track_stage._title(runs, "x", None, moved) == "Avondale Road", "any other stretch is that road"
+
+
+def test_a_venues_width_gives_way_to_the_mapped_one_unless_it_says_not_to():
+    runs = [{"tags": {"highway": "raceway", "width": "20"}}, {"tags": {"highway": "raceway"}},
+            {"tags": {"highway": "service"}}]
+    said = race_track.tagged(runs, {"width": {"value_m": 14}})
+    assert [r["tags"].get("width") for r in said] == ["20", "14", None]
+    own = race_track.tagged(runs, {"width": {"value_m": 14, "over_osm": True}})  # a hollow bank: only its middle is built
+    assert [r["tags"].get("width") for r in own] == ["14", "14", None]

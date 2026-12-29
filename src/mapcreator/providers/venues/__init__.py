@@ -135,6 +135,8 @@ ROAD_CIRCUITS = {
                         75945244, 36782547, 383699482, 37600655, 37600686, 109924802, 109891643, 1417558584,
                         1333332513, 806259197, 817638970, 88874635, 1054161621, 88510629, 813421063, 813421060,
                         818617498}),
+    # Rouen-Les-Essarts, France: the first lap, of 1950 to 1954, 5.1 km on today's roads.
+    1274792915: frozenset({1274792915, 1159328744, 34543345, 1236840707, 218368598, 218368599, 1571165557}),
 }
 
 # A place's other laps: each shares road with the track that's named for its longest way, but goes round without that
@@ -199,6 +201,9 @@ HILLCLIMBS: dict[int, tuple[int, ...]] = {
     377112802: (852343297, 377112802),
     # Goodwood House, West Sussex, England: the estate's drives that the Festival of Speed runs on.
     61093898: (36834888, 61093898),
+    # Mount Washington, New Hampshire: the Auto Road from the toll house to the car park at the summit.
+    1211919720: (290550832, 1211919720, 1211919721, 1211919723, 1211919719, 828959300, 962675648, 962675647, 1322664023,
+                 828959301, 828959299, 18848737, 1063340734),
 }
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
