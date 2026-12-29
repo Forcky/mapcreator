@@ -56,6 +56,15 @@ def test_part_of_a_way_goes_on_along_another_and_each_road_has_its_own_id():
     assert set(found) == {(11, 12), (11, 12, 13)} and len(set(found.values())) == 2
 
 
+def test_a_link_can_end_on_a_way_the_loop_drives_the_end_of():
+    # North goes on along the loop to its corner, so the loop drives its last stretch. The rest of it is the link's.
+    north = way(12, [3, 4, 5, 6], [[430, 100], [430, 230], [380, 300], [200, 300]], role="circuit")
+    [link] = chained(SOUTH, north, named=[[11, 12]])
+    assert link["pieces"] == [11, 12] and [m["node"] for m in link["meets"]] == [1, 5]
+    alone = way(12, [5, 6], [[380, 300], [200, 300]], role="circuit")
+    assert chained(alone, named=[[12]]) == []  # the loop itself
+
+
 def test_the_facts_name_a_link_by_its_ways_and_are_served_first():
     links = chained(SOUTH, NORTH, WEST, named=[[13, 12, 11]])
     assert links[0]["pieces"] == [11, 12, 13]

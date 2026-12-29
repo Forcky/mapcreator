@@ -41,10 +41,12 @@ def main() -> int:
     # The catalogue reads the file this writes, which may not be there yet.
     if not OUT.exists():
         sys.modules["mapcreator.providers.venues.laps"] = types.SimpleNamespace(LAPS={})
-    from mapcreator import config
+    from mapcreator import config, regions
     from mapcreator.providers.venues.catalogue import EVERY, LAPS
     from mapcreator.service.routing import DevRouter
 
+    # Tracks wait in the catalogue for their country to open: here they all have.
+    regions.COUNTRIES.update(dict.fromkeys(regions.COUNTRIES, True))
     router = DevRouter(dataclasses.replace(config.load(), osm_index=str(args.index)))
     lines = [HEAD, "LAPS = {\n"]
     for track in EVERY:

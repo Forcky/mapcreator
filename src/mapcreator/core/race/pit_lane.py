@@ -84,6 +84,7 @@ LEAD_M = 200.0  # of racing line before the entry and past the exit in pit_lane.
 LEAVE_M = 25.0  # the AI starts to turn off this far before the lane's first point
 ON_LANE_M = 15.0  # and is on the drive line this far down it; the same before the exit
 REJOIN_M = 70.0  # back on the racing line this far past the exit: both tracks' rules keep a car to its side for ~75 m
+WIDE_M = 1.5  # further off the racing line than the lane's own end by this, the way to or from it is redrawn (estimate)
 AI_SMOOTH_M = 5.0
 
 BOARD_M, BOARD_BOTTOM_M, POST_M = 0.6, 1.2, 0.08
@@ -174,10 +175,10 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
     share a point and never against a one-way piece, from the circuit back to the circuit. Of several (a second pit
     lane, an exit for motorcycles alone) the one the start line is beside, then the cars', then the longest. None where
     the ways don't make one line and none of them comes back to the circuit."""
-    pieces = _pieces(ways)
+    route = Line(loop_xy)
+    pieces = _pieces(ways, route)
     if not pieces:
         return None
-    route = Line(loop_xy)
     paths = []
 
     def go(path, nodes):
@@ -209,9 +210,10 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
     return best[1] if best is not None and (best[0][0] == 2 or best[2] == len(whole)) else None
 
 
-def _pieces(ways: list[dict]) -> list[tuple[int, int, np.ndarray, bool]]:
+def _pieces(ways: list[dict], route: Line) -> list[tuple[int, int, np.ndarray, bool]]:
     """The ways cut where another one's end meets them: (from, to, xy, for motorcycles alone), each way it may be
-    driven. A place where ends lie within GAP_M is one number."""
+    driven. A place where ends lie within GAP_M is one number. A way with an end off the circuit is cut where it first
+    meets the circuit, too: Anglesey's pit lane begins on another circuit and crosses this one."""
     lines = [(np.asarray(w["xy"], dtype=float), w.get("tags") or {}) for w in ways if len(w["xy"]) > 1]
     if not lines:
         return []
@@ -225,6 +227,10 @@ def _pieces(ways: list[dict]) -> list[tuple[int, int, np.ndarray, bool]]:
         return len(places) - 1
 
     ends = [place(xy[i]) for xy, _ in lines for i in (0, -1)]
+    for xy, _ in lines:
+        off = np.abs(route.locate(*xy.T)[1])
+        on = np.flatnonzero(off <= GAP_M)
+        ends += [place(xy[on[i]]) for i in (0, -1) if len(on) and off[i] > MEETS_M]
     out = []
     for k, (xy, tags) in enumerate(lines):
         near = np.array([[np.hypot(*(p - places[e])) <= GAP_M for p in xy[1:-1]] for e in sorted(set(ends))])
@@ -628,7 +634,23 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
         return ((2 * u**3 - 3 * u**2 + 1) * p0 + (u**3 - 2 * u**2 + u) * v0 + (3 * u**2 - 2 * u**3) * p1
                 + (u**3 - u**2) * v1)
 
-    raw = Line(np.vstack([before, bridge(before, on), on, bridge(on, after), after]))
+    def joined(p, q, leaving):
+        """`bridge`. Where that swings wide of a bend, the lane to its very end, then along the racing line, closing on
+        it evenly: past Cadwell Park's pits the Club Circuit turns back on itself, and the bridge ran up the bank
+        outside the hairpin."""
+        out = bridge(p, q)
+        if np.abs(ring.locate(*out.T)[1]).max() <= np.abs(ring.locate(*on[[-1 if leaving else 0]].T)[1])[0] + WIDE_M:
+            return out
+        rest = drive.at(np.arange(0.0, ON_LANE_M, 1.0) if not leaving else
+                        np.arange(drive.length - ON_LANE_M, drive.length + 0.5, 1.0))
+        d, off = (float(x[0]) for x in ring.locate(*drive.xy[[-1 if leaving else 0]].T))
+        far = REJOIN_M if leaving else -LEAVE_M
+        u = np.linspace(0.0, 1.0, int(abs(far)) + 1)[1:-1]
+        t = (d + u * far) % ring.length
+        out = ring.at(t) + ring.normal(t) * (off * (1 - u * u * (3 - 2 * u)))[:, None]
+        return np.vstack([rest, out] if leaving else [out[::-1], rest])
+
+    raw = Line(np.vstack([before, joined(before, on, False), on, joined(on, after, True), after]))
     # Smoothed, but for its ends, which lie on the racing line.
     smooth = gaussian_filter1d(raw.xy, AI_SMOOTH_M, axis=0, mode="nearest")
     hold = np.clip((np.minimum(raw.t, raw.length - raw.t) - 20.0) / 20.0, 0.0, 1.0)[:, None]

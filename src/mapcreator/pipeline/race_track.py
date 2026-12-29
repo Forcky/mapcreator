@@ -358,7 +358,7 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
     named = [f["ways"] for f in facts.get("layouts") or [] if "ways" in f]
     links = {f["way"] for f in facts.get("layouts") or [] if "way" in f}.union(*named)
     kart = bool(facts.get("karts")) or any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
-    ways, nodes = [], {}
+    ways, nodes, part_driven = [], {}, []  # `part_driven`: ways of the lap whose other end belongs to a link the facts name
     way = circuit_way(route)
     seen = set(venues.gone(way)) if way is not None else set()
     for data in found:
@@ -381,8 +381,10 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
             ways.append({"id": e["id"], "role": role, "tags": tags, "xy": xy.tolist(),
                          "meets": [] if role == "circuit" else meets})
             nodes[e["id"]] = e["nodes"]
-    return ways + race_links.chained([w for w in ways if w["role"] in ("link", "raceway") and _raced(w["tags"], kart)],
-                                     nodes, route.xy, named)
+            if role == "circuit" and any(e["id"] in ids for ids in named):
+                part_driven.append(ways[-1] | {"meets": meets})
+    return ways + race_links.chained([w for w in ways if w["role"] in ("link", "raceway") and _raced(w["tags"], kart)]
+                                     + part_driven, nodes, route.xy, named)
 
 
 def _raced(tags: dict, kart: bool) -> bool:
