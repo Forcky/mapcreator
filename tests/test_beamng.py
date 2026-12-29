@@ -575,7 +575,11 @@ def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coar
                 assert (above > 0).mean() > 0.8 and above.min() > -2
     assert min(over.values()) > 1000
     roads = [o for o in check.objects(root) if o["class"] == "DecalRoad" and o["name"].startswith("road_")]
+    land = beamng_level.Land(grid, {}, z, [], z, z, {"1GRASS_T0": np.ones(1, bool)}, np.zeros(0), np.zeros(z.shape, bool), z)
     assert roads and all(o["overObjects"] for o in roads)  # drawn on the ground laid over the terrain too
+    nodes = np.array(roads[0]["nodes"])
+    land.covered[tuple(((nodes[0, :2] - (grid.x0, grid.y0)) // grid.cell).astype(int)[::-1])] = True
+    assert beamng_level._over_a_mesh(land, nodes[:, :2], 6.0) and not beamng_level._over_a_mesh(land, nodes[:, :2] + 200, 6.0)
 
 
 def test_height_data_coarser_than_the_ground_is_read_no_finer_than_it_is():
@@ -651,6 +655,8 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     assert sum(o["class"] == "DecalRoad" for o in objects) > 1
     geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
     assert geo["features"] and all(f["properties"]["license"] == "ODbL-1.0" for f in geo["features"])
+    # A side road's width is what its points say. Measured on ground that rises on both sides, it has no end.
+    assert {o["useSubdivisions"] for o in objects if o["name"].startswith("road_")} == {False} and route["useSubdivisions"]
     sides = [o["nodes"][0][3] for o in objects if o["name"].startswith("road_")]
     assert sides == [f["properties"]["width_m"] for f in geo["features"]]
 
@@ -1711,11 +1717,11 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     Path(f"{other}.asset.json").unlink()
     path = root / "main/MissionGroup/roads/items.level.json"
     road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone", "speedLimit": 13.9, "oneWay": True, "lanesRight": 1}
-    path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n" + json.dumps(road | {"name": "road_1_0"}) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
     for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
                   f"{other.name}.asset.json, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
-                  "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "two materials are called the_block_texture_set"):
+                  "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "DecalRoad road_1_0 has its width measured", "two materials are called the_block_texture_set"):
         assert words in found
