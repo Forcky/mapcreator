@@ -201,7 +201,8 @@ HEATH_GREENS = ((85.0, 108.0, 67.0), (101.0, 120.0, 83.0), (69.0, 92.0, 53.0))  
 # reads right in game: darker leaves went near black and blue with the sky's light.
 BUSH_LEAVES = (((90.0, 106.0, 62.0), (0.04, 0.012)), ((74.0, 100.0, 54.0), (0.046, 0.022)))
 BUSH_LEAVES_A_STEP = (8, 5)
-GORSE_GREEN, GORSE_FLOWER = (82.0, 106.0, 52.0), (214, 174, 30)  # at (58, 82, 40) it was near black in game
+# At (58, 82, 40) it was near black in game, and at (82, 106, 52) half as bright as the ground it stood on.
+GORSE_GREEN, GORSE_FLOWER = (114.0, 138.0, 72.0), (224, 184, 40)
 
 
 def _bush(rng: np.random.Generator, gorse: bool) -> Image.Image:
@@ -218,7 +219,7 @@ def _bush(rng: np.random.Generator, gorse: bool) -> Image.Image:
         length = size * rng.uniform(0.5, 0.9) / steps
         base = np.array(GORSE_GREEN if gorse else HEATH_GREENS[int(rng.integers(len(HEATH_GREENS)))])
         shade = rng.uniform(0.75, 1.2)
-        bloom = gorse and rng.random() < 0.4
+        bloom = gorse and rng.random() < 0.6
         for k in range(steps):
             nx = float(np.clip(x + np.cos(a) * length, 0.05 * size, 0.95 * size))
             ny = max(y + np.sin(a) * length, 0.04 * size)

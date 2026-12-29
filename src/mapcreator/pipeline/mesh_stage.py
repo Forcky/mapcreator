@@ -2860,7 +2860,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     look = gmap.look if gmap is not None else grass.TASMANIA
     if gmap is not None:
         aside = TOWN_ASIDE_M * normals(c["heading"])[::10]
-        look = grass.in_town(look, gmap.classes(np.vstack([c["xy"][::10] + aside, c["xy"][::10] - aside])))
+        beside = list(gmap.classes(np.vstack([c["xy"][::10] + aside, c["xy"][::10] - aside])))
+        look = grass.on_moor(grass.in_town(look, beside), beside)
     scene = Scene(
         frame=frame,
         meshes=meshes,
