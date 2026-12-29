@@ -924,7 +924,7 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
 
 def _layout_roads(level: Level, route: Route, ways: list[beamng_track.Way], material: str) -> tuple[list[dict], list[float]]:
     """The stretches of road that a race track's other layouts have to themselves, as the game's cars know them, and where along
-    the main lap (m) they leave it and join it. One that two layouts share is there once."""
+    the main lap (m) they leave it and join it. One that two layouts share is there once, and open both ways if they drive it so."""
     lap = shapely.LineString(route.xy).simplify(0.05)
     known, out, joins = [lap], [], []
     for way in (w for w in ways if w.road is not None):
@@ -949,7 +949,9 @@ def _layout_roads(level: Level, route: Route, ways: list[beamng_track.Way], mate
             out.append(_decal_road(level, f"route_layout_{len(out) + 1}", xy[i], part[i, 2], np.round(part[i, 3] + part[i, 4], 1), material, 1.0,
                                    lanes=(1, 0), over_objects=True, priority=1))
             known.append(shapely.LineString(xy))
-    return out, joins
+    laps = [w.road[:-1, :2] for w in ways if w.road is not None]
+    return [o | ({"lanesRight": 1, "oneWay": False} if any(_against(line, lap) for lap in laps) else {})
+            for o, line in zip(out, known[1:], strict=True)], joins
 
 
 def _named(work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str, shapely.LineString, float]]) -> list[street_names.Street]:
@@ -1134,8 +1136,7 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
     out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
     layouts, at = _layout_roads(level, roads[0].route, roads[0].ways, unseen)
     joins[0] += at
-    mains = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")]
-    out = mains + [o | {k: mains[0][k] for k in ("lanesLeft", "lanesRight", "oneWay")} for o in layouts] + out
+    out = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")] + layouts + out
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
     return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets)),
             _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")]))
@@ -1450,7 +1451,7 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
     made, pictures, when = 0, _pictures(picture), int(time.time())
     for way in (w for w in ways if len(w.grid) > 1):
         road = route.of(way)
-        if way.road is not None and _against(road, route):
+        if way.road is not None and _against(shapely.LineString(route.xy), road.xy):
             continue
         back = road.backwards(way)
         onward, whole = -1 if back else 1, float(road.s[-1])
@@ -1487,10 +1488,10 @@ def _apart(road: Route, main: Route) -> list[tuple[float, float]]:
     return [(float(road.s[(a + first) % len(apart)]), float(road.s[(b + first) % len(apart)])) for a, b in edge if b - a >= LAYOUT_LEAST_M]
 
 
-def _against(road: Route, main: Route) -> bool:
-    """Whether a layout's own road takes a stretch of the main lap the other way."""
-    far, near = cKDTree(main.xy).query(road.xy)
-    return int(((far < LAYOUT_APART_M) & (np.einsum("ij,ij->i", road.ahead, main.ahead[near]) < -0.5)).sum()) >= LAYOUT_LEAST_M
+def _against(line: shapely.LineString, xy: np.ndarray) -> bool:
+    """Whether a lap, a place a metre, takes a stretch of a line the other way."""
+    on = xy[shapely.distance(line, shapely.points(xy)) < LAYOUT_APART_M]
+    return int((np.diff(shapely.line_locate_point(line, shapely.points(on))) < 0).sum()) >= LAYOUT_LEAST_M
 
 
 def _on_each(along: np.ndarray, stretches: list[tuple[float, float]]) -> np.ndarray:

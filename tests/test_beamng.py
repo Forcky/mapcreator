@@ -769,7 +769,9 @@ def test_a_race_track_s_other_layout_has_a_race_on_a_road_of_its_own(tmp_path):
     link, bends = (np.array(r["nodes"]) for r in roads)
     assert np.abs(link[[0, -1], :2] - [(100, 0), (100, 100)]).max() < 12 and np.abs(link[[0, -1], 1] - (0, 100)).max() < 0.1  # both ends on the lap
     assert 135 < link[:, 0].max() < 151 and bends[:, 1].max() > 5.4 and len(joins) == 4
-    assert {(r["lanesLeft"], r["lanesRight"]) for r in roads} == {(1, 0)}
+    assert {(r["lanesLeft"], r["lanesRight"], r["oneWay"]) for r in roads} == {(1, 0, True)}
+    turned = beamng_level._layout_roads(made, main, ways, "unseen")[0]  # with one that drives both the other way
+    assert len(turned) == 2 and {(r["lanesLeft"], r["lanesRight"], r["oneWay"]) for r in turned} == {(1, 1, False)}
 
     picture = io.BytesIO()
     Image.new("RGB", (64, 64)).save(picture, "PNG")

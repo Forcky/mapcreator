@@ -137,8 +137,9 @@ wheels would be over the edge line.
 
 A race track's other layouts have races too. Where a layout leaves the main lap (the bus stop at Symmons Plains, a short circuit's
 link), its own stretch is in the level as one more unseen road that starts and ends in the lap's middle, and the race has a gate on
-each such stretch, or the computer's cars would stay on the main lap. A layout that takes part of the main lap the other way has no
-race, as the lap is a one-way road to them.
+each such stretch, or the computer's cars would stay on the main lap. A stretch that two layouts drive in opposite directions, as at
+Queensland Raceway, is open both ways. A layout that takes part of the main lap the other way has no race, as the lap is a one-way
+road to them.
 
 ## Joined roads
 
