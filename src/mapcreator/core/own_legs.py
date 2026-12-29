@@ -7,6 +7,11 @@ met one. So along such a stretch the road stops short of half way to the other l
 footpath on that side unless there's room for one (`no_kerb`), and its verge, a bridge's skirt, its guard rails and its
 roadside furniture stop half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`). Where legs cross or
 meet at an angle, neither has a kerb across the other's road (`met`).
+
+A hairpin's two legs are the same where they run close together, however far one is above the other: on the Furka Pass
+(Dec 2026) they were 6.9 m apart and 5.2 m in height, and the bank down from the upper one's verge lay over the lower one's
+lane, up to 3.9 m high. Kept to its half, it's a steep face between them. A leg on a bridge over the other, or in a tunnel
+under it, is another matter (`half_way`'s `grounded`).
 """
 
 from __future__ import annotations
@@ -34,9 +39,10 @@ BARRIER_CLEAR_M = 0.1  # a barrier's line stops this short of half way: the othe
 
 
 def half_way(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, within_m: float, *,
-             closed: bool = False) -> dict[str, np.ndarray]:
+             closed: bool = False, grounded: np.ndarray | None = None) -> dict[str, np.ndarray]:
     """Per side ("L", "R") and station, half the distance to another leg of the route beside it, where that's within
-    `within_m`; inf elsewhere. `closed`: a circuit, whose last station is its first."""
+    `within_m`; inf elsewhere. `closed`: a circuit, whose last station is its first. `grounded`: the stations that stand on
+    the ground, on no bridge and in no tunnel: two of those are beside each other at any height, others within LEVEL_M."""
     s, xy, z = np.asarray(s, float), np.asarray(xy, float), np.asarray(z, float)
     out = {"L": np.full(len(s), np.inf), "R": np.full(len(s), np.inf)}
     pairs = cKDTree(xy).query_pairs(2 * within_m, output_type="ndarray")
@@ -46,7 +52,10 @@ def half_way(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, 
     length = float(s[-1] - s[0])
     d = np.hypot(*(xy[j] - xy[i]).T)
     way = np.column_stack([np.cos(heading), np.sin(heading)])
-    other = ((circuit.gap(s[i], s[j], length, closed) >= np.maximum(GAP_M, 2 * d)) & (np.abs(z[i] - z[j]) <= LEVEL_M)
+    level = np.abs(z[i] - z[j]) <= LEVEL_M
+    if grounded is not None:
+        level |= np.asarray(grounded, bool)[i] & np.asarray(grounded, bool)[j]
+    other = ((circuit.gap(s[i], s[j], length, closed) >= np.maximum(GAP_M, 2 * d)) & level
              & (np.abs((way[i] * way[j]).sum(axis=1)) >= PARALLEL_COS))
     i, j, d = i[other], j[other], d[other]
     to = xy[j] - xy[i]

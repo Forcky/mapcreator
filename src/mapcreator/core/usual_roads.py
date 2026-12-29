@@ -18,7 +18,7 @@ written out as OpenStreetMap's.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 WIDTH = "mapcreator:width"  # metres, as `width` would be
 LINES = "mapcreator:lines"  # NONE, CENTRE, EDGED or BROKEN
@@ -295,3 +295,14 @@ USA = UsualRoads(
     unsaid_m={"motorway": 7.3, "trunk": 7.2, "primary": 7.0, "secondary": 6.7, "tertiary": 6.1, "unclassified": 5.2,
               "residential": 7.2, "living_street": 5.4, "road": 5.2}, line_from_m=5.5,
     edged=("motorway", "trunk", "primary", "secondary", "tertiary"))
+# Canada's say as little (nineteen areas, 21 Dec 2026: 800, nearly all of town streets, 7.3 to 10 m wide). A lane is 3.6 m on
+# British Columbia's main roads and 3.25 to 3.6 on its quiet ones; in Québec 3.3 to 3.7 on national roads, 3.0 to 3.5 on regional
+# ones and 3.0 to 3.3 on the rest, the first of each under 500 vehicles a day (both provinces' design guides). Those are for new
+# roads, so these are a little under them. Country roads there are often mapped as `residential`, from the government's own map.
+CANADA = replace(
+    USA, line_from_m=5.9, edged=("motorway", "trunk", "primary", "secondary"),
+    lane_m={**USA.lane_m, "motorway": 3.7, "secondary": 3.4, "tertiary": 3.15, "residential": 3.4},
+    unsaid_m={**USA.unsaid_m, "secondary": 6.8, "tertiary": 6.3, "residential": 6.8})
+QUEBEC = replace(
+    CANADA, lane_m={**CANADA.lane_m, "primary": 3.4, "secondary": 3.2, "tertiary": 3.0},
+    unsaid_m={**CANADA.unsaid_m, "primary": 6.8, "secondary": 6.4, "tertiary": 6.0})

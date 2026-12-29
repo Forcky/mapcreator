@@ -58,7 +58,7 @@ The aim is to cover the whole world, one country at a time. More are coming soon
 | [Estonia](docs/europe.md) | 🛠️ In progress | The whole country. |
 | [Poland](docs/europe.md) | 🛠️ In progress | Nearly all of it: heights every metre over 83% of it, and every 5 m over most of the rest. |
 | [United States](docs/usa.md) | 🛠️ In progress | The lower 48 states: heights every metre over 88% of the land, and every 10 m over the rest, which takes in most of Oregon. |
-| Canada | 🛠️ In progress | Only just started. How much of it we can cover is still being worked out. |
+| [Canada](docs/canada.md) | 🛠️ In progress | The whole country. Heights every metre over a fifth of the land, which has most of the roads, and on a 30 m grid elsewhere, so roads come out smoother there. |
 | Netherlands | ⬜ Not started | Has open heights every half metre. |
 | Finland | ⬜ Not started | Has open heights every 2 m. |
 | Spain | ⬜ Not started | Has open heights every 2 m. |
