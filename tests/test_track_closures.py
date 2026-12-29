@@ -57,6 +57,19 @@ def test_a_skewed_track_s_tape_moves_in_to_keep_off_the_road():
     assert float(shapely.distance(road_poly, pts).min()) >= stub_closures.LINE_CLEAR_M - 0.05
 
 
+@pytest.mark.parametrize(("deg", "length", "taped"), [(-16.0, 30.0, True), (-7.0, 38.0, False)])
+def test_a_track_that_runs_along_beside_the_road_never_has_its_tape_in_it(deg, length, taped):
+    """On Schauinsland a tape stood 1.7 m into the road (Dec 2026): it goes where it's clear of it, or nowhere."""
+    c, sec = road()
+    p = stub_closures.place_tracks([side(300.0, deg, length=length)], c, sec, FRAME, flat_top)
+    (rec,) = p.records
+    assert rec.get("left_out") == (None if taped else "beside_road") and bool(tape_of(p)) == taped
+    if taped:
+        assert rec["elements"]["tape"]["cut_by_road"]
+        pts = shapely.points(xy_of(tape_of(p)))
+        assert float(shapely.distance(shapely.box(0.0, -HALF, 1200.0, HALF), pts).min()) >= stub_closures.LINE_CLEAR_M - 0.1
+
+
 def test_only_tracks_are_taped_never_driveways_service_roads_or_private_roads():
     c, sec = road()
     ways = [side(200.0, 90.0, kind="driveway", did=1), side(400.0, 90.0, kind="service", did=2),

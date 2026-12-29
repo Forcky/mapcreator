@@ -598,22 +598,34 @@ def _opposite(g, p, travel, tags: dict, reach: float) -> list[int]:
     out = []
     p = np.asarray(p, float)
     t = _unit(travel)
+    some = _segments_near(g, p, reach + 1.0)
     xy = np.asarray(g.xy, float)
-    pa, pb = xy[g.seg_a], xy[g.seg_b]
+    pa, pb = xy[g.seg_a[some]], xy[g.seg_b[some]]
     ab = pb - pa
     tt = np.clip(((p - pa) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0.0, 1.0)
     near = np.flatnonzero(np.hypot(*(pa + ab * tt[:, None] - p).T) <= reach)
-    for j in near.tolist():
+    for j, ab_j in zip(some[near].tolist(), ab[near]):
         wt = g.ways[int(g.seg_way[j])]["tags"] or {}
         if not any(wt.get(key) == value for key, value in keys):
             continue
         fwd, rev = bool(g.seg_fwd[j]), bool(g.seg_rev[j])
         if fwd == rev:
             continue
-        drive = _unit(ab[j]) if fwd else -_unit(ab[j])
+        drive = _unit(ab_j) if fwd else -_unit(ab_j)
         if float(drive @ t) < -0.5:
             out.append(j)
     return out
+
+
+def _segments_near(g, p: np.ndarray, reach: float) -> np.ndarray:
+    """The graph's segments whose boxes come within `reach` of `p`, in order. Its tree is kept on the graph: going
+    through a whole city's segments for every point took 3 minutes of a 54 km road round London (Dec 2026)."""
+    xy, a, tree = getattr(g, "_segment_tree", (None, None, None))
+    if xy is not g.xy or a is not g.seg_a:
+        ends = np.asarray(g.xy, float)
+        tree = shapely.STRtree(shapely.linestrings(np.stack([ends[g.seg_a], ends[g.seg_b]], axis=1)))
+        g._segment_tree = (g.xy, g.seg_a, tree)
+    return np.sort(tree.query(shapely.box(*(p - reach), *(p + reach))))
 
 
 DIVIDED_STEP_M = 20.0  # a way is asked about every this far along it (`divided_carriageway`)

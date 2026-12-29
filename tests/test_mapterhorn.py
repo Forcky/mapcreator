@@ -201,6 +201,18 @@ def test_where_there_is_no_tile_or_no_survey_there_is_no_height(tmp_path, monkey
     assert src.load_corridor([(x1, y), (x1 + 50, y)], 20.0) is not None and not server.asked  # none of its ground
 
 
+def test_a_tile_is_held_in_half_the_room_and_to_the_last_step():
+    rng = np.random.default_rng(2)
+    z = (300.0 + rng.integers(0, 65536, (512, 512)) / 256.0).astype(np.float32)
+    held = mapterhorn.Packed.of(z)
+    assert held.steps.nbytes == z.nbytes / 2
+    r, c = rng.integers(0, 512, (2, 1000))
+    assert np.array_equal(held[r, c], z[r, c].astype(float))
+    # A cliff of 256 m, a hole, or a height between two steps: held as they are.
+    for bad in (np.where(z == z.max(), z.min() + 256.0, z), np.where(z == z.max(), np.nan, z), np.where(z == z.max(), z - np.float32(1 / 1024), z)):
+        assert mapterhorn.Packed.of(bad) is bad
+
+
 def test_the_oldest_tiles_go_when_too_many_are_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(mapterhorn, "MOST_KEPT", 3 * (512 * 512 * 4 + 128))
     monkeypatch.setattr(mapterhorn, "LEAVE_FREE", 0)

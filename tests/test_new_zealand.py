@@ -44,10 +44,10 @@ def test_a_job_file_can_ask_for_new_zealand():
 
 
 def test_the_service_offers_it():
-    assert regions.COUNTRIES["new_zealand"] and [r.key for r in regions.REGIONS] == ["tas", "au55", "nz"]
+    assert regions.COUNTRIES["new_zealand"] and [r.key for r in regions.REGIONS] [:3] == ["tas", "au55", "nz"]
     assert routing.check_region([At(*p) for p in CROWN_RANGE]) is REGION
     assert regions.region_for(147.3, -42.8) is regions.TASMANIA and regions.region_for(115.9, -31.95).key == "au50"
-    with pytest.raises(regions.OutOfArea, match="Australia and New Zealand"):
+    with pytest.raises(regions.OutOfArea, match="Australia, New Zealand"):
         regions.region_for(160.0, -40.0)
     assert "New Zealand" in refusals.TEXT["out_of_area"][1]
 

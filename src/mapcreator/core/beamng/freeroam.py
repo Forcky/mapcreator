@@ -94,8 +94,8 @@ def bays(at: np.ndarray, into: np.ndarray) -> list[dict]:
 def problems(root: Path, objects: Sequence[dict]) -> list[str]:
     """What's wrong with a level's cameras and petrol stations, in plain words."""
     of = {o["name"]: o["class"] for o in objects}
-    found = [f"{o['name']} flashes no light" for o in objects if o["class"] == "BeamNGTrigger" and of.get(o["speedTrapLightName"]) != "SpotLight"]
-    found += [f"{o['name']} has no limit" for o in objects if o["class"] == "BeamNGTrigger" and float(o["speedLimit"]) <= 0]
+    found = [f"{o['name']} flashes no light" for o in objects if "speedTrapType" in o and of.get(o["speedTrapLightName"]) != "SpotLight"]
+    found += [f"{o['name']} has no limit" for o in objects if "speedTrapType" in o and float(o["speedLimit"]) <= 0]
     path = root / STATIONS_FILE
     for station in json.loads(path.read_text(encoding="utf-8"))["gasStations"] if path.exists() else ():
         found += [f"{station['id']} has no {name}" for pump in station["pumps"] for name, kind in

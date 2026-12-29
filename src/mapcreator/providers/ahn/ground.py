@@ -23,7 +23,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import rasterio
 from rasterio.enums import Resampling
 from rasterio.windows import Window
 from scipy.spatial import cKDTree
@@ -32,7 +31,7 @@ from mapcreator.config import Settings
 from mapcreator.providers import cache, patience
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.copernicus import glo30
-from mapcreator.providers.raster import GDAL_ENV, BlockRaster
+from mapcreator.providers.raster import GDAL_ENV, BlockRaster, reading
 
 log = logging.getLogger(__name__)
 
@@ -121,9 +120,9 @@ class Ground(BlockRaster):
         name, k = self._names.get(f"{column}_{row}"), round(self.cell_m / FILE_CELL_M)
         if name is None:
             return np.full((BLOCK, BLOCK), np.nan, dtype=np.float32)
-        with rasterio.Env(**ENV), rasterio.open(f"{self.at}/{name}.tif") as ds:
-            raw = ds.read(1, window=Window(col0 * k, row0 * k, BLOCK * k, BLOCK * k), out_shape=(BLOCK, BLOCK),
-                          resampling=Resampling.average, masked=True)
+        raw = reading(f"{self.at}/{name}.tif", lambda ds: ds.read(
+            1, window=Window(col0 * k, row0 * k, BLOCK * k, BLOCK * k), out_shape=(BLOCK, BLOCK),
+            resampling=Resampling.average, masked=True), ENV)
         out = np.ma.filled(raw.astype(np.float32), np.nan)
         return np.where(np.abs(out) > 1000.0, np.nan, out)  # its "no data" is the largest number there is
 

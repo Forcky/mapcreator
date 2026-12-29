@@ -116,7 +116,7 @@ def settled(pitches: list[Pitch], centre_xy: np.ndarray) -> list[Pitch]:
     out = []
     for p in pitches:
         shape = max(shapely.get_parts(p.shape), key=lambda g: g.area)
-        if (not SMALLEST_M2 <= shape.area <= LARGEST_M2 or not shape.dwithin(road, REACH_M) or shape.intersects(road)):
+        if (not SMALLEST_M2 <= shape.area <= LARGEST_M2 or not road.dwithin(shape, REACH_M) or road.intersects(shape)):
             continue
         ground = p.ground or next((USUAL[s] for s in p.sports if s in USUAL), "")
         if ground == GRASS and shape.area < FIELD_M2 and p.sports[:1] == (CRICKET,) and not p.ground:

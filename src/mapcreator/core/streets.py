@@ -146,7 +146,10 @@ def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | 
         return out
     near = shapely.LineString(xy).buffer(PATH_REACH_M)
     shapely.prepare(near)
-    lines = [(s, s.line.intersection(near)) for s in found if near.intersects(s.line)]
+    # One wholly near isn't cut: that goes through every metre of the route's outline again. (One that crosses itself is, as
+    # it comes in pieces.)
+    lines = [(s, s.line if s.line.is_simple and near.contains_properly(s.line) else s.line.intersection(near))
+             for s in found if near.intersects(s.line)]
     if len(sand):
         beach = shapely.union_all(sand)
         lines = [(s, line if s.ground else line.difference(beach)) for s, line in lines]

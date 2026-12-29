@@ -116,6 +116,18 @@ def test_one_across_the_road_stops_at_the_verge_on_both_sides():
         assert 3 + 2 <= np.abs(f.xy[:, 1] - N0).min() <= 3 + 2 + 2.1
 
 
+def test_the_ground_kept_clear_is_the_same_asked_piece_by_piece():
+    """A city's thousands of houses are asked one by one where a fence meets them, not joined for every fence."""
+    keep = [shapely.box(E0 + x, N0 + y, E0 + x + 12, N0 + y + 8) for x, y in ((120, 6), (133, 4), (160, 30), (170, 9.5))]
+    runs = [((100, 10), (200, 10)), ((100, 14.2), (200, 14.2)), ((126, 6), (126, 40)), ((100, 25), (200, 36))]
+    got, _ = placed(*(fence(*r, look=mf.SHEET, height=1.8) for r in runs), keep_out=shapely.unary_union(keep))
+    clear = shapely.unary_union(keep).buffer(mf.THICK_M.get(mf.SHEET, 0.0) / 2 + mf.CLEAR_M)
+    alone = [f for r in runs for f in placed(fence(*r, look=mf.SHEET, height=1.8))[0]]
+    want = [p for f in alone for p in shapely.get_parts(shapely.LineString(f.xy).difference(clear)) if p.length >= mf.SHORTEST_M]
+    assert len(got) == len(want) > len(runs)
+    assert all(shapely.LineString(f.xy).hausdorff_distance(w) < 1e-3 for f, w in zip(got, want))
+
+
 def test_none_in_a_driveway_beside_a_bridge_or_far_away():
     drive = shapely.box(E0 + 140, N0, E0 + 144, N0 + 50)
     got, _ = placed(fence((100, 10), (200, 10), look=mf.SHEET, height=1.8), keep_out=drive)

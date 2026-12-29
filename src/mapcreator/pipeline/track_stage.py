@@ -17,7 +17,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import numpy as np
 import shapely
 
-from mapcreator import __version__, buildinfo, cpus
+from mapcreator import __version__, buildinfo, cpus, memory
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import (canopies, car_parks, cobbles, combined, house_drives, letterboxes, playgrounds, sports_grounds, street_items,
@@ -322,6 +322,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     xz_all = scene.frame.to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"])[:, [0, 2]]
     pframe = package.preview_frame(xz_all)
     shade, alpha = _preview_raster(dem, scene.frame, pframe, c["xy"])
+    del dem
 
     ext = track_dir / "extension"
     ext.mkdir()
@@ -330,6 +331,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                + crowding + off_farm,
                                scene=scene, ground=tree_ground, settings=settings, lighter=job.lighter_trees,
                                snow_line=snow_line)
+    del tree_ground
+    memory.give_back()  # those two are over a gigabyte on a long road, and the rest of this stage needs as much
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -532,8 +535,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     snow_script = snowed.write(settings, ext) if snowed is not None else None
     tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
-    # Tangents once: every layout has the same meshes, but for its stage boards, a race track's own things, and the road
-    # where it's damp or dry.
+    # Every layout has the same meshes, but for its stage boards, a race track's own things, and the road where it's damp
+    # or dry.
     blended = {name for s in mat_scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
     varying = {id(m) for m in damp_road}
     meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes if id(m) not in varying]
@@ -879,8 +882,6 @@ def _only(tex: dict[str, bytes], mats: list[kn5.Kn5Material], meshes: list[kn5.K
 
 def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mesh:
     return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
-                       tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
-                                             np.asarray(m.triangles, dtype=np.int64)),
                        cast_shadows=m.renderable and m.cast_shadows and not blended, renderable=m.renderable,
                        transparent=blended, lod_out_m=m.lod_out_m, visible=m.visible, pivot=m.pivot)
 
@@ -1770,9 +1771,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
             "also under the ODbL 1.0."] if power_geojson else []),
         *([f"{road_guide.FILE} holds the road's names, speed limits, school zones and speed cameras for the on-screen app,",
            "also under the ODbL 1.0."] if guided else []),
-        *([f"{combined.FILE} holds the lists this track was built from that put OpenStreetMap's data together with",
-           f"other sources' ({', '.join(m.replace('_', ' ') for m in mixes)}), also under the ODbL 1.0. Each item names",
-           "its sources, whose own licences and credits the file gives."] if mixes else []),
+        *(mixed_lines(mixes) if mixes else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
         *(["", *notes] if notes else []),
@@ -1794,6 +1793,13 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "",
     ]
     _write_text(track_dir / "ATTRIBUTION.txt", "\r\n".join(lines), encoding="utf-8")
+
+
+def mixed_lines(mixes: Sequence[str]) -> list[str]:
+    """What the notes say of combined_data.geojson, by the kinds of thing it holds."""
+    return [f"{combined.FILE} holds the lists this track was built from that put OpenStreetMap's data together with",
+            f"other sources' ({', '.join(m.replace('_', ' ') for m in mixes)}), also under the ODbL 1.0. Each item names",
+            "its sources, whose own licences and credits the file gives."]
 
 
 def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions, side_roads=(), rings=(),

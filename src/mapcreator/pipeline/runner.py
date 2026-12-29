@@ -7,7 +7,8 @@ a processor to itself. In two threads of one process they mostly took turns wher
 inner Melbourne, not 30 (Dec 2026).
 
 A race track is the exception: its scenery keeps off the pit lane, traps and buildings the mesh stage builds
-(`race_track.built_over`), so there they run one after the other, in this process.
+(`race_track.built_over`), so there they run one after the other, in this process. So do those of a long road through a
+city (`route_stage.in_a_city`): 51 km of Manchester's M60 took 6.7 GB with the two side by side (Dec 2026).
 
 Both write their own stage folder, and the on-disk caches they share write atomically. What both read of the same
 corridor (the vegetation maps, buildings) each reads for itself, from those caches where it was downloaded
@@ -25,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from mapcreator import memory
 from mapcreator.config import Settings
 from mapcreator.job import Job
-from mapcreator.pipeline import race_track
+from mapcreator.pipeline import race_track, route_stage
 from mapcreator.pipeline.beside import Beside, timed
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import corridor_memo
@@ -51,9 +52,10 @@ def run_stages(stages: dict[str, Stage], names: list[str], job: Job, settings: S
         i = 0
         while i < len(names):
             name = names[i]
-            # A race track's scenery keeps off what its mesh stage builds, so there the two run in turn.
+            # A race track's scenery keeps off what its mesh stage builds, and a long road through a city takes most of
+            # the memory for either: there the two run in turn.
             if beside is None and pair is not None and max(pair - EARLY, known) <= i <= pair and not (
-                    work is not None and race_track.venue(work)):
+                    work is not None and (race_track.venue(work) or route_stage.in_a_city(work))):
                 beside = Beside(apart, stages[apart], (job, settings, work))
             if i == pair and beside is not None:
                 with ThreadPoolExecutor(len(TOGETHER), thread_name_prefix="stage") as ex:
@@ -75,6 +77,9 @@ def run_stages(stages: dict[str, Stage], names: list[str], job: Job, settings: S
             result, seconds = timed(stages[name], job, settings, work)
             results[name] = result
             on_result(name, result, seconds)
+            if name == apart:  # as above
+                corridor_memo.clear()
+                memory.give_back()
             i += 1
         return results
     finally:

@@ -1181,3 +1181,27 @@ def test_a_piece_with_no_triangles_makes_no_mesh():
     assert mesh.soup_meshes("1GRASS_J", "grass", [nothing, nothing], FRAME) == []
     both = mesh.soup_meshes("1GRASS_J", "grass", [nothing, (corners, corners[:, :2], np.array([[0, 1, 2]]))], FRAME)
     assert [len(m.triangles) for m in both] == [1]
+
+
+def test_a_side_road_is_fitted_against_the_kept_ones_near_it_alone():
+    """Joining all of a city road's thousand for each new one took minutes; the ones left out can't touch it."""
+    def stub(x, y, turn=0.0):
+        t = np.array([math.sin(turn), math.cos(turn)])
+        rows = np.array([x, y]) + np.arange(4.0, 21.0)[:, None] * t
+        k = stubs._Candidate({}, (), shapely.box(x - 6, y, x + 6, y + 5), rows, np.tile([-t[1], t[0]], (len(rows), 1)), 3.0, 4)
+        k.body = stubs._body_poly(k)
+        return k
+
+    rng = np.random.default_rng(3)
+    kept = [stub(*rng.uniform(0, 400, 2), rng.uniform(0, 6)) for _ in range(300)]
+    apart = 0
+    for _ in range(30):
+        new = stub(*rng.uniform(0, 400, 2), rng.uniform(0, 6))
+        near = stubs._beside([new], kept)
+        assert [k for k in kept if any(k is n for n in near)] == near  # in the order they were kept
+        reach = shapely.union_all([new.throat.buffer(mesh.VERGE_M), *stubs._body(new)])
+        for k in kept:
+            if all(k is not n for n in near):
+                assert not reach.intersects(shapely.union(k.throat.buffer(mesh.VERGE_M), k.body))
+                apart += 1
+    assert apart > 8000 and stubs._beside([kept[0]], []) == []

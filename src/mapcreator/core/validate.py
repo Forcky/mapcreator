@@ -933,6 +933,7 @@ class _Cover:
 
     PAIRS = 1 << 17  # points against triangles tried at once
     CELLS = 1 << 22  # and entries in the grid, about: larger cells where enormous triangles would need more
+    LOT = 1 << 18  # triangles put on the grid at once: a city's five million together took a gigabyte
 
     def __init__(self, tri: np.ndarray, cell: float = 4.0):
         self.tri, self.cell = tri, cell
@@ -940,8 +941,7 @@ class _Cover:
         self.members = self.start = self.count = self.keys = np.zeros(0, dtype=np.int64)
         if not len(tri):
             return
-        xz = tri[:, :, [0, 2]]
-        least, most = xz.min(axis=1), xz.max(axis=1)
+        least, most = (np.column_stack([f(tri[:, :, i], axis=1) for i in (0, 2)]) for f in (np.min, np.max))
         while True:
             lo, hi = np.floor(least / self.cell).astype(np.int64), np.floor(most / self.cell).astype(np.int64)
             wide, deep = (hi - lo + 1).T
@@ -949,11 +949,19 @@ class _Cover:
                 break
             self.cell *= 2
         self.lo, self.size = lo.min(axis=0), hi.max(axis=0) - lo.min(axis=0) + 1
-        t, k = _spread(wide * deep)
-        key = self._key(lo[t] + np.column_stack([k // deep[t], k % deep[t]]))
+        del least, most, hi
+        entries, filled = int((wide * deep).sum()), 0
+        key, member = np.empty(entries, dtype=np.int64), np.empty(entries, dtype=np.int32)
+        for i in range(0, len(tri), self.LOT):
+            t, k = _spread(wide[i:i + self.LOT] * deep[i:i + self.LOT])
+            t += i
+            part = slice(filled, filled + len(t))
+            member[part], key[part] = t, self._key(lo[t] + np.column_stack([k // deep[t], k % deep[t]]))
+            filled += len(t)
         order = np.argsort(key, kind="stable")
-        self.members = t[order]
-        self.keys, self.start, self.count = np.unique(key[order], return_index=True, return_counts=True)
+        self.members, key = member[order], key[order]
+        self.start = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+        self.keys, self.count = key[self.start], np.diff(np.r_[self.start, len(key)])
 
     def _key(self, cells: np.ndarray) -> np.ndarray:
         return (cells[:, 0] - self.lo[0]) * self.size[1] + cells[:, 1] - self.lo[1]

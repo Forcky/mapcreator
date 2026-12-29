@@ -26,8 +26,9 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Part | In the level |
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
-| Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
-| Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
+| Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
+| Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
+| Fences, wires, bins | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
@@ -35,11 +36,13 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). Each layout of a race track has its own, and its own place to start. |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
-| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). On a race track with several layouts, the main one alone: the others' roads aren't on the map the game's cars drive by. |
+| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
+| Police chases | On a road of 2 km or more with two ends, each way it's driven: three police cars behind you, and the other end to reach (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
-| Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
+| Guard rails, wire ropes | Drawn as the ordinary track's, and felt as one smooth face from the ground to a little over the beam (`core/beamng/guard_rails.py`), so that a car slides along it. As it's drawn, a bumper went under the beam and caught on the posts, and three cars out of three stopped dead there (Snake Pass) †. A concrete barrier is felt as it's drawn. |
+| Traffic lights' poles, shelters, parked cars | They stop a car, by the ordinary track's own invisible shapes, and so do gates, goal posts and signs too wide or too tall to fall. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
 | Bridges | The route's own and the ones over it, as on the ordinary track. A side road's bridge is there too, over a creek, a railway or another road: its deck and barriers are solid, and the game's traffic drives over it. |
@@ -49,7 +52,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
 | Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
-| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. No grass grows on its bed. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through one stays dry. No grass grows on its bed. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
@@ -135,6 +138,60 @@ races (0.9 and 1), every car ran wide on Grasstree Hill Road, whose half is 3.2 
 at 113 km/h on average. On a road that narrow the grid's cars stand nearer the middle than the ordinary track's do, as their outer
 wheels would be over the edge line.
 
+A race track's other layouts have races too. Where a layout leaves the main lap (the bus stop at Symmons Plains, a short circuit's
+link), its own stretch is in the level as one more unseen road that starts and ends in the lap's middle, and the race has a gate on
+each such stretch, or the computer's cars would stay on the main lap. A stretch that two layouts drive in opposite directions, as at
+Queensland Raceway, is open both ways. A layout that takes part of the main lap the other way has no race, as the lap is a one-way
+road to them.
+
+## Police chases
+
+`core/beamng/escape.py` makes one of the game's own "evade" missions for each way a road of 2 km or more is driven, but for a race
+track's laps. The player starts 50 m down the road with three police cars behind, the first 14 m back, and gets away by stopping in
+a circle at the other end. The police win by holding the player's car still. They're the game's own cars, driven by it: they follow
+the level's roads, side roads too, and may close the road ahead. So a chase needs no more of us than the places, the words and the
+times to beat, which are longer than a timed run's. There are stars for getting away, for a silver or a gold time, for little
+damage, and for what the game calls a perfect escape.
+
+The game has a second kind, where the player chases a runaway. It ends only when the runaway's car is wrecked, so we make none.
+
+## Drift zones
+
+`core/beamng/drift_zones.py` picks up to four stretches of a road, each at most 350 m, that turn 200 degrees or more in bends tighter
+than 150 m: a hairpin and a bend, say. The game scores a slide through one, from either end. Each is a folder in the level's
+`driftSpots`, which the game finds by itself. A town's straight streets have none.
+
+- It lies between two boxes across the road, and starts when a car goes in through one sideways. So they're 10 m inside its first tight
+  bend and its last, where a slide is under way, and not on the straight before †. Orange paint across the road shows where.
+- Leaving the road by more than 8 m, stopping or turning round ends it.
+- Gold is 25 points a metre, about the middle of the game's own zones, silver half of that and bronze a quarter †.
+
+## Bus routes
+
+`core/beamng/bus_routes.py` makes a route each way along a road with three real bus stops or more on that side, for the game's own
+bus. The stops are the ones the track has, from OpenStreetMap, by their names: Canterbury Road's route calls at "Canterbury Rd at
+Park St" and goes to Canterbury Station. A stop within 150 m of the last is passed by, a route has twelve at most, and there's none
+against a one-way street. The game's bus has its doors on the right, so where cars keep left they open to the road.
+
+## Road names and limits on the screen
+
+The game shows a street's name on its map alone, and a speed limit nowhere in free roam. So each level brings a small app of its own
+(`core/beamng/road_app.py`): the name, the number and the speed limit of the road the car is on, side roads too, with an amber edge
+when the car is over the limit. A player adds "MapCreator Roads" once from the game's list of UI apps. It reads the level's
+`road_names.json` and where the car is, and changes nothing. A side road's limit is the mapped one, or a town street's usual 50.
+
+## Posts and signs that fall over
+
+A guide post or a sign's post is made to give way when a car hits it. The game has nothing for that among its scenery: what breaks
+is a vehicle of its own, and a road has a thousand posts. So each of them stands in the level by itself, as an object that nothing
+collides with, and the level has a script (`core/beamng/loose.py`). At each frame it looks for posts that a car has reached, the game's
+traffic too, and lays them down ahead of it with the game's own sound of plastic or metal. They come to lie on the slope of the
+ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent.
+
+What hangs together is one thing, with what stands within 3 cm of it: a post, its reflector, its board. Anything wider than 2.6 m,
+taller than 4.2 m or not on the ground, such as a sign on a traffic light's pole, stays as it was. Things made alike share a shape: Macquarie
+Pass has 1,531 of them, of 22 kinds.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
@@ -179,6 +236,15 @@ it loads the level, with a stand-in on everything until it has, so the documenta
 `core/beamng/dds.py` writes it as the game does: BC7 for colour, BC4 for one number a pixel, BC5 for normals, each with every
 smaller size. The ground's pictures stay PNGs: the game puts all of a level's together itself.
 
+### From above
+
+The game's menus show a picture of a level, of each place to start and of each mission, and its navigation screen lays one under its
+roads, in free roam and in the cars that have such a screen. We draw them all from above, from the level itself
+(`core/beamng/from_above.py`): the ground in the mean colours of its materials, shaded by its heights, then water, roads, roofs and
+trees. The road is in amber, with a green dot where a run starts and a red one where it ends; a place to start has an arrow the way
+the car faces. The navigation's, `art/navigation.png`, is the whole terrain at 2,048 pixels a side, dull and at under half the brightness,
+as the game draws white and sand-coloured roads over it. North is up. A level can be given another picture for its menus (`picture`).
+
 ## Licences
 
 - **The game's terms** let players make levels and share them free of charge. They don't allow the game's own files to be
@@ -222,6 +288,9 @@ how the game's own levels do it.
   feels under a tyre †.
 - **`defaultDate`** in `info.json` is the day the game's menu starts a level with, and it counts for more than the sky's own. A level
   without one gets a day in June, with a low sun †.
+- **`minimapImage`** on the `TerrainBlock` is the picture under the navigation's roads, as wide as the terrain †.
+- **`bigMapTimeOfDay`** in `LevelInfo` is the hour the game's big map is seen at, from 0 at noon to 1. Without it it's the present
+  hour, and dark at night †.
 - **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
 - **`region`** in `info.json` is one of the game's own (`asiaPacific`, `europe`, `northAmerica`): a car made for one
   region only is left out of the others' traffic †. **`country`** picks the police: it has its own for
@@ -241,13 +310,29 @@ how the game's own levels do it.
 - **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
   `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †. The area is as long as
   it's wide: one that was 0.6 m along the island missed a car 1.6 m beside the pump, on an island 29 degrees off the map's axes.
+- **A level's own script** is `mainLevel.lua` beside `info.json`. The game loads it with the level and tells it of the level's start and
+  end, of each frame, and of each car that comes, goes or is reset †. A shape is moved with `setPosRot`, then
+  `updateInstanceRenderData` where it has `useInstanceRenderData` †. The game's quaternions turn clockwise seen from the tip of their
+  axis, and of two multiplied the left one turns first †.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
+- **Bus routes** are listed in `buslines/routes.buslines.json`. The stops, by the names of `BeamNGTrigger`s of the `type` `busstop`, are
+  6 by 22 m, in a group that has to be called `busstops` †. The game shows no route without a template in `scenarios/bus/` †.
+- **Drift zones** are folders in `driftSpots/`, each with `spot.driftSpot.json` (the two lines, and where the game's map puts a car),
+  `race.race.json` (the way through), `bounds.sites.json` (what a car mustn't leave), `info.json` and a picture. A line's `scl` is half
+  the size of its box. The game divides by it before it turns the box, so ours lie square with the map and are as long as they're
+  wide †. `startDir` is the way in, and `markerObjects` names what in the level shows the line. Ours
+  is painted as the lanes' lines are, on a thin shape a little over the road (`_two_lines`): a `DecalRoad` shows on a shape only where
+  the shape's `decalType` lets it, even with `overObjects`, and ours let none, or the side roads would be drawn over the route's own †.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
   computer's cars without a way †. `raceFile`, `lapCount`, the three `racerCount`s and the five goals have to be there †.
+- **Police chases** are under `evade`, with `start.race.json` for the race †. The police stand at the places named `Police Start 1`...
+  and are turned as a race's cars are, but the player's own car is put down by its front, its -y: `playerTransformRot` is the other way
+  round †. The end screen compares every goal there is, so each has to be in `missionTypeData`, with a star for it or not †. Without
+  a list of vehicles the game takes its own police car †.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
   one piece of road a car obeys the first listed †. A car that rolls over the line as it stops goes on through the red once it's
@@ -275,9 +360,51 @@ how the game's own levels do it.
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
+- **Towns past the track's own ground** are lawn between the houses, with no tufts in it, and their streets are the side roads. The
+  far ground knows only that a place is built up, and that was asphalt here from house to house †.
 - **Bends between side roads.** A `DecalRoad`'s picture ends square, so two that go on from each other at a bend leave a wedge of
   grass at its outside. A short third one goes round it (`_corners_filled`), with a `drivability` under 0, which keeps it off the
   traffic's map †.
+- **Level ground under side roads** (`core/beamng/beds.py`). Drawn on a hillside, a road leans as the hill does: of 156 km round Fern
+  Tree 60 km leaned more than 12 %, and 4 km more than 45 %. So the ground is levelled across under each one, to 6 % at most, with
+  banks at 45 degrees to either side that end within 10 m. Ground that's level enough isn't touched. Round Dyers Pass that took
+  51 km over 12 % down to 1, and round Fern Tree 0.8 km are left. The foot of a fence, a wall or a power pole beside such a road goes down with
+  the ground it stood on.
+  - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
+    limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
+    another, and not beside the route or a bridge, which keep their heights.
+  - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
+    Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+  - What's laid stays as it is, and so does the ground's own edge there. The road's ground comes to its level within a metre of it.
+    That was 6 m, and a car fell into a hole 0.9 m deep on the low side of an opening's end (Turnip Fields Road, Tasmania) †. A road
+    that leaves a street at a narrow angle lies about as high as the street does while the two are side by side, and comes to the
+    ground's own height from there: one leaned 38 % along the street's bank.
+- **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
+  road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
+  Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
+  at its rim as whatever is round it.
+- **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
+  `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
+  asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
+- **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
+  one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
+  roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle
+  half, unknown to the traffic. It has the smaller `renderPriority`: the documentation says that roads are drawn in descending order
+  of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. In the game a line with 2 lies on asphalt
+  with 10, and one with 20 is gone. On a side road's own bridge they're thin shapes just over it.
+- **A `DecalRoad`'s picture and material.** Its picture goes along the road from its top to its bottom, not from side to side, as the
+  game showed: turned the other way, edge lines were half metre dashes. Its material (`formats.LAID`) is blended, with its depth
+  written, as the game's own roads' are †. Solid asphalt tore the lines on it wherever the ground is bumpy.
+- **Houses and trees further out** (`core/beamng/roadside.py`, `pipeline/beamng_roadside.py`). An ordinary track has them as far as 600 m
+  from the road, and most side roads go on past that: 130 of 158 km round Fern Tree. So along the side roads as far as 1.5 km from the
+  road there are houses within 60 m of them, from the maps the track has its own from and drawn as those are, and trees within 45 m.
+  No map is asked for those trees. Each is a copy of one of the track's own on ground of the same name, and they stand as close together
+  as those do, so their places are an estimate. The nearest 3,000 houses and 30,000 trees at most, for the size of a level.
+- **Sound** (`core/beamng/sounds.py`). The game has its sounds in banks that are loaded for every level, and a level only names them, so
+  none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
+  background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second
+  file has the banks of each river, a pair of points every 11 m at most. Over the built-up part of a town stand boxes (`SFXSpace`) that
+  name its distant traffic, the only one of the game's old names for a place that still has a sound to it.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
   about a metre higher on both sides it found neither edge, took the road to be endless, and lost every other road of the level in it:
@@ -307,7 +434,12 @@ how the game's own levels do it.
   end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand
   over lower land, as below a dam's wall, the pond is a level river with its own outline. The sea is a plane only where the road
   is well over it, as everything lower comes under water. The three lists of ripples, waves and foam have to be there †. Its
-  pictures are the game's own, by name, from folders any level may use †.
+  pictures are the game's own, by name, from folders any level may use †. A river is at most 1 km wide, the documentation says, so a
+  wider lake is several side by side, in pieces up to 50 m long. No ribbon goes over a road that's lower than its water, in a
+  cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes.
+- **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
+  Burbury, a reservoir. `ground.far_lakes` takes the near one for all of it, and raises any shore that would lie under it.
+  A broad river's far part is level as well, up to a fall of 4 m: round a bend it would be grass otherwise, as in Brisbane.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
   low sun. Water keeps that.

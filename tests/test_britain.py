@@ -28,16 +28,17 @@ TO_WORK = Transformer.from_crs(4258, grid.EPSG, always_xy=True)
 # -- the region ----------------------------------------------------------------------------------------------------------
 
 
-def test_a_job_file_can_ask_for_britain_and_the_service_doesn_t_offer_it(monkeypatch):
+def test_a_job_file_can_ask_for_britain_and_the_service_offers_it(monkeypatch):
     from types import SimpleNamespace
 
     points = [SimpleNamespace(lon=lon, lat=lat) for lon, lat in (SNAKE_PASS, (-1.85, 53.44))]
     assert regions.job_region(points) is britain.BRITAIN
-    with pytest.raises(regions.OutOfArea):
-        regions.region_for(*SNAKE_PASS)
-    monkeypatch.setitem(regions.COUNTRIES, "britain", True)
     assert regions.region_for(*SNAKE_PASS) is britain.BRITAIN
     assert regions.supported() == "Australia, New Zealand and Britain"
+    monkeypatch.setitem(regions.COUNTRIES, "britain", False)  # a service without its maps
+    with pytest.raises(regions.OutOfArea):
+        regions.region_for(*SNAKE_PASS)
+    assert regions.job_region(points) is britain.BRITAIN
 
 
 def test_its_box_holds_some_of_its_neighbours_and_it_does_not():
@@ -354,6 +355,33 @@ def test_a_kerb_has_no_channel_there():
     assert kept.material == "kerb" and channel.material == kerbs.PATH_MATERIALS[False]
     assert kept.positions[:, 0].min() == 1.0 and channel.positions[:, 0].max() == pytest.approx(kerbs.CHANNEL_M)
     assert channel.uvs[:, 0].max() * kerbs.PATH_TILE_M == pytest.approx(kerbs.CHANNEL_M)  # the asphalt at its own scale
+
+
+# -- its buildings -------------------------------------------------------------------------------------------------------
+
+
+def test_a_box_s_buildings_are_read_from_the_map_once_a_build(tmp_path, monkeypatch):
+    """A dozen things ask for the same ones, and round a long road through London each reading took half a minute."""
+    from mapcreator.providers import corridor_memo
+
+    streets = [(0.0, 6.0, "house"), (6.0, 6.0, "house"), (12.0, 6.0, "house"), (100.0, 40.0, "retail")]
+    asked = []
+    monkeypatch.setattr(index, "building_records", lambda path, box, epsg: asked.append(box) or [
+        (shapely.box(x, 0.0, x + w, 9.0), {"building": kind}) for x, w, kind in streets])
+    settings = replace(config.load(), osm_index=str(tmp_path / "gb.sqlite"))
+    corridor_memo.clear()
+    box = (0.0, 0.0, 1000.0, 1000.0)
+    first, again = (britain.BRITAIN.building_records(box, settings) for _ in range(2))
+    outlines = britain.BRITAIN.buildings(box, settings)
+    assert len(asked) == 1 and first == again and first[0] is not again[0]  # each asker's own
+    assert [b.homes for b in first] == [3, 1]  # a terrace
+    assert [g.wkb for g in outlines] == [b.poly.wkb for b in first] and outlines.sources == {""}
+    britain.BRITAIN.buildings((0.0, 0.0, 500.0, 500.0), settings)  # another box, and another build
+    corridor_memo.clear()
+    britain.BRITAIN.buildings(box, settings)
+    assert len(asked) == 3
+    corridor_memo.clear()
+    assert britain.BRITAIN.buildings(box, replace(settings, osm_index="")) == []
 
 
 # -- its map index joined to the others' ---------------------------------------------------------------------------------

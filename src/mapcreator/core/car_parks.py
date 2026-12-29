@@ -106,7 +106,7 @@ def settled(parks: list[CarPark], centre_xy: np.ndarray, footprints) -> list[Car
     it."""
     road = shapely.LineString(np.asarray(centre_xy)[:, :2])
     shapely.prepare(road)
-    near = [p for p in parks if p.shape.dwithin(road, CARS_REACH_M)]
+    near = [p for p in parks if road.dwithin(p.shape, CARS_REACH_M)]  # asked of the road, which is prepared
     built = shapely.STRtree([f for f in footprints if f is not None])
 
     def ground(p: CarPark) -> str:
@@ -226,6 +226,8 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
     buildings) and of the trees' trunks."""
     road = shapely.LineString(np.asarray(centre_xy)[:, :2])
     shapely.prepare(road)
+    if blocked is not None:
+        shapely.prepare(blocked)  # a city's houses, asked of every car park
     parts = [none()]
     for park in parks:
         xy, into = bays(park, road, blocked)

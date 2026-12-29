@@ -12,6 +12,7 @@ the banks.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,11 +27,13 @@ OVER_M = 0.05  # land this little under a pond's top may lie in its box...
 BESIDE_M, BESIDE_OVER_M = 2.5, 0.4  # ...or this little, this near the pond: its shore is mapped no more closely than that
 CELL_M, CELLS = 1.0, 700  # a water is looked at in squares of this, or larger so that it has at most so many a side
 BY_DEG = 7.5  # the turns a box is tried at
-SLICE_M, SLICES = 3.0, 30  # a pond's ribbon has a point every so many metres along it, but no more than so many...
+SLICE_M, SLICES, FINER = 3.0, 30, 100  # a pond's ribbon has a point every so many metres along it, but no more than so many...
+LONG_M, ROOM = 1000.0, 0.12  # ...and one as long as this is tried with more points too, and seen with this share of its length past it...
 STRAIGHTER = 0, 2, 5, 10  # tried with its middle smoothed over so many points...
 SWEPT = 0.9, 0.02  # ...and is good enough if it holds this much of the pond, and lower land of no more than this much of its size
 SMALL = 120  # for the cutting, squares a side
 MOST_EACH, SHARE = 12, 0.985  # a pond is cut into at most so many boxes, until they hold this much of it
+LAKE_SMALL, LAKE_EACH = 250, 48  # the same two for a lake (`LAKE_M2`), whose steps along the shore would be a hundred metres otherwise
 LEAST_M2 = 4.0
 DEEPER_M = 1.5  # how far a box goes down past the ground's lowest point in it
 
@@ -51,9 +54,12 @@ class Block:
 
 
 def around(tri: np.ndarray, most: int = CELLS) -> ground.Grid:
-    """A grid of its own for the surface `tri`, or for any points, with some room round it."""
+    """A grid of its own for the surface `tri`, or for any points, with some room round it: more for a long one, whose ribbon may
+    stick out."""
     at = np.reshape(tri, (-1, np.shape(tri)[-1]))[:, :2]
     lo, hi = at.min(axis=0), at.max(axis=0)
+    if (long := float((hi - lo).max())) >= LONG_M:
+        lo, hi = lo - ROOM * long, hi + ROOM * long
     cell = max(CELL_M, float((hi - lo).max()) / (most - 12))
     size = int(np.ceil((hi - lo).max() / cell)) + 12
     x0, y0 = (lo + hi) / 2 - (size - 1) * cell / 2
@@ -93,12 +99,12 @@ def _largest(mask: np.ndarray) -> tuple[int, int, int, int, int]:
     return best
 
 
-def _cut(need: np.ndarray, bad: np.ndarray, deg: float) -> tuple[list[tuple[float, float, float, float]], float]:
+def _cut(need: np.ndarray, bad: np.ndarray, deg: float, small: int = SMALL, most: int = MOST_EACH) -> tuple[list[tuple[float, float, float, float]], float]:
     """Boxes turned by `deg` that hold the points `need` and none of `bad`, as (u0, v0, u1, v1) in their own axes, and the
     share of `need` they hold."""
     p, b = _turned(need, deg), _turned(bad, deg)
     lo, hi = p.min(axis=0), p.max(axis=0)
-    cell = max(0.5, float((hi - lo).max()) / SMALL)
+    cell = max(0.5, float((hi - lo).max()) / small)
     lo = lo - cell / 2
     shape = np.ceil((hi - lo) / cell).astype(int) + 1
     want, wrong = np.zeros(shape[::-1], int), np.zeros(shape[::-1], bool)
@@ -108,7 +114,7 @@ def _cut(need: np.ndarray, bad: np.ndarray, deg: float) -> tuple[list[tuple[floa
     i = i[((i >= 0) & (i < shape)).all(axis=1)]
     wrong[i[:, 1], i[:, 0]] = True
     open_, out, whole = ~wrong, [], len(need)
-    while len(out) < MOST_EACH and want.sum() > (1 - SHARE) * whole:
+    while len(out) < most and want.sum() > (1 - SHARE) * whole:
         near = open_ & ndimage.binary_closing(np.pad(want > 0, 3), np.ones((5, 5)))[3:-3, 3:-3]
         n, r0, r1, c0, c1 = _largest(near)
         if n * cell**2 < LEAST_M2:
@@ -124,7 +130,11 @@ def _swept(need: np.ndarray, deg: float, cell: float) -> list[np.ndarray]:
     and straighter ones, wider by as much as they leave it."""
     p = _turned(need, deg)
     ends = p[:, 0].min() - cell / 2, p[:, 0].max() + cell / 2
-    n = max(1, round((ends[1] - ends[0]) / max(SLICE_M, (ends[1] - ends[0]) / SLICES)))
+    return [r for most in (SLICES, FINER)[:1 + (ends[1] - ends[0] >= LONG_M)] for r in _sliced(p, ends, deg, cell, most)]
+
+
+def _sliced(p: np.ndarray, ends: tuple[float, float], deg: float, cell: float, most: int) -> list[np.ndarray]:
+    n = max(1, round((ends[1] - ends[0]) / max(SLICE_M, (ends[1] - ends[0]) / most)))
     of = np.minimum(((p[:, 0] - ends[0]) / (ends[1] - ends[0]) * n).astype(int), n - 1)
     lo, hi = np.full(n, np.inf), np.full(n, -np.inf)
     np.minimum.at(lo, of, p[:, 1] - cell / 2)
@@ -162,9 +172,11 @@ def _covered(grid: ground.Grid, line: np.ndarray) -> np.ndarray:
     return np.isfinite(ground.rasterise(grid, tri)[0])
 
 
-def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray) -> tuple[list[Block], list[np.ndarray], float]:
+def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray,
+          roads: Callable[[np.ndarray], np.ndarray] | None = None) -> tuple[list[Block], list[np.ndarray], float]:
     """The boxes and the ribbons of a level water, and the share of it they hold. `surface`: its height at every post of
-    `grid`, NaN where there's none; `land`: the ground's."""
+    `grid`, NaN where there's none; `land`: the ground's. No ribbon goes over a road that's lower than the water, in a cutting
+    behind the shore, say: `roads` tells whether there's one at each of some places."""
     if not np.isfinite(surface).any():
         return [], [], 0.0
     at, top = np.stack(grid.points(), axis=-1), float(np.nanmean(surface))
@@ -173,6 +185,9 @@ def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray) -> tuple[lis
     lower = dry & (land < top - np.where(beside, BESIDE_OVER_M, OVER_M))
     wet = np.isfinite(surface) & (land < top)
     out, ribbon, held, whole = [], [], 0.0, int(wet.sum())
+    low_road = np.zeros(dry.shape, bool)
+    if roads is not None and lower.any():
+        low_road[lower] = roads(at[lower])
     names, _ = ndimage.label(wet, np.ones((3, 3)))
     for k, where in enumerate(ndimage.find_objects(names), 1):
         here = names[where] == k
@@ -194,8 +209,11 @@ def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray) -> tuple[lis
             by = max(1, int(np.ceil(grid.size / SMALL)))  # looked at in squares this many posts across
             rough = ground.Grid(grid.x0, grid.y0, grid.cell * by, len(range(0, grid.size, by)))
             mine, wrongs = mine[::by, ::by], lower[::by, ::by]
-            for line in (r for deg in np.arange(0, 180, BY_DEG) for r in _swept(need, deg, grid.cell) if not _folds(r)):
+            keep_off = ndimage.maximum_filter(low_road, by)[::by, ::by]
+            for line in (r for deg in np.arange(0, 180, BY_DEG) for r in _swept(need, deg, grid.cell) if not _folds(r) and grid.inside(outline(r)).all()):
                 on = _covered(rough, line)
+                if (on & keep_off).any():
+                    continue
                 share, wrong = ((on & m).sum() / max(mine.sum(), 1) for m in (mine, wrongs))
                 swept = max(swept, (share - 3 * wrong, share, wrong, line), key=lambda t: t[0])
             if swept[1] >= SWEPT[0] and swept[2] <= SWEPT[1]:
@@ -203,7 +221,8 @@ def ponds(grid: ground.Grid, surface: np.ndarray, land: np.ndarray) -> tuple[lis
                 ribbon.append(np.column_stack([line[:, :2], np.full(len(line), top), line[:, 2]]))
                 held += swept[1] * len(need)
                 continue
-            tried = [(deg, *_cut(need, bad, deg)) for deg in np.arange(0, 90, BY_DEG * 2)]
+            finer = (LAKE_SMALL, LAKE_EACH) if len(need) * grid.cell**2 >= LAKE_M2 else (SMALL, MOST_EACH)
+            tried = [(deg, *_cut(need, bad, deg, *finer)) for deg in np.arange(0, 90, BY_DEG * 2)]
             deg, cut, share = max(tried, key=lambda t: (round(min(t[2], SHARE), 2), -len(t[1])))
             best = 0.0, deg, cut, share
         _, deg, cut, share = best
@@ -291,11 +310,12 @@ def _arms(grid: ground.Grid, surface: np.ndarray) -> list[np.ndarray]:
 
 # The game's own pictures, by name: any level may use what's in its shared folders, and none of it is shipped.
 CORE, SHARED = "/core/art/water", "/assets/materials/tileable/water"
-POND, RIVER, SEA = "pond", "river", "sea"
+POND, LAKE, RIVER, SEA = "pond", "lake", "river", "sea"
 # What each looks like: its colour, how that changes with depth and down to how deep (m), how soon the bed can't be seen, and how
 # high its ripples stand, and how much of a mirror it is.
 LOOKS = {
     POND: ([92, 84, 58, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_mud1_b.png", 5, 1.2, 0.3, 0.7),
+    LAKE: ([36, 64, 74, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_b.png", 10, 0.8, 0.5, 0.5),
     RIVER: ([84, 80, 60, 255], f"{SHARED}/depthcolor_ramp/river_depthcolor_ramp_b.png", 5, 0.9, 0.6, 0.4),
     SEA: ([10, 60, 84, 255], f"{SHARED}/depthcolor_ramp/depthcolor_ramp_b.png", 15, 0.5, 0.8, 0.5),
 }
@@ -304,6 +324,10 @@ LISTS = "Ripples (texture animation)", "Waves (vertex undulation)", "Foam"  # th
 CURRENT = 1.5  # how hard a river pushes a car along its points: the least that the game's own rivers have
 THROUGH_M = 5.0  # how deep a ribbon goes: under its bed, whatever that is
 MOST_NODES = 40
+MOST_WIDE_M = 1000.0  # the game makes a ribbon no wider than this
+BESIDE_EACH_OTHER = 1.01  # so a wider lake has several side by side, each this much wider than its share
+FINEST_M, COARSEST_M = 5.0, 50.0  # the length of a ribbon's pieces, a twentieth of its width between these two
+LAKE_M2 = 50_000.0  # a pond is a lake from here
 
 
 def _look(kind: str) -> dict:
@@ -321,23 +345,51 @@ def _look(kind: str) -> dict:
     }
 
 
-def block(name: str, b: Block) -> dict:
+def still(surface: np.ndarray, cell: float) -> str:
+    """Whether a level water is a pond or a lake, by its size."""
+    return LAKE if np.isfinite(surface).sum() * cell**2 >= LAKE_M2 else POND
+
+
+def block(name: str, b: Block, kind: str = POND) -> dict:
     side = max(b.wide, b.long)
     return {"class": "WaterBlock", "name": name, "position": formats.rounded([b.x, b.y, b.top]),
             "rotationMatrix": formats.turned(b.turn), "scale": formats.rounded([b.wide, b.long, b.deep]),
             # Its surface is level and has no waves, so its squares can be large.
-            "gridElementSize": round(float(min(max(1.0, side / 40), min(b.wide, b.long) / 2)), 2), **_look(POND)}
+            "gridElementSize": round(float(min(max(1.0, side / 40), min(b.wide, b.long) / 2)), 2), **_look(kind)}
+
+
+def _side_by_side(line: np.ndarray) -> list[np.ndarray]:
+    """A ribbon as several beside each other, none wider than the game makes one: each holds what the whole has between two lines
+    that follow its middle."""
+    many = int(np.ceil(line[:, 3].max() * BESIDE_EACH_OTHER / MOST_WIDE_M))
+    if many == 1:
+        return [line]
+    left, right = outline(line)
+    across = (left - right) / np.maximum(line[:, 3:], 1e-9)
+    out, half = [], line[:, 3] / 2
+    for a, b in (half.max() * np.array([k, k + 2]) / many for k in range(-many, many, 2)):
+        lo, hi = np.maximum(a, -half), np.minimum(b, half)
+        there, _ = ndimage.label(hi - lo > 1.0)
+        for (some,) in ndimage.find_objects(there):
+            some = slice(max(some.start - 1, 0), some.stop + 1)  # down to nothing
+            middle, wide = ((lo + hi) / 2)[some, None], np.maximum(hi - lo, 0.5)[some] * BESIDE_EACH_OTHER
+            out.append(np.column_stack([line[some, :2] + across[some] * middle, line[some, 2], wide]))
+    return out
 
 
 def river(name: str, line: np.ndarray, kind: str) -> list[dict]:
-    """The objects of one ribbon (rows of x, y, height and width, from its upper end): several, end to end, where it has many points."""
+    """The objects of one ribbon (rows of x, y, height and width, from its upper end): several, end to end, where it has many points,
+    and side by side where it's wider than the game makes one."""
     flows = {"flowMagnitudePhysics": CURRENT, "reflectNormalUp": True} if kind == RIVER else {"reflectNormalUp": True}
-    out, ends = [], np.linspace(0, len(line) - 1, -(-(len(line) - 1) // (MOST_NODES - 1)) + 1).round().astype(int)
-    for k, (a, b) in enumerate(zip(ends[:-1], ends[1:])):
-        some = line[a:b + 1]
-        out.append({"class": "River", "name": f"{name}_{k}", "position": formats.rounded(some[0, :3]),
-                    "nodes": [[*formats.rounded(p), THROUGH_M, 0, 0, 1] for p in some],
-                    "segmentLength": 5, "subdivideLength": 5, **flows, **_look(kind)})
+    out = []
+    for part in _side_by_side(line):
+        ends = np.linspace(0, len(part) - 1, -(-(len(part) - 1) // (MOST_NODES - 1)) + 1).round().astype(int)
+        piece = round(float(np.clip(part[:, 3].max() / 20, FINEST_M, COARSEST_M)), 1)
+        for a, b in zip(ends[:-1], ends[1:]):
+            some = part[a:b + 1]
+            out.append({"class": "River", "name": f"{name}_{len(out)}", "position": formats.rounded(some[0, :3]),
+                        "nodes": [[*formats.rounded(p), THROUGH_M, 0, 0, 1] for p in some],
+                        "segmentLength": piece, "subdivideLength": piece, **flows, **_look(kind)})
     return out
 
 
@@ -362,6 +414,7 @@ def problems(objects: list[dict]) -> list[str]:
                   if k.endswith("Tex") and isinstance(v, str) and not v.startswith(("/core/", "/assets/"))]
         if o["class"] == "WaterBlock" and (min(o["scale"]) <= 0 or o["gridElementSize"] >= min(o["scale"][:2])):
             found.append(f"{by} has no size, or squares as large as itself")
-        if o["class"] == "River" and (len(o["nodes"]) < 2 or any(len(n) != 8 or min(n[3:5]) < 0.25 for n in o["nodes"])):
+        if o["class"] == "River" and (len(o["nodes"]) < 2 or any(
+                len(n) != 8 or min(n[3:5]) < 0.25 or n[3] > MOST_WIDE_M for n in o["nodes"])):
             found.append(f"{by} has too few points, or one that isn't a place, a width, a depth and a way up")
     return found

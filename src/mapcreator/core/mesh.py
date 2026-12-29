@@ -53,6 +53,7 @@ CUT_WITHIN_M = 50.0  # from the road's middle: its half width and `classmap.CUT_
 # `cut_along` leaves off, or leaves on, less than this of a triangle. At 0.02 a triangle was often left whole where the one
 # beside it was cut: the new point lay on its edge, and hairs of sky showed along footpaths (Dec 2026).
 CUT_LEAST_M2 = 1e-4
+CUT_AT_ONCE = 1 << 17  # triangles it makes shapes of at a time
 POINT_CLEAR_M = 2.0
 CLASS_EDGE_M = 24.0  # where two ground classes meet, longer edges than this are halved (`core.class_edges`)
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
@@ -1107,6 +1108,24 @@ def may_touch(shapes, low: np.ndarray, high: np.ndarray) -> np.ndarray:
     return near[i2, j2] - near[i, j2] - near[i2, j] + near[i, j] > 0
 
 
+def _shares(faces: np.ndarray, shapes: np.ndarray, least_m2: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Which of the triangles `faces` an edge of the `shapes` cuts, and what of each is inside them and what outside."""
+    area = shapely.area(faces)
+    face, k = shapely.STRtree(faces).query(shapes, predicate="intersects")[::-1]
+    whole = shapely.covered_by(faces[face], shapes[k])
+    some = ~np.isin(face, face[whole]) & (area[face] > least_m2)
+    face, k = face[some], k[some]
+    order = np.argsort(face, kind="stable")
+    face, inside = face[order], shapely.intersection(faces[face[order]], shapes[k[order]])
+    each, first = np.unique(face, return_index=True)
+    inside = np.array([p[0] if len(p) == 1 else shapely.union_all(p) for p in np.split(inside, first[1:])] if len(each)
+                      else [], dtype=object)
+    got = shapely.area(inside)
+    cut = (got > least_m2) & (area[each] - got > least_m2)
+    each, inside = each[cut], inside[cut]
+    return each, inside, shapely.difference(faces[each], inside)
+
+
 def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray,
               least_m2: float = CUT_LEAST_M2) -> tuple[np.ndarray, ...]:
     """The triangles `tri` (m, 3) of the points `xy` (n, 2), those an edge of one of the `shapes` crosses cut in two along
@@ -1119,23 +1138,13 @@ def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray
     close = np.flatnonzero(may_touch(shapes, corners.min(axis=1), corners.max(axis=1)))
     if not len(close):
         return xy, tri, *values
-    faces = shapely.polygons(corners[close])
-    area = shapely.area(faces)
-    face, k = shapely.STRtree(faces).query(shapes, predicate="intersects")[::-1]
-    shapes = np.array(shapes, dtype=object)
-    whole = shapely.covered_by(faces[face], shapes[k])
-    some = ~np.isin(face, face[whole]) & (area[face] > least_m2)
-    face, k = face[some], k[some]
-    order = np.argsort(face, kind="stable")
-    face, inside = face[order], shapely.intersection(faces[face[order]], shapes[k[order]])
-    each, first = np.unique(face, return_index=True)
-    inside = np.array([p[0] if len(p) == 1 else shapely.union_all(p) for p in np.split(inside, first[1:])], dtype=object)
-    got = shapely.area(inside)
-    cut = (got > least_m2) & (area[each] - got > least_m2)
-    each, inside = each[cut], inside[cut]
+    # A few at a time: a city's million triangles as shapes of their own took a gigabyte.
+    some = [_shares(shapely.polygons(corners[close[i:i + CUT_AT_ONCE]]), np.array(shapes, dtype=object), least_m2)
+            for i in range(0, len(close), CUT_AT_ONCE)]
+    each = np.concatenate([i * CUT_AT_ONCE + e for i, (e, _, _) in enumerate(some)])
     if not len(each):
         return xy, tri, *values
-    parts = np.concatenate([inside, shapely.difference(faces[each], inside)])
+    parts = np.concatenate([p[1] for p in some] + [p[2] for p in some])
     each = close[each]
     pieces, part = shapely.get_parts(shapely.constrained_delaunay_triangles(parts), return_index=True)
     corners = shapely.get_coordinates(pieces).reshape(-1, 4, 2)[:, :3]

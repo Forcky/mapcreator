@@ -22,10 +22,10 @@ Mesh nodes never have children: that crashes the game.
 
 from __future__ import annotations
 
-import io
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -54,7 +54,7 @@ class Kn5Mesh:
     normals: np.ndarray
     uvs: np.ndarray
     triangles: np.ndarray
-    tangents: np.ndarray | None = None
+    tangents: np.ndarray | None = None  # None: worked out as the mesh is written (`tangents`), so a big track doesn't hold them
     cast_shadows: bool = True
     renderable: bool = True
     lod_out_m: float = 0.0  # not drawn beyond this distance; 0: always drawn
@@ -120,8 +120,8 @@ def _rounded(directions: np.ndarray, step: float) -> np.ndarray:
 
 
 class _W:
-    def __init__(self) -> None:
-        self.b = io.BytesIO()
+    def __init__(self, to: BinaryIO) -> None:
+        self.b = to
 
     def raw(self, data: bytes) -> None:
         self.b.write(data)
@@ -170,6 +170,19 @@ def _check_name(name: str) -> None:
 
 def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[Kn5Material],
           meshes: list[Kn5Mesh], dummies: list[Kn5Dummy], version: int = 6) -> None:
+    """Writes the model straight to its file, as a long road's takes hundreds of megabytes; a model that can't be written
+    leaves none."""
+    part = path.with_name(path.name + ".part")
+    try:
+        with part.open("wb") as to:
+            _write(to, root=root, textures=textures, materials=materials, meshes=meshes, dummies=dummies, version=version)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _write(to: BinaryIO, *, root: str, textures: dict[str, bytes], materials: list[Kn5Material],
+           meshes: list[Kn5Mesh], dummies: list[Kn5Dummy], version: int) -> None:
     for group, names in (("texture", list(textures)), ("material", [m.name for m in materials]),
                          ("node", [m.name for m in meshes] + [m.name + PIVOT_SUFFIX for m in meshes if m.pivot is not None]
                           + [d.name for d in dummies] + [root])):
@@ -182,7 +195,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
             if tex not in textures:
                 raise ValueError(f"material {mat.name} uses missing texture {tex}")
 
-    w = _W()
+    w = _W(to)
     w.raw(MAGIC)
     w.i32(version)
     if version > 5:
@@ -277,8 +290,6 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         w.i32(0)
         w.u8(1)
         w.f32(*np.asarray(d.matrix, dtype=np.float32).ravel())
-
-    path.write_bytes(w.b.getvalue())
 
 
 # -- reader (validation and tests) --------------------------------------------

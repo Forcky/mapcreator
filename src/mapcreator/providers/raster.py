@@ -14,8 +14,14 @@ Sampling works across tile edges, so the caller never sees the tiling.
 from __future__ import annotations
 
 import hashlib
+import logging
+import re
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TypeVar
+from urllib.parse import urlsplit
 
 import numpy as np
 import rasterio
@@ -33,6 +39,49 @@ GDAL_ENV = {
     "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
     "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
 }
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+
+# How long one request to a web server may take: a read that fails, or isn't done by then, is made again with the next. A
+# tile of the 30 m heights is 2 MB, and a busy line has brought them at 20 KB/s; at 60 s and no second try, one slow tile
+# failed a whole build (29 Dec 2026).
+LIMITS_S = (60.0, 120.0, 240.0)
+WAIT_S = 3.0  # before the next try
+ASK_AGAIN_S = 600.0  # a site that failed at every try has only one for each read, for this long
+_failing: dict[str, float] = {}  # such sites, and since when
+CURL = "/vsicurl/"
+
+
+def reading(source: str, do: Callable[[rasterio.DatasetReader], T], env: dict = GDAL_ENV, **how) -> T:
+    """`do` of the raster `source`, opened with `how`. From a web server it's tried again where it fails, unless the
+    server's answer was that there's no such file, or not for us."""
+    if not source.startswith(CURL):
+        with rasterio.Env(**env), rasterio.open(source, **how) as ds:
+            return do(ds)
+    site = urlsplit(source.removeprefix(CURL)).netloc
+    limits = LIMITS_S[:1] if time.monotonic() - _failing.get(site, float("-inf")) < ASK_AGAIN_S else LIMITS_S
+    for i, limit in enumerate(limits):
+        # GDAL remembers a part of a file that it couldn't read, and wouldn't ask for it again: a second try is to read past
+        # what it remembers.
+        afresh = {"CPL_VSIL_CURL_NON_CACHED": source} if i else {}
+        try:
+            with rasterio.Env(**env, **afresh, GDAL_HTTP_TIMEOUT=limit), rasterio.open(source, **how) as ds:
+                return do(ds)
+        except rasterio.errors.RasterioIOError as e:
+            if refused(e):
+                raise
+            if i == len(limits) - 1:
+                _failing[site] = time.monotonic()
+                raise
+            log.warning("%s: a read failed (%s); trying again", site, e.__cause__ or e)
+            time.sleep(WAIT_S)
+    raise AssertionError("unreachable")
+
+
+def refused(e: Exception) -> bool:
+    """Whether the server, or a proxy before it, answered that it won't give the file, or has none."""
+    return re.search(r"(?:code\W*|response )4\d\d\b|does not exist|No such file", str(e)) is not None
 
 
 class BlockRaster:
@@ -70,12 +119,15 @@ class BlockRaster:
         kept = cache.read_json(path) if remote else None
         if kept is not None:
             return kept
-        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source, **self.level) as ds:
+
+        def of(ds) -> dict:
             t = ds.transform
             if abs(t.b) > 1e-12 or abs(t.d) > 1e-12:
                 raise ValueError("rotated raster transforms are not supported")
-            header = {"grid": [t.c, t.f, t.a, t.e], "size": [ds.width, ds.height], "nodata": ds.nodata,
-                      "block": ds.block_shapes[0][0], "epsg": ds.crs.to_epsg() if ds.crs else None}
+            return {"grid": [t.c, t.f, t.a, t.e], "size": [ds.width, ds.height], "nodata": ds.nodata,
+                    "block": ds.block_shapes[0][0], "epsg": ds.crs.to_epsg() if ds.crs else None}
+
+        header = reading(self.source, of, **self.level)
         if remote:
             cache.write_json(path, header)
         return header
@@ -93,8 +145,7 @@ class BlockRaster:
         b = self.block
         col0, row0 = bx * b, by * b
         w, h = min(b, self.width - col0), min(b, self.height - row0)
-        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source, **self.level) as ds:
-            raw = ds.read(1, window=Window(col0, row0, w, h))
+        raw = reading(self.source, lambda ds: ds.read(1, window=Window(col0, row0, w, h)), **self.level)
         dtype = raw.dtype if self.categorical else np.float32
         arr = raw.astype(dtype)
         if not self.categorical:
@@ -136,8 +187,12 @@ class BlockRaster:
         keys = [k for k in self.blocks_for(corridor) if k not in self.blocks]
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             for key, arr in zip(keys, pool.map(self._read_block, keys)):
-                self.blocks[key] = arr
+                self.blocks[key] = self._held(arr)
         return len(self.blocks)
+
+    def _held(self, arr: np.ndarray):
+        """A tile as it's held in memory: anything that gives `arr[rows, cols]`."""
+        return arr
 
     # -- sampling ------------------------------------------------------------
 
@@ -154,14 +209,17 @@ class BlockRaster:
         out = np.full(rows.shape, fill, dtype=dtype)
         b = self.block
         bx, by = cols // b, rows // b
-        keys = by * 1_000_000 + bx
-        for key in np.unique(keys):
-            k = (int(key % 1_000_000), int(key // 1_000_000))
+        keys = (by * 1_000_000 + bx).ravel()
+        # Each tile's points at once, in the order given: looked for tile by tile, the preview's million points in 2,400
+        # tiles took most of a minute (29 Dec 2026).
+        order = np.argsort(keys, kind="stable")
+        tiles, first = np.unique(keys[order], return_index=True)
+        flat, rows, cols = out.reshape(-1), rows.ravel(), cols.ravel()
+        for key, m in zip(tiles.tolist(), np.split(order, first[1:])):
+            k = (key % 1_000_000, key // 1_000_000)
             arr = self.blocks.get(k)
-            if arr is None:
-                continue
-            m = keys == key
-            out[m] = arr[rows[m] - k[1] * b, cols[m] - k[0] * b]
+            if arr is not None:
+                flat[m] = arr[rows[m] - k[1] * b, cols[m] - k[0] * b]
         return out
 
     def sample(self, x, y) -> np.ndarray:
