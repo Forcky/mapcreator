@@ -8,6 +8,7 @@ import shutil
 import struct
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import numpy as np
@@ -17,12 +18,13 @@ from PIL import Image
 from scipy import ndimage
 from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
-from mapcreator import config
+from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
-from mapcreator.job import Job, Season
+from mapcreator.core.turn_over import track as turn_track_over
+from mapcreator.job import Job, Season, Waypoint
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -402,9 +404,10 @@ def test_leaves_turn_go_or_take_snow(name):
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, **more):
     with pytest.MonkeyPatch.context() as m:
         region = made_up_region(ROUTE.waypoints)
+        region = dataclasses.replace(region, rules=dataclasses.replace(region.rules, right=right))
         m.setattr(ground, "CELLS_M", cells)
         m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
@@ -456,6 +459,15 @@ def test_a_level_s_files_agree_with_each_other(level):
             p.relative_to(out).as_posix() for folder in (root, out / "gameplay") for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
+
+
+@pytest.mark.parametrize(("lon", "lat", "country", "cars", "on_red"), [
+    (-106.4, 39.7, "levels.common.country.usa", "northAmerica", True), (10.0, 51.5, "levels.common.country.germany", "europe", False),
+    (-1.8, 53.4, "United Kingdom", "europe", False), (147.3, -42.9, "Australia", "asiaPacific", False),
+    (172.7, -43.6, "New Zealand", "asiaPacific", False)])
+def test_the_game_is_told_which_country_a_road_is_in(lon, lat, country, cars, on_red):
+    told = beamng_level._country(regions.job_region([Waypoint(lon=lon, lat=lat)] * 2))
+    assert (told["country"], told["region"], told["roadRules"]["turnOnRed"]) == (country, cars, on_red)
 
 
 def test_the_ground_never_comes_through_the_road(level):
@@ -644,7 +656,7 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     info = json.loads((root / "info.json").read_text(encoding="utf-8"))
     assert info["defaultSpawnPointName"] in starts and {s["objectname"] for s in info["spawnPoints"]} == set(starts)
     assert info["roadRules"]["rightHandDrive"] is True  # cars keep left
-    assert info["region"] == "asiaPacific"  # one the game knows, or all its traffic is one kind of car
+    assert info["region"] == "asiaPacific"  # one the game knows
     for o in starts.values():
         near = np.hypot(*(line[:, :2] - o["position"][:2]).T)
         assert 1 < shapely.LineString(line[:, :2]).distance(shapely.Point(o["position"][:2])) < 2  # in its lane
@@ -720,6 +732,7 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
     starts = beamng_level._spawns(route, "The Block", ways, True)
     assert [s[:2] for s in starts[:3]] == [("spawns_default", "The Block"), ("spawns_end", "The Block: the other way round"),
                                            ("spawns_a_link", "The Block: Link circuit")]
+    assert [s[0] for s in beamng_level._spawns(route, "The Block", ways[:2], False, "_r2")] == ["spawns_r2", "spawns_end_r2"]
     made = beamng_level.Level("the_block", tmp_path / "levels" / "the_block")
     picture = io.BytesIO()
     Image.new("RGB", (64, 64)).save(picture, "PNG")
@@ -985,9 +998,8 @@ def test_the_outside_of_a_bend_between_two_side_roads_is_filled(tmp_path):
 
 def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  # noqa: F811
     work, _ = built
-    scene, region = Scene.load(work.root / "04_mesh"), made_up_region(ROUTE.waypoints)
-    centre, sec = work.arrays("02_profile", "centreline.npz"), work.arrays("03_section", "section.npz")
-    c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
+    road, region = beamng_level.OneRoad.read(work), made_up_region(ROUTE.waypoints)
+    scene, c = road.scene, road.c
     grid = ground.fitting(c["xy"] - (scene.frame.e0, scene.frame.n0))
     # The town's south street is in a cutting 9 m deep at x = 100, and in one of 4 m at x = 300: the first alone has room for a road
     # over it. A creek crosses the side road off its south side, and another the street itself, on a bridge that's the track's.
@@ -1004,7 +1016,7 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
                ([(210, 0), (210, -90)], SIDE), ([(210, -90), (210, -110)], over), ([(210, -110), (210, -150)], SIDE))
     with pytest.MonkeyPatch.context() as m:
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: data)
-        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), work, config.load(), region, scene, c, sec, land, "x")
+        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), [road], config.load(), region, land, "x")
     side = [r for r in roads if r["name"].startswith("road_")]
     by_place = lambda px, py: [r for r in side if shapely.LineString(np.array(r["nodes"])[:, :2]).distance(  # noqa: E731
         shapely.Point(px + E0 - scene.frame.e0, py + N0 - scene.frame.n0)) < 0.5]
@@ -1205,7 +1217,7 @@ def test_a_broken_timed_run_is_found(level, tmp_path):
 def test_a_speed_camera_looks_at_the_cars_that_come_both_ways(tmp_path):
     work, level, route = WorkDir(tmp_path / "work"), beamng_level.Level("a_road", tmp_path / "levels" / "a_road"), straight(1000.0)
     work.write_json("04_mesh", "road_guide.json", {"limits": [[0.0, 60, 80], [600.0, 0, 0]], "cameras": [[400.0, 0], [5.0, 50], [700.0, 0]]})
-    made = beamng_level._speed_cameras(level, work, route)
+    made = beamng_level._speed_cameras(level, [SimpleNamespace(work=work, route=route)])
     traps = {o["name"]: o for o in made if o["class"] == "BeamNGTrigger"}
     ahead, back, start = traps.values()  # none measures before the road starts, and none where nobody knows the limit
     assert [round(float(t["speedLimit"]) * 3.6) for t in (ahead, back, start)] == [60, 80, 50]
@@ -1220,7 +1232,7 @@ def test_a_speed_camera_looks_at_the_cars_that_come_both_ways(tmp_path):
     assert len(poles) == 2 and all(o["shapeName"] == level.path("art/shapes/speed_camera/speed_camera.dae") for o in poles)
     assert freeroam.problems(level.root, made) == []
     assert len(freeroam.problems(level.root, [ahead | {"speedLimit": "0"}])) == 2
-    assert beamng_level._speed_cameras(level, WorkDir(tmp_path / "none"), route) == []
+    assert beamng_level._speed_cameras(level, [SimpleNamespace(work=WorkDir(tmp_path / "none"), route=route)]) == []
 
 
 def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
@@ -1253,12 +1265,16 @@ def test_the_game_parks_its_cars_in_the_empty_bays(tmp_path):
     xy = np.array([[20.0, 30], [22.6, 30], [25.2, 30], [500, 30]])
     np.savez(folder / "car_parks.npz", xy=xy + 1000, into=np.tile([0.0, -1], (4, 1)), car=[-1, 2, -1, -1])
     land = beamng_level.Land(grid, {}, np.zeros((101, 101)), [], None, np.full((101, 101), 7.0), {}, None, None, None)
-    bays = beamng_level._bays(work, LocalFrame(1000, 1000, 0), land)
+    road = SimpleNamespace(work=work, scene=Scene(LocalFrame(1000, 1000, 0)), holds=lambda at: at[:, 0] < 400)
+    bays = beamng_level._bays([road], land)
     assert [b["pos"] for b in bays] == [[20, 30, 7], [25.2, 30, 7]]  # not where one of our own stands, nor off the map
     assert all(np.allclose(np.abs(b["rot"]), (0, 0, 1, 0), atol=1e-6) for b in bays)  # facing south
     assert street_names.sites("x", [], bays)["parkingSpots"] == bays and len({b["oldId"] for b in bays}) == 2
     assert len(freeroam.bays(np.zeros((5000, 3)), np.ones((5000, 2)))) == freeroam.MOST_BAYS
-    assert beamng_level._bays(WorkDir(tmp_path / "none"), LocalFrame(0, 0, 0), land) == []
+    road.holds = lambda at: at[:, 0] < 22
+    assert len(beamng_level._bays([road], land)) == 1  # the other is a joined road's to put there
+    road.work = WorkDir(tmp_path / "none")
+    assert beamng_level._bays([road], land) == []
 
 
 # -- races against the computer's cars ------------------------------------------------------------------------------------
@@ -1588,6 +1604,54 @@ def test_it_s_a_summer_morning_however_the_level_is_started(level):
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
 
 
+def test_a_country_that_drives_on_the_right_gets_the_level_turned_over(level, built, tmp_path):  # noqa: F811
+    out, stats, work = level
+    there = tmp_path / "work"
+    shutil.copytree(work.root, there / work.root.name)
+    track, = (p.parent for p in there.rglob("ATTRIBUTION.txt") if p.parent.parent.name == "05_track")
+    turn_track_over(track)  # as the build leaves such a country's
+    assert a_level(WorkDir(there / work.root.name), tmp_path, right=True) | {"zip_mb": 0} == stats | {"zip_mb": 0}
+    was, now = out / "levels" / "the_block", tmp_path / "levels" / "the_block"
+    assert check.problems(now) == []
+
+    size = len(formats.read_ter((was / "theTerrain.ter").read_bytes())[0])
+    block, = (o for o in check.objects(was) if o["class"] == "TerrainBlock")
+    across = (size - 1) * block["squareSize"]
+    names = {p.relative_to(out / "levels") for p in was.rglob("*") if p.is_file()}
+    assert names == {p.relative_to(tmp_path / "levels") for p in now.rglob("*") if p.is_file()}
+    for path in (f"levels/{n}" for n in sorted(names)):
+        local = path.removeprefix("levels/the_block/")
+        before, after = (out / path).read_bytes(), (tmp_path / path).read_bytes()
+        if local.endswith(".dae"):
+            a, b = (formats.read_dae(t.decode()) for t in (before, after))
+            trees = local.startswith("art/shapes/trees/")
+            for name in a:
+                assert np.allclose(b[name].pos, a[name].pos if trees else a[name].pos * (-1, 1, 1), atol=0.002), local
+                assert np.allclose(np.cross(*(b[name].pos[b[name].tri][:, k] - b[name].pos[b[name].tri][:, 0] for k in (1, 2)))[:, 2],
+                                   np.cross(*(a[name].pos[a[name].tri][:, k] - a[name].pos[a[name].tri][:, 0] for k in (1, 2)))[:, 2], atol=0.05), local
+        elif local.endswith((".json", ".ter")):
+            before, after = (d if local.endswith(".ter") else d.decode() for d in (before, after))
+            assert turn_over.turned(local, before, across) == after, local
+    # The first post is where the last one was, and the driver sits on the other side of the road.
+    (h, _, _), (g, _, _) = (formats.read_ter((r / "theTerrain.ter").read_bytes()) for r in (was, now))
+    turned, = (o for o in check.objects(now) if o["class"] == "TerrainBlock")
+    assert (g == h[:, ::-1]).all() and turned["position"][0] == pytest.approx(-(block["position"][0] + across))
+    assert json.loads((now / "info.json").read_text())["roadRules"]["rightHandDrive"] is False
+
+
+def test_a_level_knows_a_country_that_only_a_job_file_can_ask_for(tmp_path):
+    (tmp_path / "01_route").mkdir()
+    line = [[8.4958, 46.5936, 1600.0], [8.415, 46.5722, 2430.0]]
+    (tmp_path / "01_route" / "route.geojson").write_text(json.dumps({"features": [{"geometry": {"coordinates": line}}]}))
+    region = beamng_level.region_of(WorkDir(tmp_path))
+    assert region.key == "ch" and region.mirrored
+
+
+def test_an_unknown_list_of_numbers_isn_t_turned_over_in_silence():
+    with pytest.raises(ValueError, match="whereabouts"):
+        turn_over.turned("main/items.level.json", '{"class": "Thing", "whereabouts": [1, 2, 3]}')
+
+
 @pytest.fixture(scope="module")
 def winter(built, tmp_path_factory):  # noqa: F811
     """The same in a winter whose snow line runs through the block, with the lighter trees."""
@@ -1634,8 +1698,8 @@ def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level,
     out, _, work = level
     copy = WorkDir(tmp_path / "the_block")
 
-    def made(work, settings, to, name, season, waypoints, lighter):
-        assert not lighter and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
+    def made(work, settings, to, name, season, waypoints, lighter, joined):
+        assert not lighter and joined == () and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
         shutil.copytree(out / "levels" / name, to / "levels" / name)
         shutil.copy(out / f"{name}.zip", to)
         return {"zip_mb": 1.0}

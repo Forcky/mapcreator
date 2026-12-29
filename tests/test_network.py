@@ -16,8 +16,8 @@ from mapcreator.core import network as net
 from mapcreator.core import stubs
 from mapcreator.core.scene import LocalFrame
 from mapcreator.core.section import CROWN
-from mapcreator.job import Job, Waypoint
-from mapcreator.pipeline import joins, network, network_track
+from mapcreator.job import Job, Layouts, Waypoint
+from mapcreator.pipeline import beamng_level, joins, network, network_track
 from mapcreator.pipeline.joins import Joins, Row
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph as osm_graph
@@ -503,3 +503,19 @@ def test_job_folders_are_the_networks_own(tmp_path):
     path.write_text(json.dumps(n.model_dump(mode="json")))
     assert [r.work.root for r in network.roads_of(network.load_network(path), S)] == [tmp_path / "net/roads" / k for k in "ab"]
     assert math.isclose(network.AT_JUNCTION_M, 1.0)
+
+
+@pytest.mark.parametrize("beamng", [False, True])
+def test_a_game_with_every_road_open_gets_each_of_them_both_ways(tmp_path, monkeypatch, beamng):
+    ran = []
+    for name in ("plan_roads", "check_built"):
+        monkeypatch.setattr(network, name, lambda *a, **k: [])
+    monkeypatch.setattr(network, "run_stages", lambda *a, **k: {"validate": {}})
+    monkeypatch.setattr(network_track, "join", lambda *a: ran.append("joined") or {})
+    monkeypatch.setattr(network_track, "check", lambda *a: ran.append("checked") or [])
+    monkeypatch.setattr(network.track_stage, "run", lambda job, settings, work: ran.append((work.root.name, job.layouts)))
+    monkeypatch.setattr(beamng_level, "run", lambda job, settings, work, roads: ran.append([job.track_id, len(roads)]))
+    road = {"waypoints": [{"lon": 147.1, "lat": -42.9}, {"lon": 147.11, "lat": -42.9}], "beamng": beamng}
+    network.run(network.Network(track_id="net", roads=[Job(track_id=k, **road) for k in ("a", "b")]), SimpleNamespace(work_dir=tmp_path))
+    # The joined track is made, and checked, from each road driven one way.
+    assert ran == ["joined", "checked"] + beamng * [("a", Layouts.BOTH), ("b", Layouts.BOTH), ["net", 2]]

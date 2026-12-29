@@ -123,8 +123,8 @@ def _pieces(doc: dict, material_names: dict[str, str]) -> list[net.Piece]:
     return out
 
 
-def _read(road: Road, frame: LocalFrame, materials: Materials) -> Built:
-    folder = road.work.root / STAGE / road.job.track_id
+def shape(road: Road, frame: LocalFrame) -> tuple[net.Road, list[np.ndarray]]:
+    """A road and its open side roads seen from above, and the places where it's joined to others."""
     c = road.work.arrays(profile_stage.STAGE, "centreline.npz")
     sec = road.work.arrays(section_stage.STAGE, "section.npz")
 
@@ -135,11 +135,16 @@ def _read(road: Road, frame: LocalFrame, materials: Materials) -> Built:
     stubs = [seen(s["rows"]["xy"]) for s in mesh_stage.built_stubs(road.work, road.job) if s.get("open")]
     j = joins.load(road.work)
     joints = [s[-1] for s in stubs] + [seen([r.xy])[0] for r in (j.start, j.finish) if r is not None]
+    return net.Road(seen(c["xy"]), float(max(sec["half_left"].max(), sec["half_right"].max())), stubs), joints
+
+
+def _read(road: Road, frame: LocalFrame, materials: Materials) -> Built:
+    folder = road.work.root / STAGE / road.job.track_id
     lists = {m.stem.removeprefix("models_"): re.findall(r"^FILE=(.+?)\s*$", m.read_text(encoding="ascii"), re.M)
              for m in sorted(folder.glob("models_*.ini"))} or {"": [f"{road.job.track_id}.kn5"]}
     ui = json.loads(next(iter(sorted((folder / "ui").rglob("ui_track.json")))).read_text(encoding="utf-8"))["name"]
     b = Built(road, folder, re.sub(r" \([^)]*\)$", "", ui), {k: folder / k if k else folder for k in lists}, lists,
-              net.Road(seen(c["xy"]), float(max(sec["half_left"].max(), sec["half_right"].max())), stubs), joints)
+              *shape(road, frame))
     scripts = {p: p.read_text(encoding="utf-8") for p in sorted((folder / "extension").glob("*.lua"))}
     docs = {f: kn5.read(folder / f) for f in dict.fromkeys(f for files in lists.values() for f in files)}
     for doc in docs.values():
@@ -169,7 +174,7 @@ def _scripted(material: str, scripts: dict[Path, str]) -> str:
     return hashlib.sha256("\n".join(told).encode()).hexdigest() if told else ""
 
 
-def _share_out(roads: list[Built]) -> None:
+def share_out(roads: list[Built]) -> None:
     """Leaves each road's meshes only where it's the nearest road, its ground meeting the others' (`core.network`)."""
     every = [p for b in roads for ps in b.meshes.values() for p in ps]
     lo = np.min([p.xz.min(axis=0) for p in every], axis=0) - EDGE_M
@@ -459,7 +464,7 @@ def join(network: Network, roads: list[Road], out: Path) -> dict:
     right = job_region(roads[0].job.waypoints).mirrored
     materials = Materials()
     built = [_read(r, frame, materials) for r in roads]
-    _share_out(built)
+    share_out(built)
     _name_apart(built)
     tid = network.track_id
     folder = out / tid

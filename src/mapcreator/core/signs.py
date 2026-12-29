@@ -59,7 +59,9 @@ so from the route you see its back beside the closure; a closure's own signs and
 - **Zebra crossings:** white stripes `ZEBRA_STRIPE_M` wide with `ZEBRA_GAP_M` between them, `ZEBRA_LENGTH_M` along
   the road, across the carriageway inside `ZEBRA_EDGE_M` of each edge (estimates). Drawn as their own visual-only
   mesh `ZEBRA_LIFT_M` above the road's surface, which they follow (its heights sampled under every vertex): the road
-  mesh is unchanged, so the physics, the AI line and the road's meshes are byte for byte as without them.
+  mesh is unchanged, so the physics, the AI line and the road's meshes are byte for byte as without them. Where a country
+  has a lamp or a disc on a banded post at a zebra in place of a sign, and lines before it, `core.zebra_marks` draws
+  them (`crossing`), and a marked crossing with no stripes mapped gets nothing.
 
 **Another country's** (`road_rules.RoadRules.signs`): the same signs in the same places, with the faces of `core.european_signs` or
 `core.american_signs`.
@@ -84,7 +86,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
 
 from mapcreator.core import junctions as junctions_core
-from mapcreator.core import american_signs, european_signs, furniture, lettering, signals
+from mapcreator.core import american_signs, european_signs, furniture, lettering, signals, zebra_marks
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import LocalFrame, Mesh
 
@@ -125,6 +127,8 @@ ZEBRA_LENGTH_M = 3.0
 ZEBRA_EDGE_M = 0.3
 ZEBRA_LIFT_M = 0.02
 ZEBRA_ROW_M = 0.5  # the stripes' vertices this far apart along the road, so they follow its surface
+BEACON_CLEAR_M = 0.2  # a zebra's lamp from the stripes
+BEACON_SHIFT_M = 3.0  # and how much further it may stand: past the wing of the crossing's own pram ramp
 ZEBRA_MAX_DROP_M = 0.5  # a stripe whose surface is this far from the road's height there isn't on it (a deck above)
 
 # Each face: (cell, width, height, shape) in metres (estimates: AS 1742's sizes aren't public).
@@ -770,6 +774,7 @@ CELLS = {  # (x, y, w, h) in atlas pixels; each face cell holds its shape's boun
     "no_entry": (384, 64, 128, 192), "one_way_R": (0, 192, 384, 128), "one_way_L": (0, 320, 384, 128),
     "no_left_turn": (384, 256, 72, 96), "no_right_turn": (384, 352, 72, 96), "no_u_turn": (0, 448, 48, 64),
 }
+BEACON_CELLS = {"beacon": (320, 0, 64, 64), "white": (384, 0, 64, 64)}  # empty in the layouts of the countries with any
 
 
 def _octagon(w: float, h: float) -> np.ndarray:
@@ -786,7 +791,7 @@ def _triangle(w: float, h: float) -> np.ndarray:
 
 def faces_of(look: str = "") -> dict:
     """The faces of a country's signs (`road_rules.RoadRules.signs`): `FACES`, or Europe's or America's."""
-    return american_signs.FACES if look == american_signs.AMERICAN else european_signs.FACES if look else FACES
+    return american_signs.faces(look) if american_signs.is_one(look) else european_signs.FACES if look else FACES
 
 
 def outline(kind: str, look: str = "") -> np.ndarray:
@@ -845,9 +850,9 @@ def ban_face(d: ImageDraw.ImageDraw, cell, kind: str, board: bool = True) -> Non
     d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=RED, width=max(int(0.17 * r), 1))
 
 
-def atlas(look: str = "", paint=PAINT_WHITE) -> signals.Atlas:
+def atlas(look: str = "", paint=PAINT_WHITE, beacon=None) -> signals.Atlas:
     """Every face, in one texture (module docstring): drawn SCALE times larger and reduced. `look`: a country's
-    (`faces_of`), and `paint` the colour of its zebras."""
+    (`faces_of`), and `paint` the colour of its zebras; `beacon`: of the lamps or discs at them, if it has those."""
     european = european_signs.is_one(look)
     big = Image.new("RGB", (ATLAS_PX * SCALE, ATLAS_PX * SCALE), (40, 40, 40))
     d = ImageDraw.Draw(big)
@@ -861,6 +866,9 @@ def atlas(look: str = "", paint=PAINT_WHITE) -> signals.Atlas:
     for name, colour in (("galv", (156, 160, 158)), ("back", BACK_GREY), ("paint", paint), ("black", BLACK)):
         x0, y0, x1, y1 = box(name)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=colour)
+    for (name, (x, y, w, h)), colour in zip(BEACON_CELLS.items(), (beacon, WHITE)) if beacon else ():
+        d.rectangle([x * SCALE, y * SCALE, (x + w) * SCALE - 1, (y + h) * SCALE - 1], fill=colour)
+        cells[name] = (x / ATLAS_PX, y / ATLAS_PX, (x + w) / ATLAS_PX, (y + h) / ATLAS_PX)
 
     def poly(name, pts, fill, inset=0.0):
         """`pts` (metres, y up) of a face FACES names, mapped onto its cell, shrunk by `inset` metres."""
@@ -933,7 +941,7 @@ def atlas(look: str = "", paint=PAINT_WHITE) -> signals.Atlas:
     if european:
         european_signs.draw(big, SCALE)
     elif look:
-        american_signs.draw(big, box)
+        american_signs.draw(big, box, look)
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     return signals.Atlas(img, cells, {})
 
@@ -1031,7 +1039,8 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
           all_mouths: Sequence = (), keep_out: Sequence = (), blocked: dict | None = None,
           posts: Sequence[tuple[float, float, float]] = (), height: Callable | None = None,
           road_height: Callable | None = None, station_of: Callable | None = None,
-          paved: shapely.Geometry | None = None, look: str = "", paint=PAINT_WHITE) -> Built:
+          paved: shapely.Geometry | None = None, look: str = "", paint=PAINT_WHITE,
+          crossing: zebra_marks.Crossing = zebra_marks.Crossing()) -> Built:
     """The signs and zebras of `found` (signs.json) as meshes in AC axes, their atlas, a summary and a record of each.
     `mouths`: the junctions' mouths (`core.junctions.Mouth`) by junction id, only those whose side road has a stub
     (`core.stubs`); `all_mouths`, every junction's, for the corners (`signals.junction_spans`); `keep_out`: geometry a
@@ -1040,7 +1049,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     signal, mast and blade posts; `height(e, n)`: the ground; `road_height(e, n)`: the road's surface, for the zebras;
     `station_of(rec)`: a record's station on the centreline; `paved`: footpaths and other paved ground, where a sign
     beside a side road stands only if there's no place off them within OFF_PAVED_M; `look`: how the country's signs look
-    (`faces_of`); `paint`: the colour of its zebras."""
+    (`faces_of`); `paint`: the colour of its zebras; `crossing`: what it has at one besides the stripes."""
     mouths, size = mouths or {}, faces_of(look)
     stats = {"signs": 0, "by_kind": {}, "left_out": 0, "left_out_by_reason": {}, "posts": 0,
              "on_signal_posts": 0, "zebras": 0, "zebra_stripes": 0, "zebras_left_out": 0}
@@ -1049,7 +1058,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     zebras = found.get("zebras") or []
     if not signs and not zebras:
         return Built([], None, stats, records)
-    tex = atlas(look, paint)
+    tex = atlas(look, paint, crossing.colour if crossing.beacon else None)
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL, PAINT_MATERIAL))
     registry = _Posts(posts)
     spans = signals.junction_spans(all_mouths)
@@ -1073,7 +1082,8 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
                         "post": "own" if p.own else "signal_or_blade_post", **(extra or {})})
 
     # -- on the route's verge ------------------------------------------------------------------------------------
-    def verge_spot(st: float, side: str, end: str, kind: str, facings: list) -> tuple[_Post, float] | None:
+    def verge_spot(st: float, side: str, end: str, kind: str, facings: list,
+                   shift_m: float = MAX_SHIFT_M) -> tuple[_Post, float] | None:
         """A post on the verge at station `st` or moved towards `end` ("before" or "after"), clear of the mouths, with
         room for the sign facing each of `facings`; and the sign's bottom."""
         h_sign = size[kind][2]
@@ -1081,7 +1091,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
         if i is None:
             return None
         step = -1 if end == "before" else 1
-        while 0 <= i < len(road.s) and abs(road.s[i] - st) <= MAX_SHIFT_M:
+        while 0 <= i < len(road.s) and abs(road.s[i] - st) <= shift_m:
             if blocked is None or not blocked[side][i]:
                 e, n, h = road.place(i, side, SIGN_OFFSET_M)
                 p = registry.near(e, n)
@@ -1106,8 +1116,21 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
         drawn(rec, kind, p, {"faces": len(facings)})
         return None
 
+    striped = {rec["node"] for rec in zebras}
+
+    def lamp(rec, p: _Post, facing) -> None:
+        """A zebra's lamp or disc on post `p`, which was `registry`'s for a sign."""
+        p.signs.clear()
+        zebra_marks.beacon(b, crossing, p.e, p.n, p.h, facing, RETRO_MATERIAL)
+        b.collider(p.e, p.n, p.h - signals.COLLIDER_BELOW_M, p.h + signals.COLLIDER_TOP_M, signals.COLLIDER_W)
+        stats["posts"] += 1
+        drawn(rec, "beacon", p)
+
     for rec in signs:
         kind = rec["kind"]
+        if kind == "pedestrian_crossing" and crossing.beacon and rec["node"] not in striped:
+            left_out(rec, "no_stripes_mapped")
+            continue
         if rec["on"] == "route":
             st = station(rec)
             i = road.index(st)
@@ -1131,6 +1154,14 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
                 facings = ([-tangent] if ways in ("both", "ahead") else []) + ([tangent] if ways in ("both", "back")
                                                                                  else [])
                 for side, end in (("L", "before"), ("R", "after")):
+                    if crossing.beacon:
+                        beside = st + (ZEBRA_LENGTH_M / 2 + BEACON_CLEAR_M) * (-1 if end == "before" else 1)
+                        got = verge_spot(beside, side, end, kind, facings, BEACON_SHIFT_M)
+                        if got is None or not got[0].own:
+                            left_out(rec, "no_clear_place")
+                        else:
+                            lamp(rec, got[0], tangent)
+                        continue
                     put(rec, kind, verge_spot(st, side, end, kind, facings), facings)
             elif kind == "one_way":
                 side = rec["side"]
@@ -1172,6 +1203,12 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
                 left_out(rec, "no_clear_place")
                 continue
             p, bottom, tangent = got
+            if kind == "pedestrian_crossing" and crossing.beacon:
+                if p.own:
+                    lamp(rec, p, tangent)
+                else:
+                    left_out(rec, "no_clear_place")
+                continue
             facings = [tangent * sgn for sgn in faces]
             for f in facings:
                 _draw_sign(b, p, bottom, kind, f, look=look)
@@ -1189,6 +1226,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
         stats["posts"] += 1
 
     # -- the zebras -------------------------------------------------------------------------------------------------
+    by_side = {side: [(m.s0, m.s1) for m in all_mouths if m.side == side] for side in ("L", "R")}
     for rec in zebras:
         if rec["on"] == "route":
             st = station(rec)
@@ -1212,6 +1250,9 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             stats["zebras"] += 1
             stats["zebra_stripes"] += stripes
             records.append({**_ref(rec, "zebra"), "stripes": stripes})
+            if rec["on"] == "route" and (crossing.line or crossing.zigzag or crossing.diamond):
+                records[-1] |= zebra_marks.paint(b, b.parts[PAINT_MATERIAL], crossing, road, road_height, st,
+                                                 ZEBRA_LENGTH_M / 2, rec.get("ways", "both"), by_side, ZEBRA_LIFT_M)
         else:
             stats["zebras_left_out"] += 1
             records.append({**_ref(rec, "zebra"), "left_out": "no_road_under_it"})

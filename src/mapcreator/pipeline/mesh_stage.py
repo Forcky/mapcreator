@@ -37,6 +37,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, playgrounds, sports_grounds, street_items
+from mapcreator.core import zebra_marks
 from mapcreator.core import closures as closures_core
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
@@ -1686,7 +1687,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
            oneway=None, no_yield=None, carriageways=(None, ()),
            clear: dict[str, np.ndarray] | None = None, names: list = (),
            standing: list = (), yards=None, look: str = "",
-           paint=AUSTRALIA.zebra, runs=(), give_way: GiveWay = GiveWay()) -> tuple[signs_core.Built, sign_boards.Built]:
+           paint=AUSTRALIA.zebra, runs=(), give_way: GiveWay = GiveWay(),
+           crossing=AUSTRALIA.crossing) -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
@@ -1695,7 +1697,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     of its speed signs (`speed`: station and side of each). `names`: the made-up signs with a town's name
     (`core.town_names`); `standing`: where the furniture's signs stand; `yards`: the ground map's streets and
     paths beside the route, which the side roads' signs keep off; `look`: how the country's signs look; `paint`: the colour of its
-    zebras; `give_way`: whether a side road with no sign mapped has a STOP all the same (`GiveWay.stop`)."""
+    zebras; `give_way`: whether a side road with no sign mapped has a STOP all the same (`GiveWay.stop`); `crossing`: what
+    a zebra has besides its stripes."""
     doc = route_stage.signs(work, job)
     if give_way.stop:
         doc = {**doc, "signs": [*doc.get("signs", []), *_unsigned(work, job, found, c, runs, doc.get("signs", []), give_way)]}
@@ -1741,7 +1744,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     built = signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
                              posts=sig.posts, height=height, road_height=road_top, station_of=station, paved=paved,
-                             look=look, paint=paint)
+                             look=look, paint=paint, crossing=crossing)
     boards += sign_boards.named(names)
     if not boards:
         return built, nothing
@@ -2052,10 +2055,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The lines at the traffic signals (`core.signal_lines`): the road is drawn with no centre line between them, nor
     # under a zebra's stripes, nor round a one-lane roundabout.
     line_plan = _signal_line_plan(work, job, found, c, sec)
-    marked = signal_lines.rows(line_plan, c["s"]) | signs_core.zebra_rows(
-        [junctions._station(c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"]))
-         for r in route_stage.signs(work, job).get("zebras", []) if r["on"] == "route"], c["s"]) | rb_core.unlined(
+    zebras = [junctions._station(c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"]))
+              for r in route_stage.signs(work, job).get("zebras", []) if r["on"] == "route"]
+    marked = signal_lines.rows(line_plan, c["s"]) | signs_core.zebra_rows(zebras, c["s"]) | rb_core.unlined(
         section_stage.roundabouts(work, job), c["s"])
+    if zebras and found:
+        marked |= zebra_marks.unlined(getattr(region, "rules", AUSTRALIA).crossing, zebras, c["s"], sec["half_left"] + sec["half_right"],
+                                      signs_core.ZEBRA_LENGTH_M / 2,
+                                      junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"],
+                                                       sec["half_right"], stubs=stubs.by_junction(plan)))
     if marked.any():
         sec = {**sec, "lane_marked": marked | sec["lane_marked"] if "lane_marked" in sec else marked}
     # The route's own bridges (`core.bridges`), kept clear of side roads' mouths and roundabouts as planned.
@@ -2444,7 +2452,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
                        names=names + schools + far, standing=speed_posts, yards=getattr(gmap, "yards", None),
-                       look=rules.signs, paint=rules.zebra, runs=runs, give_way=rules.give_way,
+                       look=rules.signs, paint=rules.zebra, crossing=rules.crossing, runs=runs, give_way=rules.give_way,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
@@ -2856,7 +2864,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     look = gmap.look if gmap is not None else grass.TASMANIA
     if gmap is not None:
         aside = TOWN_ASIDE_M * normals(c["heading"])[::10]
-        look = grass.in_town(look, gmap.classes(np.vstack([c["xy"][::10] + aside, c["xy"][::10] - aside])))
+        beside = list(gmap.classes(np.vstack([c["xy"][::10] + aside, c["xy"][::10] - aside])))
+        look = grass.on_moor(grass.in_town(look, beside), beside)
     scene = Scene(
         frame=frame,
         meshes=meshes,

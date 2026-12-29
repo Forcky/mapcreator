@@ -20,7 +20,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from mapcreator.core import ai_line, canopies, damp, kn5, signals, street_lights
+from mapcreator.core import ai_line, canopies, damp, kn5, signals, street_lights, turn_over
 from mapcreator.core.beamng import from_ac, traffic_lights
 from mapcreator.core.race import layouts as race_layouts
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
@@ -31,7 +31,7 @@ ADDED = ("STAGEBOARD", "STARTLINE", "SPECTATORS", "MARSHAL", "STARTLIGHT", "KS_S
          street_lights.MESH_PREFIX)
 # A timing gate's two ends in a KN5, by which gate it is: a road's with two ends, then a circuit's.
 GATES = {"start": "AC_AB_START", "finish": "AC_AB_FINISH", "line": "AC_TIME_0", "sector_1": "AC_TIME_1", "sector_2": "AC_TIME_2"}
-OTHER_ROADS = ("_shared", "_road_dry", "_road_damp", "_dry")  # how the names of KN5s end that aren't a way to drive the road
+OTHER_ROADS = ("_shared", "_road_dry", "_road_damp", "_dry")  # how the names of KN5s end, after the track's, that aren't a way to drive the road
 
 
 @dataclass
@@ -81,11 +81,15 @@ def _own_road(line: ai_line.AiLine) -> np.ndarray:
     return CubicSpline(s, rows, bc_type="periodic")(np.linspace(0, s[-1], round(s[-1]) + 1))
 
 
-def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[Scene, list[Way]]:
+def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path, right: bool = False) -> tuple[Scene, list[Way]]:
     """What the track stage added, its pictures in the folder `out`, and each way the road is driven: the main layout forward,
     then the other way round, then a race track's other layouts. Not the meshes in `known`, and where the ways have boards of
-    their own, only the first's."""
-    folder, several = _folder(work), _layouts(work)
+    their own, only the first's. `right`: the finished track was turned over, and is read as it was built."""
+    with turn_over.as_built(_folder(work), right) as folder:
+        return _read(folder, _layouts(work), frame, known, out)
+
+
+def _read(folder: Path, several: list, frame: LocalFrame, known: set[str], out: Path) -> tuple[Scene, list[Way]]:
     backwards = ("_reverse", race_layouts.REVERSE)
 
     def which(path: Path) -> tuple[str, bool, int]:
@@ -94,7 +98,7 @@ def read(work: WorkDir, frame: LocalFrame, known: set[str], out: Path) -> tuple[
         way = next((f"_{layout}".removesuffix(b) for b in backwards if f"_{layout}".endswith(b)), f"_{layout}")[1:]
         return layout, way != layout, several.index(way) if way in several else 0
 
-    ways_in = sorted((p for p in folder.glob("*.kn5") if not p.stem.endswith(OTHER_ROADS)),
+    ways_in = sorted((p for p in folder.glob("*.kn5") if not p.stem.removeprefix(folder.name).endswith(OTHER_ROADS)),
                      key=lambda p: (which(p)[2], which(p)[1], p.stem))
     scene, ways = Scene(frame), []
     for i, path in enumerate([*ways_in, *folder.glob("*_shared.kn5")]):

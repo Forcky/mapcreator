@@ -162,6 +162,7 @@ def run_pipeline(job: Job, work_root: Path,
 
 def _run_network(job: Job, settings, on_stage: Callable[[str], None]) -> BuildOutput:
     """The job's road and those joined to it (`Job.joined`), as one track (`pipeline.network`)."""
+    from mapcreator.cli.main import BEAMNG
     from mapcreator.job import MAX_JOINED_KM
     from mapcreator.pipeline import network, network_track
 
@@ -171,6 +172,9 @@ def _run_network(job: Job, settings, on_stage: Callable[[str], None]) -> BuildOu
     if built.get("tight_bend"):
         summary["tight_bend"] = built["tight_bend"]
     summary["build"] = buildinfo.version()
+    if job.beamng:
+        summary |= {"game": BEAMNG, "season": job.season, "zip_mb": built[BEAMNG]["zip_mb"]}
+        return BuildOutput(settings.work_dir / job.track_id / built[BEAMNG]["zip"], summary)
     return BuildOutput(settings.work_dir / job.track_id / network_track.STAGE / f"{job.track_id}.zip", summary)
 
 
