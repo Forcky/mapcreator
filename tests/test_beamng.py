@@ -1979,8 +1979,9 @@ def test_a_player_can_be_the_police_and_stop_a_runaway(tmp_path, back):
     assert mission_words(told) and "3.8 km" in told["startText"]
 
     level.mirrored = True  # where cars keep right, their wheels are on the left
-    beamng_level._runaways(level, route, "A road", [dataclasses.replace(way, key="right")], PICTURES)
+    beamng_level._runaways(level, route, "A road", [dataclasses.replace(way, key="right", seconds=5000)], PICTURES)
     right = json.loads((folder / "chase/right/info.json").read_text())
+    assert right["missionTypeData"]["timeBronze"] == 360  # however long the road
     assert right["missionTypeData"]["suspectModel"] == "midsize" and right["setupModules"]["vehicles"]["vehicles"] == runaway.POLICE[True]
     shutil.rmtree(folder / "chase/right")
 
