@@ -73,6 +73,7 @@ class Planting:
     scrub: tuple[str, ...] = SCRUB
     tall_m: dict[str, float] = field(default_factory=lambda: TALL_M, hash=False)
     tall: str = species.CONIFER  # what a crown taller than its family's `tall_m` is
+    street: str = species.STREET  # a street tree in a town that nobody named
 
 
 NEW_ZEALAND = Planting()
@@ -90,6 +91,10 @@ class LcdbMap:
 
     def __len__(self) -> int:
         return len(self.areas)
+
+    @property
+    def street(self) -> str:
+        return self.planting.street
 
     def at(self, xy: np.ndarray) -> np.ndarray:
         """The class each point stands in, `elsewhere` where none is mapped."""

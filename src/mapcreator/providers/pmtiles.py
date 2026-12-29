@@ -100,9 +100,11 @@ class PmTiles:
             headers["If-Match"] = self._head.etag
 
         def send(timeout: float) -> httpx.Response:
-            r = self._client.get(self.url, headers=headers, timeout=timeout)
-            if r.status_code == 404:
-                raise NotThere(self.url)
+            with self._client.stream("GET", self.url, headers=headers, timeout=timeout) as r:
+                if r.status_code == 404:
+                    raise NotThere(self.url)
+                if r.status_code == 206:  # anything else could be the whole file, of many gigabytes: it's left unread
+                    r.read()
             return r
 
         def whole(r: httpx.Response) -> httpx.Response:

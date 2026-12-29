@@ -41,10 +41,12 @@ class Houses:
     pitch_deg: tuple[float, float] = (35.0, 45.0)
     two_floors: float = 0.85  # share of the houses of TWO_FROM_M2 or more
     two_from_m2: float = 34.0
-    gabled: float = 0.75  # of those with a rectangle's outline
+    gabled: float = 0.75  # of those with a rectangle's outline and a pitched roof
+    flat: float = 0.0  # share with a flat roof behind a parapet
     overhang_m: float = 0.25
     chimneys: float = 0.8
     least_m2: float = 34.0  # in a town, an outline nobody named is a shed under this
+    offices: tuple[tuple[str, float], ...] = ()  # of `buildings.OFFICE_WALLS`, tall blocks of flats' too; none: Australia's
 
 
 def pick(u: float, shares: Sequence[tuple[str, float]]) -> str:

@@ -67,6 +67,17 @@ def test_a_house_takes_the_country_s_walls_roof_and_storeys():
     assert plain.wall not in houses.WALLS  # Australia's own
 
 
+def test_some_countries_houses_have_flat_roofs_behind_a_parapet():
+    style, plans = replace(STYLE, flat=0.5), []
+    for seed in range(60):
+        plans.append(B.plan(home(40.0 * seed, w=8.0, kind="house"), np.random.default_rng(seed), style))
+    assert 0.3 < sum(p.roof == "flat" for p in plans) / 60 < 0.7
+    assert {p.parapet for p in plans if p.roof == "flat"} == {B.PARAPET_M} and B.PARAPET_M > 0.3
+    assert {p.parapet for p in plans if p.roof != "flat"} == {0.0}
+    shed = B.plan(home(0, w=3.0, d=3.0, kind="shed", roof="flat"), np.random.default_rng(0), style)
+    assert shed.parapet == 0.3
+
+
 def _tops(meshes, material):
     return np.concatenate([m.positions[:, 1] for m in meshes if m.material == material])
 

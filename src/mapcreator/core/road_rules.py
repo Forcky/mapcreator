@@ -12,6 +12,9 @@ from the NZ Transport Agency Waka Kotahi's own documents, read 27 Dec 2026:
 - Curve chevrons are black on yellow, and warranted where the advisory speed is 15 km/h or more under the speed driven:
   the same as Australia's.
 
+Whose stop, give way, no entry and one way signs a country has (`signs`) is drawn by `core.signs`, and Europe's by
+`core.european_signs`.
+
 BRITAIN's are from the Department for Transport's own documents, read 29 Dec 2026, and the Highway Code:
 - Speed limit signs in miles an hour, round, 0.6 m across for the usual ones, on both sides where a limit starts. The
   national limit's is white with a black stripe: 60 mph, and 70 on a dual carriageway. Curve chevrons are white on black.
@@ -22,11 +25,15 @@ BRITAIN's are from the Department for Transport's own documents, read 29 Dec 202
   6.1 m (3.1.4). None on a rural road narrower than 5.5 m (2.2.6).
 - A give way line is two rows of 0.6 m dashes, 0.3 m apart (diagram 1003 of the Traffic Signs Regulations and General
   Directions 2016), at the mouth of every side road.
+
+CYPRUS marks and signs its roads as Britain does, in kilometres an hour: 50 in towns, 80 outside and 100 on motorways
+(europa.eu, "Road rules and safety: Cyprus", read 29 Dec 2026). Its signs are the Vienna Convention's, red round white,
+which it joined in 2016. Its own manual of line lengths isn't published, so they're Britain's.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mapcreator.core import usual_roads
 from mapcreator.core.usual_roads import MILE_KM as MILE_KM
@@ -44,6 +51,10 @@ class GiveWay:
     rows: int = 1
     apart_m: float = 0.0  # between two rows
     everywhere: bool = False
+    # A row of triangles, `segment_m` across their feet and `width_m` tall, their points to the driver who gives way.
+    triangles: bool = False
+    # With `everywhere`: only where the side road is of a lower class. Elsewhere the car from the right goes first.
+    lower_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,8 +96,12 @@ class RoadRules:
     usual: UsualRoads | None = None
     centre: LineRules | None = None  # its own centre lines (`core.centre_lines`)
     give_way: GiveWay = GiveWay()
+    signs: str = ""  # whose stop, give way, no entry and one way signs: "" Australia's (`core.signs`, `core.european_signs`)
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
+    # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
+    # everything else here is as it is in the mirror: `post_left` is the post on the driver's own side.
+    right: bool = False
 
 
 AUSTRALIA = RoadRules()
@@ -101,5 +116,6 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         warn_m=((49.0, 115.0), (65.0, 160.0), (81.0, 195.0), (97.0, 240.0), (999.0, 275.0)),
                         solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
                         solid_from_m=6.1, solid_from_kmh=80.0),
-                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), channels=False,
+                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), signs="british", channels=False,
                     chevrons_unlined=False)
+CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS)

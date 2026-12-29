@@ -53,6 +53,26 @@ def test_unreachable_and_far_waypoints_raise():
         graph.route(g, np.array([[10.0, 0.0], [1000.0, 1000.0]]))
 
 
+def _cut_off(highway="unclassified", long=300):
+    """A long road, and 30 m off it a street that private gates cut off from it."""
+    nodes = {i: (10.0 * i, 0.0) for i in range(long)} | {1001: (100, 30), 1002: (100, 90), 1003: (100, 8)}
+    return graph.build(_osm(nodes, [(10, list(range(long)), {"highway": "secondary"}),
+                                    (11, [1001, 1002], {"highway": highway}),
+                                    (12, [1001, 1003, 10], {"highway": "unclassified", "access": "private"})]), IDENT)
+
+
+def test_a_point_on_a_street_cut_off_from_the_rest_goes_to_the_nearest_road_that_isnt():
+    """As the map page's router has it. Eleanor Street in Bow, London, is two one-way ends and a private middle."""
+    r = graph.route(_cut_off(), np.array([[101.0, 60.0], [2000.0, 5.0]]))
+    assert r.xy[0] == pytest.approx([101.0, 0.0]) and {r.ways[i]["id"] for i in r.seg_way} == {10}
+    # Not where the points are all on it, nor where the rest is no bigger, nor off a racing circuit.
+    r = graph.route(_cut_off(), np.array([[101.0, 40.0], [101.0, 80.0]]))
+    assert {r.ways[i]["id"] for i in r.seg_way} == {11}
+    for g in (_cut_off(long=150), _cut_off(highway="raceway")):
+        with pytest.raises(graph.RouteError, match="no drivable connection from waypoint 1 to 2"):
+            graph.route(g, np.array([[101.0, 60.0], [1400.0, 5.0]]))
+
+
 def test_route_too_long_is_a_user_facing_route_error():
     from mapcreator.pipeline.route_stage import RouteTooLong
 

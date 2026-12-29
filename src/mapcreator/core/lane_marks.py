@@ -510,6 +510,18 @@ class Paint:
                  np.concatenate([np.column_stack([k, k + 2, k + 3]), np.column_stack([k, k + 3, k + 1])]))
         return 1
 
+    def triangle(self, at, along, across, foot: float, tall: float, height, expect: float, drop_m: float) -> int:
+        """A triangle of paint round the point `at`, its point the way `along` goes, as `grid` lays a bar."""
+        at, along, across = (np.asarray(v, float) for v in (at, along, across))
+        p = np.array([at - along * tall / 2 - across * foot / 2, at - along * tall / 2 + across * foot / 2,
+                      at + along * tall / 2])
+        h = np.asarray(height(p[:, 0], p[:, 1]), float)
+        if not np.isfinite(h).all() or np.abs(h - expect).max() > drop_m:
+            return 0
+        (ax, ay), (bx, by) = p[1] - p[0], p[2] - p[0]
+        self.put(np.column_stack([p, h]), np.array([[0, 1, 2] if ax * by - ay * bx > 0 else [0, 2, 1]]))
+        return 1
+
     def meshes(self, frame: LocalFrame, name: str = f"{MESH_PREFIX}0", lift_m: float = LIFT_M) -> list[Mesh]:
         from mapcreator.core.mesh import soup_meshes
 

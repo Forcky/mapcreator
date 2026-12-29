@@ -35,7 +35,7 @@ def test_a_job_file_can_ask_for_britain_and_the_service_doesn_t_offer_it(monkeyp
     assert regions.job_region(points) is britain.BRITAIN
     with pytest.raises(regions.OutOfArea):
         regions.region_for(*SNAKE_PASS)
-    monkeypatch.setattr(regions, "BRITAIN_OPEN", True)
+    monkeypatch.setitem(regions.COUNTRIES, "britain", True)
     assert regions.region_for(*SNAKE_PASS) is britain.BRITAIN
     assert regions.supported() == "Australia, New Zealand and Britain"
 
