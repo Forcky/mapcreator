@@ -339,8 +339,9 @@ def _kept_off(ctx: Context, deep: float) -> tuple[shapely.Geometry, shapely.Geom
 
 def _clear(b: dict, ctx: Context, roads: dict[float, tuple]) -> list[shapely.LineString]:
     """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground. None stands on a
-    road that goes under the track: the bridge over it has parapets of its own. `roads`: `_kept_off` by depth, filled in
-    here, since it's the slow part on a track with many roads."""
+    road that goes under the track, nor on the kerb of the bridge over it, where a fence on the map is often the
+    bridge's own railing: the bridge has parapets of its own. `roads`: `_kept_off` by depth, filled in here, since it's
+    the slow part on a track with many roads."""
     deep = depth(b)
     if deep not in roads:
         roads[deep] = _kept_off(ctx, deep)

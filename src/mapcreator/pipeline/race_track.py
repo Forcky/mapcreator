@@ -45,6 +45,7 @@ MEETS_M = 0.5  # a node this near the route's line is on it
 # Not the ripple strips, which are laid on it.
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
 CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X")  # `core.crossing_roads`' meshes
+BRIDGE_KERBS = "1ROAD_BK"  # `core.bridges`' kerb strips, each with its parapet along the outside
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
@@ -518,10 +519,11 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
 
 
 def _crossing(meshes: list, frame) -> shapely.Geometry | None:
-    """The outline of the roads drawn under or over the route (`core.crossing_roads`)."""
+    """The outline of the roads drawn under or over the route (`core.crossing_roads`), and of the kerbs on the route's
+    own bridges (`core.bridges`)."""
     found = []
     for m in meshes:
-        if m.name.startswith(CROSSING_ROADS):
+        if m.name.startswith((*CROSSING_ROADS, BRIDGE_KERBS)):
             e, n, _ = frame.from_ac(m.positions.astype(float))
             found.append(shapely.polygons(np.column_stack([e, n])[m.triangles]))
     return shapely.union_all(shapely.make_valid(np.concatenate(found))) if found else None
