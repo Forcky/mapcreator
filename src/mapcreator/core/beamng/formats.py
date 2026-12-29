@@ -281,11 +281,20 @@ MACRO_DISTANCES, DETAIL_DISTANCES = (0, 10, 150, 1200), (0, 0, 30, 80)
 MACRO_TILE_M, DETAIL_TILE_M = 90.0, 3.0
 
 
+def _called(name: str) -> dict:
+    """What a terrain material is known by."""
+    return {"internalName": name, "name": f"{name}-{persistent_id('terrain', name)}", "persistentId": persistent_id("terrain", name)}
+
+
+def terrain_material_as(made: dict, name: str) -> dict:
+    """The same terrain material again, under another name."""
+    return made | _called(name)
+
+
 def terrain_material(name: str, ground: str, textures: dict[str, str], tile_m: float) -> dict:
     """A terrain material. `textures`: "colour" (its own) and the shared "grey_macro", "grey_detail", "normal",
     "normal_macro", "normal_detail", "rough", "white" and "half". All fifteen slots must be filled."""
-    out = {"class": "TerrainMaterial", "internalName": name, "name": f"{name}-{persistent_id('terrain', name)}",
-           "persistentId": persistent_id("terrain", name), "groundmodelName": ground,
+    out = {"class": "TerrainMaterial", **_called(name), "groundmodelName": ground,
            "macroDistances": list(MACRO_DISTANCES), "detailDistances": list(DETAIL_DISTANCES),
            "macroDistAtten": [0, 1], "detailDistAtten": [1, 0]}
     slots = {"baseColor": ("colour", "grey_macro", "grey_detail", (0.1, 0.25), (0.2, 0.0)),

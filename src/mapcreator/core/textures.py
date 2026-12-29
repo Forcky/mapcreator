@@ -918,6 +918,8 @@ MASONRY = {
     # A field's wall laid with no mortar (`core.mapped_fences`), and the walls of a stone house (`core.facades`; estimates).
     "drystone": {"colour": (120.0, 117.0, 107.0), "joint": (44.0, 43.0, 39.0), "vary": 0.26,
                  "course_m": (0.08, 0.17), "block_m": (0.14, 0.5), "joint_m": 0.02, "stain": 0.3},
+    "drystone_buff": {"colour": (152.0, 136.0, 102.0), "joint": (54.0, 47.0, 35.0), "vary": 0.24,
+                      "course_m": (0.06, 0.13), "block_m": (0.14, 0.45), "joint_m": 0.02, "stain": 0.3},
     "stone_grey": {"colour": (132.0, 127.0, 116.0), "joint": (104.0, 100.0, 92.0), "vary": 0.18,
                    "course_m": (0.18, 0.36), "block_m": (0.26, 0.85), "joint_m": 0.02, "stain": 0.3},
     "stone_buff": {"colour": (190.0, 168.0, 126.0), "joint": (160.0, 142.0, 108.0), "vary": 0.12,

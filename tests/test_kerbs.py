@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import grass, kerbs, mesh, package, section, signals, streets, stubs, validate
+from mapcreator.core import grass, kerbs, mesh, package, section, signals, streets, stubs, usual_roads, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
@@ -215,6 +215,16 @@ def test_kerb_to_kerb_is_never_narrower_than_the_road_was():
     assert kerbs.kerb_to_kerb({"highway": "residential", "width": "11"}, 5.8, False) == pytest.approx(11.0)
     assert kerbs.kerb_to_kerb({"highway": "residential"}, 9.0, False) == pytest.approx(9.9)  # 9 m plus two channels
     assert kerbs.kerb_to_kerb({"highway": "residential"}, 25.0, False) == pytest.approx(section.MAX_WIDTH)
+
+
+@pytest.mark.parametrize("tags,expected", [
+    ({"highway": "primary"}, 6.7), ({"highway": "residential"}, 5.5), ({"highway": "secondary", "lanes": "2"}, 6.2),
+    ({"highway": "tertiary", "width": "7"}, 7.0),
+])
+def test_a_country_with_widths_of_its_own_has_no_parking_lanes_added(tags, expected):
+    tags = usual_roads.with_usual(tags, usual_roads.BRITAIN)
+    for cbd in (False, True):
+        assert kerbs.kerb_to_kerb(tags, section.width_from_tags(tags)[0], cbd) == pytest.approx(expected + 0.9)
 
 
 def test_the_rule_meets_the_held_out_streets_measured_medians():

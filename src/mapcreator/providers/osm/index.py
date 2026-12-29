@@ -519,16 +519,20 @@ def _keep_beside_raceways(con: sqlite3.Connection) -> int:
     """Keep the waiting ways (`beside`) whose box is within VENUE_REACH_DEG of a raceway's, or of a race track's on
     public roads (`venues.ROAD_CIRCUITS`); how many there were. The buildings that near keep their names ("Control
     Tower", "Flag Point 3"), which no other building does."""
-    by = ("b.maxx >= r.minx - :m AND b.minx <= r.maxx + :m AND b.maxy >= r.miny - :m AND b.miny <= r.maxy + :m")
-    roads = ",".join(str(int(i)) for ids in ROAD_CIRCUITS.values() for i in ids)
-    tracks = f"(SELECT * FROM raceway_rtree UNION ALL SELECT * FROM road_rtree WHERE id IN ({roads}))"
-    near = f"SELECT DISTINCT b.id FROM {tracks} r JOIN beside b ON {by}"
-    named = con.execute(f"SELECT DISTINCT w.id, w.tags_json, n.name FROM {tracks} r "
-                        f"JOIN building_rtree b ON {by} JOIN named n ON n.id = b.id JOIN ways w ON w.id = b.id",
+    by = ("r.minx <= b.maxx + :m AND r.maxx >= b.minx - :m AND r.miny <= b.maxy + :m AND r.maxy >= b.miny - :m")
+    # Boxes with an R*Tree of their own: Britain has 2,200 raceways and 2.1 million fences and walls, and comparing every pair
+    # took 25 minutes, as long as reading its map did. This takes 4 seconds.
+    con.execute("CREATE VIRTUAL TABLE temp.tracks USING rtree(id, minx, maxx, miny, maxy)")
+    con.execute("INSERT INTO tracks SELECT * FROM raceway_rtree")
+    con.executemany("INSERT OR IGNORE INTO tracks SELECT * FROM road_rtree WHERE id = ?",
+                    [(int(i),) for ids in ROAD_CIRCUITS.values() for i in ids])
+    named = con.execute(f"SELECT w.id, w.tags_json, n.name FROM named n JOIN building_rtree b ON b.id = n.id "
+                        f"JOIN ways w ON w.id = b.id WHERE EXISTS (SELECT 1 FROM tracks r WHERE {by})",
                         {"m": VENUE_REACH_DEG}).fetchall()
     con.executemany("UPDATE ways SET tags_json = ? WHERE id = ?",
                     [(json.dumps(json.loads(t) | {"name": name}, ensure_ascii=False), i) for i, t, name in named])
-    con.execute(f"DELETE FROM beside WHERE id NOT IN ({near})", {"m": VENUE_REACH_DEG})
+    con.execute(f"DELETE FROM beside AS b WHERE NOT EXISTS (SELECT 1 FROM tracks r WHERE {by})", {"m": VENUE_REACH_DEG})
+    con.execute("DROP TABLE tracks")
     con.execute("INSERT OR REPLACE INTO ways (id, kind, tags_json, coords, node_ids) "
                 "SELECT id, 'venue', tags_json, coords, NULL FROM beside")
     con.execute("INSERT OR REPLACE INTO venue_rtree SELECT id, minx, maxx, miny, maxy FROM beside")
