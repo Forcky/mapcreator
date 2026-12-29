@@ -32,6 +32,7 @@ BANK_SLOPE, BANK_M = 0.2, 2.0  # ground that climbs more than this over so many 
 LIP_M, LIP_COST = 6.0, 0.01  # past that, how far to a gentler end, and how much gentler for each metre further
 STRAIGHT_ON_DEG = 50.0
 STEP_M = 1.0
+LEAST_STEP, ROUNDINGS = 0.2, 60  # an edge goes on by this much of its middle's step at least, after so many goes at rounding a corner
 LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
@@ -72,8 +73,24 @@ def _along(line: np.ndarray) -> np.ndarray:
     return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
 
 
-def _every(line: np.ndarray, step: float = STEP_M) -> np.ndarray:
-    return decks.stations(line, step)
+def _rounded(line: np.ndarray, width: float) -> np.ndarray:
+    """Points evenly along a deck's middle, its corners rounded until neither edge doubles back on itself there: a fold has a face
+    that looks down under one that looks up."""
+    s = _along(line)
+    to = np.linspace(0, s[-1], max(math.ceil(s[-1] / STEP_M), 1) + 1)
+    line = np.column_stack([np.interp(to, s, line[:, k]) for k in (0, 1)])
+    for _ in range(ROUNDINGS):
+        ahead = np.diff(line, axis=0)
+        least = LEAST_STEP * np.einsum("ij,ij->i", ahead, ahead)
+        if all((np.einsum("ij,ij->i", np.diff(decks.offset(line, side * width / 2), axis=0), ahead) >= least).all() for side in (1, -1)):
+            break
+        line[1:-1] = (line[:-2] + 2 * line[1:-1] + line[2:]) / 4
+    return line
+
+
+def _wide(width: float) -> float:
+    """How wide a road's deck is, its barriers on it."""
+    return width + 2 * (BESIDE_M + decks.style.PARAPET_W)
 
 
 def tight(s: np.ndarray, z: np.ndarray) -> np.ndarray:
@@ -165,7 +182,8 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             to = _past_the_lip(z, t, level[0], slope) if len(level) else t[int(z[:len(t)].argmax())]
             ends.append(np.column_stack([np.interp(np.append(s[(s > 0) & (s < to)], to), s, path[:, k]) for k in (0, 1)]) if to else np.zeros((0, 2)))
             onto += [on] * bool(to)
-        found.append((chain, nodes, _every(np.vstack([ends[0][::-1], line, ends[1]])), onto))
+        whole = np.vstack([ends[0][::-1], line, ends[1]])
+        found.append((chain, nodes, _rounded(whole, _wide(max(ways[i].width for i in chain))), onto))
 
     # Where only bridges meet, there's no bank to go by: each such place is as high as its neighbours along them say, by how near
     # they are.
@@ -207,7 +225,7 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
 
 def pieces(b: Bridge, below=None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
     """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads, in plan."""
-    wide = b.width + 2 * (BESIDE_M + decks.style.PARAPET_W)
+    wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
     over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
     box = decks.sweep(b.line, b.top + over, ((-w, -SEAL_M), (w, -SEAL_M), (w, 0.0), (-w, 0.0)), caps=False, uv_m=4.0)

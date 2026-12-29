@@ -888,6 +888,21 @@ def test_a_side_road_s_deck_doesn_t_burst_tyres():
     assert concrete[0].pos[:, 2].max() < top - 0.04
 
 
+@pytest.mark.parametrize("turn_deg, width", [(3, 14.0), (25, 6.0), (40, 14.0)])
+def test_a_bridge_s_deck_doesn_t_fold_at_a_corner(turn_deg, width):
+    on = np.array([np.cos(np.radians(turn_deg)), np.sin(np.radians(turn_deg))])
+    corner = np.array([2.03, 0.0])  # close to one of the points along it
+    ways = [a_way([(-60, 0), (-15, 0)], (1, 2), width), a_way([(-15, 0), corner, corner + 13 * on], (2, 3, 4), width, bridge=True),
+            a_way([corner + 13 * on, corner + 60 * on], (4, 5), width)]
+    b, = side_bridges.find(ways, lambda xy: creek(xy, 10.0, 3.0))
+    seal, concrete, _ = side_bridges.pieces(b)
+    for piece, looks_down in ((seal[0], False), (concrete[0], True)):
+        p = piece.pos[piece.tri]
+        up = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 2] / 2
+        assert (up[up > 0].sum() == pytest.approx(-up[up < 0].sum(), rel=0.01)) if looks_down else (up > 0).all()
+    assert shapely.distance(shapely.LineString(b.line), shapely.Point(corner)) < 1.0
+
+
 def test_a_bridge_ends_past_the_lip_of_its_bank():
     # The ground goes on up past the bridge's end: by 0.22 m within a metre on one side, and by 0.4 m over 4 m on the other.
     def bank(xy):
