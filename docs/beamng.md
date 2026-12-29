@@ -40,6 +40,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
 | Number plates | The cars' plates are in the style of the state the road is in, or of New Zealand or Britain (below). |
 | Police chases | On a road of 2 km or more with two ends, each way it's driven: three police cars behind you, and the other end to reach (below). |
+| Runaways | The same the other way round, on a road of 3 km or more: you're the police, and stop a car that makes for the other end (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
@@ -156,7 +157,14 @@ the level's roads, side roads too, and may close the road ahead. So a chase need
 times to beat, which are longer than a timed run's. There are stars for getting away, for a silver or a gold time, for little
 damage, and for what the game calls a perfect escape.
 
-The game has a second kind, where the player chases a runaway. It ends only when the runaway's car is wrecked, so we make none.
+### A runaway to stop
+
+`core/beamng/runaway.py` makes the game's other kind, "chase", for each way a road of 3 km or more is driven. The player is the police,
+in one of the game's police cars or their own (with the wheel on the right where cars keep left), and a car 60 m ahead makes for the other end of the road as soon as they move. They win
+once both have all but stood within 20 m of each other for five seconds. The runaway never gives up by itself, so it has to be
+blocked, spun round or run off the road, or hit until it has so much damage that it stops. It gets away at the other end, or 300 m
+ahead of the player, and slows a little when they fall behind. The times to beat are shares of what a fast driver takes to the
+other end.
 
 ## Drift zones
 
@@ -367,6 +375,10 @@ how the game's own levels do it.
   and are turned as a race's cars are, but the player's own car is put down by its front, its -y: `playerTransformRot` is the other way
   round †. The end screen compares every goal there is, so each has to be in `missionTypeData`, with a star for it or not †. Without
   a list of vehicles the game takes its own police car †.
+- **Runaways** are under `chase`, with no race: `info.json` has all of it. `suspectTransformRot` is by the car's front, as the player's
+  is. Its goal is the road's point nearest to `hideoutPos`, and with `hideoutFailActive` it has won there. The end screen reads the
+  times, the distances and `minTimeWindow` and `maxTimeWindow` whether there's a star for them or not. The cars on offer are a list in
+  `setupModules.vehicles`, each with its `model`, `config` and `configPath`, and without `prioritizePlayerVehicle` the first is chosen.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
   one piece of road a car obeys the first listed †. A car that rolls over the line as it stops goes on through the red once it's

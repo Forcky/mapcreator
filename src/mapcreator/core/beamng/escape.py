@@ -31,9 +31,15 @@ OFF_ROAD_M = 10.0  # the police chase by the level's roads
 WORDS = "missions.evade.general."  # the game's own words, in the player's language
 
 
-def _faces(along) -> list[float]:
-    """The rotation of a car that a mission puts down itself: its front is its own -y, unlike one on a race's grid."""
-    return timed_runs.turn(-np.asarray(along, float))
+def stands(who: str, at: timed_runs.Gate) -> dict:
+    """Where a mission puts a car down itself: its front is its own -y, unlike one on a race's grid."""
+    return {f"{who}TransformPos": formats.rounded(at.wait), f"{who}TransformRot": timed_runs.turn(-np.asarray(at.along, float)),
+            f"{who}TransformScl": [1, 1, 1]}
+
+
+def circle(end: timed_runs.Gate) -> float:
+    """The radius of the circle at the end of a chase, across its road."""
+    return round(float(np.clip(end.half + 2, SMALLEST_M, LARGEST_M)), 1)
 
 
 def files(player: timed_runs.Gate, police: Sequence[timed_runs.Gate], end: timed_runs.Gate, mark: timed_runs.Gate, gates: Sequence[timed_runs.Gate],
@@ -46,12 +52,11 @@ def files(player: timed_runs.Gate, police: Sequence[timed_runs.Gate], end: timed
                                 "rot": timed_runs.turn(p.along)} for i, p in enumerate(police)]
     data = {**{f"time{medal}": round(seconds * over, 1) for medal, over in MEDALS}, "longTime": 240, "goalOffenses": 3, "goalScore": 3000,
             "goalRoadblocks": 3, "goalCollisions": 3, "goalPoliceWrecks": 3,
-            "playerTransformPos": formats.rounded(player.wait), "playerTransformRot": _faces(player.along),
-            "playerTransformScl": [1, 1, 1], "startPositionsActive": True,
+            **stands("player", player), "startPositionsActive": True,
             "vehicleGroupActive": False, "spawnAmount": len(police), "spawnShuffle": False, "pursuitMode": 3, "respawnRate": 1.5,
             "evadeRespawnRate": 0.1, "roadblockChance": 0.5, "arrestLimit": 5, "evadeLimit": 30,
             "hideoutActive": True, "hideoutPos": formats.rounded(end.at), "hideoutRot": timed_runs.turn(end.along),
-            "hideoutScl": round(float(np.clip(end.half + 2, SMALLEST_M, LARGEST_M)), 1), "hideoutEvadeRadius": 0, "hideoutPostEvade": False,
+            "hideoutScl": circle(end), "hideoutEvadeRadius": 0, "hideoutPostEvade": False,
             "useGroundmarkers": True, "propsActive": False, "propAmount": 0, "propModel": "sawhorse", "propConfig": "lights",
             "propConfigPath": "vehicles/sawhorse/lights.pc", "prefabActive": False, "camPathActive": False,
             "damageLimitActive": False, "damageLimit": 20000, "startText": words, "arrestFailText": WORDS + "arrestFail",

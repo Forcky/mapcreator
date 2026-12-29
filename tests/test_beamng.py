@@ -26,7 +26,7 @@ from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, fences, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, openings, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, openings, plants, races, rally, road_app, runaway, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core import roadside as roadside_core
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
@@ -1872,7 +1872,7 @@ def test_the_game_parks_its_cars_in_the_empty_bays(tmp_path):
 def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
     folder = level[0] / "gameplay/missions/the_block"
     assert level[1]["races"] == len(list((folder / "aiRace").iterdir()))
-    assert level[1]["chases"] == len(list((folder / "evade").glob("*")))
+    assert level[1]["chases"] == len(list((folder / "evade").glob("*"))) and level[1]["runaways"] == len(list((folder / "chase").glob("*")))
     about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
     told = about["missionTypeData"]
     assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
@@ -1951,6 +1951,55 @@ def test_the_police_can_chase_a_player_from_one_end_of_a_road_to_the_other(tmp_p
         assert words in found
     (path.parent / "thumbnail.jpg").unlink()
     assert escape.problems(folder, "a_road", [road]) == ["the chase forward has no thumbnail.jpg"]
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_a_player_can_be_the_police_and_stop_a_runaway(tmp_path, back):
+    route, level = straight(4000.0, 1.0), beamng_level.Level("a_road", tmp_path / "levels" / "a_road")
+    y, on = {"start": 3900.0, "finish": 100.0} if back else {"start": 100.0, "finish": 3900.0}, -1 if back else 1
+    at = (np.array([-2.0 * on, y["start"], 0.0]), np.array([0.0, on, 0.0]))
+    way = beamng_track.Way("forward", {k: np.array([[-4.0, v, 0], [4, v, 0]]) for k, v in y.items()}, at, None, seconds=200)
+    short = dataclasses.replace(way, key="short", gates=way.gates | {"finish": way.gates["start"] + (0, on * 2500.0, 0)})
+    lap = dataclasses.replace(way, key="lap", gates={"line": way.gates["start"]})
+    assert beamng_level._runaways(level, route, "A road", [way, short, lap], PICTURES) == 1
+    folder, road = tmp_path / "gameplay/missions/a_road", np.array([[0.0, 0.0, 0.0, 7.0], [0.0, 4000.0, 0.0, 7.0]])
+    assert runaway.problems(folder, "a_road", [road]) == []
+    path = folder / "chase/forward/info.json"
+    about = json.loads(path.read_text())
+    told = about["missionTypeData"]
+    player, other = (np.array(told[f"{who}TransformPos"]) for who in ("player", "suspect"))
+    assert about["missionType"] == "chase" and (other - player)[1] * on == pytest.approx(runaway.AHEAD_M + timed_runs.BEHIND_M, abs=1)
+    assert player[0] * on < -1 and other[0] * on < -1  # both in the lane on the left, facing the way they'll drive
+    z, w = told["playerTransformRot"][2:]
+    assert told["suspectTransformRot"] == told["playerTransformRot"] and 1 - 2 * z * z == pytest.approx(-on) and z * w == pytest.approx(0)
+    assert told["hideoutPos"][1] == y["finish"] and told["hideoutFailActive"] and told["distanceLimit"] > np.linalg.norm(other - player) + 50
+    assert told["timeGold"] < told["timeSilver"] < told["timeBronze"] < 200 and set(about["careerSetup"]["defaultStarKeys"]) < set(runaway.STARS)
+    cars = about["setupModules"]["vehicles"]
+    assert cars["vehicles"] == runaway.POLICE[False] and told["suspectConfigPath"] == "vehicles/covet/type_L_M.pc" and cars["includePlayerVehicle"] and not cars["prioritizePlayerVehicle"]
+    assert mission_words(told) and "3.8 km" in told["startText"]
+
+    level.mirrored = True  # where cars keep right, their wheels are on the left
+    beamng_level._runaways(level, route, "A road", [dataclasses.replace(way, key="right")], PICTURES)
+    right = json.loads((folder / "chase/right/info.json").read_text())
+    assert right["missionTypeData"]["suspectModel"] == "midsize" and right["setupModules"]["vehicles"]["vehicles"] == runaway.POLICE[True]
+    shutil.rmtree(folder / "chase/right")
+
+    told["suspectTransformRot"] = [0, 0, 0.6, 0.8]
+    over = json.loads(turn_over.turned("info.json", json.dumps(about)))["missionTypeData"]
+    assert over["suspectTransformPos"] == [-other[0], *other[1:]] and over["suspectTransformRot"] == [0, 0, -0.6, 0.8]
+
+    told |= {"suspectTransformPos": [player[0], player[1] + 5, player[2]], "hideoutPos": [500, 500, 0]}
+    path.write_text(json.dumps(about))
+    found = "\n".join(runaway.problems(folder, "another", [road]))
+    for words in ("another level", "ends away from any road", "starts 5 m from the player"):
+        assert words in found
+    (path.parent / "preview.jpg").unlink()
+    assert runaway.problems(folder, "a_road", [road]) == ["the runaway forward has no preview.jpg"]
+
+
+def mission_words(told):
+    """Each text of a chase is the game's own, or what's told before it starts."""
+    return all(told[k] == f"missions.chase.general.{k[:-4]}" for k in told if k.endswith("Text") and k != "startText")
 
 
 def test_a_narrow_road_s_cars_start_clear_of_its_edges():
