@@ -65,8 +65,8 @@ def points(parts: Sequence[formats.Part], pictures: Mapping[str, Image.Image], d
 
 def view(tree: Points, towards: float, middle: np.ndarray, half_m: float, px: int) -> tuple[np.ndarray, np.ndarray]:
     """What's seen of a tree by someone who looks level in the direction `towards` (radians, counter-clockwise from +x): its
-    colours, 0 to 255 with how much of each dot it fills, and its normals (right, up and towards the eye, -1 to 1). The picture
-    is `px` dots a side, `half_m` each way from `middle`."""
+    colours, 0 to 255 with how much of each dot it fills, and its normals (right, up and towards the eye, -1 to 1), a leaf's
+    own from behind as well, as in the game's pictures. The picture is `px` dots a side, `half_m` each way from `middle`."""
     ahead = np.array([np.cos(towards), np.sin(towards), 0], np.float32)
     axes = np.array([[ahead[1], -ahead[0], 0], [0, 0, 1], -ahead], np.float32)  # right, up, towards the eye
     at = (tree.pos - np.asarray(middle, np.float32)) @ axes.T
@@ -80,7 +80,6 @@ def view(tree: Points, towards: float, middle: np.ndarray, half_m: float, px: in
     which = (top & np.uint64(0xFFFFFFFF)).astype(np.int64).reshape(n, n)
     solid = which > 0
     nrm = tree.nrm[which - 1] @ axes.T
-    nrm *= np.where(nrm[..., 2:] < 0, -1, 1)  # a leaf is lit on the side that's seen
     dots = np.concatenate([tree.rgb[which - 1], nrm], axis=-1) * solid[..., None]
 
     def small(a: np.ndarray) -> np.ndarray:

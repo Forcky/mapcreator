@@ -29,6 +29,31 @@ BRITAIN's are from the Department for Transport's own documents, read 29 Dec 202
 CYPRUS marks and signs its roads as Britain does, in kilometres an hour: 50 in towns, 80 outside and 100 on motorways
 (europa.eu, "Road rules and safety: Cyprus", read 29 Dec 2026). Its signs are the Vienna Convention's, red round white,
 which it joined in 2016. Its own manual of line lengths isn't published, so they're Britain's.
+
+SWITZERLAND, AUSTRIA and SLOVENIA drive on the right, and are as each country's own documents have them, read 29 Dec 2026:
+- **Limits,** which are only drawn where they're mapped: 50 km/h in towns, and outside 80 in Switzerland (Verkehrsregeln-
+  verordnung, article 4a), 100 in Austria and 90 in Slovenia (europa.eu, "Road rules and safety"). Signs are round, on the
+  right. 0.6 m across is an estimate.
+- **Swiss lines** (canton of Lucerne, guideline 653 201): 3 m dashes and 3 m gaps in towns and 6 m gaps outside, 15 cm wide;
+  4 m and 2 m before an unbroken line, outside towns only.
+- **Austrian lines** (Bodenmarkierungsverordnung): 3 and 3 m in towns, 6 and 9 outside, 6 and 1.5 as a warning, at least
+  10 cm wide; one unbroken line where drivers see less than the table there gives for their speed. Neither of the others'
+  tables could be read, so theirs is Austria's.
+- **Slovenian lines** (TSC 02.401:2010): 3 and 3 m, 5 and 10 outside towns, 10 and 5 as a warning. Which goes on which road
+  isn't in the text we could read.
+- **Give way:** a row of triangles in Switzerland (Signalisationsverordnung, article 75) and Slovenia, whose are 0.5 m across,
+  0.5 m apart and 0.6 m tall; 0.6 m dashes 0.3 m apart in Austria. Between two roads of one class whoever comes from the
+  right goes first, so there's no line.
+- **Posts:** Swiss ones have a tall white reflector on the right and two round ones on the left, 50 m apart on a straight
+  (canton of Schwyz, D18.01); Austria's have a red one on the right and a white one on the left (Strassenverkehrsordnung,
+  section 57). Slovenia's couldn't be read, so they're Austria's.
+- **Curve boards** are white arrows on black.
+- **Pedestrian crossings** are yellow in Switzerland (Signalisationsverordnung, article 77; the city of Bern's drawing
+  2-10-19), and white in the others.
+- **Street names** are white on dark blue in Vienna, and white on red-brown in Postojna (its decree of 2008). Every town there
+  has its own, so those stand for its country, and Switzerland's blue is by eye.
+- **The bumps at a dropped kerb** are buff in Britain (Department for Transport, guidance on tactile paving, 1.5.4: red at
+  crossings with signals, which isn't drawn) and yellow in Australia. In the Alps they're pale grey, by eye.
 """
 
 from __future__ import annotations
@@ -72,6 +97,9 @@ class LineRules:
     solid_from_kmh: float
     width_m: float = 0.10
     apart_m: float = 0.10  # half the way between the two lines' middles
+    one_solid: bool = False  # whether a line neither way may cross is one unbroken line, not two
+    # Whether how far drivers must see goes by the speed the bends allow (`centre_lines.driven`), where that's under the limit.
+    by_bends: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,6 +125,9 @@ class RoadRules:
     centre: LineRules | None = None  # its own centre lines (`core.centre_lines`)
     give_way: GiveWay = GiveWay()
     signs: str = ""  # whose stop, give way, no entry and one way signs: "" Australia's (`core.signs`, `core.european_signs`)
+    zebra: tuple[int, int, int] = (212, 212, 205)  # the colour of a pedestrian crossing's stripes
+    street_names: tuple[tuple[int, int, int], tuple[int, int, int]] = ((246, 246, 242), (12, 12, 12))  # a plate, its letters
+    tactile: str = "tgsi"  # the bumps at a dropped kerb (`textures.tgsi`)
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
     # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
@@ -116,6 +147,29 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         warn_m=((49.0, 115.0), (65.0, 160.0), (81.0, 195.0), (97.0, 240.0), (999.0, 275.0)),
                         solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
                         solid_from_m=6.1, solid_from_kmh=80.0),
-                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), signs="british", channels=False,
+                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), signs="british", channels=False, tactile="tgsi_buff",
                     chevrons_unlined=False)
 CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS)
+_SIGHT = ((31.0, 40.0), (41.0, 60.0), (51.0, 85.0), (61.0, 115.0), (71.0, 150.0), (81.0, 190.0), (91.0, 230.0), (101.0, 280.0),
+          (111.0, 335.0), (121.0, 390.0), (999.0, 450.0))
+_WARNED = tuple((speed, 0.0 if speed < 60.0 else far + 75.0) for speed, far in _SIGHT)  # ten dashes before the unbroken line
+SWITZERLAND = RoadRules(
+    right=True, signs="european", zebra=(222, 176, 24), street_names=((24, 52, 116), (246, 246, 242)), tactile="tgsi_grey",
+    post_straight_m=50.0, post_left=("post", "reflector_white"),
+    post_right=("post", "reflector_twin"), disc_m=0.6, chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False,
+    usual=usual_roads.ALPS, channels=False, chevrons_unlined=False,
+    centre=LineRules(slow_to_kmh=65.0, ordinary=((3.0, 3.0), (3.0, 6.0)), warning=((3.0, 3.0), (4.0, 2.0)),
+                     lane=((3.0, 3.0), (3.0, 6.0)), warn_m=_WARNED, solid_m=_SIGHT, solid_from_m=5.8, solid_from_kmh=60.0,
+                     width_m=0.15, one_solid=True, by_bends=True),
+    give_way=GiveWay(0.6, 0.5, 0.25, everywhere=True, triangles=True, lower_only=True))
+AUSTRIA = replace(
+    SWITZERLAND, usual=usual_roads.AUSTRIA, zebra=AUSTRALIA.zebra, post_left=("post", "reflector_red"),
+    post_right=("post", "reflector_white"),
+    centre=replace(SWITZERLAND.centre, ordinary=((3.0, 3.0), (6.0, 9.0)), warning=((1.5, 1.5), (6.0, 1.5)),
+                   lane=((3.0, 3.0), (6.0, 12.0)), width_m=0.12),
+    give_way=GiveWay(0.3, 0.6, 0.3, everywhere=True, lower_only=True))
+SLOVENIA = replace(
+    AUSTRIA, usual=usual_roads.SLOVENIA, street_names=((142, 30, 24), (246, 246, 242)),
+    centre=replace(SWITZERLAND.centre, ordinary=((3.0, 3.0), (5.0, 10.0)), warning=((3.0, 3.0), (10.0, 5.0)),
+                   lane=((3.0, 3.0), (6.0, 12.0)), width_m=0.12, solid_from_m=5.5),
+    give_way=GiveWay(0.6, 0.5, 0.5, everywhere=True, triangles=True, lower_only=True))

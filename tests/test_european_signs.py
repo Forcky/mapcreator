@@ -8,7 +8,7 @@ import pytest
 from test_hold_lines import FRAME, _boxes, _flat, _mouth, _road, HALF, S, XY, YES
 from test_railways import FRAME as RAIL_FRAME, HALF as RAIL_HALF, planned
 
-from mapcreator.core import european_signs, furniture, hold_lines, keep_right, railways, signs
+from mapcreator.core import european_signs, furniture, hold_lines, keep_right, railways, road_rules, signals, signs, textures
 from mapcreator.core.road_rules import AUSTRALIA, BRITAIN, CYPRUS, NEW_ZEALAND, GiveWay
 
 
@@ -113,3 +113,21 @@ def test_a_post_can_have_two_round_reflectors():
     rules = replace(AUSTRALIA, post_right=("post", "reflector_twin"))
     assert "reflector_twin" in furniture.atlas([50], rules=rules).cells
     assert "reflector_twin" not in furniture.atlas([50]).cells
+
+
+def test_a_country_has_its_own_street_names_crossings_and_bumps():
+    white = signals.atlas(["Zebra St"])
+    blue = signals.atlas(["Zebra St"], road_rules.SWITZERLAND.street_names)
+    corner = lambda a: a.image.getpixel((1, int(a.cells["blade:Zebra St"][1] * a.image.height) + 1))  # noqa: E731
+    assert corner(white) == signals.WHITE == road_rules.AUSTRALIA.street_names[0]
+    assert corner(blue) == road_rules.SWITZERLAND.street_names[0]
+
+    def stripe(tex):
+        x0, y0, x1, y1 = tex.cells["paint"]
+        return tex.image.getpixel((int((x0 + x1) / 2 * tex.image.width), int((y0 + y1) / 2 * tex.image.height)))
+
+    assert road_rules.AUSTRALIA.zebra == signs.PAINT_WHITE == stripe(signs.atlas()) == road_rules.AUSTRIA.zebra
+    red, green, blue = stripe(signs.atlas("european", road_rules.SWITZERLAND.zebra))
+    assert red > 180 and green > 140 and blue < 60  # yellow
+    for rules in (road_rules.AUSTRALIA, road_rules.BRITAIN, road_rules.CYPRUS, road_rules.SWITZERLAND, road_rules.SLOVENIA):
+        assert rules.tactile in textures.LIBRARY
