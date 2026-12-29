@@ -42,7 +42,17 @@ Fifty-three are in the catalogue by name (`providers/venues/catalogue.py`, `docs
 
 The satellite land cover takes the dark asphalt of a paddock for water, and Arctic Circle's was a pond. So within 150 m of a race track's pit lane and pit buildings there's only the water that OpenStreetMap maps.
 
-Left out so far: Montlhéry (its banking leans up to 52°, and which way its laps go isn't settled), Haute Saintonge (nothing found says where its start line is), the Nürburgring's 24.36 km lap, Bilster Berg's two loops and Magny-Cours' club circuit, and the old laps on public roads at Reims, Rouen and Solitude. Denmark's Padborg Park stands where the survey has no heights. Sturup's lap is 7% short of the published one, nothing found says where the Gotland Ring starts or which way it goes, and Kielce, Modlin, Jastrząb, Słomczyn and Toruń are practice grounds, or partly on a main road.
+Five hillclimbs are in the catalogue too. Each is on a public road and built as that road, both ways, with its timed run between the climb's start and finish, which are placed by its published length and heights and may be a little off the event's own.
+
+| Climb | Its road |
+|---|---|
+| Mont Ventoux, France | 21.6 km from Bédoin to the summit, raced from 1902 to 1976 |
+| Turckheim to Trois-Épis, France | 5.95 km of the D11 |
+| Schauinsland, Germany | 12 km from Horben to the top of the pass |
+| Falperra, Portugal | 5.2 km of the EN 309 above Braga |
+| Limanowa, Poland | 5.49 km to the pass called Przełęcz pod Ostrą |
+
+Left out so far: Haute Saintonge (nothing found says where its start line is), the Nürburgring's 24.36 km lap, Bilster Berg's two loops and Magny-Cours' club circuit, and the old laps on public roads at Reims and Solitude. The hillclimbs at Rossfeld, in Germany, and Dobšiná, in Slovakia: nothing found says where they start and finish. Denmark's Padborg Park stands where the survey has no heights. Sturup's lap is 7% short of the published one, nothing found says where the Gotland Ring starts or which way it goes, and Kielce, Modlin, Jastrząb, Słomczyn and Toruń are practice grounds, or partly on a main road.
 
 Where OpenStreetMap doesn't say which way a lap goes, a race's regulations do (Audru, Tor Poznań), or the bends are matched to a description of the lap (Kinnekulle, Knutstorp).
 

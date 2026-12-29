@@ -31,6 +31,8 @@ Infrastructure and Transport, CC BY 4.0: `adelaide.py` has the link.
 
 '''
 KEPT = ("length_m", "race_track", "coordinates")
+# And what a public road up a hill may have, which the preview says too.
+ON_THE_WAY = ("tunnels", "rings", "roundabouts")
 
 
 def main() -> int:
@@ -54,7 +56,8 @@ def main() -> int:
         lap = LAPS[track.key] if keep else router.preview(track.waypoints, circuit=not track.climb)
         # The road's name, which a track has of its own, and what kinds of road a run starts and ends on.
         lap = {k: v for k, v in lap.items() if k not in ("name", "ends")}
-        wrong = lap.keys() - set(KEPT) or (set() if track.climb else {"race_track"} - lap.keys())
+        may = {*KEPT, *ON_THE_WAY} if track.climb else set(KEPT)
+        wrong = lap.keys() - may or (set() if track.climb else {"race_track"} - lap.keys())
         if wrong:
             print(f"{track.key}: not a plain lap of a race track ({', '.join(sorted(wrong))})", file=sys.stderr)
             return 1
@@ -63,6 +66,7 @@ def main() -> int:
             print(f"{track.key}: {lap['length_m']:.0f} m, {', '.join((note or {}).get('layouts', ())) or 'one layout'}")
         lines.append(f"    {json.dumps(track.key)}: {{\n        \"length_m\": {lap['length_m']},\n")
         lines += [f"        \"race_track\": {note!r},\n"] if note else []
+        lines += [f"        \"{k}\": {lap[k]!r},\n" for k in ON_THE_WAY if k in lap]
         lines.append("        \"coordinates\": [\n")
         points = [f"[{lon}, {lat}]" for lon, lat in lap["coordinates"]]
         lines += [f"            {', '.join(points[i:i + 4])},\n" for i in range(0, len(points), 4)]

@@ -137,6 +137,9 @@ ROAD_CIRCUITS = {
                         818617498}),
     # Rouen-Les-Essarts, France: the first lap, of 1950 to 1954, 5.1 km on today's roads.
     1274792915: frozenset({1274792915, 1159328744, 34543345, 1236840707, 218368598, 218368599, 1571165557}),
+    # Trois-Rivières, Quebec: the 2.43 km lap round the fairground, its corners on raceways of their own.
+    126116698: frozenset({126116698, 1232569920, 43089954, 1232088340, 1232088339, 1232088345, 43089537, 1232200889,
+                          1232200885, 1232200882, 1232088332, 422971177, 1232088335}),
 }
 
 # A place's other laps: each shares road with the track that's named for its longest way, but goes round without that
