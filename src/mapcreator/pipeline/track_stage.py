@@ -1771,9 +1771,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
             "also under the ODbL 1.0."] if power_geojson else []),
         *([f"{road_guide.FILE} holds the road's names, speed limits, school zones and speed cameras for the on-screen app,",
            "also under the ODbL 1.0."] if guided else []),
-        *([f"{combined.FILE} holds the lists this track was built from that put OpenStreetMap's data together with",
-           f"other sources' ({', '.join(m.replace('_', ' ') for m in mixes)}), also under the ODbL 1.0. Each item names",
-           "its sources, whose own licences and credits the file gives."] if mixes else []),
+        *(mixed_lines(mixes) if mixes else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
         *(["", *notes] if notes else []),
@@ -1795,6 +1793,13 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "",
     ]
     _write_text(track_dir / "ATTRIBUTION.txt", "\r\n".join(lines), encoding="utf-8")
+
+
+def mixed_lines(mixes: Sequence[str]) -> list[str]:
+    """What the notes say of combined_data.geojson, by the kinds of thing it holds."""
+    return [f"{combined.FILE} holds the lists this track was built from that put OpenStreetMap's data together with",
+            f"other sources' ({', '.join(m.replace('_', ' ') for m in mixes)}), also under the ODbL 1.0. Each item names",
+            "its sources, whose own licences and credits the file gives."]
 
 
 def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions, side_roads=(), rings=(),
