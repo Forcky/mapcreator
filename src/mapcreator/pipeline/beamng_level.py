@@ -2007,9 +2007,10 @@ def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
 
 # -- the level -----------------------------------------------------------------------------
 
-def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[str] = ()) -> str:
+def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[str] = (), named: bool = False) -> str:
     """The track's own sources and estimates, without what's only so in the other game. `credits`: what more the level is made
-    from. `mixes`: the kinds of thing that it adds to the track's combined data (`core.combined`)."""
+    from. `mixes`: the kinds of thing that it adds to the track's combined data (`core.combined`).
+    `named`: whether it has a list of the roads' names (`core.beamng.road_app`)."""
     text = next((work.root / track_stage.STAGE).glob("*/ATTRIBUTION.txt")).read_text(encoding="utf-8")
     text = re.sub(rf"^{re.escape(road_guide.FILE)} holds .*\n.*\n", "", text, flags=re.MULTILINE)  # it's for the other game's app
     kept = [ln for ln in text.splitlines()[1:] if not any(w in ln for w in ("CSP", "Custom Shaders Patch", "Kunos", "Assetto Corsa", "street light"))]
@@ -2024,6 +2025,7 @@ def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[st
         "The trees along the side roads more than 600 m from the route are an estimate: they stand as close together as nearer ones do on ground like that.",
         "side_roads.geojson holds the roads round the route, from OpenStreetMap, as they're drawn here and as the game's traffic "
         "uses them. It's available under the Open Database License (ODbL) 1.0 too.",
+        *([f"{road_app.FILE} holds their names, numbers and speed limits, for the app on the game's screen, also under the ODbL 1.0."] if named else []),
         "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
 
 
@@ -2194,7 +2196,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "supportsTraffic": True, "supportsTimeOfDay": True, **_country(region),
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
-    level.put("ATTRIBUTION.txt", _notes(work, title, beside.credits(region), ("buildings",) if mixed else ()))
+    level.put("ATTRIBUTION.txt", _notes(work, title, beside.credits(region), ("buildings",) if mixed else (), road_app.FILE in level.files))
     level.put("side_roads.geojson", json.dumps(side_roads))
     for local, data in sorted(lists.items()):
         level.put(local, data)

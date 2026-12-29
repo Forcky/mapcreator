@@ -471,6 +471,7 @@ def test_a_level_s_files_agree_with_each_other(level):
             p.relative_to(out).as_posix() for folder in (root, out / "gameplay", out / "ui") for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
+    assert f"{road_app.FILE} holds" in text and f"{road_app.FILE} holds" not in beamng_level._notes(level[2], "")
 
 
 def test_posts_and_signs_stand_alone_to_fall_over(level):
