@@ -334,6 +334,38 @@ def beyond(grid: Grid, z: np.ndarray, part: formats.Part, sink_m: float = 6.0) -
     return formats.Part(part.material, pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3))
 
 
+def parted(part: formats.Part, region, every: float = 0.5) -> tuple[formats.Part | None, formats.Part | None]:
+    """A part's triangles outside a prepared `region` of the plan, and those inside it. One across its edge is cut smaller
+    first, until no side of it is longer than `every`."""
+    across = shapely.intersects(region, shapely.polygons(part.pos[part.tri][:, :, :2]))
+    if not across.any():
+        return part, None
+    point = np.hstack([part.pos, part.nrm, part.uv])
+    done, left = [part.tri[~across]], part.tri[across]
+    while len(left):
+        at = point[left][:, :, :3]
+        side = np.linalg.norm(at - np.roll(at, -1, axis=1), axis=2)  # from each corner to the next
+        k = side.argmax(axis=1)
+        small = side.max(axis=1) <= every
+        done.append(left[small])
+        left, k = left[~small], k[~small]
+        a, b, c = (left[np.arange(len(left)), (k + i) % 3] for i in range(3))
+        middle = np.arange(len(left)) + len(point)
+        point = np.vstack([point, (point[a] + point[b]) / 2])
+        left = np.concatenate([np.column_stack([a, middle, c]), np.column_stack([middle, b, c])])
+    tri = np.concatenate(done)
+    at = point[tri][:, :, :2].mean(axis=1)
+    inside = shapely.contains_xy(region, at[:, 0], at[:, 1])
+
+    def of(some: np.ndarray) -> formats.Part | None:
+        if not some.any():
+            return None
+        used, new = np.unique(tri[some], return_inverse=True)
+        p = point[used]
+        return formats.Part(part.material, p[:, :3], p[:, 3:6], p[:, 6:8], new.reshape(-1, 3))
+    return of(~inside), of(inside)
+
+
 def corners(pos: np.ndarray) -> np.ndarray:
     """Points by their place in plan to the centimetre, one number each, to find the same one in another mesh."""
     return np.round(pos[..., 0], 2).ravel() + 1j * np.round(pos[..., 1], 2).ravel()
