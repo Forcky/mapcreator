@@ -1012,7 +1012,9 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
         if tags.get("oneway") == "-1":  # against the way it's drawn
             line, nodes = line[::-1], nodes[::-1]
         drawn.append(way)
-        ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], tags.get("bridge", "no") != "no" and box.contains(shapely.LineString(line))))
+        # The route's own bridges are the track's.
+        bridge = tags.get("bridge", "no") != "no" and way["id"] not in routed and box.contains(shapely.LineString(line))
+        ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], bridge))
     half = float(np.max(sec["half_left"] + sec["half_right"])) / 2
 
     def road_z(xy: np.ndarray) -> np.ndarray:

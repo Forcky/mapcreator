@@ -55,9 +55,9 @@ def test_the_empty_part_of_a_leaf_isn_t_drawn():
     part = formats.Part("leaf", pos, np.tile([0, -1.0, 0], (4, 1)), np.array([[0, 1], [1, 1], [1, 0], [0, 0.0]]), np.array([[0, 1, 2], [0, 2, 3]]))
     tree = billboards.points([part], {"leaf": Image.fromarray(leaf)}, 2 / 32 / billboards.FINE)
     assert tree.pos[:, 0].max() <= 0 and (tree.rgb == [10, 200, 10]).all()
-    for towards in (np.pi / 2, -np.pi / 2):  # lit on the side that's seen, whichever that is
+    for towards, faces in ((np.pi / 2, 1), (-np.pi / 2, -1)):  # its normal is its own from behind too, as in the game's pictures
         dots, nrm = billboards.view(tree, towards, np.array([0, 0, 1.0]), 1, 32)
-        assert (nrm[dots[..., 3] > 200][:, 2] > 0.99).all()
+        assert (nrm[dots[..., 3] > 200][:, 2] * faces > 0.99).all()
 
 
 def test_smaller_sizes_keep_as_much_of_a_thin_tree():

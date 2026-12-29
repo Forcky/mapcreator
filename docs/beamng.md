@@ -188,6 +188,7 @@ how the game's own levels do it.
   - `<shape>.dae.imposter.dds` is DXT3: the material's own colours, unlit, solid or empty. The colour runs on into the empty part.
   - `<shape>.dae.imposter_normals.dds` is DXT5: a normal's part to the right in the alpha and its part upwards in the green, both
     from 0 for -1 to 255 for 1, and 128 where it's empty.
+    A leaf that's seen from behind keeps its normal as it is.
   - Our smaller sizes keep as much of a tree solid as the first has, or a pine would be a bare trunk from afar.
 - **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
   is its start's own -y †.
@@ -238,6 +239,10 @@ how the game's own levels do it.
   ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that
   meet in the air, such as a motorway's ramps, meet at one height. The shape is the ordinary track's generic one, not the real
   bridge's. The road on it is a `DecalRoad` that isn't drawn, with `overObjects`, for the game's traffic and its small map.
+  - The asphalt is its top alone, level with the ground at both ends. A tyre is pressed a few centimetres into what it rolls on, and a
+    face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
+  - It ends past the lip of its bank, or a car hits the ground's edge as a step.
+  - The route's own bridges are the track's, and get no second deck.
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
