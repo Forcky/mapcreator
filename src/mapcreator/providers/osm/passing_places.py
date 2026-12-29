@@ -1,5 +1,5 @@
 """OpenStreetMap's passing places on roads with one lane (`highway=passing_place`, ODbL), from the local index
-(`features.KINDS`), for `core.passing_places`: 16,811 in Britain (21 Dec 2026), 11,700 of them in Scotland. 420 say which
+(`features.KINDS`), for `core.passing_places`: 16,811 in Britain (21 Dec 2026), 11,700 of them in Scotland. 433 say which
 side of the road they're on."""
 
 from __future__ import annotations

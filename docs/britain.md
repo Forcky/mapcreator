@@ -47,7 +47,7 @@ Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and
 
 A street is as wide between its kerbs as the road is out of town, with a channel's room each side: the wider streets and grass strips of Australian suburbs aren't added. Its footpaths are asphalt, against the kerb.
 
-**Passing places.** OpenStreetMap has 16,811, 11,700 of them in Scotland. Few say which side of the road they're on. Where the heights are 1 m apart, the side is the one where the ground lies level with the road furthest out; where they aren't, it's made up. AI cars keep to the lane. The white signs aren't drawn.
+**Passing places.** OpenStreetMap has 16,811, 11,700 of them in Scotland. Few say which side of the road they're on. Where the heights are 1 m apart, the side is the one where the ground lies level with the road furthest out: that tells one for 6 in 10, and is right for 3 in 4 of those, against 238 whose side is mapped. The rest are made up. AI cars keep to the lane. The white signs aren't drawn.
 
 Where the lines are long or unbroken comes from the manual's sight distances and the road's own bends and crests. It isn't mapped, so it differs from the real road's in places.
 

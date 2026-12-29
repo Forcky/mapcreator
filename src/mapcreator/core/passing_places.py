@@ -5,11 +5,12 @@ two, so that two can pass.
 Council's drawing DM 000 12 gives a passing place's road 5.5 m at least; the lengths are the middle of what stands beside 16
 mapped ones in the Lake District, on Dartmoor and in Snowdonia in the 1 m heights (29 Dec 2026).
 
-**Which side:** as mapped (`side`, or `passing_place=left`), which 4 in 100 are. Otherwise the side where the ground lies level
-with the road furthest out, and further than it does past either end of the place. Where the heights don't tell, as 30 m
-ones don't, the side is made up, the same one every time.
+**Which side:** as mapped (`side`, or `passing_place=left`), which 3 in 100 are. Otherwise the side where the ground lies level
+with the road furthest out, and further than it does past either end of the place. Of 238 British ones whose side is mapped
+and whose ground is surveyed, that tells a side for 139, and 76% of those are right (29 Dec 2026). Where the heights don't
+tell, as 30 m ones don't, the side is made up, the same one every time.
 
-The road itself is widened (`widened`), so a car can stand there and everything beside it moves out. The AI cars' line keeps
+The road itself is widened (`plan`), so a car can stand there and everything beside it moves out. The AI cars' line keeps
 to the lane (`layout.RoadModel.aside_left`)."""
 
 from __future__ import annotations
