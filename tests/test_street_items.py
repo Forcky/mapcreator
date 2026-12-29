@@ -118,3 +118,15 @@ def test_an_index_from_before_leaves_the_track_without_them(tmp_path):
     for region in (TASMANIA, australia(56)):
         assert region.street_items((0, 0, 1, 1), SimpleNamespace(osm_index=None)) == []
         assert region.street_items((0, 0, 1, 1), SimpleNamespace(osm_index=tmp_path / "none.sqlite")) == []
+
+
+def test_a_post_box_is_the_country_s_colour_and_nothing_else_changes():
+    from mapcreator.core import road_rules
+
+    red, yellow = np.asarray(si.atlas(), float), np.asarray(si.atlas(dict(road_rules.GERMANY.street_paints)), float)
+    cells = {name: slice(k * si.CELL_PX, (k + 1) * si.CELL_PX) for k, name in enumerate(si.CELLS)}
+    changed = {name for name, cell in cells.items() if not np.array_equal(red[:, cell], yellow[:, cell])}
+    assert changed == {"red", "slot"} and yellow[40:60, cells["red"], 1].mean() > 150 > 60 > red[40:60, cells["red"], 1].mean()
+    assert not road_rules.NORWAY.street_paints and not road_rules.BELGIUM.street_paints and not road_rules.AUSTRALIA.street_paints
+    assert set(dict(road_rules.BRITAIN.street_paints)) == {"phone", "band"}  # red phone boxes, and a post box as ever
+    assert all(set(dict(r.street_paints)) <= set(si.CELLS) for r in vars(road_rules).values() if isinstance(r, road_rules.RoadRules))

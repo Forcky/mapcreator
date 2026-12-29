@@ -7,6 +7,7 @@ import os
 import httpx
 import numpy as np
 import pytest
+import shapely
 from PIL import Image
 
 from mapcreator.providers import mapterhorn, pmtiles
@@ -224,3 +225,23 @@ def test_a_country_can_put_the_tiles_ground_in_its_true_place(tmp_path, monkeypa
     x, y = at(8192, 5000)
     src.load_corridor([(x, y), (x + 10, y)], 20.0)
     assert src.sample(np.array([x]), np.array([y]))[0] == pytest.approx((255.5 + 100) * 0.5, abs=0.01)
+
+
+def test_only_the_owners_of_the_land_a_road_is_on_are_credited(tmp_path, monkeypatch):
+    from pyproj import Transformer
+
+    (x0, y), (x1, _) = at(8191, 5000), at(8192, 5000)
+    lon, lat = Transformer.from_crs(3857, 4326, always_xy=True).transform([x0, x1], [y, y])
+    west, east, far = (Attribution(dataset=f"{k}'s survey", holder=k, licence="CC BY 4.0", licence_url="https://example.org")
+                       for k in ("West", "East", "Far"))
+    between = (lon[0] + lon[1]) / 2
+    parts = [(shapely.box(lon[0] - 1, lat[0] - 1, between, lat[0] + 1), west),
+             (shapely.box(between, lat[0] - 1, lon[1] + 1, lat[0] + 1), east), (shapely.box(20, 20, 21, 21), far)]
+    src, _ = source(tmp_path, monkeypatch, {(8191, 5000): 10.0, (8192, 5000): 30.0}, parts=parts)
+    assert src.attributions[0] is CREDIT  # until a road is known
+    src.load_corridor([(x0, y), (x1, y)], 20.0)
+    assert src.attributions == (west, east, mapterhorn.TILES)
+    src.load_corridor([(x0 - 3000.0, y), (x0, y)], 20.0)
+    assert src.attributions == (west, mapterhorn.TILES)
+    src.load_corridor([(x1, y), (x1 + 500.0, y)], 20.0)
+    assert src.attributions == (east, mapterhorn.TILES)

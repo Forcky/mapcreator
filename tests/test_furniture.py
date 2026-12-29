@@ -61,6 +61,22 @@ def test_on_a_curve_the_outside_gets_posts_twice_as_close_as_the_inside():
     assert info["guide_posts"]["R"] == pytest.approx(2 * info["guide_posts"]["L"], abs=2)  # 10 m against 20 m
 
 
+def test_france_has_thick_posts_on_the_outside_of_a_bend_alone():
+    from mapcreator.core.road_rules import FRANCE
+
+    k = np.zeros(1001)
+    k[400:501] = 1.0 / 120.0  # to the left, at a speed the limit allows, so with no curve boards
+    r = road(k)
+    meshes, info, _ = build(r, limits=np.full(1001, 50.0), rules=FRANCE)
+    assert info["guide_posts"]["L"] == 0 and 12 <= info["guide_posts"]["R"] <= 17  # each 10 m, from 25 m before it to 25 m after
+    assert build(road(np.full(1001, 1.0 / 400.0)), rules=FRANCE)[1]["guide_posts"] == {"L": 0, "R": 0}  # a gentle bend
+    assert build(r, limits=np.full(1001, 50.0))[1]["guide_posts"]["L"] > 0
+    bands = _quads(meshes, furniture.REFLECTOR_MATERIAL)
+    assert len(bands) == 2 * info["guide_posts"]["R"]
+    assert np.ptp(bands[0][:, 2]) == pytest.approx(0.2, abs=1e-3)
+    assert np.hypot(*np.ptp(bands[0][:, :2], axis=0)) == pytest.approx(0.2, abs=1e-3)
+
+
 def test_a_tight_bend_gets_cams_on_its_outside_instead_of_guide_posts():
     k = np.zeros(600)
     k[200:300] = 1 / 50.0  # a left-hander at 50 m radius: advisory about 54 km/h, against 80

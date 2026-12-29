@@ -97,6 +97,13 @@ POST_R = 0.04
 # A guide post's reflector, on each of its two faces (a separate quad for the reflective material): its width, its
 # height and how far its top is below the post's top. The black band behind it runs 0.1-0.41 m below the top.
 REFLECTOR_W, REFLECTOR_H, REFLECTOR_TOP_M = 0.04, 0.18, 0.16
+# A marker post's sizes: across the road, along it, its reflector's width and height, and how far that is below the top.
+POST = (GUIDE_POST_W, GUIDE_POST_D, REFLECTOR_W, REFLECTOR_H, REFLECTOR_TOP_M)
+# France's bend posts (balise J1): 0.2 m thick with a reflecting band 0.2 m high, 0.3 m below the top, 8 m apart or more, two or three
+# of them along the straight each side (its signs instruction, part 1). Which bends need them is an engineer's choice there: the
+# radius here is ours.
+BOLLARD = (0.2, 0.2, 0.2, 0.2, 0.3)
+BOLLARD_GAP_M, BOLLARD_LEAD_M, BOLLARD_BEND_M = 10.0, 25.0, 150.0
 REFLECTOR_GAP_M = 0.002  # in front of the face, so it never fights it for depth
 
 MATERIAL = "furniture"
@@ -173,7 +180,7 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
         thick = 0.22 * w
         d.polygon([(back, y0 + 0.1 * h), (tip, y0 + 0.5 * h), (back, y0 + 0.9 * h), (back - sign * thick, y0 + 0.9 * h),
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
-    if rules.post_left[0] != "post":
+    if rules.post_left[0] == "post_left":
         _marker_posts(d, cell)
     if "reflector_orange" in (rules.post_left[1], rules.post_right[1]):
         x0, y0, x1, y1 = cell("reflector_orange", 7, 0, 0.25)
@@ -292,6 +299,18 @@ def _spacing(radius: float, outside: bool, most: float = np.inf) -> float:
         if radius < limit:
             return min(float(out if outside else inner), most)
     return min(150.0, most)
+
+
+def _bollards(s: np.ndarray, k: np.ndarray) -> dict[str, np.ndarray]:
+    """The stations where a country with posts in its bends alone (`road_rules.RoadRules.bollards`) has them: on the outside
+    of each bend of BOLLARD_BEND_M or less, and a little way along the straight before and after it."""
+    out = {}
+    for side, turned in (("L", k < 0), ("R", k > 0)):  # turning left, the outside is on the right
+        bend = turned & (np.abs(k) >= 1.0 / BOLLARD_BEND_M)
+        out[side] = np.zeros(len(s), bool)
+        for i0, i1 in _runs(bend):
+            out[side] |= (s >= s[i0] - BOLLARD_LEAD_M) & (s <= s[i1] + BOLLARD_LEAD_M)
+    return out
 
 
 def narrowing(s, half) -> np.ndarray:
@@ -454,13 +473,17 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         curves += 1
 
     posts = {"L": 0, "R": 0}
+    bollards = _bollards(s, k) if rules.bollards else None
     for side in ("L", "R") if rules.posts else ():
         # The spacing is checked at every station, so the posts close up as soon as a curve begins.
         last = s[0] + 5.0 - np.inf
         waiting = False
         for i in range(n):
             outside = (k[i] > 0) == (side == "R")
-            if s[i] < s[0] + 5.0 or s[i] - last < _spacing(float(radius[i]), outside, rules.post_straight_m):
+            if bollards is not None and not bollards[side][i]:
+                continue
+            apart = BOLLARD_GAP_M if bollards is not None else _spacing(float(radius[i]), outside, rules.post_straight_m)
+            if s[i] < s[0] + 5.0 or s[i] - last < apart:
                 continue
             if mouths is not None and mouths[side][i]:
                 # Due in a side road's mouth: the post goes up at the first station past it.
@@ -477,7 +500,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             e, nn, h = point(i, side, post_offset(i, side), aside=None)
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
             seen = (rules.post_left, rules.post_right)
-            builder.guide_post(e, nn, h, tangent[i], *(seen if side == "L" else seen[::-1]), rules.post_height_m)
+            builder.guide_post(e, nn, h, tangent[i], *(seen if side == "L" else seen[::-1]), rules.post_height_m,
+                               BOLLARD if rules.bollards else POST)
             posts[side] += 1
 
     signs = 0
@@ -651,16 +675,17 @@ class _Builder:
         self._quad([c - hd - hw + lo, c + hd - hw + lo, c + hd - hw + hi, c - hd - hw + hi], -x, side_cell)
         self._quad([c + hd + hw + lo, c - hd + hw + lo, c - hd + hw + hi, c + hd + hw + hi], x, side_cell)
 
-    def guide_post(self, e, n, h, along, front, back, height=GUIDE_POST_HEIGHT_M):
+    def guide_post(self, e, n, h, along, front, back, height=GUIDE_POST_HEIGHT_M, sizes=POST):
         """A post with a reflector on each face: `front` (the face's atlas cell and its reflector's) seen by the traffic
-        coming along `along`, `back` by the other way."""
-        self._box(e, n, h - 0.3, h + height, along, GUIDE_POST_W, GUIDE_POST_D, (front[0], back[0], "white"))
+        coming along `along`, `back` by the other way. `sizes`: POST or BOLLARD."""
+        across, deep, wide, tall, below = sizes
+        self._box(e, n, h - 0.3, h + height, along, across, deep, (front[0], back[0], "white"))
         a = np.array([along[0], along[1], 0.0])
-        x = np.array([-along[1], along[0], 0.0]) * REFLECTOR_W / 2
-        top = h + height - REFLECTOR_TOP_M
-        lo, hi = np.array([0, 0, top - REFLECTOR_H]), np.array([0, 0, top])
+        x = np.array([-along[1], along[0], 0.0]) * wide / 2
+        top = h + height - below
+        lo, hi = np.array([0, 0, top - tall]), np.array([0, 0, top])
         for facing, (_, cell) in ((-1.0, front), (1.0, back)):
-            c = np.array([e, n, 0.0]) + a * facing * (GUIDE_POST_D / 2 + REFLECTOR_GAP_M)
+            c = np.array([e, n, 0.0]) + a * facing * (deep / 2 + REFLECTOR_GAP_M)
             sx = x * -facing  # bottom left first, seen from the side the face points to (as _box's faces)
             self._quad([c + sx + lo, c - sx + lo, c - sx + hi, c + sx + hi], a * facing, cell,
                        YELLOW_REFLECTOR_MATERIAL if cell == "reflector_yellow" else REFLECTOR_MATERIAL)
