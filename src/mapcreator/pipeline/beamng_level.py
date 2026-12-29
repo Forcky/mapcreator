@@ -32,7 +32,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, police_car, section, signals, snow, sprites, street_lights, textures, treefx
+from mapcreator.core import damp, far_ground, grass, grass_year, grassfx, police_car, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job
@@ -92,10 +92,9 @@ SHINY = 0.3  # under this roughness what's see-through shines however clear it i
 METALLIC = (("rail", 0.8), ("power_metal", 0.6))
 BOTH_SIDES = ("fence", "power_cable", "farm")
 
-# Side roads drawn and driven by the game's traffic: lanes, width where OpenStreetMap has none (m) and how willingly the
-# game's own drivers use them (0 to 1).
-SIDE_ROADS = {"motorway": (7.4, 1.0), "trunk": (7.0, 1.0), "primary": (7.0, 1.0), "secondary": (6.4, 1.0),
-              "tertiary": (6.4, 0.9), "unclassified": (6.0, 0.8), "residential": (7.0, 0.8), "living_street": (5.0, 0.5)}
+# Side roads drawn and driven by the game's traffic, and how willingly its drivers use them (0 to 1).
+SIDE_ROADS = {"motorway": 1.0, "trunk": 1.0, "primary": 1.0, "secondary": 1.0, "tertiary": 0.9, "unclassified": 0.8,
+              "residential": 0.8, "living_street": 0.5}
 NODE_EVERY_M = 12.0
 LEAST_LANE_M = 2.7
 MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
@@ -817,8 +816,22 @@ def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: f
 
 def _limit(tags: dict) -> float:
     """A side road's speed limit in km/h: what's mapped, or a town street's usual one."""
-    said = tags.get("maxspeed", "")
-    return float(said) if said.isdigit() else TOWN_KMH if tags.get("highway") == "residential" else 0.0
+    return usual_roads.limit_kmh(tags) or (TOWN_KMH if tags.get("highway") == "residential" else 0.0)
+
+
+def _lanes(tags: dict, width: float, along: bool = True) -> tuple[int, int]:
+    """How many lanes go `along` a mapped road and the other way, and no more than it's drawn wide enough for."""
+    fit = max(int(width / LEAST_LANE_M), 1)
+    ahead, other = (signals.lanes_in(tags, way) or 1 for way in (along, not along))
+    return (min(ahead, fit), 0) if signals.is_one_way(tags) else (ahead, other) if ahead + other <= fit else (1, 1)
+
+
+def _side_road(tags: dict) -> tuple[float, bool, tuple[int, int]]:
+    """How wide a side road is, as an ordinary track has its first few metres, whether it's gravel or dirt, and its lanes."""
+    gravel = section.loose(section.surface_class(tags))
+    width = round(section.width_from_tags(tags, unsealed=gravel)[0], 1)
+    ahead, other = _lanes(tags, width)
+    return width, gravel, (min(ahead, MOST_LANES), other)
 
 
 def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float], material: str) -> list[dict]:
@@ -829,14 +842,9 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
     # The game shares a road's width out among its lanes, so its points are in the middle of all of them.
     aside = (sec["half_left"] - sec["half_right"]) / 2
     xy = c["xy"] - (frame.e0, frame.n0) + aside[:, None] * np.column_stack([-d[:, 1], d[:, 0]])
-    width, lanes = sec["half_left"] + sec["half_right"], []
-    for k, r in enumerate(work.read_json("01_route", "runs.json")):
-        back, fit = bool(r.get("reversed")), 1
-        if (c["run"] == k).any():
-            fit = max(int(np.median(width[c["run"] == k]) / LEAST_LANE_M), 1)
-        ahead, other = (signals.lanes_in(r["tags"], along) or 1 for along in (not back, back))
-        # No more lanes than the road is drawn wide enough for.
-        lanes.append((min(ahead, fit), 0) if signals.is_one_way(r["tags"]) else (ahead, other) if ahead + other <= fit else (1, 1))
+    width = sec["half_left"] + sec["half_right"]
+    lanes = [_lanes(r["tags"], np.median(width[c["run"] == k]) if (c["run"] == k).any() else 0, not r.get("reversed"))
+             for k, r in enumerate(work.read_json("01_route", "runs.json"))]
     # A wide one-way street's traffic has its middle two or three lanes (`MOST_LANES`), each as wide as it's painted.
     left_out = [2 * max(math.ceil((a - MOST_LANES) / 2), 0) if not b else 0 for a, b in lanes]
     width = width * (1 - np.array([n / (a + b) for n, (a, b) in zip(left_out, lanes)])[c["run"]])
@@ -901,7 +909,7 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
     lonlat, to_xy = region.to_lonlat(), region.to_xy()
     cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
     lon, lat = lonlat.transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
-    data = osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings)
+    data = usual_roads.on(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings), region.rules.usual)
     at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
     near = route.simplify(0.1)  # a route has a point every metre: too many to measure to
@@ -910,14 +918,13 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
     features, named = [], []
     for way in data["elements"]:
         tags = way.get("tags", {})
-        kind = SIDE_ROADS.get(which := tags.get("highway", "").removesuffix("_link"))
+        used = SIDE_ROADS.get(which := tags.get("highway", "").removesuffix("_link"))
         points = [at[n] for n in way.get("nodes", ()) if n in at]
-        if way["type"] != "way" or kind is None or len(points) < 2 or tags.get("tunnel", "no") != "no":
+        if way["type"] != "way" or used is None or len(points) < 2 or tags.get("tunnel", "no") != "no":
             continue
         e, n = to_xy.transform(*np.array(points).T)
         line = shapely.LineString(np.column_stack([e, n]) - (frame.e0, frame.n0))
-        gravel = section.surface_class(tags) not in (None, section.SEALED)
-        one_way = signals.is_one_way(tags)
+        width, gravel, lanes = _side_road(tags)
         if tags.get("oneway") == "-1":  # against the way it's drawn
             line = shapely.reverse(line)
         line = shapely.intersection(line, box)
@@ -925,7 +932,7 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
             if piece.geom_type != "LineString" or piece.length < 5:
                 continue
             if tags.get("name"):
-                named.append((tags["name"], which, piece, kind[0]))
+                named.append((tags["name"], which, piece, width))
             nodes = _nodes(piece)
             for end, put in ((0, 0), (-1, len(nodes))):  # it meets the route in the middle, as the real one's centre line does
                 p = shapely.Point(nodes[end])
@@ -934,13 +941,13 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
                         route.interpolate(joins[-1]))[0], axis=0)
             name = f"road_{way['id']}_{i}"
-            out.append(_decal_road(level, name, nodes, grid.height(land.top, nodes), kind[0], loose if gravel else seal, kind[1],
-                                   lanes=(1, 0) if one_way else (1, 1), limit=_limit(tags), over_objects=bool(land.over)))
+            out.append(_decal_road(level, name, nodes, grid.height(land.top, nodes), width, loose if gravel else seal, used,
+                                   lanes=lanes, limit=_limit(tags), over_objects=bool(land.over)))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
-                               "width_m": kind[0], "license": "ODbL-1.0"}})
+                               "width_m": width, "license": "ODbL-1.0"}})
     return (_route_roads(level, work, c, sec, frame, joins, unseen) + out, {"type": "FeatureCollection", "features": features},
             _named(work, c, sec, frame, title, named))
 
