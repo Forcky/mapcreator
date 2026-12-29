@@ -9,7 +9,8 @@ cite it), the way the road markings are:
 - **Curve alignment markers** (CAMs, black chevrons on yellow) on the outside of a curve whose advisory
   speed is at least 15 km/h below the speed limit, at least three per curve so three are in view, boards
   back to back for both directions. Their spacing here is an approximation: the AS 1742.2 table isn't
-  openly published. None on unsealed road: a bend partly on gravel counts only by its sealed part.
+  openly published. Where another bend follows close, each has only what fits short of the other. None on
+  unsealed road: a bend partly on gravel counts only by its sealed part.
 - **Speed limit signs** where the limit changes along the route, and once near each layout's start, on the left
   for each direction of travel. The limit is a State road's own speed zone where one covers the route, else
   OpenStreetMap's `maxspeed` (`core.speed_zones`); a zone may differ by direction (a buffer zone before a town),
@@ -462,18 +463,12 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     tight &= ~gravel
     # Each bend on its own: an S-bend's two halves have their outsides on opposite sides.
     bends = [(i0, i1, True) for i0, i1 in _runs(tight & (k > 0))] + [(i0, i1, False) for i0, i1 in _runs(tight & (k < 0))]
-    for i0, i1, turn_left in sorted(bends):
-        if s[i1] - s[i0] < CAM_MIN_CURVE_M:
-            continue
+    bends = [b for b in sorted(bends) if s[b[1]] - s[b[0]] >= CAM_MIN_CURVE_M]
+    for bend, (i0, i1, turn_left) in enumerate(bends):
         side = "R" if turn_left else "L"  # turning left, the outside is on the right
         r_min = float(radius[i0:i1 + 1].min())
         gap = min(max(CAM_SPACING_FACTOR * _spacing(r_min, True), 12.0), 40.0)
-        lead = gap  # one marker before and after the curve itself, so three are in view on the way in
-        stations = np.arange(s[i0] - lead, s[i1] + lead + 0.1, gap)
-        if len(stations) < CAM_MIN:
-            stations = np.linspace(s[i0] - lead, s[i1] + lead, CAM_MIN)
-        elif len(stations) > CAM_MAX:
-            stations = np.linspace(s[i0] - lead, s[i1] + lead, CAM_MAX)
+        stations = _cam_stations(s, bends, bend, gap)
         idx = np.clip(np.searchsorted(s, stations), 0, n - 1)
         cam_zone[side][max(idx[0] - 1, 0):idx[-1] + 2] = True
         for i in np.unique(idx[~gravel[idx]]):
@@ -644,6 +639,25 @@ def _hump_signs(humps, s, tangent, mouths, standing, point, builder) -> int:
     return count
 
 
+def _cam_stations(s: np.ndarray, bends: list[tuple[int, int, bool]], bend: int, gap: float) -> np.ndarray:
+    """Where along the road the markers of one of the `bends` (first and last station, and whether it turns left) go, `gap`
+    metres apart: one before and one after the curve itself as well, so three are in view on the way in. Where the next
+    bend is near, they end half a gap short of the middle between the two. Else each bend's stood among the other's: on
+    the other side of the road and pointing the other way where it turns the other way (Schauinsland and Trollstigen, Dec
+    2026), or a metre or two apart where it doesn't."""
+    i0, i1, _ = bends[bend]
+    start, end = s[i0] - gap, s[i1] + gap
+    if bend:
+        start = max(start, (s[bends[bend - 1][1]] + s[i0] + gap) / 2)
+    if bend + 1 < len(bends):
+        end = min(end, (s[i1] + s[bends[bend + 1][0]] - gap) / 2)
+    if end - start < s[i1] - s[i0] + 2 * gap - 1e-6:  # no room for all
+        fit = int(max(end - start, 0.0) / gap) + 1
+        return np.linspace(start, end, min(fit, CAM_MAX)) if fit > 1 else np.array([(start + end) / 2])
+    stations = np.arange(start, end + 0.1, gap)
+    return stations if CAM_MIN <= len(stations) <= CAM_MAX else np.linspace(start, end, min(max(len(stations), CAM_MIN), CAM_MAX))
+
+
 def _clear_station(i: int, blocked: np.ndarray) -> int:
     """The station nearest `i` that isn't `blocked` (`i` itself if nothing is clear)."""
     clear = np.flatnonzero(~blocked)
@@ -712,12 +726,16 @@ class _Builder:
                        YELLOW_REFLECTOR_MATERIAL if cell == "reflector_yellow" else REFLECTOR_MATERIAL)
 
     def sign(self, e, n, h, along, board, bottom, front, back, back_reflects=True):
-        """A board on a post, its face towards the traffic coming along `along`, and the other face behind it.
-        The face is retroreflective, and so is the back when it's a board too (a CAM's)."""
+        """A board on a post, its face towards the traffic coming along `along`, and `back` behind it. The face is
+        retroreflective, and so is the back when it's a face too (a CAM's): then that's a second board, on the post's other
+        side. One board alone had the post in front of its back, over half the arrow (Dec 2026)."""
         w, hgt = board
         self._box(e, n, h - 0.4, h + bottom + hgt * 0.5, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
         self._box(e - along[0] * 0.05, n - along[1] * 0.05, h + bottom, h + bottom + hgt, along, w, 0.02,
-                  (front, back, "metal"), (RETRO_MATERIAL, RETRO_MATERIAL if back_reflects else MATERIAL))
+                  (front, "metal" if back_reflects else back, "metal"), (RETRO_MATERIAL, MATERIAL))
+        if back_reflects:
+            self._box(e + along[0] * 0.05, n + along[1] * 0.05, h + bottom, h + bottom + hgt, along, w, 0.02,
+                      ("metal", back, "metal"), (MATERIAL, RETRO_MATERIAL))
 
     def diamond(self, e, n, h, along, side, bottom, front):
         """A square board on its corner, on a post, its face towards the traffic coming along `along`."""
