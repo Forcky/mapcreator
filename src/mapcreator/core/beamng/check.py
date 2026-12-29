@@ -128,6 +128,8 @@ def problems(root: Path) -> list[str]:
             found.append(f"DecalRoad {o['name']} has its speed limit as a number, which the game passes over")
         if o["class"] == "DecalRoad" and o["oneWay"] and o["lanesRight" if left else "lanesLeft"]:
             found.append(f"DecalRoad {o['name']} is one way, against its own points")
+        if o["class"] == "DecalRoad" and o["useSubdivisions"] and o["name"].startswith("road_"):
+            found.append(f"DecalRoad {o['name']} has its width measured on the ground, which loses every road where both sides rise")
     for p in info["previews"] + [s["preview"] for s in info["spawnPoints"]]:
         file(prefix + p, "info.json")
     starts = {s["objectname"] for s in info["spawnPoints"]} | {info["defaultSpawnPointName"]}

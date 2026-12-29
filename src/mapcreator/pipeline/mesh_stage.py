@@ -476,6 +476,7 @@ def _street_items(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, 
     # One on a railway platform stands on the platform.
     built = street_items.build(placed, frame, _TopNear(meshes, frame, (*stub_closures.GROUND_PREFIXES, *PAVED,
                                                                        platforms.PREFIX)))
+    built.paints = dict(getattr(region, "rules", AUSTRALIA).street_paints)
     if found:
         built.stats = {**planned, **built.stats}
         log.info("street items: %s", built.stats)
@@ -1368,21 +1369,26 @@ def _no_posts(c, runs, rules) -> np.ndarray | None:
                      for r in runs])[c["run"]]
 
 
-def _no_edges(sec) -> np.ndarray:
+def _no_edges(sec, rules) -> np.ndarray:
     """The stations with no painted edge lines: on streets with no lines at all, and where the country's rules have a
-    centre line alone."""
+    centre line alone, or broken ones (`_centre_lines`)."""
     none = np.asarray(sec["bare"], bool) if "bare" in sec else np.zeros(len(sec["half_left"]), bool)
     if "own_lines" in sec:
         none = none | np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in (
-            usual_roads.NONE, usual_roads.CENTRE, usual_roads.BROKEN)])
+            usual_roads.NONE, usual_roads.CENTRE, *_broken_edges(rules))])
     return none
+
+
+def _broken_edges(rules) -> tuple[str, ...]:
+    return (usual_roads.BROKEN, usual_roads.EDGED) if rules.centre is not None and rules.centre.edges_broken else (
+        usual_roads.BROKEN,)
 
 
 def _centre_lines(work: WorkDir, region, c, sec, runs, rb, frame: LocalFrame, no_lines, mouths, limits, kerb=None,
                   beside=None) -> centre_lines.Built:
     """The country's own centre lines (`core.centre_lines`), but where lanes are painted one by one and where nothing is
-    (`no_lines`). And the broken edge lines of a road too narrow for one, but along `kerb`s and past what opens on each
-    side (`beside`)."""
+    (`no_lines`). And the broken edge lines of a road too narrow for one, or of every road in some countries, but along
+    `kerb`s and past what opens on each side (`beside`)."""
     (work.stage(STAGE) / centre_lines.FILE).unlink(missing_ok=True)
     rules = getattr(region, "rules", AUSTRALIA).centre
     if rules is None or limits is None or "own_lines" not in sec:
@@ -1396,7 +1402,7 @@ def _centre_lines(work: WorkDir, region, c, sec, runs, rb, frame: LocalFrame, no
                              centre_lines.major(classes)[c["run"]], rules, lane=~two_way, mouths=mouths)
     edges = {}
     for side in "LR":
-        on = sec["own_lines"] == usual_roads.KINDS.index(usual_roads.BROKEN)
+        on = np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in _broken_edges(getattr(region, "rules", AUSTRALIA))])
         for off in (no_lines, beside[side] if beside is not None else None, kerb.kerbs.k[side] > 0 if kerb is not None else None):
             on = on if off is None else on & ~np.asarray(off, bool)
         edges[side] = on
@@ -1734,10 +1740,10 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
 
 def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list, dem, blocked: dict | None,
                rails: dict, kerb: _Kerbed | None, posts: list,
-               clear: dict[str, np.ndarray] | None = None) -> bus_core.Built:
+               clear: dict[str, np.ndarray] | None = None, words=bus_core.WORDS) -> bus_core.Built:
     """The bus stops (`core.bus_stops`) as the section stage planned them, clear of `blocked` (the mouths the signals'
     posts keep out of), the guard rails, the sealed shoulders (`clear`: `shoulders.posts`) and `posts` already standing,
-    on the ground built."""
+    on the ground built. `words`: on their signs."""
     planned = section_stage.bus_stops(work, job)
     if not planned or not planned["stops"]:
         return bus_core.Built([], None, {})
@@ -1751,7 +1757,7 @@ def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list,
         h = ground(e, n)
         return np.where(np.isfinite(h), h, dem.sample(e, n))
 
-    return bus_core.build(planned, road, frame, blocked=blocked, no_shelter=rails, posts=posts, height=height)
+    return bus_core.build(planned, road, frame, blocked=blocked, no_shelter=rails, posts=posts, height=height, words=words)
 
 
 def _area(meshes) -> float:
@@ -2081,7 +2087,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
     unpainted = (race_track.unpainted(place, c, sec, frame) if place is not None
-                 else {side: _no_edges(sec) for side in "LR"} if "bare" in sec or "own_lines" in sec else None)
+                 else {side: _no_edges(sec, getattr(region, "rules", AUSTRALIA)) for side in "LR"} if "bare" in sec or "own_lines" in sec else None)
 
     # A road authority's survey (`core.road_survey`): its sealed shoulders, and further down its barriers.
     survey = section_stage.road_survey(work) if place is None else None
@@ -2467,7 +2473,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         park.atlas.image.save(textures[parking_core.TEXTURE])
     # Bus stops, their shelters and benches (`core.bus_stops`), clear of the same mouths and every post standing.
     standing += [(r["e"], r["n"]) for r in park.records if "e" in r]
-    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing, post_clear)
+    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing, post_clear, rules.bus_words)
     meshes += bus.meshes
     (out / BUS_STOPS).unlink(missing_ok=True)
     if bus.records:
@@ -2694,7 +2700,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if place is None:
         mapped, wires = _mapped_fences(
             region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, jurisdiction, meshes,
-            blocked=off_ground, yards=section_stage.yard_fences(work), gmap=gmap, zones=not_here + [w.polygon for w in water] + (
+            blocked=off_ground, yards=section_stage.yard_fences(work), gmap=gmap, zones=[*not_here, ramp_zone] + [w.polygon for w in water] + (
                 [streets_beside.buffer(mapped_core.CUT_M)] if streets_beside is not None else []))
     fence_lines = mapped.lines + [w.xy for w in wires]
     if mapped.fields:
