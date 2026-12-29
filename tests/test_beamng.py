@@ -21,7 +21,7 @@ from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, ma
 from mapcreator import config
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import beds, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, drift_zones, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season
@@ -409,6 +409,7 @@ def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, **more
         region = made_up_region(ROUTE.waypoints)
         region = dataclasses.replace(region, rules=dataclasses.replace(region.rules, right=right))
         m.setattr(ground, "CELLS_M", cells)
+        m.setattr(drift_zones, "TURNS", np.radians(170))  # two of the block's corners
         m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
         return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", **more)
@@ -1676,6 +1677,66 @@ def test_it_s_a_summer_morning_however_the_level_is_started(level):
     info = json.loads((level[0] / "levels" / "the_block" / "info.json").read_text())
     assert info["defaultDate"] == {k: day[k] for k in ("year", "month", "day")} == {"year": 2026, "month": 1, "day": 15}
     assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
+
+
+def a_twisty_road(*bends):
+    """A road's stations and headings: 300 m straight, each bend (degrees, radius) with 40 m after it, and 300 m straight."""
+    turns = [np.zeros(300)]
+    for degrees, radius in bends:
+        turns += [np.full(round(abs(np.radians(degrees)) * radius), np.sign(degrees) / radius), np.zeros(40)]
+    heading = np.cumsum(np.concatenate([*turns, np.zeros(260)]))
+    return np.arange(len(heading), dtype=float), heading
+
+
+def test_a_drift_zone_is_from_the_first_tight_bend_to_the_last():
+    s, heading = a_twisty_road((30, 140), (180, 15), (-120, 25), (-40, 30))
+    (a, b), = drift_zones.find(s, heading)
+    first = 300 + round(np.radians(30) * 140) + 40  # where the hairpin begins
+    last = first + round(np.pi * 15) + 40 + round(np.radians(120) * 25) + 40 + round(np.radians(40) * 30)
+    assert first < a < first + 20 and last - 20 < b < last
+    for straight in (a_twisty_road((60, 100), (-60, 100)), a_twisty_road((170, 15)), (s[:400], heading[:400])):
+        assert drift_zones.find(*straight) == []
+    assert 1 < len(drift_zones.find(*a_twisty_road(*[(170, 20), (-170, 20)] * 40))) <= drift_zones.MOST
+
+
+def test_a_level_s_drift_zones_have_paint_at_both_ends(level):
+    out, stats, _ = level
+    root = out / "levels" / "the_block"
+    zones = sorted(p.name for p in (root / drift_zones.FOLDER).glob("*"))
+    assert len(zones) == stats["drift_zones"] >= 1
+    paint = [o for o in check.objects(root) if o.get("__parent") == drift_zones.FOLDER]
+    assert len(paint) == 4 * len(zones) and all(o["drivability"] < 0 and o["overObjects"] for o in paint)  # no road for the game's traffic
+
+
+def test_a_drift_zone_s_files_agree_with_each_other(tmp_path):
+    line = np.column_stack([np.concatenate([np.arange(0, 80), 80 + 15 * np.sin(np.linspace(0, np.pi, 47)), np.arange(80, -1, -1)]),
+                            np.concatenate([np.zeros(80), 15 - 15 * np.cos(np.linspace(0, np.pi, 47)), np.full(81, 30)]), np.linspace(50, 60, 208)])
+    ahead = np.gradient(line, axis=0)
+    ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+    gates = [timed_runs.Gate(f"Gate {i}", line[i], ahead[i], 3.0, line[i] + (0, 1, 0)) for i in range(20, 190, 20)]
+    marks = [["a", "b"], ["c", "d"]]
+    files = drift_zones.files("The bend", gates, gates[0], line[5:200], marks, "/levels/it/driftSpots/one")
+    zone = tmp_path / drift_zones.FOLDER / "one"
+    zone.mkdir(parents=True)
+    (zone / "preview.jpg").write_bytes(b"")
+    for name, doc in files.items():
+        (zone / name).write_text(json.dumps(doc))
+    assert drift_zones.problems(tmp_path, ["a", "b", "c", "d"]) == []
+    one, two = files[drift_zones.SPOT]["spatialInfo"]["lines"].values()
+    assert one["scl"][0] == one["scl"][1] == 4 and one["startDir"][0] > 0.9 and two["startDir"][0] > 0.9  # in from either end
+    race = files["race.race.json"]
+    assert race["startPositions"] == [] and race["startNode"] == race["pathnodes"][0]["oldId"] and {p["recovery"] for p in race["pathnodes"]} == {-1}
+    scores = [o["score"] for o in files["info.json"]["objectives"]]
+    assert scores == [1000, 2000, 4000]
+    files[drift_zones.SPOT]["spatialInfo"]["lines"]["lineTwo"]["startDir"] = [-1, 0, 0]
+    files["bounds.sites.json"]["zones"][0]["vertices"] = [[0, -5, 0], [60, -5, 0], [60, 40, 0], [0, 40, 0]]
+    for name, doc in files.items():
+        (zone / name).write_text(json.dumps(doc))
+    said = " ".join(drift_zones.problems(tmp_path, ["a", "b", "c"]))
+    for words in ("no object d", "isn't all inside", "leads out of it"):
+        assert words in said
+    (zone / "info.json").unlink()
+    assert drift_zones.problems(tmp_path, []) == ["the drift zone one has no info.json"]
 
 
 def test_a_country_that_drives_on_the_right_gets_the_level_turned_over(level, built, tmp_path):  # noqa: F811

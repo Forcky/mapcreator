@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import beds, check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, check, dds, drift_zones, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -124,6 +124,8 @@ MEETS_M = 10.0  # a junction on the map is at most this far along a side road fr
 APART_M = 3.0  # and one that doesn't meet it there is over or under it if they're this far apart
 LEAST_WEDGE_M, MOST_BEND = 0.3, math.radians(120)  # the gap at the outside of a bend that's filled, and the sharpest one
 SIDE_BRIDGE = "road_side_bridge"  # the asphalt on a side road's own bridge
+DRIFT_LINE_M, DRIFT_LINES_M, DRIFT_COLOUR = 0.3, 0.6, (226, 92, 34)  # the paint at a drift zone's ends: how wide, and from line to line
+PAINT_OFF_M = 0.3  # it stops this far inside the road's edge
 STANDS_M = 1.0  # what's no further than this over the ground or under it stands on it
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
@@ -1551,6 +1553,43 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
     return made
 
 
+def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[list[dict], int]:
+    """The files of each road's drift zones, and the lines of paint across the road at their ends. Returns how many there are too."""
+    found = [(r, k + 1, a, b) for r in roads for k, (a, b) in enumerate(drift_zones.find(r.route.s, r.c["heading"]))]
+    if not found:
+        return [], 0
+    folder, painted, made = "art/road", [], _pictures(picture)["preview.jpg"]
+    colour, opacity = (level.picture(f"drift_line{end}", im, folder, kind) for end, im, kind in zip(("", "_o"), _spray(), ("color", "data")))
+    paint = level.material(folder, formats.material(f"{level.name}_drift_line", colour, opacity=opacity, blend=True))
+    for r, k, a, b in found:
+        route, key = r.route, f"drift_zone_{k}{r.key}"
+        at = np.linspace(a, b, max(round((b - a) / drift_zones.GATE_EVERY_M), 2) + 1)
+        gates = [route.gate(f"Gate {i + 1}", route.at_station(s), False) for i, s in enumerate(at)]
+        marks = []
+        for gate, end in ((gates[0], "one"), (gates[-1], "two")):
+            across = np.array([-gate.along[1], gate.along[0]])
+            marks.append([f"{key}_line_{end}_{side}" for side in "ab"])
+            for called, aside in zip(marks[-1], (-DRIFT_LINES_M / 2, DRIFT_LINES_M / 2)):
+                xy = gate.at[:2] + aside * gate.along[:2] + (gate.half - PAINT_OFF_M) * np.outer((-1, 0, 1), across)
+                painted.append(_decal_road(level, called, xy, np.full(3, gate.at[2]), DRIFT_LINE_M, paint, -1.0, over_objects=True)
+                               | {"textureLength": 2, "startEndFade": [0.3, 0.3], "renderPriority": 5})
+        whole = (route.s >= a - drift_zones.PAST_M) & (route.s <= b + drift_zones.PAST_M)
+        files = drift_zones.files(f"{r.title}: drift zone {k}", gates, route.gate("Approach", route.at_station(a - drift_zones.APPROACH_M), False),
+                                  np.column_stack([route.xy, route.z])[whole], marks, level.path(f"{drift_zones.FOLDER}/{key}"))
+        for file, doc in files.items():
+            level.put(f"{drift_zones.FOLDER}/{key}/{file}", json.dumps(doc, indent=1))
+        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", made)
+    return painted, len(found)
+
+
+def _spray() -> tuple[Image.Image, Image.Image]:
+    """A line of orange spray paint: its colour, and how much of it there is, along the picture and thin at both sides."""
+    rng = np.random.default_rng(7)
+    across = np.abs(np.linspace(-1, 1, 32))[:, None]
+    thick = np.clip(1.6 * (1 - across**2), 0, 1) * (0.75 + 0.25 * ndimage.gaussian_filter(rng.random((32, 256)), 3, mode="wrap") * 2)
+    return Image.new("RGB", (256, 32), DRIFT_COLOUR), Image.fromarray((np.clip(thick * (rng.random((32, 256)) < 0.35 + thick), 0, 1) * 235).astype(np.uint8))
+
+
 def _apart(road: Route, main: Route) -> list[tuple[float, float]]:
     """Where a layout's own road, which runs the way it's driven, isn't the main lap's: from and to, m along it."""
     apart = shapely.distance(shapely.LineString(main.xy).simplify(0.05), shapely.points(road.xy[:-1])) > LAYOUT_APART_M
@@ -1782,16 +1821,19 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
          "rotationMatrix": formats.facing(d), "radius": 1, "sphereWeight": 1, "indoorWeight": 1, "outdoorWeight": 1}
         for n, _, at, d in spawns])
+    preview = _preview(work, picture)
+    level.put("preview.png", preview)
+    paint, zones = _drift_zones(level, roads, preview)
+    if zones:
+        level.objects(drift_zones.FOLDER, paint)
     groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
-              "petrol_stations", "vegetation", "PlayerDropPoints")
+              "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()))
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
     for folder, made in level.materials.items():
         level.put(f"{folder}/main.materials.json", formats.materials_json(made.values()))
 
-    preview = _preview(work, picture)
-    level.put("preview.png", preview)
     runs, stages, against = (
         sum(f(level, r.route, r.title, [replace(way, key=way.key + r.key) for way in r.ways], preview) for r in roads)
         for f in (_timed_runs, _rally_stages, _races))
@@ -1811,7 +1853,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
-                    "rally_stages": stages, "races": against,
+                    "rally_stages": stages, "races": against, "drift_zones": zones,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 

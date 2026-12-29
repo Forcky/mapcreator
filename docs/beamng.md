@@ -141,6 +141,17 @@ each such stretch, or the computer's cars would stay on the main lap. A stretch 
 Queensland Raceway, is open both ways. A layout that takes part of the main lap the other way has no race, as the lap is a one-way
 road to them.
 
+## Drift zones
+
+`core/beamng/drift_zones.py` picks up to four stretches of a road, each at most 350 m, that turn 200 degrees or more in bends tighter
+than 150 m: a hairpin and a bend, say. The game scores a slide through one, from either end. Each is a folder in the level's
+`driftSpots`, which the game finds by itself. A town's straight streets have none.
+
+- It lies between two boxes across the road, and starts when a car goes in through one sideways. So they're 10 m inside its first tight
+  bend and its last, where a slide is under way, and not on the straight before †. Orange paint across the road shows where.
+- Leaving the road by more than 8 m, stopping or turning round ends it.
+- Gold is 25 points a metre, about the middle of the game's own zones, silver half of that and bronze a quarter †.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
@@ -247,6 +258,10 @@ how the game's own levels do it.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
+- **Drift zones** are folders in `driftSpots/`, each with `spot.driftSpot.json` (the two lines, and where the game's map puts a car),
+  `race.race.json` (the way through), `bounds.sites.json` (what a car mustn't leave), `info.json` and a picture. A line's `scl` is half
+  the size of its box. The game divides by it before it turns the box, so ours lie square with the map and are as long as they're
+  wide †. `startDir` is the way in, and `markerObjects` names what in the level shows the line.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the

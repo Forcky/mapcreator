@@ -22,7 +22,7 @@ import numpy as np
 
 from mapcreator.core.beamng import formats
 
-PLACES = {"position", "pos", "normal", "dir", "nodes", "vertices", "nmls", "rippleDir", "waveDir", "texDirection"}  # x comes first
+PLACES = {"position", "pos", "normal", "dir", "nodes", "vertices", "nmls", "rippleDir", "waveDir", "texDirection", "startDir"}  # x comes first
 RIVER_NODE, RIVER_UP = 8, 5  # a river's node has a way up too, from here
 # Lists of numbers that aren't places.
 PLAIN = {"scale", "scl", "size", "color", "baseColor", "underwaterColor", "billboardUVs", "distanceFade", "startEndFade", "sidePadding",
