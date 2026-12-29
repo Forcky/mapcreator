@@ -21,7 +21,7 @@ from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, ma
 from mapcreator import config
 from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx)
-from mapcreator.core.beamng import beds, bus_routes, drift_zones, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season
@@ -1699,6 +1699,14 @@ def test_a_drift_zone_is_from_the_first_tight_bend_to_the_last():
     assert 1 < len(drift_zones.find(*a_twisty_road(*[(170, 20), (-170, 20)] * 40))) <= drift_zones.MOST
 
 
+def test_a_level_names_its_roads_for_the_app_on_the_screen(level):
+    out, *_ = level
+    doc = json.loads((out / "levels" / "the_block" / road_app.FILE).read_text())
+    assert doc["unit"] == "km/h" and {r["name"] for r in doc["roads"]} >= {STREET["name"], SIDE["name"]}
+    with zipfile.ZipFile(out / "the_block.zip") as z:
+        assert {n for n in z.namelist() if n.startswith("ui/")} == set(road_app.FILES)
+
+
 def test_a_level_s_drift_zones_have_paint_at_both_ends(level):
     out, stats, _ = level
     root = out / "levels" / "the_block"
@@ -1905,7 +1913,8 @@ def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level,
 
     def made(work, settings, to, name, season, waypoints, lighter, joined):
         assert not lighter and joined == () and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
-        shutil.copytree(out / "levels" / name, to / "levels" / name)
+        for folder in (f"levels/{name}", "ui"):
+            shutil.copytree(out / folder, to / folder)
         shutil.copy(out / f"{name}.zip", to)
         return {"zip_mb": 1.0}
 

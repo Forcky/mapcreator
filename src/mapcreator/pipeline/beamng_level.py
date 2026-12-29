@@ -12,6 +12,7 @@ import itertools
 import json
 import logging
 import math
+import re
 import shutil
 import tempfile
 import time
@@ -33,8 +34,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, road_app, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -1562,6 +1563,33 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
     return made
 
 
+def _road_names(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, mph: bool) -> None:
+    """The names and limits of the routes and the side roads round them, and the app that shows them."""
+    found = []
+    for r in roads:
+        guide = r.work.root / mesh_stage.STAGE / road_guide.FILE
+        known = json.loads(guide.read_text(encoding="utf-8")) if guide.exists() else {"roads": [], "limits": []}
+        s, line = r.route.s, np.column_stack([r.route.xy, r.route.z])
+        cuts = sorted({0.0, *(row[0] for row in (*known["roads"], *known["limits"]) if row[0] < s[-1])})
+        for a, b in zip(cuts, [*cuts[1:], float(s[-1])]):
+            i, j = r.route.at_station(a), r.route.at_station(b)
+            if j <= i:
+                continue
+            name, number = next((row[1:] for row in reversed(known["roads"]) if row[0] <= a), ("", ""))
+            ahead, back = next((row[1:] for row in reversed(known["limits"]) if row[0] <= a), (0, 0))
+            wide = float((r.sec["half_left"] + r.sec["half_right"])[i:j + 1].max())
+            found.append(road_app.Road(name, number, line[i:j + 1], wide, ahead or 0, back or 0))
+    tags = {str(way["id"]): way["tags"] for way in mapped.drawn}
+    for o in drivable:
+        if (way := re.fullmatch(r"road_(\d+)_\d+", o["name"])) and way[1] in tags:
+            nodes, limit = np.array(o["nodes"]), _limit(tags[way[1]])
+            found.append(road_app.Road(*road_guide.named(tags[way[1]]), nodes[:, :3], float(nodes[0, 3]), limit, limit))
+    level.put(road_app.FILE, road_app.names(found, mph))
+    for path, data in road_app.app().items():
+        formats.write(level.root.parent.parent / path, data)  # as it is, in a country that drives on the right too
+        level.others.add(path)
+
+
 def _bus_routes(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[list[dict], int]:
     """A bus route each way along a road that has stops enough, by their real names. Returns the stops, and how many routes."""
     lines = []
@@ -1763,7 +1791,7 @@ def run(job: Job, settings: Settings, work: WorkDir, joined: Sequence[network.Ro
     root = work.root / STAGE / "levels" / job.track_id
     if wrong := check.problems(root):
         raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
-    for made in (root.parent, work.root / STAGE / "gameplay"):
+    for made in (root.parent, *(work.root / STAGE / beside for beside in ("gameplay", "ui"))):
         shutil.rmtree(made, ignore_errors=True)  # a road too short for gates has no timed runs
     return stats | {"zip": f"{STAGE}/{job.track_id}.zip"}
 
@@ -1775,7 +1803,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     several, each in its own work folder. Returns what it holds."""
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
-    for old in (level.root, out / "gameplay"):
+    for old in (level.root, out / "gameplay", out / "ui"):
         if old.exists():
             shutil.rmtree(old)
     roads = [OneRoad.read(r.work) for r in joined] or [OneRoad.read(work)]
@@ -1867,6 +1895,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     paint, zones = _drift_zones(level, roads, preview)
     if zones:
         level.objects(drift_zones.FOLDER, paint)
+    _road_names(level, roads, drivable, mapped, region.rules.mph)
     stops, buses = _bus_routes(level, roads, preview)
     if buses:
         level.objects(bus_routes.GROUP, stops)

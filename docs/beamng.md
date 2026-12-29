@@ -159,6 +159,13 @@ bus. The stops are the ones the track has, from OpenStreetMap, by their names: C
 Park St" and goes to Canterbury Station. A stop within 150 m of the last is passed by, a route has twelve at most, and there's none
 against a one-way street. The game's bus has its doors on the right, so where cars keep left they open to the road.
 
+## Road names and limits on the screen
+
+The game shows a street's name on its map alone, and a speed limit nowhere in free roam. So each level brings a small app of its own
+(`core/beamng/road_app.py`): the name, the number and the speed limit of the road the car is on, side roads too, with an amber edge
+when the car is over the limit. A player adds "MapCreator Roads" once from the game's list of UI apps. It reads the level's
+`road_names.json` and where the car is, and changes nothing. A side road's limit is the mapped one, or a town street's usual 50.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
