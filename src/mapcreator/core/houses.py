@@ -22,8 +22,9 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 # Wall looks (`core.facades.wall`), each a bay wide and a storey high as the others are.
-WALLS = ("brick_orange", "brick_brown", "stone_buff", "stone_grey", "harling", "pebbledash")
+WALLS = ("brick_orange", "brick_brown", "stone_buff", "stone_grey", "harling", "pebbledash", "render_cream", "timber_dark")
 BAY_M, STOREY_M = 3.0, 2.6
+TWO_WALLS_MOST_M2 = 260.0  # a building larger than this has its street storey's walls all the way up, where the two differ
 ALIKE_M, ALIKE = 90.0, 0.8
 ROW_M2 = (22.0, 260.0)  # one house of a row
 SHARED_M = 2.5
@@ -36,7 +37,8 @@ POTS = "tiles_terracotta"
 
 @dataclass(frozen=True)
 class Houses:
-    walls: tuple[tuple[str, float], ...]  # a look of WALLS and its share
+    # A look of WALLS and its share; "timber_dark/harling" for a house with one over the other from the street storey up.
+    walls: tuple[tuple[str, float], ...]
     roofs: tuple[tuple[str, float], ...]  # of `facades`' roofs
     pitch_deg: tuple[float, float] = (35.0, 45.0)
     two_floors: float = 0.85  # share of the houses of TWO_FROM_M2 or more
@@ -47,6 +49,7 @@ class Houses:
     chimneys: float = 0.8
     least_m2: float = 34.0  # in a town, an outline nobody named is a shed under this
     offices: tuple[tuple[str, float], ...] = ()  # of `buildings.OFFICE_WALLS`, tall blocks of flats' too; none: Australia's
+    base: str = "base_brick"  # what a shop, an office or a block of flats on a slope stands on, or "base_render"
 
 
 def pick(u: float, shares: Sequence[tuple[str, float]]) -> str:

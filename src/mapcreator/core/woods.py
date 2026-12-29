@@ -42,6 +42,16 @@ def planting(wood: tuple[str, ...], planted: tuple[str, ...] = (C, C, C, P)) -> 
         wild=wood, scrub=(D,), tall_m={W: 20.0}, tall=C, street=species.DECIDUOUS)
 
 
+# The Alps: spruce with some larch and fir (`species.SPRUCE`), beech and maple among them lower down; the valleys and the
+# plateau north of them half and half. `ALPINE_GROUND_OF`: meadows are cut or grazed green all summer, and the high ones,
+# short and full of flowers and stones, look much the same (`grass.ALPS`). Alpenrose, juniper and green alder where the map
+# says scrub or heath.
+ALPINE = replace(planting((C, C, C, C, D), (C,)), families={
+    **planting((C, C, C, C, D), (C,)).families, **dict.fromkeys((GRAZED, PLOUGHED, RIPE, GREEN_CROP), (D, D, C))})
+FORELAND = planting((D, D, C), (C, C, C, C, P))
+ALPINE_BUSHES = {ROUGH: (0.35, 1.5, shrubs.BUSH), HEATH: (0.12, 0.8, shrubs.BUSH)}
+
+
 # Round the Mediterranean. Pine forest (Aleppo, Calabrian and black pine) as `species.PINE`; golden and holm oak, olive and
 # carob as `species.EVERGREEN`; in towns pines, planes and, by the coast, palms as well. Its grass is straw from May to October, and so is
 # the ground here: fields, verges and hillsides alike. Low thorny scrub stands thick where the map says scrub, and through

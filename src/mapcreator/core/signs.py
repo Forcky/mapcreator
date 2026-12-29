@@ -842,9 +842,9 @@ def ban_face(d: ImageDraw.ImageDraw, cell, kind: str, board: bool = True) -> Non
     d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=RED, width=max(int(0.17 * r), 1))
 
 
-def atlas(look: str = "") -> signals.Atlas:
+def atlas(look: str = "", paint=PAINT_WHITE) -> signals.Atlas:
     """Every face, in one texture (module docstring): drawn SCALE times larger and reduced. `look`: a country's
-    (`faces_of`)."""
+    (`faces_of`), and `paint` the colour of its zebras."""
     big = Image.new("RGB", (ATLAS_PX * SCALE, ATLAS_PX * SCALE), (40, 40, 40))
     d = ImageDraw.Draw(big)
     cells = {name: (x / ATLAS_PX, y / ATLAS_PX, (x + w) / ATLAS_PX, (y + h) / ATLAS_PX)
@@ -854,7 +854,7 @@ def atlas(look: str = "") -> signals.Atlas:
         x, y, w, h = CELLS[name]
         return x * SCALE, y * SCALE, (x + w) * SCALE, (y + h) * SCALE
 
-    for name, colour in (("galv", (156, 160, 158)), ("back", BACK_GREY), ("paint", PAINT_WHITE), ("black", BLACK)):
+    for name, colour in (("galv", (156, 160, 158)), ("back", BACK_GREY), ("paint", paint), ("black", BLACK)):
         x0, y0, x1, y1 = box(name)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=colour)
 
@@ -1025,7 +1025,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
           all_mouths: Sequence = (), keep_out: Sequence = (), blocked: dict | None = None,
           posts: Sequence[tuple[float, float, float]] = (), height: Callable | None = None,
           road_height: Callable | None = None, station_of: Callable | None = None,
-          paved: shapely.Geometry | None = None, look: str = "") -> Built:
+          paved: shapely.Geometry | None = None, look: str = "", paint=PAINT_WHITE) -> Built:
     """The signs and zebras of `found` (signs.json) as meshes in AC axes, their atlas, a summary and a record of each.
     `mouths`: the junctions' mouths (`core.junctions.Mouth`) by junction id, only those whose side road has a stub
     (`core.stubs`); `all_mouths`, every junction's, for the corners (`signals.junction_spans`); `keep_out`: geometry a
@@ -1034,7 +1034,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     signal, mast and blade posts; `height(e, n)`: the ground; `road_height(e, n)`: the road's surface, for the zebras;
     `station_of(rec)`: a record's station on the centreline; `paved`: footpaths and other paved ground, where a sign
     beside a side road stands only if there's no place off them within OFF_PAVED_M; `look`: how the country's signs look
-    (`faces_of`)."""
+    (`faces_of`); `paint`: the colour of its zebras."""
     mouths, size = mouths or {}, faces_of(look)
     stats = {"signs": 0, "by_kind": {}, "left_out": 0, "left_out_by_reason": {}, "posts": 0,
              "on_signal_posts": 0, "zebras": 0, "zebra_stripes": 0, "zebras_left_out": 0}
@@ -1043,7 +1043,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     zebras = found.get("zebras") or []
     if not signs and not zebras:
         return Built([], None, stats, records)
-    tex = atlas(look)
+    tex = atlas(look, paint)
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL, PAINT_MATERIAL))
     registry = _Posts(posts)
     spans = signals.junction_spans(all_mouths)

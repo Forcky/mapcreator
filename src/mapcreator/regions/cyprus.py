@@ -69,7 +69,7 @@ def _fine(settings: Settings, epsg: int | str) -> list:
 # Rendered blocks and stone walls, under flat roofs or red tiles (estimates).
 HOUSES = Houses((("harling", 0.75), ("stone_buff", 0.25)), (("tiles_terracotta", 1.0),), pitch_deg=(18.0, 26.0), two_floors=0.6,
                 gabled=0.4, flat=0.55, overhang_m=0.35, chimneys=0.25,
-                offices=(("office_render", 0.85), ("office_glass", 0.1), ("office_sandstone", 0.05)))
+                offices=(("office_render", 0.85), ("office_glass", 0.1), ("office_sandstone", 0.05)), base="base_render")
 
 
 # The Troodos hills from about 400 m up, where a village's gardens have no palms.

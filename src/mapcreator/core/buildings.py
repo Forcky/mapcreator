@@ -292,6 +292,7 @@ class Plan:
     street_wall: str  # the street storey's material
     roof_material: str
     raised: float = 0.0  # how far the first floor stands above the ground: a measured house on stumps
+    base: str = "base_brick"  # what it stands on, on a slope, but for `houses.WALLS`, which run down to the ground
 
     @property
     def eave_m(self) -> float:
@@ -488,7 +489,9 @@ def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = No
     # Materials.
     own = houses.alike(b.poly, u[4:6]) if style else u[4:6]
     if style and kind in ("house", "apartments") and house_like:
-        wall = street_wall = houses.pick(own[0], style.walls)
+        wall, _, street_wall = houses.pick(own[0], style.walls).partition("/")
+        street_wall = street_wall or wall
+        wall = street_wall if area > houses.TWO_WALLS_MOST_M2 else wall
     elif kind in ("house", "apartments") and house_like:
         wall = HOUSE_WALLS[_pick(u[4], HOUSE_WALL_P)]
         street_wall = wall
@@ -509,7 +512,8 @@ def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = No
     else:
         roof_material = houses.pick(own[1], style.roofs) if style else HOUSE_ROOFS[_pick(u[5], HOUSE_ROOF_P)]
 
-    p = Plan(storeys, storey_m, ground_m, roof, float(pitch), overhang, parapet, wall, street_wall, roof_material)
+    p = Plan(storeys, storey_m, ground_m, roof, float(pitch), overhang, parapet, wall, street_wall, roof_material,
+             **({"base": style.base} if style else {}))
     if b.eave is not None:
         fit_eave(p, b, b.eave)
     elif b.height is not None:  # the source's height is to the top of the roof
@@ -597,11 +601,11 @@ SOLAR_MOST_M2 = 500.0  # what the mapped ones were measured up to
 BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.5, "shed_zincalume": 4.0,
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
          "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "carpark": 8.0,
-         "base_brick": 2.4, **dict.fromkeys(houses.WALLS, houses.BAY_M)}
+         "base_brick": 2.4, "base_render": 2.4, **dict.fromkeys(houses.WALLS, houses.BAY_M)}
 ROOF_TILE_M = 4.0
 PLINTH_V = (0.97, 1.0)  # the texture's plain band at its foot, for a wall's part below the floor
-BASE = "base_brick"  # what a house, a shop or an office on a slope stands on
-BASE_COURSES_M = 24 * 0.086  # its texture's height, BAY_M wide
+BASE = "base_brick"  # what a shop, an office or an Australian house on a slope stands on (`Plan.base`)
+BASE_COURSES_M = 24 * 0.086  # a base's texture's height, BAY_M wide
 BASE_FROM_M = 0.6  # a shop's or an office's lower base has the band
 FRONT_M = 25.0  # a shop or office this near the route has its floor at the street...
 FRONT_DEEP_M = 2.0  # ...read along the walls no further back than this from its nearest...
@@ -976,7 +980,7 @@ def _door(door, e, n, base, foot, head, floor, top, p: Plan, group, ac, out_n) -
 
     for low, high in ((base, min(foot, floor)), (head, floor)):
         if look in HOUSE_LOOKS:
-            under, bay, tall = _under(look)
+            under, bay, tall = _under(look, p.base)
             band(under, low, high, wide / bay, (high - low) / tall, 0.0)
         else:
             band(look, low, high, _bays(wide, BAY_M[look])[1], PLINTH_V[1], PLINTH_V[0])
@@ -990,7 +994,8 @@ def _door(door, e, n, base, foot, head, floor, top, p: Plan, group, ac, out_n) -
 
 def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, out_n, along, shown) -> None:
     """A run of a wall, from its foot to the top of the street storey."""
-    (look, u1), (upper, wide) = _face(p.street_wall, length), _face(p.wall, length)
+    lower = p.street_wall if p.street_wall in houses.WALLS else p.wall  # what storeys under the street's have
+    (look, u1), (upper, wide) = _face(p.street_wall, length), _face(lower, length)
     g = group("wall", look)
     if floor - base > 0.01:
         for a, b, storeys in _below(e0, n0, e1, n1, base, floor, max(int(wide), 1), p, along, shown):
@@ -998,7 +1003,7 @@ def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, o
             foot = floor - storeys * p.storey_m
             plain, uvs = g, [(0.0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (0.0, PLINTH_V[0])]
             if p.wall in HOUSE_LOOKS or foot - base > BASE_FROM_M and p.wall not in OWN_FOOT:
-                under, bay, tall = _under(p.wall)
+                under, bay, tall = _under(lower, p.base)
                 ua, ub, v = a * length / bay, b * length / bay, (foot - base) / tall
                 plain, uvs = group("wall", under), [(ua, v), (ub, v), (ub, 0.0), (ua, 0.0)]
             plain.quad(ac(ea, na, base), ac(eb, nb, base), ac(eb, nb, foot), ac(ea, na, foot), out_n, uvs)
@@ -1010,10 +1015,10 @@ def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, o
            [(0.0, 1.0), (u1, 1.0), (u1, 1.0 - (top - floor) / p.ground_m), (0.0, 1.0 - (top - floor) / p.ground_m)])
 
 
-def _under(look: str) -> tuple[str, float, float]:
-    """What a house, a shop or an office on a slope stands on, by its walls: the material, and how wide and high one repeat
-    of its texture is."""
-    return (_plain(look), houses.BAY_M, houses.STOREY_M) if look in houses.WALLS else (BASE, BAY_M[BASE], BASE_COURSES_M)
+def _under(look: str, base: str) -> tuple[str, float, float]:
+    """What a house, a shop or an office on a slope stands on, by its walls and its `Plan.base`: the material, and how wide
+    and high one repeat of its texture is."""
+    return (_plain(look), houses.BAY_M, houses.STOREY_M) if look in houses.WALLS else (base, BAY_M[base], BASE_COURSES_M)
 
 
 def _plain(look: str) -> str:

@@ -38,15 +38,21 @@ class UsualRoads:
     line_from_m: float = 5.5  # the narrowest road with a centre line
     edged: tuple[str, ...] = ("motorway", "trunk", "primary", "secondary")  # with edge lines out of town...
     edged_from_m: float = 6.0  # ...from this wide
+    # A two-way road mapped with one lane, where mappers mean there's no line down its middle, not that one car fits.
+    shared_m: Mapping[str, float] | None = None
 
     def width(self, tags: Mapping[str, str]) -> float:
         base = tags.get("highway", "").removesuffix("_link")
         lane, lanes = self.lane_m[base], str(tags.get("lanes") or "")
         if lanes.isdigit() and 1 <= int(lanes) <= 6:
-            return int(lanes) * lane if int(lanes) > 1 else self.single_m[base]
+            if int(lanes) > 1:
+                return int(lanes) * lane
+            return (self.single_m if self.shared_m is None or tags.get("oneway") in ONE_WAY else self.shared_m)[base]
         if tags.get("oneway") in ONE_WAY:
             return lane * (1 if tags["highway"].endswith("_link") else 2) + (0.5 if tags["highway"].endswith("_link") else 0.0)
-        return self.unsaid_m[base]
+        # A minor road people pay to drive, as the Grossglockner's is, was built for coaches full of visitors. An estimate. A
+        # forest road with a toll has a lower class.
+        return self.unsaid_m["secondary" if base == "tertiary" and tags.get("toll") == "yes" else base]
 
     def lines(self, tags: Mapping[str, str], width_m: float) -> str:
         base, said = tags.get("highway", "").removesuffix("_link"), tags.get("lane_markings")
@@ -108,3 +114,28 @@ CYPRUS = UsualRoads(
     lane_m={**BRITAIN.lane_m, "primary": 3.5, "tertiary": 2.75}, single_m=BRITAIN.single_m,
     unsaid_m={"motorway": 7.3, "trunk": 7.3, "primary": 7.0, "secondary": 6.2, "tertiary": 5.5, "unclassified": 4.5,
               "residential": 6.5, "living_street": 5.0, "road": 4.5})
+# The Alps': the middle of what's mapped in Switzerland (21 Dec 2026, 16,000 widths; rural and town together): two lanes 7 m on
+# a main road, 6.5 on a secondary one and 6 on a tertiary one, nothing said 5.5 for a tertiary road, 3.5 for a lesser one and
+# 4.7 for a street. A main road mapped with one lane is 7 m wide there too: it has a lane down its middle for cars both ways
+# between two for bicycles. A centre line is painted from 6 m, and at 5.8 where there's no room for that (canton of Lucerne).
+ALPS = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.6, "primary": 3.5, "secondary": 3.25, "tertiary": 3.0, "unclassified": 2.6,
+            "residential": 2.9, "living_street": 2.5, "road": 2.6},
+    single_m={"motorway": 4.5, "trunk": 4.5, "primary": 4.5, "secondary": 4.5, "tertiary": 4.0, "unclassified": 3.0,
+              "residential": 4.0, "living_street": 3.5, "road": 3.0},
+    unsaid_m={"motorway": 7.5, "trunk": 7.3, "primary": 7.0, "secondary": 6.0, "tertiary": 5.5, "unclassified": 3.5,
+              "residential": 4.7, "living_street": 4.5, "road": 3.5}, line_from_m=5.8,
+    shared_m={"motorway": 7.0, "trunk": 7.0, "primary": 7.0, "secondary": 6.5, "tertiary": 5.5, "unclassified": 3.0,
+              "residential": 4.0, "living_street": 4.0, "road": 3.0})
+# Austria's (40,000 mapped widths, tracks among them) are as wide on its main roads, and narrower below them.
+AUSTRIA = UsualRoads(
+    lane_m={**ALPS.lane_m, "secondary": 3.0, "tertiary": 2.7, "unclassified": 2.5, "residential": 2.5, "road": 2.5},
+    single_m=ALPS.single_m,
+    unsaid_m={**ALPS.unsaid_m, "tertiary": 5.0, "residential": 4.2, "living_street": 5.0}, line_from_m=5.5,
+    shared_m={**ALPS.shared_m, "secondary": 5.0, "tertiary": 4.0, "residential": 3.0, "living_street": 3.0})
+# Slovenia's are narrower (4,000 mapped widths): 5 m for a secondary road with two lanes, 4 to 4.5 for a tertiary one.
+SLOVENIA = UsualRoads(
+    lane_m={**ALPS.lane_m, "secondary": 2.75, "tertiary": 2.5, "unclassified": 2.2, "residential": 2.4, "road": 2.2},
+    single_m={**ALPS.single_m, "tertiary": 3.5, "residential": 3.5},
+    unsaid_m={**ALPS.unsaid_m, "secondary": 5.5, "tertiary": 4.5, "unclassified": 3.2, "residential": 3.7, "road": 3.2},
+    line_from_m=5.5)
