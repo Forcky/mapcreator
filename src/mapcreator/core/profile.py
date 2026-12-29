@@ -257,6 +257,10 @@ MEND_G = 0.5
 # 1.1 m steps in the 5 m LiDAR grid along the Bruce Highway made a crest of 0.32 g at 110 km/h, felt in the game. On
 # 136 km of motorway on LiDAR (saved profiles, Dec 2026) 46 places pull more, none that looks real.
 MEND_MOTORWAY_G = 0.25
+# A race track is allowed more: Ring Djursland drops 3.5 m into a hollow of its old gravel pit and out again in 80 m, 0.54 g
+# at MEND_KMH, and the hollow is there on both sides of the road too. On 145 race tracks with fine heights (Dec 2026)
+# nothing else real pulls over MEND_G, and what isn't road pulls 1.3 g and more: a bridge kept as ground, two tunnels' holes.
+MEND_RACE_G = 1.0
 MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed; less on a motorway, in proportion
 MEND_GRADE = 0.10  # and how steep it may be, unless the road either side is steeper
 MEND_REACH_M = 200.0  # how far either side of the bad place the road may change
@@ -292,8 +296,8 @@ def mend_speed(highway: str | None, posted_kmh: float | None) -> float:
 
 def mend_limit(highway: str | None) -> float:
     """The most (g) a road of this class may really pull at that speed: MEND_G, or MEND_MOTORWAY_G on a motorway itself
-    (its ramps are built for less)."""
-    return MEND_MOTORWAY_G if highway == "motorway" else MEND_G
+    (its ramps are built for less), or MEND_RACE_G on a race track."""
+    return {"motorway": MEND_MOTORWAY_G, "raceway": MEND_RACE_G}.get(str(highway), MEND_G)
 
 
 def vertical_g(s: np.ndarray, z: np.ndarray, speed: np.ndarray) -> np.ndarray:
@@ -336,7 +340,7 @@ def mend(s: np.ndarray, prof: Profile, ground: np.ndarray, speed: np.ndarray,
     near = distance_transform_edt(~bad) * step
     for a, b in _runs(near <= MEND_REACH_M):
         move[a:b] = _mended(s[a:b], ground[a:b], ~prof.filled[a:b], prof.z[a:b], speed[a:b],
-                            near[a:b] <= MEND_KEEP_M, limit[a:b] * (MEND_TO_G / MEND_G), hold[a:b],
+                            near[a:b] <= MEND_KEEP_M, np.minimum(limit[a:b], MEND_G) * (MEND_TO_G / MEND_G), hold[a:b],
                             pin_start=a > 0, pin_end=b < n)
     grade = np.gradient(move, step)
     return Profile(z_raw=prof.z_raw, z=prof.z + move, grade=prof.grade + grade,
