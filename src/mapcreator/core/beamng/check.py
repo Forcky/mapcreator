@@ -118,6 +118,12 @@ def problems(root: Path) -> list[str]:
             found += [f"{path.name} has no kind of tree {n}" for n in {json.loads(ln)["type"] for ln in f} - set(kinds)]
 
     info = json.loads((root / "info.json").read_text(encoding="utf-8"))
+    left = info["roadRules"]["rightHandDrive"]  # cars keep left there, and the lanes on that side go the road's own way
+    for o in everything:
+        if o["class"] == "DecalRoad" and not isinstance(o["speedLimit"], str):
+            found.append(f"DecalRoad {o['name']} has its speed limit as a number, which the game passes over")
+        if o["class"] == "DecalRoad" and o["oneWay"] and o["lanesRight" if left else "lanesLeft"]:
+            found.append(f"DecalRoad {o['name']} is one way, against its own points")
     for p in info["previews"] + [s["preview"] for s in info["spawnPoints"]]:
         file(prefix + p, "info.json")
     starts = {s["objectname"] for s in info["spawnPoints"]} | {info["defaultSpawnPointName"]}

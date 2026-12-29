@@ -25,7 +25,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
-| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts where the ordinary track's car waits, from either end, in the pits or at the road's highest point. |
+| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
 | Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
@@ -45,7 +45,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
 | Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
-| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. No grass grows on its bed. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
@@ -108,7 +108,7 @@ say:
 - a hairpin (a turn of 125° or more), a square bend, one that tightens or opens on the way, one over a crest;
 - a warning before a 1 or a 2 that comes after 200 m or more without a bend;
 - a crest, a bridge, a tunnel, and where the asphalt ends or starts again;
-- the finish, and "to stop".
+- the finish, and "to stop", which ends before the stop control: the game's road ends there.
 
 A bend starts and ends where it's 0.4 times as sharp as at its sharpest, and leaves no more than 15% of its turn out at either end:
 a long bend that slowly tightens is called from its start. One that eases a good deal on the way, or at all between two parts of
@@ -125,6 +125,12 @@ from the ordinary track's grid, with the player last, and there are stars for th
 The game's cars have no racing line of ours. They follow the level's roads from gate to gate by the shortest way, so there's a
 gate about every 180 m (60 at most): between two gates that near, no side street is shorter than the road itself.
 
+A car's speed in a bend, and how near the road's edge it goes, are set by two numbers. With those in the middle of the game's own
+races (0.9 and 1), every car ran wide on Grasstree Hill Road, whose half is 3.2 m: the second number says how much of the last
+1.5 m before the edge a car uses, so at 1 its line is the edge. At 0.7 and 0.6 all three finished 12.5 km without leaving the road,
+at 113 km/h on average. On a road that narrow the grid's cars stand nearer the middle than the ordinary track's do, as their outer
+wheels would be over the edge line.
+
 ## Seasons
 
 The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`,
@@ -137,8 +143,8 @@ The game has none: all a player can pick is a date, which moves the sun. So a le
 | Winter | 15 July | The same trees stand bare. Snow lies on ground, roofs and hills as high as it does there in July (`core/snow.py`), in patches at first and whole further up, and on the leaves of the trees above it. |
 | Spring | 15 October | Leaves are back, grass is green, and the highest ground still has snow. |
 
-The road is drawn cleared, and grips as it does in summer. Ground wholly under snow is the game's `SNOW`, which has about half the
-grip of grass. Among snow the game's rain slider brings snow instead of rain. How the snow lies and how the leaves turn are
+The road is drawn cleared, and grips as it does in summer. Ground that's mostly or wholly under snow is the game's `SNOW`, which
+has about half the grip of grass. Among snow the game's rain slider brings snow instead of rain. How the snow lies and how the leaves turn are
 estimates, as they are on the ordinary track.
 
 ## Pictures
@@ -209,7 +215,11 @@ how the game's own levels do it.
 - **A `DecalRoad`** is a picture on the ground, with no grip or shape of its own: a car feels the terrain's material under it, and the
   game's ground cover grows by that material too. So the makers of the game's levels paint asphalt under their sealed roads and
   gravel or dirt under the others †. We do the same (`_under_side_roads`).
-- **`speedLimit`** on a `DecalRoad` is in metres a second, and 0 lets the game make one up from the road †.
+- **Lanes**: with `autoLanes` off, the game goes by a `DecalRoad`'s `lanesLeft` and `lanesRight` alone, as seen along its points.
+  Where cars keep left (`roadRules.rightHandDrive` in `info.json`), the left ones go along the points and the right ones against
+  them. So a one-way street has lanes on its left only: on its right they'd make it one way backwards †.
+- **`speedLimit`** on a `DecalRoad` is in metres a second, as text: the game passes over a number. 0 lets it make one up from the
+  road †.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
 - **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and
@@ -225,14 +235,18 @@ how the game's own levels do it.
 
 ## What the game showed
 
-- The starts face along the road, in the left lane, with the car standing on it.
-- The game's own driver took all 7.3 km without leaving the road or stopping, at 61 km/h on average.
-- Five of the game's traffic cars drove the route and its side road, and kept left.
-- 42 to 50 frames a second at 2560 × 1440 with a graphics card at the least the game asks for (6 GB). Ten times the grass cost at
-  most 7% of that.
+Grasstree Hill Road, 12.8 km, in December 2026, with a graphics card at the least the game asks for (6 GB):
 
-Not seen in the game yet: roads longer than that, the start's boards and crowd, street lights at night, timed runs, rally stages,
-races, damp road, clouds and rain, trees moving, traffic lights, speed limits, street names, water, speed cameras, petrol
-stations, parked cars and any season but summer.
+- The game's own driver took its rally stage from end to end at 77 km/h on average, and a race at 116. No jolt was over 0.75 g, no
+  car left the road, and none was damaged.
+- The co-driver called all 51 notes 3.5 to 6 seconds before their bends, each to the right side.
+- Split times, the finish, the stop control, the race's grid, countdown and places all work, and the six runs show in the game's
+  menu with their words and pictures.
+- The game's traffic keeps left.
+- 74 to 81 frames a second from the driver's seat without a limit. The forest takes about twice the card's power that open
+  country does.
 
-Still to do: a tuft here and there grows at a paved edge.
+Not seen in the game yet: the start's boards and crowd, street lights at night, damp road, clouds and rain, traffic lights, street
+names, speed cameras, petrol stations, parked cars and any season but summer.
+
+Still to do: the trees stand still, and a tuft here and there grows at a paved edge.

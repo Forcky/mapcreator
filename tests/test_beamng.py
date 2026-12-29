@@ -489,6 +489,12 @@ def test_a_strip_covers_the_squares_with_their_middle_in_it():
     assert (found[within(bend[:4], 3.9)] == 9).all()  # the higher one
 
 
+def test_a_square_is_under_water_where_most_of_it_is():
+    wet = np.zeros((5, 5), bool)
+    wet[1:3, 1:4] = True  # posts
+    assert np.argwhere(ground.mostly(wet)).tolist() == [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2]]
+
+
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
     def box(x, y):
         return formats.Part("m", np.array([[x, y, 0.0], [x + 1, y, 0], [x, y + 1, 0]]), np.tile([0.0, 0, 1], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
@@ -775,9 +781,9 @@ def test_traffic_keeps_to_the_real_limits_and_lanes(tmp_path):
                              limits=[[0.0, 80, 80], [100.0, None, None], [250.0, 60, 60]])
     sec = {"half_left": np.where(c["run"] == 1, 7.0, 3.5), "half_right": np.full(len(c["s"]), 3.5)}
     roads = beamng_level._route_roads(beamng_level.Level("x", tmp_path), work, c, sec, frame, [133.0], "m")
-    assert [round(o["speedLimit"] * 3.6) for o in roads] == [80, 0, 60, 60, 60]
+    assert [round(float(o["speedLimit"]) * 3.6) for o in roads if isinstance(o["speedLimit"], str)] == [80, 0, 60, 60, 60]
     assert [(o["lanesLeft"], o["lanesRight"], o["oneWay"]) for o in roads] == [
-        (1, 1, False), (1, 1, False), (2, 1, False), (0, 2, True), (1, 1, False)]  # no more than it's wide enough for
+        (1, 1, False), (1, 1, False), (2, 1, False), (2, 0, True), (1, 1, False)]  # no more than it's wide enough for
     nodes = [np.array(o["nodes"]) for o in roads]
     assert all(np.array_equal(a[-1], b[0]) for a, b in zip(nodes, nodes[1:]))  # each begins where the one before it ends
     assert 133.0 in nodes[1][:, 1]  # where another road meets it
@@ -1022,6 +1028,25 @@ def test_a_road_can_be_raced_from_one_end_to_the_other(tmp_path, back):
         assert words in found
 
 
+def test_a_narrow_road_s_cars_start_clear_of_its_edges():
+    """The ordinary track's grid has cars 2.3 m from the middle, which is over the edge line where half the road is 3.2 m."""
+    route = straight(300.0)
+    half = float(route.sec["half_left"][0])
+    for x in (-half, -half + 0.5, half - 0.5):
+        at = route.on_road(np.array([x, 100.0, 0.0]))
+        assert abs(at[0]) == pytest.approx(half - beamng_level.CAR_M) and at[0] * x > 0 and list(at[1:]) == [100.0, 0.0]
+    assert list(route.on_road(np.array([-1.5, 100.0, 0.0]))) == [-1.5, 100.0, 0.0]
+    way = beamng_track.Way("forward", {}, (np.array([0.6 - half, 100.0, 0.0]), np.array([0.0, 1.0, 0.0])), None)
+    _, _, at, _ = beamng_level._spawns(route, "A road", [way], False)[0]
+    assert at[:2] == pytest.approx([-0.45 * half, 100.0])  # the middle of its lane
+    assert beamng_level._spawns(route, "A road", [dataclasses.replace(way, pits=way.start)], True)[0][2] is way.start[0]  # a grid is one
+
+
+def test_white_paint_isn_t_a_glare():
+    out = np.asarray(beamng_level._in_the_sun(Image.fromarray(np.uint8([[[255, 240, 90, 255], [20, 190, 200, 0]]]), "RGBA")))
+    assert out[0, 0].tolist() == [226, 218, 90, 255] and out[0, 1].tolist() == [20, 190, 196, 0]
+
+
 # -- rally stages --------------------------------------------------------------------------------------------------------
 
 def driven(pieces, z=lambda s: 0 * s, **where):
@@ -1094,6 +1119,9 @@ def test_a_road_has_a_rally_stage_each_way_and_its_files_agree(tmp_path):
     notes = folder / "rallyStage/forward" / rally.NOTES_FILE
     book = json.loads(notes.read_text())
     assert [n["triggerType"] for n in book["pacenotes"][:3]] == [rally.AT_ONCE, rally.IN_TIME, rally.IN_TIME]
+    end, stop = (np.array(p["pos"]) for p in (book["pacenotes"][-1]["pacenoteWaypoints"][-1], json.loads(
+        (folder / "rallyStage/forward/race.race.json").read_text())["startPositions"][-1]))
+    assert 3 < stop[0] - end[0] < 6  # the last note ends before the stop control: the game sees no road past it
     book["pacenotes"].reverse()
     notes.write_text(json.dumps(book))
     (folder / "rallyStage/reverse/info.json").unlink()
@@ -1296,7 +1324,7 @@ def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, w
     share = np.isin(layers, [names.index(n) for n in snowy]).mean()
     assert snowy and 0.1 < share
     grounds = {m["internalName"]: m for m in check.materials(root) if m["class"] == "TerrainMaterial"}
-    assert all((grounds[n]["groundmodelName"] == "SNOW") == n.endswith("_snow3") for n in snowy)
+    assert all((grounds[n]["groundmodelName"] == "SNOW") == n.endswith(("_snow2", "_snow3")) for n in snowy)
     used = {p.material for _, p in shapes(root, "built")}
     assert any("grass_by" in m and "_snow" in m for m in used) and not any(m.startswith("the_block_road") and "_snow" in m for m in used)
     objects = check.objects(root)
@@ -1329,11 +1357,11 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
     (root / "art/road/side_road.color.dds").write_bytes(b"")
     path = root / "main/MissionGroup/roads/items.level.json"
-    road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone"}
+    road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone", "speedLimit": 13.9, "oneWay": True, "lanesRight": 1}
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
     for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
-                  "two objects are called theTerrain", "has no material gone", "two materials are called the_block_texture_set"):
+                  "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "two materials are called the_block_texture_set"):
         assert words in found
