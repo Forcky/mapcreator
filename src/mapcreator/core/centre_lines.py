@@ -160,7 +160,10 @@ def build(kind: np.ndarray, limit_kmh, rb, s, frame: LocalFrame, rules: LineRule
         if b - a < 1.0:
             continue
         fast = int(not np.nanmax(np.append(limit[i:j], 0.0)) <= rules.slow_to_kmh or not np.isfinite(limit[i:j]).any())
-        if k in (ORDINARY, WARNING, LANE):
+        if k in (ORDINARY, WARNING) and rules.twin and fast:
+            for side in (rules.apart_m, -rules.apart_m):
+                dashes(a, b, (rules.ordinary if k == ORDINARY else rules.warning)[fast], side)
+        elif k in (ORDINARY, WARNING, LANE):
             dashes(a, b, {ORDINARY: rules.ordinary, WARNING: rules.warning, LANE: rules.lane}[k][fast])
         elif k == SOLID and rules.one_solid:
             line(a, b, 0.0)
@@ -171,9 +174,13 @@ def build(kind: np.ndarray, limit_kmh, rb, s, frame: LocalFrame, rules: LineRule
         records.append({"from_m": round(a, 1), "to_m": round(b, 1), "kind": NAMES[k]})
     # The ribbon's first column is on the right of the stations' way, its last on the left.
     for side, column, inward in (("L", -1, -1.0), ("R", 0, 1.0)):
-        for i, j, _ in _runs(np.asarray((edges or {}).get(side, np.zeros(len(s), bool))).astype(np.int8)):
+        on = np.asarray((edges or {}).get(side, np.zeros(len(s), bool))).astype(np.int8)
+        if rules.lined_edge is not None:
+            on = np.where((on > 0) & (np.asarray(kind) != NONE), 2, on)
+        for i, j, lined in _runs(on):
             a, b = float(s[i]), float(s[min(j, len(s) - 1)])
-            dashes(a, b, rules.edge, inward * EDGE_INSET_M, surf.off[:, column], rules.edge_width_m, sides)
+            pattern, wide = (rules.lined_edge, rules.lined_edge_width_m) if lined == 2 else (rules.edge, rules.edge_width_m)
+            dashes(a, b, pattern, inward * EDGE_INSET_M, surf.off[:, column], wide, sides)
             records.append({"from_m": round(a, 1), "to_m": round(b, 1), "kind": "broken_edge", "side": side})
             metres["broken_edge"] = metres.get("broken_edge", 0.0) + b - a
     return Built(middles.meshes(frame, MESH_NAME, material=material(rules))
