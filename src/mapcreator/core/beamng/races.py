@@ -45,7 +45,11 @@ def files(gates: Sequence[timed_runs.Gate], grid: Sequence[tuple[np.ndarray, np.
             "vehicleGroupByClassActive": False, "vehiclePerformanceOffset": 5, "goalLaps": max(laps, 1),
             "goalTime": round(seconds * max(laps, 1) * timed_runs.MEDALS[1][1]), "goalCollisionsLimit": 1, "goalCollisionsTarget": 5,
             "goalRecoveries": 0, "damageFailActive": False, "allowFlip": True, "flipLimit": -1, "allowRecover": True, "recoverLimit": -1,
-            "prefabActive": False, "camPathActive": False}
+            "prefabActive": False, "camPathActive": False,
+            # Not used by a race that damage doesn't end and that picks its cars from no list, but the game warns where they aren't there.
+            "damageLimit": 10000, "stoppedLimit": 0, "damageFailText": "missions.aiRace.general.damageFail", "vehicleGroupByClass": "disabled",
+            "vehicleFilters": {"allowAuxiliaryVehicles": False, "allowLoadedTrailers": False, "baseFilter": {}, "manualAdditions": {},
+                               "manualRemovals": {}, "maxVehicles": 0, "popAttribute": "Population", "probabilitySettings": {}}}
     return {"info.json": timed_runs.mission(level, KIND, key, name, words, mark, data, STARS, when), "race.race.json": race}
 
 

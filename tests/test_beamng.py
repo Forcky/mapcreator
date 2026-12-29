@@ -1044,9 +1044,28 @@ def test_a_side_road_along_a_hillside_is_level_across():
     flat = np.column_stack([at, 0.05 * at[:, 1] + middle])
     assert (side.levelled(flat, np.ones(len(at))) == flat[:, 2]).all()  # level enough as it was
     assert (side.levelled(np.column_stack([at, before]), np.zeros(len(at))) == before).all()  # beside something laid
-    past = np.array([[101.0, y] for y in range(-4, 5)])  # where it ends, which may be a bridge's bank
-    assert (side.levelled(np.column_stack([past, hill(past)]), np.ones(len(past))) == hill(past)).all()
+    past = np.array([[x, 2.5] for x in np.arange(95, 125.0)])  # its end is no step: the ground comes back to the hillside
+    assert np.abs(np.diff(side.levelled(np.column_stack([past, hill(past)]), np.ones(len(past))))).max() <= beds.BANK + 0.01
     assert not len(beds.Beds.of([]).xy)
+
+
+def test_a_side_road_s_humps_are_smoothed_across_its_joints():
+    """A hump 1.5 m high and 16 m long, where one road goes on as another and a third turns off."""
+    def ground_(p):
+        return np.where(np.abs(p[:, 0]) < 8, 1.5 * np.cos(p[:, 0] * np.pi / 16) ** 2, 0) + 0.1 * p[:, 0]
+
+    lines = [(np.array([[-100.0, 0], [0, 0]]), 6.0), (np.array([[0.0, 0], [100, 0]]), 6.0), (np.array([[50.0, 60], [50, 0]]), 5.0)]
+    side = beds.Beds.of(lines).standing(ground_)
+    way = np.concatenate([side.z[side.road == 0], side.z[side.road == 1][1:]])
+    before = ground_(np.column_stack([np.linspace(-100, 100, len(way)), np.zeros(len(way))]))
+    assert way[100] == pytest.approx(side.z[side.road == 1][0]) and way[150] == pytest.approx(side.z[side.road == 2][-1])  # they still meet
+    assert np.abs(np.diff(way, 2)).max() < 0.4 * np.abs(np.diff(before, 2)).max()
+    assert np.abs(way - before)[:60].max() < 0.02 and np.abs(way - before).max() < 1.0
+    held = beds.Beds.of(lines).standing(ground_, lambda p: np.zeros(len(p)))
+    assert np.abs(held.z - ground_(held.xy)).max() < 0.02  # beside something laid
+    turn = np.linspace(0, 2 * np.pi, 60)
+    loop = beds.Beds.of([(np.column_stack([20 * np.cos(turn), 20 * np.sin(turn)]), 6.0)]).standing(lambda p: 2.0 * np.arctan2(p[:, 1], p[:, 0]))
+    assert loop.z[0] == pytest.approx(loop.z[-1]) and np.abs(np.diff(loop.z)).max() < 2  # a loop has no step where it begins
 
 
 def test_the_ground_is_levelled_but_for_what_s_laid_and_a_fence_goes_down_with_it():
@@ -1061,6 +1080,11 @@ def test_the_ground_is_levelled_but_for_what_s_laid_and_a_fence_goes_down_with_i
     row = after[:, 94]  # at x = 30
     assert np.ptp(row[(y[:, 94] >= -3) & (y[:, 94] <= 3)]) < 0.4 < 2.4 == pytest.approx(np.ptp(z[61:68, 94]))
     down = after[69, 94] - z[69, 94]
+    # The track's own ground is levelled as the terrain is, and stays where it meets the route.
+    own = lambda: Mesh("1GRASS_T000", "grass", np.array([[3, 0.4 * 2.5, -2.5], [30, 0.4 * 2.5, -2.5], [30, 0, 0]], np.float32), np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))  # noqa: E731
+    ours, laid = own(), np.array([[[3.0, 2.5, 1], [0, 2.5, 1], [0, 0, 0]]])
+    beamng_level._levelled(grid, z, side, still, [], [ours], laid)
+    assert ours.positions[0, 1] == own().positions[0, 1] and ours.positions[1, 1] == pytest.approx(0.06 * 2.5, abs=0.02)
     assert down < -0.5 and fence.positions[:, 1] == pytest.approx([2 + down, 3.5, 16], abs=0.01)  # its foot, not its top
 
 
@@ -1115,6 +1139,15 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert len(tri) > 100
     drawn = from_ac(tri.reshape(-1, 3))[:, :2] - (E0 - scene.frame.e0, N0 - scene.frame.n0)
     assert all(np.hypot(*(drawn - at).T).min() < 5 for at in ((100, 0), (210, -100))) and np.hypot(*(drawn - (180, 0)).T).min() > 30
+    z = land.top.copy()  # heights that have a bridge's own top in them: it's levelled as any road on the ground is
+    lying = [mapped.beds(grid, z, [road])]
+    x, y = np.meshgrid(grid.x0 + np.arange(grid.size) * grid.cell, grid.y0 + np.arange(grid.size) * grid.cell)
+    creek = np.abs(y - (N0 - scene.frame.n0 - 100)) < 9.5
+    assert mapped.ways[-2].bridge
+    z[creek] = level_z
+    lying.append(mapped.beds(grid, z, [road]))
+    at = np.array([210 + E0 - scene.frame.e0, N0 - scene.frame.n0 - 100])
+    assert [np.hypot(*(b.xy - at).T).min() < 2 for b in lying] == [False, True] and not mapped.ways[-2].bridge
 
 
 def test_a_town_street_s_usual_limit_is_a_whole_number_on_its_country_s_signs():
@@ -1375,6 +1408,7 @@ def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
     about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
     told = about["missionTypeData"]
     assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
+    assert {"vehicleGroupByClass", "vehicleFilters", "damageLimit", "stoppedLimit", "damageFailText"} <= set(told)  # the game warns without
     grid = [p for p in race["startPositions"] if p["name"].startswith(races.GRID)]
     assert [p["name"] for p in grid] == [f"{races.GRID} {k + 1}" for k in range(len(grid))] and len(grid) > told["maxRacerCount"] >= told["racerCount"] >= 1
     (folder / "aiRace/forward" / told["raceFile"].split("/")[-1]).resolve(strict=True)
