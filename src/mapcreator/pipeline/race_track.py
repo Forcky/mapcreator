@@ -50,6 +50,7 @@ ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public 
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
 OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
+PITS_REACH_M = 150.0  # from the pit lane and the pit buildings to the paddock's far side
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
 WIDTH_EVERY_M = 50.0  # how often a road between walls may change its width
 LINE_REACH_M = 15.0  # a start line whose middle is further from the route than this is another circuit's
@@ -408,6 +409,15 @@ def venue(work: WorkDir) -> race.Venue | None:
     """The race track the route stage found, or None for any other road."""
     path = work.root / ROUTE_STAGE / VENUE
     return race.Venue.from_json(work.read_json(ROUTE_STAGE, VENUE)) if path.exists() else None
+
+
+def pits(place: race.Venue) -> shapely.Geometry | None:
+    """The ground round a race track's pits, PITS_REACH_M from its pit lane and the pit buildings its facts name: its
+    paddock, more or less. None where neither is mapped."""
+    named = {f["way"] for f in place.facts.get("pit_buildings") or []}
+    lines = [w["xy"] for w in place.role("pit_lane")] + [b["xy"] for b in place.buildings if b["id"] in named]
+    found = [shapely.LineString(xy) for xy in lines if len(xy) >= 2]
+    return shapely.union_all(found).buffer(PITS_REACH_M) if found else None
 
 
 def start_m(place: race.Venue, xy: np.ndarray) -> float:

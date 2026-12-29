@@ -49,6 +49,8 @@ def test_a_raceway_is_routed_on_whoever_may_enter_it_but_not_a_horse_track():
 
 @pytest.mark.parametrize("tags, pit", [
     (PIT, True), ({"highway": "service", "name": "Pits"}, True), ({"highway": "raceway", "raceway": "pit_lane"}, True),
+    (RACEWAY | {"name": "Boxengasse"}, True), (RACEWAY | {"name": "Boxenstraße"}, True),
+    (RACEWAY | {"name": "Voie des stands"}, True), (RACEWAY | {"name": "Boxer-Kurve"}, False),
     (RACEWAY, False), ({"highway": "raceway", "name": "Pitt Park"}, False),
     ({"highway": "residential", "name": "Pit Lane"}, False)])
 def test_a_pit_lane_is_known_by_its_name_or_tags(tags, pit):
@@ -164,6 +166,39 @@ def test_facts_come_in_metres_and_are_credited():
     assert np.hypot(*(a - b)) == pytest.approx(10.1, abs=0.3)
     assert venues.attributions(facts) == [venues.THELIST_PHOTOS]
     assert venues.load(1, to_xy) == {} and venues.attributions({}) == []
+
+
+def test_where_cars_keep_right_a_tracks_facts_are_told_in_the_mirror():
+    """The start line's first end is the driver's left, which says which way the track is raced: read in a mirror as it
+    stands, every such track would run backwards."""
+    from pyproj import Transformer
+
+    from mapcreator.core import keep_right
+    from mapcreator.regions.austria import AUSTRIA
+
+    plain, mirror = Transformer.from_crs(4326, 32633, always_xy=True), AUSTRIA.to_xy()
+    assert keep_right.is_plan(mirror.target_crs) and not keep_right.is_plan(plain.target_crs)
+    here, there = (np.array(venues.load(822592404, to_xy)["start_line"]["xy"]) for to_xy in (plain, mirror))
+    assert there[::-1] * [-1, 1] == pytest.approx(here, abs=0.01)  # the Red Bull Ring's: the other end first
+    facts = {"start_line": {"line": [[1, 2], [3, 4]]}, "car_grid": {"pole": "left"}, "width": {"value_m": 12},
+             "motorcycle_grid": {"offsets_m": [[-3.0, 0.0, 3.5]]}}
+    turned = venues._mirrored(facts)
+    assert turned["start_line"]["line"] == [[3, 4], [1, 2]] and turned["car_grid"]["pole"] == "right"
+    assert turned["motorcycle_grid"]["offsets_m"] == [[3.0, 0.0, -3.5]] and turned["width"] == facts["width"]
+    assert facts["car_grid"]["pole"] == "left"
+
+
+def test_a_paddock_isnt_a_pond():
+    """The satellite's land cover takes dark asphalt for water: at Arctic Circle Raceway the paddock was a pond."""
+    place = race.Venue(1, "Made up", ways=[{"id": 2, "role": "pit_lane", "tags": {}, "xy": [[0, 0], [300, 0]], "meets": []}],
+                       buildings=[{"id": 5, "tags": {}, "xy": [[600, 0], [650, 0], [650, 9], [600, 0]]},
+                                  {"id": 6, "tags": {}, "xy": [[2000, 0], [2050, 0], [2050, 9], [2000, 0]]}],
+                       facts={"pit_buildings": [{"way": 5, "kind": "garages"}]})
+    pits = race_track.pits(place)
+    x, y = np.array([100.0, 700.0, 100.0, 2000.0]), np.array([-120.0, 60.0, 400.0, 0.0])
+    seen = mesh_stage._not_pitches(lambda x, y: np.ones(len(x), dtype=bool), None, pits)
+    assert seen(x, y).tolist() == [False, False, True, True]
+    assert race_track.pits(race.Venue(1, "No pits")) is None
 
 
 def test_symmons_plains_starts_outside_the_control_tower():
