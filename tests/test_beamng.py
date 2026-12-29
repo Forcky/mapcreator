@@ -1206,6 +1206,8 @@ def test_where_an_overpass_has_no_length_to_be_lifted_it_is_level_with_what_it_c
     for way in ways[2:4]:  # and no barrier across them
         assert not shapely.contains_xy(shapely.LineString(way.line).buffer(way.width / 2), rails[:, 0], rails[:, 1]).any()
     assert up.needed and not dataclasses.replace(b, gap=np.full(241, 0.1), top=dip(line) + 0.1).needed
+    flat, = side_bridges.over_roads([b], ways, [2, 0, 0, 0, 0], dip, set(), lift=False)  # as where a lift would take the route's own room
+    assert flat.top[57:64] == pytest.approx(dip(line)[57:64], abs=side_bridges.MEETS_M) and (flat.top <= b.top + 1e-6).all()
 
 
 def test_a_road_on_the_ground_lies_over_the_water_it_is_mapped_in():
