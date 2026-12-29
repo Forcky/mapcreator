@@ -108,14 +108,12 @@ def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], flo
         near.data[:] = 1.0
         free = (sparse.diags(np.asarray(near.sum(axis=1)).ravel() + 1e-9) - near).tocsr()[m:]
         z[m:] = spsolve(free[:, m:].tocsc(), -free[:, :m] @ z[:m])
-        z[m:] = np.maximum(z[m:], floor(xy[m:]) + OVER_M)
+        z[m:] = np.maximum(z[m:], np.max([floor(xy[m:] + off) for off in GRID_M / 2 * np.array([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)])], axis=0) + OVER_M)
     return np.column_stack([xy, z]), tri
 
 
-def opening(line: np.ndarray, a: float, b: float, width: float, road: shapely.Geometry, height: Callable, floor: Callable) -> Opening | None:
-    shape = outline(line, a, b, width, road)
-    if shape is None:
-        return None
+def opening(shape: shapely.Polygon, road: shapely.Geometry, height: Callable, floor: Callable) -> Opening | None:
+    """What's drawn in an outline beside the `road`. `height` is of whatever is there now, and `floor` of the ground."""
     pos, tri = skin(shape, height, floor)
     if not len(tri):
         return None

@@ -1123,19 +1123,26 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
 
     def floor(xy: np.ndarray) -> np.ndarray:
         return land.grid.height(land.z, xy)
-    pieces: dict[str, list[decks.Piece]] = {SIDE_BRIDGE: [], SIDE_GRAVEL: []}
-    cut = []
+
+    def sealed_near(shape) -> shapely.Geometry:
+        return shapely.buffer(shapely.union_all(plan[near.query(shape, predicate="intersects")]), 0.02)
+    shapes: dict[str, list] = {SIDE_BRIDGE: [], SIDE_GRAVEL: []}
     for o in roads:
-        if not o["name"].startswith("road_") or o["drivability"] <= 0 or not _on_ground(o):
-            continue
-        line, width = np.array(o["nodes"])[:, :2], o["nodes"][0][3]
-        for a, b in openings.runs(line, lambda xy: np.isfinite(closed.top(xy)), lambda xy: np.isfinite(road.top(xy))):
-            here = shapely.buffer(shapely.ops.substring(shapely.LineString(line), a, b), width + 5 * openings.ROUND_M)
-            seal = shapely.buffer(shapely.union_all(plan[near.query(here, predicate="intersects")]), 0.02)
-            made = openings.opening(line, a, b, width, seal, lambda xy: np.fmax(top.top(xy), floor(xy)), floor)
-            if made is not None:
+        if o["name"].startswith("road_") and o["drivability"] > 0 and _on_ground(o):
+            line, width = np.array(o["nodes"])[:, :2], o["nodes"][0][3]
+            for a, b in openings.runs(line, lambda xy: np.isfinite(closed.top(xy)), lambda xy: np.isfinite(road.top(xy))):
+                along = shapely.buffer(shapely.ops.substring(shapely.LineString(line), a, b), width + 5 * openings.ROUND_M)
+                shapes[SIDE_GRAVEL if o["material"].endswith("gravel") else SIDE_BRIDGE].append(openings.outline(line, a, b, width, sealed_near(along)))
+    pieces: dict[str, list[decks.Piece]] = {}
+    cut, paved = [], shapely.Polygon()
+    for kind, some in shapes.items():  # those that overlap are one, and gravel ends where there's asphalt
+        whole = shapely.difference(shapely.union_all([shapely.buffer(p, 0.01) for p in some if p is not None]), paved)
+        paved = shapely.buffer(whole, 0.01)
+        pieces[kind] = []
+        for shape in shapely.get_parts(whole):
+            if shape.area > 1 and (made := openings.opening(shape, sealed_near(shapely.buffer(shape, 2)), lambda xy: np.fmax(top.top(xy), floor(xy)), floor)):
                 ups = np.tile([0.0, 0.0, 1.0], (len(made.pos), 1))
-                pieces[SIDE_GRAVEL if o["material"].endswith("gravel") else SIDE_BRIDGE].append(decks.Piece(made.pos, ups, made.pos[:, :2] / 4, made.tri))
+                pieces[kind].append(decks.Piece(made.pos, ups, made.pos[:, :2] / 4, made.tri))
                 cut.append(made.cut)
     look = {SIDE_BRIDGE: "asphalt", SIDE_GRAVEL: "gravel_road"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already

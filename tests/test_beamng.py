@@ -1159,7 +1159,7 @@ def test_a_side_road_the_track_has_no_opening_for_gets_one():
     line = np.array([[0.0, 0], [30, 60]])
     (a, b), = openings.runs(line, shut, on_road)
     assert line[1] / np.linalg.norm(line[1]) @ [0, 1] * np.array([a, b]) == pytest.approx([4, 7.5], abs=0.4)
-    made = openings.opening(line, a, b, 6.0, road, height, lambda xy: height(xy) - 0.2)
+    made = openings.opening(openings.outline(line, a, b, 6.0, road), road, height, lambda xy: height(xy) - 0.2)
     at = made.pos
     assert made.outline.contains(shapely.Point(2.5, 5)) and shapely.intersection(made.outline, road).area < 0.1
     assert made.outline.intersection(shapely.box(-60, 4, 60, 4.1)).area / 0.1 > 6 / 0.89 + 3  # wider at the road, with round corners
