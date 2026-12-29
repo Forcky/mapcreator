@@ -323,6 +323,15 @@ What a British road is built from (`docs/britain.md`). Each licence was read at 
 | Tree heights in England and Wales (not used yet) | Environment Agency, Vegetation Object Model; Welsh Government, DSM | Open Government Licence v3.0 | They'd put each tree where it stands, as in Scotland |
 | Roads, and everything else mapped | OpenStreetMap (Geofabrik's Great Britain extract) | ODbL | An index of its own, built as Australia's is |
 
+## Cyprus
+
+What a Cypriot road is built from (`docs/cyprus.md`), where it isn't what a British one is. The licence was read at its source on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation (in use) | Department of Lands and Surveys, digital terrain model of 2019, 1 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | CC BY 4.0 (its deed is packed with the data in Mapterhorn's archive) | 5,967 km²: the areas under the Government's control and the British bases |
+| Speed limits | European Commission, [Road rules and safety: Cyprus](https://europa.eu/youreurope/citizens/travel/driving-abroad/road-rules-and-safety/cyprus/index_en.htm) | Facts only | 50, 80 and 100 km/h |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.

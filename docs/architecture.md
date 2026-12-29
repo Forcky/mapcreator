@@ -79,7 +79,8 @@ Geofabrik extract (.osm.pbf) ──build once (pyosmium)──▶ index (SQLite)
 src/mapcreator/
   core/        centreline, circuit, start_line, profile, section, mesh, scene, scenery, sprites, textures, roadside, kn5, ai_line,
                layout, package, validate, grass, grassfx, junctions, stubs, roundabouts, closures, police_car,
-               stub_closures, stage_boards and network; race/: what stands beside a race track, a module per item
+               stub_closures, stage_boards and network; keep_right and turn_over: countries that drive on the right
+               (`docs/britain.md`); race/: what stands beside a race track, a module per item
                (data-agnostic: arrays and geometry in, meshes and files out)
   providers/   one package per source; each declares its licence and attribution
                base, raster (windowed reads and tile cache)
@@ -99,7 +100,7 @@ src/mapcreator/
                parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
                new_zealand: `docs/new-zealand.md`
-               mapped: a country on open data that covers more than one; britain fills it in (`docs/britain.md`)
+               mapped: a country on open data that covers more than one; britain and cyprus fill it in (`docs/britain.md`, `docs/cyprus.md`)
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
                joins, network, network_track: several roads in one track (`docs/joined-roads.md`)
   cli/         `mapcreator build job.json` and per-stage commands

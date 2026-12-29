@@ -530,7 +530,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     """The terrain block, its files and materials. `dem` is read for a level with a height every metre: past the track's own
     ground a coarser one has the far ground's heights."""
     own = [m for m in scene.meshes if _own(m)]
-    built, _ = ground.rasterise(grid, _corners(own))
+    built, _ = ground.rasterise(grid, ground.without_slivers(_corners(own)))
     over = [m for m in scene.meshes if _laid(m)]
     laid_on = _corners(over)
     laid, _ = ground.rasterise(grid, laid_on)
@@ -1004,7 +1004,7 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
     lonlat, to_xy = region.to_lonlat(), region.to_xy()
     cx, cy = grid.x0 + np.array([0, grid.side]) + frame.e0, grid.y0 + np.array([0, grid.side]) + frame.n0
     lon, lat = lonlat.transform(cx[[0, 0, 1, 1]], cy[[0, 1, 0, 1]])
-    data = usual_roads.on(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings), region.rules.usual)
+    data = region.read(osm_roads.for_bbox((min(lon), min(lat), max(lon), max(lat)), settings))
     at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
     near = [route.simplify(0.1) for route in routes]  # a route has a point every metre: too many to measure to
@@ -1544,6 +1544,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu. A
     hillclimb is known by the job's `waypoints`; `lighter` is the job's lighter trees; `joined` are the roads of a track that's
     several, each in its own work folder. Returns what it holds."""
+    if region_of(joined[0].work if joined else work).mirrored:
+        raise ValueError("a road that's driven on the right has no BeamNG level yet: it's built in a mirror, and only the "
+                         "finished files of an Assetto Corsa track are turned over")
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
     for old in (level.root, out / "gameplay"):

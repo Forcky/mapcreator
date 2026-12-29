@@ -453,8 +453,11 @@ def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = No
     if roof is None:
         if kind == "shed":
             roof = "gable" if rect_like else "hip"
+        elif house_like and style and u[2] >= 1.0 - style.flat:
+            roof = "flat"
         elif house_like:
-            roof = "gable" if rect_like and min(sides) <= 14.0 and u[2] < (style.gabled if style else 0.45) else "hip"
+            gabled = style.gabled * (1.0 - style.flat) if style else 0.45
+            roof = "gable" if rect_like and min(sides) <= 14.0 and u[2] < gabled else "hip"
         elif kind == "industrial" and rect_like and min(sides) <= 45.0:
             roof = "gable"
         elif kind in ("commercial", "civic") and not dense and storeys <= 2 and width <= 14.0:
@@ -479,7 +482,7 @@ def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = No
     if kind == "shed":
         overhang = 0.15
     parapet = PARAPET_M if roof == "flat" else 0.0
-    if roof == "flat" and kind in ("house", "shed"):
+    if roof == "flat" and kind in ("house", "shed") and not (style and style.flat and kind == "house"):
         parapet = 0.3
 
     # Materials.
@@ -496,7 +499,8 @@ def plan(b: Building, rng: np.random.Generator, style: houses.Houses | None = No
     elif kind == "parking":
         wall = street_wall = CAR_PARK_WALL
     else:
-        wall = OFFICE_WALLS[_pick(u[4], OFFICE_WALL_P["city" if dense else "country" if rural else "town"])]
+        wall = (houses.pick(u[4], style.offices) if style and style.offices else
+                OFFICE_WALLS[_pick(u[4], OFFICE_WALL_P["city" if dense else "country" if rural else "town"])])
         street_wall = SHOPFRONT if kind == "commercial" or dense else wall
     if roof == "flat":
         roof_material = FLAT_ROOF if parapet >= PARAPET_M else "zincalume"

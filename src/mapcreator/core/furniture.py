@@ -175,6 +175,11 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
     if rules.post_left[0] != "post":
         _marker_posts(d, cell)
+    elif "reflector_twin" in (rules.post_left[1], rules.post_right[1]):  # two round ones, one over the other
+        x0, y0, x1, y1 = cell("reflector_twin", 7, 0, 0.25)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(20, 20, 20))
+        for low, high in ((0.04, 0.42), (0.58, 0.96)):
+            d.ellipse([x0, y0 + low * CELL, x1 - 1, y0 + high * CELL], fill=(250, 250, 250))
     font = lettering.font(int(CELL * 0.36))
     for i, (name, limit) in enumerate(faces):
         area = name.startswith("area")

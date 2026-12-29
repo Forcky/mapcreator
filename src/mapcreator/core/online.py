@@ -15,7 +15,7 @@ FILE = "ONLINE.txt"
 
 # Where the cars stand before they set off, by the kind of road.
 ON_THE_ROAD = ("Each player starts from a place of their own on the road behind the start line, in practice too. To leave",
-               "from the back, drive out down the middle, or on a narrow road past the others on the right.")
+               "from the back, drive out down the middle, or on a narrow road past the others on the {far}.")
 OFF_THE_ROAD = ("In practice each player starts from a place of their own beside the road or in the pits. A race starts from",
                 "the grid behind the line.")
 
@@ -29,8 +29,9 @@ class Host:
     cars: int
 
 
-def notes(title: str, track_id: str, hosts: Sequence[Host], *, off_road: bool = False) -> str:
-    """ONLINE.txt's text. `off_road`: the pit boxes stand off the road, as a circuit's do where there's room."""
+def notes(title: str, track_id: str, hosts: Sequence[Host], *, off_road: bool = False, right: bool = False) -> str:
+    """ONLINE.txt's text. `off_road`: the pit boxes stand off the road, as a circuit's do where there's room. `right`: they
+    drive on the right there."""
     lines = [
         f"{title}: racing online",
         "",
@@ -51,7 +52,7 @@ def notes(title: str, track_id: str, hosts: Sequence[Host], *, off_road: bool = 
         *[f"    content/tracks/{track_id}/{f}" for h in hosts for f in files(h.key)],
         "Players need the whole track, and Custom Shaders Patch.",
         "",
-        *(OFF_THE_ROAD if off_road else ON_THE_ROAD),
+        *(x.format(far="left" if right else "right") for x in (OFF_THE_ROAD if off_road else ON_THE_ROAD)),
         "",
     ]
     return "\r\n".join(lines)

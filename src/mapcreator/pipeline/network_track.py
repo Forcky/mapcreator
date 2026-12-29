@@ -24,12 +24,13 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from mapcreator.core import combined, damp, kn5, online, package, road_guide, validate
+from mapcreator.core import combined, damp, kn5, online, package, road_guide, turn_over, validate
 from mapcreator.core import network as net
 from mapcreator.core.scene import LocalFrame
 from mapcreator.core.stage_boards import MESH_PREFIX as BOARDS
 from mapcreator.pipeline import joins, mesh_stage, profile_stage, section_stage, validate_stage
 from mapcreator.pipeline.network import Network, Road
+from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
 
@@ -460,6 +461,7 @@ def _geojson(roads: list[Built], name: str) -> dict | None:
 def join(network: Network, roads: list[Road], out: Path) -> dict:
     """The joined track in `out`/<track_id>, and its zip beside it."""
     frame = joins.load(roads[0].work).frame
+    right = job_region(roads[0].job.waypoints).mirrored
     materials = Materials()
     built = [_read(r, frame, materials) for r in roads]
     share_out(built)
@@ -513,12 +515,14 @@ def join(network: Network, roads: list[Road], out: Path) -> dict:
             hosts.append(online.Host(meta["name"], key, int(meta["pitboxes"])))
             summary["layouts"][key] = {"name": b.title + (f" ({cond})" if cond else ""), "length_m": _length_m(b.shape.line)}
     _write_extension(built, folder / "extension")
-    (folder / online.FILE).write_text(online.notes(title, tid, hosts), encoding="utf-8", newline="")
+    (folder / online.FILE).write_text(online.notes(title, tid, hosts, right=right), encoding="utf-8", newline="")
     (folder / "ATTRIBUTION.txt").write_text(_attribution(built, title), encoding="utf-8")
     for name in ("centreline.geojson", combined.FILE, "power.geojson"):
         doc = _geojson(built, name)
         if doc is not None:
             (folder / name).write_text(json.dumps(doc), encoding="utf-8")
+    if right:
+        turn_over.track(folder)
     path = out / f"{tid}.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
         for p in sorted(folder.rglob("*")):
@@ -541,13 +545,14 @@ def check(network: Network, roads: list[Road], out: Path) -> int:
     rings = [validate_stage.roundabout_checks(*a) for a in of]
     radius = {r.job.track_id: found.get("main") or found.get("forward") for r in roads
               if (found := validate_stage.road_radius(r.job, r.work))}
-    rep = validate.track_folder(
-        out / network.track_id, allow_tight_bends=any(r.job.allow_tight_bends for r in roads),
-        road_radius={k: v for k, v in radius.items() if v is not None},
-        junctions=[j for a in of for j in validate_stage.junction_checks(*a) + validate_stage.ramp_checks(*a)]
-        + [e for _, exits in rings for e in exits],
-        roundabouts=[c for found, _ in rings for c in found],
-        bridges=[b for r in roads for b in validate_stage.bridge_checks(r.work) or []])
+    with turn_over.as_built(out / network.track_id, job_region(roads[0].job.waypoints).mirrored) as folder:
+        rep = validate.track_folder(
+            folder, allow_tight_bends=any(r.job.allow_tight_bends for r in roads),
+            road_radius={k: v for k, v in radius.items() if v is not None},
+            junctions=[j for a in of for j in validate_stage.junction_checks(*a) + validate_stage.ramp_checks(*a)]
+            + [e for _, exits in rings for e in exits],
+            roundabouts=[c for found, _ in rings for c in found],
+            bridges=[b for r in roads for b in validate_stage.bridge_checks(r.work) or []])
     (out / "report.json").write_text(json.dumps({"ok": rep.ok, "passed": rep.passed, "failed": rep.failed,
                                                  "route_failed": rep.route_failed, "warnings": rep.warnings}, indent=2),
                                      encoding="utf-8")

@@ -36,6 +36,8 @@ FINEST = 13  # the coarsest zoom in those files
 SIDE = 512
 HALF = math.pi * 6378137.0  # the square's half side, in EPSG:3857's metres
 Cover = Callable[[np.ndarray, np.ndarray], np.ndarray]
+TILES = Attribution(dataset="Mapterhorn terrain tiles, which hold the national surveys", holder="Mapterhorn",
+                    licence="as the surveys in them", licence_url="https://mapterhorn.com/attribution")
 
 
 class Mapterhorn(BlockRaster):
@@ -52,6 +54,10 @@ class Mapterhorn(BlockRaster):
                          workers=workers)
         if place is not None:
             self.to_raster = place
+
+    @property
+    def attributions(self) -> tuple[Attribution, ...]:
+        return self.attribution, TILES
 
     def _header(self) -> dict:
         n = SIDE * 2 ** self.zoom

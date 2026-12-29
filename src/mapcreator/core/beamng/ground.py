@@ -32,6 +32,7 @@ OWN_GROUND_M = {2.0: 30.0, 4.0: 70.0, 8.0: 160.0, 16.0: np.inf}
 CLEAR_M = 0.05  # and how far over the terrain it lies: tufts that grow on the terrain come up through it
 EDGE_UNDER_M = 0.3  # where it ends, its edge goes this far down under the terrain
 JOIN_M = 250.0  # past the track's own ground the coarse land's heights take over within this distance
+SLIVER_M, SLIVER_SHARE = 100.0, 50.0  # a triangle this long, and this many times as long as it's wide, isn't land
 STRIP_M = 8.0  # the longest piece of `strip`: `rasterise` looks at every post of the square round a triangle
 CHUNK = 200_000  # triangles looked at together: a long road has millions
 TOUCHING_M = 0.001
@@ -204,15 +205,52 @@ def under_decks(laid: np.ndarray, built: np.ndarray) -> np.ndarray:
     return np.where(np.isfinite(built) & (laid - np.nan_to_num(built) > DECK_M), np.nan, laid)
 
 
+def spread(values: np.ndarray, on: np.ndarray) -> np.ndarray:
+    """`values` where they're known (`on`), and between and past them a smooth surface through them, broader the further they are:
+    each place takes what it's missing from a picture half as fine, down to one of a single number."""
+    known = [(np.where(on, values, 0).astype(np.float32), on.astype(np.float32))]
+    while max(known[-1][0].shape) > 1:
+        a, w = (np.pad(x, [(0, n % 2) for n in x.shape]) for x in known[-1])
+        a, w = (sum(x[r::2, c::2] for r in (0, 1) for c in (0, 1)) for x in (a * w, w))
+        known.append((a / np.maximum(w, 1e-6), np.minimum(w, 1)))
+    out = known.pop()[0]
+    while known:
+        a, w = known.pop()
+        for axis in (0, 1):  # twice as fine, three parts of the nearest and one of the next
+            x = np.pad(np.moveaxis(out, axis, 0), ((1, 1), (0, 0)), mode="edge")
+            x = np.stack([0.75 * x[1:-1] + 0.25 * x[:-2], 0.75 * x[1:-1] + 0.25 * x[2:]], axis=1)
+            out = np.moveaxis(x.reshape(-1, x.shape[-1])[:a.shape[axis]], 0, axis)
+        out = a * w + out * (1 - w)
+    return out
+
+
+def without_slivers(tri: np.ndarray) -> np.ndarray:
+    """The triangles but for the long thin ones that close the outline of a track's own ground: one can reach over a whole valley,
+    at the height of its two sides."""
+    side = np.roll(tri, -1, axis=1)[..., :2] - tri[..., :2]
+    longest = np.hypot(side[..., 0], side[..., 1]).max(axis=1)
+    twice = np.abs(side[:, 0, 0] * side[:, 1, 1] - side[:, 0, 1] * side[:, 1, 0])
+    return tri[(longest < SLIVER_M) | (twice > longest**2 / SLIVER_SHARE)]
+
+
 def joined(near: np.ndarray, data: np.ndarray, cell: float) -> np.ndarray:
-    """`near`, and where it has nothing the coarser land `data`: from `near`'s own height at its edge to the land's within
-    `JOIN_M`."""
-    on, data = np.isfinite(near), filled(np.where(np.isfinite(data), data, near)).astype(np.float32)
+    """`near`, and where it has nothing the coarser land `data`: from `near`'s own heights along its edge to the land's within
+    `JOIN_M`. How far apart the two are changes along that edge, by tens of metres on a ridge, so past it that's evened out
+    (`spread`): by the nearest place alone, the land beyond stood in upright slices. A gap in both is a smooth surface too."""
+    on, known = np.isfinite(near), np.isfinite(data)
+    if not known.any():
+        return filled(near).astype(np.float32)
     if not on.any():
-        return data
-    away, at = ndimage.distance_transform_edt(~on, sampling=cell, return_indices=True)
-    step = np.where(on, np.nan_to_num(near) - data, 0).astype(np.float32)[tuple(at)]
-    return np.where(on, np.nan_to_num(near), data + step * np.clip(1 - away / JOIN_M, 0, 1)).astype(np.float32)
+        return filled(data).astype(np.float32)
+    off, at = ndimage.distance_transform_edt(~known, return_indices=True)
+    data = data[tuple(at)].astype(np.float32)
+    edge = on & (off < 3) & ndimage.binary_dilation(~on, np.ones((3, 3), bool))
+    out = np.where(on, np.nan_to_num(near), data).astype(np.float32)
+    if edge.any():
+        away = ndimage.distance_transform_edt(~on, sampling=cell)
+        out += np.where(on, 0, spread(np.nan_to_num(near) - data, edge) * np.clip(1 - away / JOIN_M, 0, 1)).astype(np.float32)
+    have = on | known
+    return out if have.all() else np.where(have, out, spread(out, have)).astype(np.float32)
 
 
 def along_edges(tri: np.ndarray, every: float) -> np.ndarray:

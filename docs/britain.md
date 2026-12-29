@@ -1,6 +1,6 @@
 # Britain
 
-England, Wales and Scotland. For now a road there is built from a job file only (`mapcreator build job.json`); the service refuses one until `BRITAIN_OPEN` in `regions/__init__.py` is on ("Hosting it", below). A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
+England, Wales and Scotland. For now a road there is built from a job file only (`mapcreator build job.json`); the service refuses one until `COUNTRIES` in `regions/__init__.py` has it on ("Hosting it", below). A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
 
 Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **None has been driven in the game yet.**
 
@@ -43,7 +43,9 @@ Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and
 | Kerbs | a concrete channel along the foot | none: asphalt to the kerb | yes |
 | Passing places | none | 5.5 m of road for 12 m, wherever one is mapped (`core/passing_places.py`) | yes |
 | Cat's eyes, SLOW on the road, zigzags at crossings | | | no |
-| Give way, bus stop and street name signs | | another look | no: drawn as Australia's |
+| Stop, give way, no entry, one way and no turn signs | with boards and words | the Vienna Convention's: a red disc with a white bar, a white arrow on blue (`core/european_signs.py`) | yes |
+| Level crossings | RAILWAY CROSSING on a cross | a cross with red edges and no words, and a red triangle before it | yes; their lamps are Australia's |
+| Bus stop and street name signs | | another look | no: drawn as Australia's |
 
 A street is as wide between its kerbs as the road is out of town, with a channel's room each side: the wider streets and grass strips of Australian suburbs aren't added. Its footpaths are asphalt, against the kerb.
 
@@ -63,16 +65,30 @@ Left out, because each was measured in Australian streets or follows an Australi
 
 ## Another country
 
-Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look. Read the surveys' own licences first. A country that drives on the right needs more than that: nothing here mirrors a road yet.
+Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look. Read the surveys' own licences first. Names in Greek are put in the Latin letters the signs there have as well (`core/latin.py`).
+
+### Driving on the right
+
+Set `right=True` in the country's `RoadRules` and give it a UTM zone; the rest follows.
+
+The builder only knows how to make a road that's driven on the left. A road driven on the right is one of those in a mirror, so it's built as one, and the finished files are turned over at the end:
+
+- `core/keep_right.plan` is the UTM zone with its eastings running west. Every stage works in it as in any other plan. `Country.fine` and `Country.canopy` are given it, and a source must use the one it's given, not the country's own.
+- What the map says of left and right (`sidewalk:left`, `turn:lanes`, `direction`) is changed over as it's read: `Region.read` for roads, `keep_right.tags` for anything else.
+- Words on signs are drawn back to front (`keep_right.drawn`), so they read the right way at the end. **A new sign with words on it has to be added to `keep_right.WORDED`.**
+- `core/turn_over.py` turns over the models, the AI lines, the map, the trees, the cameras, the guide and the lists beside the track. **A new file with places in it has to be added there.**
+- The checks turn a copy back and hold that against what was planned.
+
+Two Cypriot roads were built both ways on 29 Dec 2026 to try it, from the same heights. The ground, the rails and the houses stand in the same places, the lanes and signs are on the other side, and both pass their checks. Neither has been driven in the game. BeamNG levels aren't turned over yet, so `pipeline/beamng_level.py` refuses such a road.
 
 ## Hosting it
 
 What a service needs before it can offer Britain.
 
 1. **The router** needs Britain's roads.
-2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use. A country's neighbours join the same way (`docs/deploy.md`).
+2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use. Britain's took 58 minutes and 6.4 GB of memory, and is 10.7 GB. A country's neighbours join the same way (`docs/deploy.md`).
 3. **The worker's allowlist** needs three more hosts, each of which serves the one thing: `download.mapterhorn.com` (heights), `srsp-open-data.s3.eu-west-2.amazonaws.com` (Scotland's newer heights, and its trees) and `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` (30 m heights).
-4. **The switch** is `BRITAIN_OPEN` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
+4. **The switch** is `COUNTRIES` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
 5. **The map page's names and twisty roads.** Each is in a folder of Britain's own under `service/static/vendor/`, which the page reads only where the service offers Britain, so nobody else's search gets slower. With osmium's Python package (`pip install -e ".[osm]"`), from Britain's extract:
 
    ```

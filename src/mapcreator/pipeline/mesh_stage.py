@@ -37,6 +37,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, playgrounds, sports_grounds, street_items
+from mapcreator.core import closures as closures_core
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -64,7 +65,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import banks, validate
 from mapcreator.core import timber_bridges
-from mapcreator.core import centre_lines, usual_roads
+from mapcreator.core import centre_lines, keep_right, usual_roads
 from mapcreator.core.road_rules import AUSTRALIA, GiveWay
 from mapcreator.core import water as water_core
 from mapcreator.core.centreline import normals
@@ -929,7 +930,7 @@ def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, b
 
 def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict], meshes: list, limits,
                      blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None,
-                     clear: dict[str, np.ndarray] | None = None):
+                     clear: dict[str, np.ndarray] | None = None, look: str = ""):
     """The route's level crossings as planned (`core.railways.plan`), and what draws them once the road is done: the
     plan comes first, as nothing else stands beside the road there. `clear`: the sealed shoulders' (`shoulders.posts`)."""
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
@@ -945,7 +946,7 @@ def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict],
                  for x in planned.crossings]
         top = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
         sealed = ~np.asarray(sec["unsealed"], bool) if "unsealed" in sec else np.ones(len(c["s"]), bool)
-        return railways.furnish(planned, road, frame, top, sealed=sealed, oneway=oneway)
+        return railways.furnish(planned, road, frame, top, sealed=sealed, oneway=oneway, look=look)
 
     return planned, draw
 
@@ -1294,7 +1295,8 @@ def _hold_lines(work: WorkDir, job: Job, found, plan, rings, c, sec, rb, frame: 
     where a sign is mapped, or in some countries at every public side road."""
     signs = [r for r in route_stage.signs(work, job).get("signs", []) if r["kind"] in ("give_way", "stop")]
     if give_way.everywhere:
-        signs += hold_lines.unsigned(found or [], signs, runs, lambda at_m: int(c["run"][np.argmin(np.abs(c["s"] - at_m))]))
+        signs += hold_lines.unsigned(found or [], signs, runs, lambda at_m: int(c["run"][np.argmin(np.abs(c["s"] - at_m))]),
+                                     give_way.lower_only)
     if not signs and not rings:
         return hold_lines.Built([], {})
     s, xy = c["s"], c["xy"]
@@ -1622,7 +1624,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
            ramp_zone=None, recorded: posted_signs.Posted | None = None, speed=(),
            oneway=None, no_yield=None, carriageways=(None, ()),
            clear: dict[str, np.ndarray] | None = None, names: list = (),
-           standing: list = (), yards=None) -> tuple[signs_core.Built, sign_boards.Built]:
+           standing: list = (), yards=None, look: str = "") -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
@@ -1630,7 +1632,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     records one by one (`recorded`, `core.sign_boards`), which replace some of those kinds where it has them all, clear
     of its speed signs (`speed`: station and side of each). `names`: the made-up signs with a town's name
     (`core.town_names`); `standing`: where the furniture's signs stand; `yards`: the ground map's streets and
-    paths beside the route, which the side roads' signs keep off."""
+    paths beside the route, which the side roads' signs keep off; `look`: how the country's signs look."""
     doc = route_stage.signs(work, job)
     mine = recorded.signs if recorded is not None else []
     if recorded is not None:
@@ -1673,7 +1675,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     built = signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
-                             posts=sig.posts, height=height, road_height=road_top, station_of=station, paved=paved)
+                             posts=sig.posts, height=height, road_height=road_top, station_of=station, paved=paved,
+                             look=look)
     boards += sign_boards.named(names)
     if not boards:
         return built, nothing
@@ -2221,7 +2224,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         crossing_plan, draw_crossings = _level_crossings(
             work, c, sec, frame, runs, meshes, limits,
             furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
-                             tun.walls if tun else None), kerb, post_clear)
+                             tun.walls if tun else None), kerb, post_clear, getattr(region, "rules", AUSTRALIA).signs)
     rails, rail_stats = [], {"skipped": "DEM too coarse to place rails"}
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     if place is not None:  # its barriers are its own item's, but for a bridge's rails
@@ -2322,7 +2325,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     textures = {}
     if furn:
         textures[furniture.MATERIAL] = str(out / "furniture.png")
-        atlas.image.save(textures[furniture.MATERIAL])
+        keep_right.drawn(region, furniture.MATERIAL, atlas.image, atlas.cells).save(textures[furniture.MATERIAL])
     # Traffic signals and street-name blades (`core.signals`), at the corners of the junctions, clear of the mouths
     # the furniture keeps out of; but a lay-by, a bus lane or another service way running beside the route, whose
     # "mouth" is its whole length, doesn't keep a junction's corner post away (`signals.ALONGSIDE_MOUTH_M`).
@@ -2342,7 +2345,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, SIGNALS, {"version": signals.FORMAT_VERSION, "drawn": sig.records})
     if sig.atlas is not None:
         textures[signals.TEXTURE] = str(out / f"{signals.TEXTURE}.png")
-        sig.atlas.image.save(textures[signals.TEXTURE])
+        keep_right.drawn(region, signals.TEXTURE, sig.atlas.image, sig.atlas.cells).save(textures[signals.TEXTURE])
     # Regulatory signs and zebra crossings (`core.signs`): GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY
     # from `oneway`, pedestrian crossings' signs and stripes; kept out of the same mouths as the signals' posts.
     # And the signs the road authority records one by one (`core.sign_boards`), which stand instead where it has all.
@@ -2360,6 +2363,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
                        names=names + schools + far, standing=speed_posts, yards=getattr(gmap, "yards", None),
+                       look=rules.signs,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
@@ -2368,7 +2372,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, SIGNS, {"version": signs_core.FORMAT_VERSION, "drawn": sgn.records})
     if sgn.atlas is not None:
         textures[signs_core.TEXTURE] = str(out / f"{signs_core.TEXTURE}.png")
-        sgn.atlas.image.save(textures[signs_core.TEXTURE])
+        keep_right.drawn(region, signs_core.TEXTURE, sgn.atlas.image, sgn.atlas.cells).save(textures[signs_core.TEXTURE])
     (out / SIGN_BOARDS).unlink(missing_ok=True)
     if names:
         ids = {q.sign.id for q in names}
@@ -2409,7 +2413,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, BUS_STOPS, {"version": bus_core.FORMAT_VERSION, **bus.stats, "drawn": bus.records})
     if bus.atlas is not None:
         textures[bus_core.TEXTURE] = str(out / f"{bus_core.TEXTURE}.png")
-        bus.atlas.image.save(textures[bus_core.TEXTURE])
+        keep_right.drawn(region, bus_core.TEXTURE, bus.atlas.image, bus.atlas.cells).save(textures[bus_core.TEXTURE])
     # Lane arrows (`core.lane_marks`) where OSM maps the lanes one by one, and the lines of three lanes or more.
     (out / LANES).unlink(missing_ok=True)
     in_mouth = mouths["L"] | mouths["R"] if mouths is not None else np.zeros(len(c["s"]), bool)
@@ -2526,14 +2530,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                           "drawn": level.records})
     if level.atlas is not None:
         textures[railways.TEXTURE] = str(out / f"{railways.TEXTURE}.png")
-        level.atlas.image.save(textures[railways.TEXTURE])
+        keep_right.drawn(region, railways.TEXTURE, level.atlas.image, level.atlas.cells).save(textures[railways.TEXTURE])
     # The closures placed and checked above, last, as before.
     (out / CLOSURES).unlink(missing_ok=True)
     if closed is not None:
         meshes += closed.meshes
         for name, image in closed.textures.items():
             textures[name] = str(out / f"{name}.png")
-            image.save(textures[name])
+            keep_right.drawn(region, name, image, closures_core.atlas().cells).save(textures[name])
         work.write_json(STAGE, CLOSURES, {"version": 1, "closures": closed.records})
         junction_stats["closures"] = closed.stats
 
@@ -2682,7 +2686,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes += taped.meshes
         for name, image in taped.textures.items():
             textures[name] = str(out / f"{name}.png")
-            image.save(textures[name])
+            keep_right.drawn(region, name, image, closures_core.atlas().cells).save(textures[name])
         work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
         junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 

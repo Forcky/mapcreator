@@ -39,7 +39,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.core import canopies, car_parks, garage_doors, house_drives, playgrounds, sports_grounds
-from mapcreator.core import coarse_ground, combined
+from mapcreator.core import coarse_ground, combined, keep_right
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import farm_rows
@@ -650,7 +650,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     materials = {"walls": Material("walls", "walls")}
     for name in buildings_core.materials_used(meshes):
         textures[name] = out / f"{name}.png"
-        buildings_core.texture(name).save(textures[name])
+        keep_right.drawn(region, name, buildings_core.texture(name), canopies.PATCHES).save(textures[name])
         materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes + landmark_meshes}):
         materials[name] = landmarks.material(name)
@@ -796,7 +796,7 @@ def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, roa
             return kinds
         houses = cKDTree(shapely.get_coordinates(shapely.centroid(footprints)))
         count = houses.query_ball_point(points, kerbs_core.TOWN_RADIUS_M, return_length=True)
-        return np.where(count >= kerbs_core.TOWN_BUILDINGS, species.STREET, kinds)
+        return np.where(count >= kerbs_core.TOWN_BUILDINGS, getattr(vmap, "street", species.STREET), kinds)
 
     new = mapped_core.planted(found, kind_at, reach_zone, line.buffer(mapped_core.NEAR_M))
     if not len(new):

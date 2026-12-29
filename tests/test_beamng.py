@@ -210,6 +210,26 @@ def test_far_land_takes_over_from_the_track_s_own_without_a_step():
     assert np.array_equal(ground.joined(np.full_like(far, np.nan), far, 8.0), far)
 
 
+def test_a_ridge_the_coarse_land_cuts_off_leaves_no_cliff_past_the_track_s_ground():
+    # The track's own ground ends along a slanting line, where it's from 10 m under to 40 m over the coarse land, by turns.
+    y, x = np.mgrid[0:300, 0:300] * 2.0
+    near = np.where(x + 0.3 * y < 250, 15 + 25 * np.sin(y / 25), np.nan)
+    far = np.where(x + 0.3 * y > 240, 0.0, np.nan)
+    z = ground.joined(near, far, 2.0)
+    steep = max(np.abs(np.diff(z, axis=k)).max() for k in (0, 1)) / 2
+    assert steep < 2  # the track's own is at 1 there
+    assert np.array_equal(z[np.isfinite(near)], near[np.isfinite(near)].astype(np.float32)) and np.abs(z[:, -1]).max() < 1
+    # A gap in both, far from the coarse land, is closed from the ground round it.
+    near[100:110, 10:20] = np.nan
+    z = ground.joined(near, far, 2.0)
+    assert np.isfinite(z).all() and np.abs(np.diff(z[95:115, 5:25], axis=0)).max() < 6
+
+
+def test_a_sliver_across_a_valley_is_no_land():
+    tri = np.array([[(0, 0, 290), (256, -320, 283), (288, -352, 284)], [(0, 0, 0), (200, 0, 0), (0, 200, 0)], [(0, 0, 0), (9, 0, 0), (9, 0.1, 0)]], float)
+    assert np.array_equal(ground.without_slivers(tri), tri[1:])
+
+
 def test_ground_laid_over_the_terrain_goes_down_under_it_only_where_it_ends():
     grid = ground.Grid(-32, -32, 1.0, 64)
     z = np.full((64, 64), -0.05, np.float32)
