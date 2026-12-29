@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from mapcreator.core.scene import Mesh
+from mapcreator.core.usual_roads import PAVING
 
 TILE_M = 2.0  # of each picture, both ways
 KINDS = ("", "setts", "blocks", "bricks")  # a station's or a road's paving; "" for asphalt or a loose road
@@ -23,7 +24,7 @@ MIN_RUN_M = 8.0  # a shorter stretch is as the longer one beside it
 
 def kind(tags: dict) -> str:
     """How a road is paved, of KINDS. A `surface` may carry a size (`paving_stones:30`), as OSM's wiki has it."""
-    return SURFACES.get(str(tags.get("surface") or "").strip().lower().partition(":")[0], "")
+    return tags.get(PAVING) or SURFACES.get(str(tags.get("surface") or "").strip().lower().partition(":")[0], "")
 
 
 def quads(paving: np.ndarray) -> np.ndarray:
