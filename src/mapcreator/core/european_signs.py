@@ -47,6 +47,11 @@ CELLS = {
 }
 
 
+def is_one(look: str) -> bool:
+    """Whether a country's signs (`road_rules.RoadRules.signs`) are these."""
+    return look in (BRITISH, EUROPEAN)
+
+
 def disc(w: float, h: float) -> np.ndarray:
     a = 2 * np.pi * (np.arange(DISC_SIDES) + 0.5) / DISC_SIDES
     return np.column_stack([w / 2 * np.cos(a), h / 2 * np.sin(a)])
