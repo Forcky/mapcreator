@@ -840,6 +840,12 @@
     return (row) => bounds.contains([row.lon, row.lat]);
   }
 
+  // What's on the map, as [west, south, east, north].
+  function mapBox() {
+    const bounds = state.map && state.map.getBounds();
+    return bounds ? [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()] : null;
+  }
+
   function clearPlaces() {
     clearTimeout(state.placeTimer);
     state.placeSeq += 1;
@@ -864,7 +870,7 @@
     const seq = state.placeSeq;
     let found;
     try {
-      found = await placeNames.search(text, onTheMap());
+      found = await placeNames.search(text, onTheMap(), mapBox());
     } catch (_) {
       if (seq === state.placeSeq) {
         clearPlaces();
@@ -1658,7 +1664,7 @@
     });
     el.trackChange.addEventListener("click", changeTrack);
     el.placeSearch.addEventListener("focus", () => {
-      placeNames.open().catch(() => {}); // ready by the first letters
+      placeNames.open(mapBox()).catch(() => {}); // ready by the first letters
       // On a phone, with the panel under the map, leave room for what's found above the keyboard.
       if (window.matchMedia("(max-width: 899px)").matches) {
         el.placeFinder.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -1703,6 +1709,7 @@
 
     try {
       Object.assign(state.config, await api("/api/config"));
+      if (typeof placeNames !== "undefined") placeNames.offer(state.config.regions.map((region) => region.bbox));
     } catch (err) {
       showError(err.message);
     }
