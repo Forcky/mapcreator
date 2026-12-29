@@ -23,6 +23,7 @@
   // A road's points, for sending to someone: each one's latitude and longitude, all in a row. Only digits, dots, commas
   // and minus signs, so that no chat app cuts the link short.
   const ROUTE_HASH = /^#(road|circuit)=([-0-9.,]{1,900})$/;
+  const ROADS_HASH = /^#roads=([-0-9.,]{1,6000})$/; // several joined roads, two commas between them
   const PLACE_DELAY_MS = 150;
   const PLACES_SHOWN = 30;
   const LOCAL_ZOOM = 9; // zoomed in this far, what's on the map comes first in a search
@@ -103,6 +104,13 @@
     knownTrackText: $("known-track-text"),
     knownTrackButton: $("known-track-button"),
     layoutsLegend: $("layouts-legend"),
+    layoutsChoice: $("layouts-choice"),
+    joinedNote: $("joined-note"),
+    join: $("join"),
+    joinAdd: $("join-add"),
+    joinHint: $("join-hint"),
+    joinBack: $("join-back"),
+    pointsTitle: $("points-title"),
     widthChoice: $("width-choice"),
     signalsChoice: $("signals-choice"),
     points: $("points"),
@@ -122,6 +130,7 @@
     downloadLink: $("download-link"),
     contentManagerLink: $("cm-link"),
     roadsAppLink: $("roads-app-link"),
+    roadsAppNote: $("roads-app-note"),
     override: $("override"),
     overrideButton: $("override-button"),
     bendNote: $("bend-note"),
@@ -142,11 +151,14 @@
     track: null, // the race track chosen
     looking: false, // at the map of twisty roads; the road's points are kept meanwhile, too
     twisty: null, // the road chosen from it
+    loadingRoads: false, // drawing several from a link, or again without one of them
     placeTimer: null,
     placeSeq: 0,
     placeMarker: null, // the name on the map of the road or place found by it
     points: [], // { lng, lat, marker, node }
     route: null, // [[lon, lat], ...] of the latest preview
+    routeName: null, // the road most of it is on
+    routeM: 0, // its length
     routeUsable: false, // the preview found a route within the length limit, or the preview service is down
     previewTimer: null,
     previewSeq: 0,
@@ -167,6 +179,7 @@
   };
   const report = window.faultReport({ api, state, mapElement: el.map }); // faults on a finished track (report.js)
   const twisty = window.twistyRoads({ state, listItem, choose: chooseTwisty }); // the map of twisty roads (twisty.js)
+  const joined = window.joinedRoads({ state, formatKm, remove: removeRoad }); // the roads drawn before this one (joined.js)
 
   // ----- talking to the API -----
 
@@ -314,6 +327,7 @@
       addLayers(map);
       state.mapReady = true;
       drawRoute();
+      joined.draw();
       twisty.draw();
     });
     map.on("click", (event) => {
@@ -452,6 +466,7 @@
     document.querySelector(`input[name="mode"][value="${race ? "race" : "road"}"]`).checked = true;
     el.racePanel.hidden = !race;
     el.roadPanel.hidden = el.pointsPanel.hidden = el.mapTools.hidden = race || looking;
+    joined.show(!race && !looking);
     // What only a public road has. A race track is built as it is.
     el.widthChoice.hidden = el.signalsChoice.hidden = race;
     el.layoutsLegend.textContent = race ? "Direction" : "Layouts";
@@ -555,7 +570,7 @@
   function showTwistyCard(road) {
     state.twisty = road;
     el.twistyCard.hidden = !road;
-    el.twistyOpen.hidden = Boolean(road) || !offersTwisty();
+    el.twistyOpen.hidden = Boolean(road) || !offersTwisty() || joined.all().length > 0;
     el.drawHelp.hidden = Boolean(road); // there's a road already, and Build is nearer without it
     updateTrackId();
     if (!road) return;
@@ -569,6 +584,10 @@
   // The page as its address says: someone's route, a race track, the list of them, twisty roads, or none of these.
   function openAddress() {
     const hash = window.location.hash.replace(/%2C/gi, ","); // as some apps write a comma
+    if (hash.startsWith("#roads=")) {
+      openRoads(ROADS_HASH.exec(hash));
+      return;
+    }
     if (/^#(road|circuit)=/.test(hash)) {
       openRoute(ROUTE_HASH.exec(hash));
       return;
@@ -589,39 +608,162 @@
   // What the page's address would be with this route in it, or this race track.
   function routeHash() {
     if (state.race) return `#track=${state.track.key}`;
+    if (joined.all().length) {
+      return `#roads=${drawnRoads().map((points) => points.map((p) => `${p.lat},${p.lng}`).join(",")).join(",,")}`;
+    }
     return `#${el.circuit.checked ? "circuit" : "road"}=${state.points.map((p) => `${p.lat},${p.lng}`).join(",")}`;
   }
 
-  // Put the points of a link on the map. `parts` is what ROUTE_HASH made of the address, or null.
-  function openRoute(parts) {
-    const numbers = parts ? parts[2].split(",").map((n) => (n === "" ? NaN : Number(n))) : [];
+  const BAD_LINK = "That link doesn't hold a route this page can read. Ask for it to be copied again.";
+
+  // The points in a link's numbers, or null where they don't make a road.
+  function linkPoints(text, circuit) {
+    const numbers = text.split(",").map((n) => (n === "" ? NaN : Number(n)));
     const points = [];
     for (let i = 0; i + 1 < numbers.length; i += 2) points.push({ lat: numbers[i], lng: numbers[i + 1] });
     // Any place a road can be built: the service says which countries it offers.
     const offered = state.config.regions.map((region) => region.bbox);
-    const circuit = Boolean(parts) && parts[1] === "circuit" && Boolean(state.config.circuits);
     const good = numbers.length % 2 === 0 && points.length >= (circuit ? 3 : 2) &&
       points.length <= state.config.max_waypoints - (circuit ? 1 : 0) &&
       points.every((p) => offered.some(([west, south, east, north]) => (
         p.lng >= west && p.lng <= east && p.lat >= south && p.lat <= north)));
-    if (!good) {
-      showError("That link doesn't hold a route this page can read. Ask for it to be copied again.");
+    return good ? points : null;
+  }
+
+  // Put the points of a link on the map. `parts` is what ROUTE_HASH made of the address, or null.
+  function openRoute(parts) {
+    const circuit = Boolean(parts) && parts[1] === "circuit" && Boolean(state.config.circuits);
+    const points = parts && linkPoints(parts[2], circuit);
+    if (!points) {
+      showError(BAD_LINK);
       return;
     }
+    joined.set([]);
     setRoute(points, circuit);
     showTwistyCard(null);
     fitMap(points.map((p) => [p.lng, p.lat]));
   }
 
+  // ----- several joined roads in one track (joined.js) -----
+
+  // Each road's points, in order: those joined so far, then the one being drawn, if it's there.
+  function drawnRoads() {
+    const now = state.easedPoints ? state.easedPoints.map((p) => ({ lng: p.lon, lat: p.lat })) : state.points;
+    return [...joined.all().map((road) => road.points), ...(state.points.length ? [now] : [])];
+  }
+
+  // The road being drawn, as `joined` holds one, from its preview.
+  function thisRoad() {
+    const points = state.easedPoints ? state.easedPoints.map((p) => ({ lng: p.lon, lat: p.lat }))
+      : state.points.map((p) => ({ lng: p.lng, lat: p.lat }));
+    return { points, waypoints: jobWaypoints(), line: state.route, length_m: state.routeM, name: state.routeName };
+  }
+
+  function addRoad() {
+    if (el.join.hidden || el.joinAdd.disabled) return;
+    joined.set([...joined.all(), thisRoad()]);
+    setPoints([]);
+    showTwistyCard(null);
+    schedulePreview();
+    el.pointsTitle.focus({ preventScroll: true });
+    el.pointsPanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  // Take up the last road again, in place of the one that hasn't been started: to change it, or to build without another.
+  function backToRoad() {
+    const roads = joined.all();
+    if (!roads.length || state.points.length) return;
+    joined.set(roads.slice(0, -1));
+    setPoints(roads[roads.length - 1].points);
+    schedulePreview();
+    el.pointsTitle.focus({ preventScroll: true });
+  }
+
+  // Take a road out. Those after it may have joined the others only through it, so each is checked again.
+  function removeRoad(i) {
+    const roads = drawnRoads();
+    const drawing = state.points.length > 0;
+    roads.splice(i, 1);
+    loadRoads(roads, drawing);
+  }
+
+  function openRoads(parts) {
+    const roads = parts ? parts[1].split(",,").map((text) => linkPoints(text, false)) : [];
+    const limit = state.config.joined_roads;
+    if (!limit || roads.length < 2 || roads.length > limit.max_roads || roads.some((points) => !points)) {
+      showError(parts && !limit ? "That link holds several joined roads, which can't be built right now. Try again later." : BAD_LINK);
+      return;
+    }
+    fitMap(roads.flat().map((p) => [p.lng, p.lat]));
+    loadRoads(roads, true);
+  }
+
+  // Draw these roads, checking each against those before it. The last is left as the one being drawn where `drawing`, or
+  // else the first that no longer joins the others.
+  async function loadRoads(roads, drawing) {
+    showTwistyCard(null);
+    joined.set([]);
+    setRoute([], false);
+    const seq = state.previewSeq;
+    state.loadingRoads = true; // a click on the map now would be a point of whichever road is being checked
+    el.routeInfo.textContent = "Finding the roads…";
+    const last = drawing ? roads.length - 1 : roads.length;
+    for (let i = 0; i < last; i++) {
+      setPoints(roads[i]);
+      state.routeUsable = false;
+      await runPreview(); // one after another: each road joins those before it
+      if (seq !== state.previewSeq) return; // something else has been drawn meanwhile
+      if (!state.routeUsable || !state.route) {
+        // What the server refused is in the error already, and what the road itself lacks is beside its points.
+        const why = el.error.hidden ? `Road ${i + 1} needs changing: see below its points.` : `Road ${i + 1}: ${el.error.textContent}`;
+        showError(why + (i + 1 < roads.length ? " The roads after it were left out." : ""));
+        state.loadingRoads = false;
+        updateRoads();
+        return;
+      }
+      joined.set([...joined.all(), thisRoad()]);
+    }
+    state.loadingRoads = false;
+    setPoints(drawing ? roads[last] : []);
+    schedulePreview();
+  }
+
+  // Everything on the page that depends on whether there are roads already: what this one is called, and the choices that
+  // only a single road has.
+  function updateRoads() {
+    const limit = state.config.joined_roads;
+    const roads = joined.all();
+    const n = roads.length;
+    const many = n > 0 && !state.race;
+    el.pointsTitle.textContent = many ? `Road ${n + 1}` : "Points";
+    el.pointsEmpty.textContent = !many ? "No points yet."
+      : `Put the start or the finish of road ${n + 1} on a road you've already drawn, where a side street leaves it, and the other end up that street. It's cut to the junction for you.`;
+    el.circuitChoice.hidden = !state.config.circuits || many;
+    el.twistyOpen.hidden = Boolean(state.twisty) || !offersTwisty() || many;
+    el.layoutsChoice.hidden = many;
+    el.joinedNote.hidden = !many;
+    const room = limit && limit.max_length_km * 1000 - joined.lengthM() - state.routeM;
+    el.join.hidden = !limit || state.race || state.looking || el.circuit.checked || Boolean(state.raceTrack) ||
+      !state.routeUsable || !state.route || n + 1 >= limit.max_roads || !(room > 0);
+    el.joinAdd.textContent = many ? "Add another road" : "Add a road that joins this one";
+    el.joinHint.hidden = many;
+    el.joinBack.hidden = !many || state.points.length > 0 || state.loadingRoads;
+    el.joinBack.textContent = `Go back to road ${n}`;
+  }
+
   // Draw these points, in place of any there are.
   function setRoute(points, circuit) {
     clearError();
-    state.points.forEach((p) => p.marker && p.marker.remove());
-    state.points = [];
     el.circuit.checked = circuit;
     el.circuitHint.hidden = !circuit;
-    points.forEach(placePoint);
+    setPoints(points);
     setMode(false); // finds the route, too
+  }
+
+  function setPoints(points) {
+    state.points.forEach((p) => p.marker && p.marker.remove());
+    state.points = [];
+    points.forEach(placePoint);
     renderPoints();
   }
 
@@ -637,10 +779,10 @@
   // it may hold a job, and nobody should send their own street on by copying the page's address.
   function updateShare() {
     el.share.hidden = !isDrawn();
-    el.shareCopy.textContent = `Copy a link to this ${state.race ? "race track" : "route"}`;
+    el.shareCopy.textContent = `Copy a link to ${state.race ? "this race track" : joined.all().length ? "these roads" : "this route"}`;
     el.shareLink.hidden = true;
     el.shareStatus.textContent = "";
-    if (!state.race && /^#(road|circuit)=/.test(window.location.hash)) setHash(isDrawn() ? routeHash() : "");
+    if (!state.race && /^#(roads?|circuit)=/.test(window.location.hash)) setHash(isDrawn() ? routeHash() : "");
   }
 
   async function copyLink() {
@@ -648,7 +790,7 @@
     try {
       await navigator.clipboard.writeText(link);
       el.shareStatus.textContent = state.race ? "Copied. Whoever opens it sees this race track, ready to build."
-        : "Copied. Whoever opens it sees these points on the map, ready to build.";
+        : `Copied. Whoever opens it sees these ${joined.all().length ? "roads" : "points"} on the map, ready to build.`;
     } catch (_) {
       el.shareLink.value = link; // the browser won't copy for us: the person can
       el.shareLink.hidden = false;
@@ -765,6 +907,11 @@
     return state.race ? Boolean(state.track) : state.points.length >= minPoints();
   }
 
+  // Whether the roads joined so far are the whole track, with no other begun.
+  function isJoined() {
+    return !state.race && !state.looking && joined.all().length > 1 && state.points.length === 0;
+  }
+
   // ----- route points -----
 
   function pointRole(i, n) {
@@ -791,6 +938,7 @@
   }
 
   function addPoint(lngLat) {
+    if (state.loadingRoads) return;
     if (state.points.length >= maxPoints()) {
       showError(`A ${el.circuit.checked ? "circuit" : "route"} can have at most ${maxPoints()} points.`);
       return;
@@ -836,10 +984,8 @@
   }
 
   function clearPoints() {
-    state.points.forEach((p) => p.marker && p.marker.remove());
-    state.points = [];
+    setPoints([]);
     showTwistyCard(null);
-    renderPoints();
     schedulePreview();
     el.addCentre.focus();
   }
@@ -988,6 +1134,8 @@
     state.previewSeq += 1;
     state.routeUsable = false;
     state.easedPoints = null;
+    state.routeName = null;
+    state.routeM = 0;
     showTurnBack(null);
     updateShare();
     // A point has moved: the ring round the one a build refused no longer marks the spot.
@@ -997,6 +1145,7 @@
       setRaceTrack(null);
       drawRoute();
       const n = state.points.length;
+      updateRoads();
       el.routeInfo.textContent = n === 0 || state.race || state.looking ? ""
         : !el.circuit.checked ? "Now add a finish point."
           : n === 1 ? "Now add two more points round the loop." : "Now add another point round the loop.";
@@ -1004,6 +1153,7 @@
       return;
     }
     el.routeInfo.textContent = "Finding the route…";
+    updateRoads();
     updateSubmit();
     state.previewTimer = setTimeout(runPreview, state.race ? 0 : PREVIEW_DELAY_MS);
   }
@@ -1015,13 +1165,17 @@
     try {
       const body = { waypoints: waypoints() };
       if (isCircuit()) body.circuit = true;
+      const before = state.race ? [] : joined.all();
+      if (before.length) body.joins = before.map((road) => road.waypoints);
       const preview = await api("/api/route-preview", { body, signal: abort.signal });
       if (seq !== state.previewSeq) return;
       state.route = preview.coordinates;
+      state.routeName = preview.name || null;
+      state.routeM = preview.length_m;
       state.easedPoints = preview.waypoints || null;
       setRaceTrack(preview.race_track || null);
       const limitM = state.config.max_length_km * 1000;
-      const refused = preview.too_short || preview.turns_back;
+      const refused = preview.too_short || preview.turns_back || preview.not_joined;
       if (preview.too_short) {
         // Too short for the start and finish gates: no build accepts it, so say so in the build's own words.
         el.routeInfo.textContent = preview.too_short.message;
@@ -1029,6 +1183,16 @@
         // No build accepts a route that drives road twice: say where, in the build's own words.
         el.routeInfo.textContent = preview.turns_back.message;
         showTurnBack(preview.turns_back);
+      } else if (preview.not_joined) {
+        // It isn't a road of this track as it's drawn: why, and where.
+        el.routeInfo.textContent = preview.not_joined.message;
+        showTurnBack(preview.not_joined, "The two roads can't join here");
+      } else if (before.length && joined.lengthM() + preview.length_m > state.config.joined_roads.max_length_km * 1000) {
+        el.routeInfo.textContent = `The roads are ${formatKm(joined.lengthM() + preview.length_m)} long together, more than ` +
+          `the ${state.config.joined_roads.max_length_km} km limit. Make this one shorter.`;
+      } else if (before.length) {
+        el.routeInfo.textContent = joinsText(preview, before);
+        state.routeUsable = true;
       } else if (preview.length_m > limitM) {
         el.routeInfo.textContent = `The route is ${formatKm(preview.length_m)}, longer than the ` +
           `${state.config.max_length_km} km limit. Move the points closer together.`;
@@ -1076,7 +1240,19 @@
       }
     }
     drawRoute();
+    updateRoads();
     updateSubmit();
+  }
+
+  // Where a road joins those before it, in words: "Road 2, Strickland Avenue: 5.4 km, starting on road 1 (Huon Road)."
+  function joinsText(preview, before) {
+    const n = before.length + 1;
+    const at = preview.joins.map((join) => {
+      const { name } = before[join.road];
+      return `${join.end === "start" ? "starting" : "finishing"} on road ${join.road + 1}${name ? ` (${name})` : ""}`;
+    });
+    return `Road ${n}${preview.name ? `, ${preview.name}` : ""}: ${formatKm(preview.length_m)}, ${at.join(" and ")}. ` +
+      "The build checks each junction again, and may find one it can't draw.";
   }
 
   // ----- submitting and tracking a job -----
@@ -1084,17 +1260,18 @@
   // The drawn points, as a string to compare: a road refused as drawn isn't sent again unchanged.
   function pointsKey() {
     if (state.race) return state.track ? `track=${state.track.key}` : "";
-    return JSON.stringify([el.circuit.checked, ...state.points.map((p) => [p.lng, p.lat])]);
+    return JSON.stringify([el.circuit.checked, ...state.points.map((p) => [p.lng, p.lat]),
+      ...joined.all().map((road) => road.points.map((p) => [p.lng, p.lat]))]);
   }
 
   function updateSubmit() {
     const needsChallenge = Boolean(state.config.turnstile_site_key);
     const unchanged = state.refusedPoints !== null && state.refusedPoints === pointsKey();
-    el.submit.disabled = state.submitting || !isDrawn() || !state.routeUsable || unchanged ||
+    el.submit.disabled = state.submitting || !(isJoined() || (isDrawn() && state.routeUsable)) || unchanged ||
       (needsChallenge && !state.turnstileToken);
     if (!state.submitting) el.submit.textContent = unchanged
       ? (state.race ? "This race track can't be built right now" : "Move the marked point to try again")
-      : "Build my track";
+      : joined.all().length && !state.race ? "Build these roads as one track" : "Build my track";
     el.overrideButton.disabled = state.submitting || !state.retryJob || (needsChallenge && !state.turnstileToken);
   }
 
@@ -1106,14 +1283,19 @@
     event.preventDefault();
     if (el.submit.disabled) return;
     state.sentPoints = pointsKey();
+    const roads = state.race ? [] : [...joined.all().map((road) => road.waypoints), ...(isDrawn() ? [jobWaypoints()] : [])];
     const job = {
       track_id: trackId(),
-      waypoints: jobWaypoints(),
+      waypoints: roads.length ? roads[0] : jobWaypoints(),
       width: checkedValue("width"),
       layouts: checkedValue("layouts"),
       signals: checkedValue("signals"),
     };
     if (isCircuit()) job.circuit = true;
+    if (roads.length > 1) {
+      job.joined = roads.slice(1).map((points) => ({ waypoints: points }));
+      job.layouts = "forward"; // each road is a layout of its own
+    }
     if (state.race) {
       // The choices only a road has are out of sight: whatever was ticked for one doesn't reach a race track.
       delete job.width;
@@ -1222,7 +1404,7 @@
     const built = job.status === "done" && job.summary && job.summary.tight_bend;
     if (built && typeof built.radius_m === "number" && typeof built.along_m === "number") {
       el.bendNote.textContent = `Built with a ${built.radius_m} m bend about ${(built.along_m / 1000).toFixed(1)} km ` +
-        "in. Some cars can't turn that tightly, and AI cars may stop there.";
+        `into ${Number.isInteger(built.road) ? `road ${built.road}` : "it"}. Some cars can't turn that tightly, and AI cars may stop there.`;
       el.bendNote.hidden = false;
     } else {
       el.bendNote.hidden = true;
@@ -1232,6 +1414,7 @@
       el.downloadLink.href = url;
       el.contentManagerLink.href = contentManagerLink(url);
       el.roadsAppLink.href = contentManagerLink(new URL("vendor/roads-app/MapCreatorRoads.zip", window.location.href).href);
+      el.roadsAppNote.hidden = Boolean(job.summary && job.summary.roads > 1); // it shows nothing on joined roads yet
       el.download.hidden = false;
       showSummary(job.summary || {});
     }
@@ -1288,8 +1471,8 @@
     state.map.flyTo({ center: at, zoom: Math.max(state.map.getZoom(), 15) });
   }
 
-  // Mark where the previewed route turns back on itself; or clear the mark.
-  function showTurnBack(turn) {
+  // Mark where the previewed route turns back on itself, or can't join another road; or clear the mark.
+  function showTurnBack(turn, title = "The route turns back here") {
     if (state.turnMarker) {
       state.turnMarker.remove();
       state.turnMarker = null;
@@ -1300,7 +1483,7 @@
     const node = document.createElement("span");
     node.className = "marker-bend marker-turn";
     node.textContent = "!";
-    node.title = "The route turns back here";
+    node.title = title;
     state.turnMarker = new maplibregl.Marker({ element: node, anchor: "bottom-left", offset: [6, -6] })
       .setLngLat([turn.lon, turn.lat])
       .addTo(state.map);
@@ -1387,6 +1570,8 @@
       }
     });
     el.clear.addEventListener("click", clearPoints);
+    el.joinAdd.addEventListener("click", addRoad);
+    el.joinBack.addEventListener("click", backToRoad);
     el.circuit.addEventListener("change", toggleCircuit);
     for (const radio of document.querySelectorAll('input[name="layouts"]')) {
       radio.addEventListener("change", () => { state.layoutsPicked = true; });
@@ -1456,6 +1641,7 @@
     el.trackOther.hidden = !state.config.raceways;
     el.examplesLink.hidden = !state.config.example_tracks;
     el.lighterChoice.hidden = !state.config.lighter_trees;
+    updateRoads();
     showSpectatorsChoice();
     if (state.config.circuits) {
       try {

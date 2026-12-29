@@ -22,6 +22,9 @@ MAX_SNAP_M = 150.0
 MAX_GUIDE_POINTS = 600
 # With fewer points than this the way back from the last to the first is the way out again.
 MIN_CIRCUIT_POINTS = 3
+# Several joined roads in one track (`Job.joined`): at most this many, and this far in all.
+MAX_JOINED_ROADS = 6
+MAX_JOINED_KM = 40.0
 EARTH_RADIUS_M = 6_371_008.8
 
 
@@ -86,6 +89,36 @@ def check_circuit(waypoints: list[Waypoint]) -> None:
         raise ValueError(f"a circuit needs at least {MIN_CIRCUIT_POINTS} different points round the loop")
 
 
+def check_guide(waypoints: list[Waypoint], guide: list[list[Waypoint]] | None) -> None:
+    """Raise ValueError unless a guide goes with its road's waypoints."""
+    if guide is not None:
+        if len(guide) != len(waypoints) - 1:
+            raise ValueError("a guide has one list of points per leg")
+        if sum(len(leg) for leg in guide) > MAX_GUIDE_POINTS:
+            raise ValueError(f"a guide has at most {MAX_GUIDE_POINTS} points")
+
+
+def check_distinct(waypoints: list[Waypoint]) -> list[Waypoint]:
+    for a, b in zip(waypoints, waypoints[1:]):
+        if (a.lon, a.lat) == (b.lon, b.lat):
+            raise ValueError("consecutive waypoints must differ")
+    return waypoints
+
+
+class JoinedRoad(BaseModel):
+    """Another road of the same track (`Job.joined`), with the job's options."""
+    model_config = ConfigDict(extra="forbid")
+
+    waypoints: list[Waypoint] = Field(min_length=2, max_length=MAX_WAYPOINTS)
+    guide: list[list[Waypoint]] | None = None  # as a job's
+
+    @model_validator(mode="after")
+    def _fits(self) -> JoinedRoad:
+        check_distinct(self.waypoints)
+        check_guide(self.waypoints, self.guide)
+        return self
+
+
 class Job(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -125,14 +158,15 @@ class Job(BaseModel):
     # person saw rather than finding its own way (`route_stage.find_guided_route`). Only the web app sets it; a job
     # without one is routed through its waypoints alone, as before.
     guide: list[list[Waypoint]] | None = None
+    # More roads in the same track, in the order they're built (`pipeline.network`): each starts or finishes, or both, at
+    # a junction of a road before it, the first of which is this job's own. Each road is a layout of its own, driven one
+    # way, so `layouts` is "forward".
+    joined: list[JoinedRoad] | None = Field(default=None, min_length=1, max_length=MAX_JOINED_ROADS - 1)
 
     @field_validator("waypoints")
     @classmethod
     def _distinct(cls, wps: list[Waypoint]) -> list[Waypoint]:
-        for a, b in zip(wps, wps[1:]):
-            if (a.lon, a.lat) == (b.lon, b.lat):
-                raise ValueError("consecutive waypoints must differ")
-        return wps
+        return check_distinct(wps)
 
     @model_validator(mode="after")
     def _circuit_closes(self) -> Job:
@@ -142,11 +176,21 @@ class Job(BaseModel):
 
     @model_validator(mode="after")
     def _guide_fits(self) -> Job:
-        if self.guide is not None:
-            if len(self.guide) != len(self.waypoints) - 1:
-                raise ValueError("a guide has one list of points per leg")
-            if sum(len(leg) for leg in self.guide) > MAX_GUIDE_POINTS:
-                raise ValueError(f"a guide has at most {MAX_GUIDE_POINTS} points")
+        check_guide(self.waypoints, self.guide)
+        return self
+
+    @model_validator(mode="after")
+    def _roads_can_join(self) -> Job:
+        if self.joined is None:
+            return self
+        if self.circuit or self.follow_road:
+            raise ValueError("a circuit, or a road moved onto the height model's, can't have others joined to it")
+        if self.layouts != Layouts.FORWARD:
+            raise ValueError("joined roads are each driven one way: layouts is forward")
+        roads = [self.waypoints, *(r.waypoints for r in self.joined)]
+        slack_m = 2 * MAX_SNAP_M * sum(len(w) - 1 for w in roads)
+        if sum(map(straight_line_m, roads)) > MAX_JOINED_KM * 1000 + slack_m:
+            raise ValueError(f"the points are too far apart for joined roads of at most {MAX_JOINED_KM:g} km in all")
         return self
 
     @model_validator(mode="after")

@@ -1096,10 +1096,11 @@ def may_touch(shapes, low: np.ndarray, high: np.ndarray) -> np.ndarray:
     return near[i2, j2] - near[i, j2] - near[i2, j] + near[i, j] > 0
 
 
-def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray) -> tuple[np.ndarray, ...]:
+def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray,
+              least_m2: float = CUT_LEAST_M2) -> tuple[np.ndarray, ...]:
     """The triangles `tri` (m, 3) of the points `xy` (n, 2), those an edge of one of the `shapes` crosses cut in two along
     it, so what's drawn inside ends on that line. Returns `xy`, `tri` and each of `values` (one row a point), the new
-    points' after the old, each new value as its triangle had it there."""
+    points' after the old, each new value as its triangle had it there. A triangle isn't cut for less than `least_m2`."""
     shapes = [g for g in shapes if not g.is_empty]
     if not shapes or not len(tri):
         return xy, tri, *values
@@ -1112,14 +1113,14 @@ def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray
     face, k = shapely.STRtree(faces).query(shapes, predicate="intersects")[::-1]
     shapes = np.array(shapes, dtype=object)
     whole = shapely.covered_by(faces[face], shapes[k])
-    some = ~np.isin(face, face[whole]) & (area[face] > CUT_LEAST_M2)
+    some = ~np.isin(face, face[whole]) & (area[face] > least_m2)
     face, k = face[some], k[some]
     order = np.argsort(face, kind="stable")
     face, inside = face[order], shapely.intersection(faces[face[order]], shapes[k[order]])
     each, first = np.unique(face, return_index=True)
     inside = np.array([p[0] if len(p) == 1 else shapely.union_all(p) for p in np.split(inside, first[1:])], dtype=object)
     got = shapely.area(inside)
-    cut = (got > CUT_LEAST_M2) & (area[each] - got > CUT_LEAST_M2)
+    cut = (got > least_m2) & (area[each] - got > least_m2)
     each, inside = each[cut], inside[cut]
     if not len(each):
         return xy, tri, *values

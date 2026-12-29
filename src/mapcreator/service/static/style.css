@@ -410,6 +410,31 @@ input[type="radio"] {
   cursor: grab;
 }
 
+#join {
+  margin: 0.75rem 0;
+}
+
+/* A road of the track drawn before this one, by its number: on the map, where clicks go through to the road, and listed. */
+.road-badge {
+  display: inline-block;
+  min-width: 24px;
+  height: 24px;
+  border: 2px solid #ffffff;
+  border-radius: 6px;
+  background: #3949ab;
+  color: #ffffff;
+  font: 700 13px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
+.road-badge.point-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  line-height: 22px;
+}
+
 .marker-start {
   background: var(--start);
 }
@@ -707,6 +732,7 @@ input[type="radio"] {
 .map-twisty .found,
 .map-twisty .track-flag,
 .map-report .marker,
+.map-report .road-badge,
 .map-report .track-flag {
   display: none;
 }

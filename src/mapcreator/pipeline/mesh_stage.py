@@ -2496,8 +2496,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
         walls_at = joined.joined_ends if joined is not None else (False, False)
-        meshes += [w for w, open_end in zip(roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame),
-                                            walls_at) if not open_end]
+        ends = roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame,
+                                  sec["half_left"], sec["half_right"])
+        shut = {f"1WALL_END_{end}" for end, open_end in zip(("START", "FINISH"), walls_at) if not open_end}
+        meshes += [w for w in ends if w.name in shut]
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
     # Then the railway lines themselves, and what stands at the level crossings (`core.railways`).
     has_rail = route_stage.rail_lines(work) is not None

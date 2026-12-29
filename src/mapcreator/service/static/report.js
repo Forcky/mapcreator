@@ -27,7 +27,7 @@ window.faultReport = ({ api, state, mapElement }) => {
   const PHONE = window.matchMedia("(max-width: 899px)"); // the map is above the panel, not beside it (style.css)
 
   let job = null; // the finished track on the page: { id, road }
-  let line = null; // its road, [[lon, lat], ...]
+  let lines = null; // its road, or each of its joined roads, [[lon, lat], ...]
   let at = null; // the spot marked, { lng, lat }
   let marker = null;
   let active = false;
@@ -43,25 +43,27 @@ window.faultReport = ({ api, state, mapElement }) => {
     return state.tracks.find((t) => t.waypoints.length === points.length && t.waypoints.every((p, i) => same(p, points[i])));
   }
 
-  // The road as the build found it: the lap we have, or a fresh preview, or failing both the points in the job.
-  async function findLine(road) {
+  // The road as the build found it: the lap we have, or a fresh preview, or failing both the points in the job. Joined
+  // roads are drawn from the job: its points are close together, and one preview each is a lot to ask.
+  async function findLines(road) {
+    if (road.joined && road.joined.length) return [road.line, ...road.joined];
     const track = named(road.waypoints);
-    if (track) return track.lap;
+    if (track) return [track.lap];
     try {
       const body = { waypoints: road.waypoints };
       if (road.circuit) body.circuit = true;
       const preview = await api("/api/route-preview", { body });
-      if (preview.coordinates.length > 1) return preview.coordinates;
+      if (preview.coordinates.length > 1) return [preview.coordinates];
     } catch (_) {
       /* no preview just now */
     }
-    return road.line;
+    return [road.line];
   }
 
   function draw() {
     if (!state.mapReady) return;
-    const features = active && line
-      ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line } }] : [];
+    const features = active && lines ? lines.map((line) => (
+      { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line } })) : [];
     const data = { type: "FeatureCollection", features };
     const source = state.map.getSource(SOURCE);
     if (source) {
@@ -77,9 +79,9 @@ window.faultReport = ({ api, state, mapElement }) => {
   }
 
   function showRoad() {
-    if (!state.map || !line) return;
-    const lons = line.map((p) => p[0]);
-    const lats = line.map((p) => p[1]);
+    if (!state.map || !lines) return;
+    const lons = lines.flat().map((p) => p[0]);
+    const lats = lines.flat().map((p) => p[1]);
     state.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
       { padding: 48, maxZoom: 17, duration: 500 });
   }
@@ -162,9 +164,9 @@ window.faultReport = ({ api, state, mapElement }) => {
     // What's needed next: the map on a phone, the whole form beside it on a wider screen.
     if (PHONE.matches) mapElement.scrollIntoView({ block: "start", behavior: "smooth" });
     else el.form.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    const found = line || await findLine(job.road);
+    const found = lines || await findLines(job.road);
     if (!job || job.id !== id) return;
-    line = found;
+    lines = found;
     if (!active) return;
     draw();
     showRoad();
@@ -216,7 +218,7 @@ window.faultReport = ({ api, state, mapElement }) => {
       && Boolean(state.map);
     if (!ready || !job || job.id !== status.id) {
       close();
-      line = null;
+      lines = null;
     }
     job = ready ? { id: status.id, road: status.road } : null;
     el.section.hidden = !ready;

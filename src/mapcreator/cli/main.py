@@ -34,15 +34,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     settings = config.load()
-    if args.stage == "network":
-        joined = network.load_network(args.job)
+    job = load_job(args.job) if args.stage != "network" else None
+    if job is None or job.joined:  # a job's joined roads are only built all together
+        joined = network.load_network(args.job) if job is None else network.of_job(job)
         t0 = time.perf_counter()
         result = network.run(joined, settings, lambda text: print(f"[network] {time.perf_counter() - t0:.0f}s {text}",
                                                                   flush=True))
         print(json.dumps(result, indent=2))
         print(f"output: {settings.work_dir / joined.track_id}")
         return 0
-    job = load_job(args.job)
     work = WorkDir.for_job(settings.work_dir, job)
     names = list(STAGES) if args.stage == "build" else [args.stage]
     t0 = time.perf_counter()

@@ -22,7 +22,8 @@ concrete or wire rope instead of rail (`guard_rails(kinds=)`).
 
 Both ends of the road are closed too (`end_walls`): an invisible wall across
 the road and well past its verges, so no car, and no AI that turns round at the
-end of its line, drives off the end of the generated world.
+end of its line, drives off the end of the generated world. Where the road comes
+back past its own end, the wall stops short of that other part of it.
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ WIRE_ROPE_W = 0.02
 WIRE_POST_W = 0.06
 END_WALL_INSET_M = 1.0  # from each end of the road
 END_WALL_HALF_M = 30.0  # either side of the centreline: the road, its verges and some terrain
+END_WALL_CLEAR_M = 1.5  # it stops this far short of the edge of another part of the road,
+END_WALL_APART_M = 20.0  # which is one this far from the end or more, along the road (more on a very wide one)
 END_WALL = (-1.0, 3.0)  # below the lower and above the higher of road and ground
 BRIDGE_GAP_M = 1.5  # a tagged bridge whose deck stands this far above the DEM's ground somewhere gets rails
 
@@ -193,14 +196,24 @@ def _by_kind(kind: np.ndarray, i0: int, i1: int) -> list[tuple[int, int]]:
     return [(a, b) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
-def end_walls(s, xy, z, heading, dem_sample, frame: LocalFrame) -> list[Mesh]:
-    """Invisible walls across the start and the end of the road (`1WALL_END_START`, `1WALL_END_FINISH`)."""
+def end_walls(s, xy, z, heading, dem_sample, frame: LocalFrame, half_l=None, half_r=None) -> list[Mesh]:
+    """Invisible walls across the start and the end of the road (`1WALL_END_START`, `1WALL_END_FINISH`). `half_l` and
+    `half_r`, the road's half widths, keep each off any other part of the road that passes the end (`_end_wall_reach`):
+    there's none at an end that lies on such a part."""
     out = []
     offs = np.linspace(-END_WALL_HALF_M, END_WALL_HALF_M, 31)
     for name, at in (("1WALL_END_START", s[0] + END_WALL_INSET_M), ("1WALL_END_FINISH", s[-1] - END_WALL_INSET_M)):
         k = int(np.clip(np.searchsorted(s, at), 0, len(s) - 1))
         h = float(heading[k])
-        line = xy[k] + offs[:, None] * np.array([-np.sin(h), np.cos(h)])
+        across = np.array([-np.sin(h), np.cos(h)])
+        reach = offs
+        if half_l is not None and half_r is not None:
+            sides = _end_wall_reach(s, xy, np.fmax(half_l, half_r), k, across)
+            if sides is None:
+                continue
+            if min(sides) < END_WALL_HALF_M:
+                reach = np.concatenate([[-sides[1]], offs[(offs > -sides[1]) & (offs < sides[0])], [sides[0]]])
+        line = xy[k] + reach[:, None] * across
         ground = np.asarray(dem_sample(line[:, 0], line[:, 1]), dtype=float)
         ground = np.where(np.isfinite(ground), ground, z[k])
         lo = np.minimum(ground, z[k]) + END_WALL[0]
@@ -210,6 +223,20 @@ def end_walls(s, xy, z, heading, dem_sample, frame: LocalFrame) -> list[Mesh]:
         out.append(Mesh(name, "rail", pos.astype(np.float32), along.astype(np.float32), uv.astype(np.float32), tri,
                         renderable=False))
     return out
+
+
+def _end_wall_reach(s, xy, half, k: int, across: np.ndarray) -> tuple[float, float] | None:
+    """How far to the left and to the right of station `k` its end's wall runs: END_WALL_HALF_M, or to where it comes
+    within END_WALL_CLEAR_M of the edge of another part of the road. None where the end itself is that near one."""
+    keep = np.asarray(half, float) + END_WALL_CLEAR_M
+    other = np.abs(np.asarray(s, float) - s[k]) >= np.maximum(END_WALL_APART_M, 2.0 * keep)
+    d, keep = np.asarray(xy, float)[other] - xy[k], keep[other]
+    if (np.hypot(*d.T) < keep).any():
+        return None
+    off, along = d @ across, d @ np.array([across[1], -across[0]])
+    hit = np.abs(along) < keep  # the wall's line, however long, comes too near these stations,
+    off, near = off[hit], np.sqrt(keep[hit] ** 2 - along[hit] ** 2)  # this far before them
+    return tuple(min([END_WALL_HALF_M, *(sign * off - near)[sign * off > 0.0]]) for sign in (1.0, -1.0))
 
 
 def _strip(line: np.ndarray, lo: np.ndarray, hi: np.ndarray, frame: LocalFrame, uv_len: float):

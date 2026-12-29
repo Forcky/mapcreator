@@ -12,6 +12,16 @@ Each road is a job as a single track's is, two to eight of them. Each one after 
 
 A track with one road is built exactly as before: each stage looks for `joins.json` in its work folder, and only a network's roads have one.
 
+Each road's end needn't be exactly at the junction. One drawn from anywhere along an earlier road, or from up to 60 m up the side street, is moved to the junction, and what ran along the earlier road is cut off (`network.joined_job`).
+
+## Picking them on the build page
+
+Draw a road, press "Add a road that joins this one", and draw the next. The page asks for a preview of each road with the ones before it (`joins` in `POST /api/route-preview`), and `service/joined.py` cuts it to the junction or says why it can't be joined there. Up to 6 roads and 40 km go into one track (`job.MAX_JOINED_ROADS`, `MAX_JOINED_KM`). Removing a road checks the ones after it again. "Copy a link to this route" gives all the roads (`#roads=`).
+
+The job carries the first road as its own `waypoints` and the others in `joined`, all with the same options. `layouts` has to be `forward`: each road is a layout driven one way. The worker builds it as a network whose roads are `road_1`, `road_2` and so on (`network.of_job`).
+
+The page refuses what the build is known to refuse: a road that doesn't start or finish on an earlier one, crosses or runs along one elsewhere, joins it within 25 m of its end, at a roundabout, along a track, a driveway or a service road, or at less than 15 degrees. The build knows more about each junction, so it can still refuse one, with the reason and the spot marked on the map. On 28 joints picked at random round Hobart it refused 3 the page had taken, all at big divided roads (December 2026).
+
 ## What it's like to drive
 
 The example was driven in the game on 29 December 2026 (`known-issues.md`, "Several joined roads in one track").

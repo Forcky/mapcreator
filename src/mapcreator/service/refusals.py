@@ -45,6 +45,13 @@ ROUTE_PATTERNS: list[tuple[str, re.Pattern]] = [(kind, re.compile(p)) for kind, 
     ("far_from_road", r"Waypoint \d+ is \d+ m from the nearest drivable road\.$"),
     ("no_connection", r"No drivable connection from waypoint \d+ to \d+\.$"),
     ("no_roads", r"No drivable roads in the area\.$"),
+    # Several roads in one track (`pipeline.network`).
+    ("no_join", r"(Road \d+\b.* doesn't start or finish at a junction of a road before it|The roads are in different map "
+                r"zones)\.$"),
+    ("crosses_joined", r"Road \d+\b.* crosses or runs along Road \d+\b.* away from where they join\.$"),
+    ("join_blocked", r"(Road \d+\b.* can't join Road \d+\b|Road \d+\b.*'s (start|finish) is on Road \d+\b|"
+                     r"The road (is too short to join|runs \S+ m from where))"),
+    ("joined_too_long", r"The roads are \S+ km long together; the limit is \S+ km\.$"),
 ]]
 # Refusals of the route as drawn: the same road sent again soon after gets the same answer (`db.REFUSAL_REUSE_S`).
 ROUTE_KINDS = frozenset(kind for kind, _ in ROUTE_PATTERNS)
@@ -102,6 +109,17 @@ TEXT: dict[str, tuple[str, str]] = {
                       "point onto a road that connects, or add a point on the road between them."),
     "no_roads": ("There are no drivable roads here",
                  "Put the points on a public road or track."),
+    "no_join": ("One of the roads doesn't join the others",
+                "Each road after the first has to start or finish at a side street of a road before it. Draw this one again, "
+                "from a street that leaves one of the others."),
+    "crosses_joined": ("Two of the roads cross",
+                       "Two roads can only meet where one of them ends. Finish the road at the marked spot, and draw the rest "
+                       "as another road."),
+    "join_blocked": ("Two of the roads can't be joined there",
+                     "The builder can't make a drivable corner at the marked spot. Join the road somewhere else, or leave "
+                     "it out."),
+    "joined_too_long": ("The roads are longer than the limit together",
+                        "Leave one out, or make them shorter."),
     "out_of_area": ("This area isn't supported",
                     f"Put {supported('or', each='every point in ')}. In Australia, all of them must be either in Tasmania "
                     "or on the mainland."),
