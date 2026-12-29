@@ -103,6 +103,9 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # What stands along a field beside a road at a point (`core.field_edges.Edges`), where the map has none and the region
+    # has no land parcels to put paddock fences on; or None, where none is made up.
+    field_edges: Callable[[tuple[float, float]], object] | None = None
     # Whether the houses along a kerbed street that have no driveway mapped get one made up (`core.house_drives`).
     house_drives: bool = False
     # Whether neighbouring houses with no fence mapped between them get one made up (`core.yard_fences`).

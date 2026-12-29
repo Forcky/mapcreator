@@ -56,6 +56,16 @@ To update: run that script on newer extracts (its docstring says how) and commit
 
 To update: run that script on newer extracts (its docstring says how) and commit what it writes.
 
+### What stands along Britain's fields, from OpenStreetMap
+
+- Where: `src/mapcreator/regions/british_edges.py`
+- Source: OpenStreetMap, as in the planet file of 21 December 2026, https://planet.openstreetmap.org/
+- © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+- Licence: Open Database Licence (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/. The licence of this repository's code doesn't cover the table in it.
+- Change: hedges, walls and fences beside country roads counted by squares of 20 km, by `scripts/make_field_edges.py`
+
+To update: run that script on a newer map index (its docstring says how) and commit what it writes.
+
 ### Overpass font (SemiBold), release 3.0.5
 
 - Where: `src/mapcreator/core/fonts/Overpass-SemiBold.ttf`, with its licence `OFL.txt` beside it (`core/lettering.py` loads it)
