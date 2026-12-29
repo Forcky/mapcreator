@@ -303,6 +303,8 @@ def test_a_built_up_stretch_takes_the_short_way_round_a_lap():
     on = race_track.raised_since(place, lap)
     assert on[:9].all() and on[350:].all() and not on[9:350].any()
     assert not race_track.raised_since(None, lap).any()
+    place = types.SimpleNamespace(facts={"straight_over": [{"xy": [lap[40].tolist(), lap[60].tolist()]}]})
+    assert np.flatnonzero(race_track.raised_since(place, lap)).tolist() == list(range(40, 61))
 
 
 def test_the_profile_stage_takes_the_road_straight_over_a_railway_tunnelled_under_it(tmp_path, monkeypatch):

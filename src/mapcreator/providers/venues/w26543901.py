@@ -19,5 +19,9 @@ FACTS = {
                        "licence": "ODbL 1.0", "estimated": True}],
     # The Grand Prix circuit's lane.
     "pit_lane": {"ways": [30815119], **OSM},
+    # The heights have a hole 3 m deep over the tunnel before the first corner.
+    "straight_over": [{"line": [[6.9432373, 50.3326705], [6.9427023, 50.3323663]],
+                       "source": "Rhineland-Palatinate's 1 m heights, and OpenStreetMap's tunnel",
+                       "licence": "none needed: a fact", "estimated": False}],
     "other_links": {"built": False, "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
 }
