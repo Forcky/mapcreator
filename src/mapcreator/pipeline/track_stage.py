@@ -20,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import (canopies, car_parks, combined, house_drives, letterboxes, playgrounds, sports_grounds, street_items,
+from mapcreator.core import (canopies, car_parks, cobbles, combined, house_drives, letterboxes, playgrounds, sports_grounds, street_items,
                              yard_fences)
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
@@ -788,7 +788,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in [*verge, *ground] if grass.grows(snow.base(n), look)],
-        road_materials=present("road", "road_plain", RACE_ROAD, "kerb", speed_humps.MATERIAL)
+        road_materials=present("road", "road_plain", *cobbles.MATERIALS.values(), RACE_ROAD, "kerb", speed_humps.MATERIAL)
         + damp.materials(("road", "road_plain"), mat_index), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
         gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
@@ -1455,6 +1455,7 @@ def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     fences = [f["line"] for f in json.loads(path.read_text(encoding="utf-8"))["fences"]] if path.exists() else []
     path = path.with_name(mesh_stage.MAPPED_FENCES)
     fences += json.loads(path.read_text(encoding="utf-8"))["lines"] if path.exists() else []
+    fences += [shapely.get_coordinates(line) for line in mesh_stage.field_edge_lines(work)]
     if fences:
         lines = shapely.MultiLineString(fences)
         stays &= shapely.distance(shapely.points(e, n), lines) > spread

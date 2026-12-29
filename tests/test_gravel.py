@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from mapcreator.core import ai_line, layout, mesh, package, textures
+from mapcreator.core import ai_line, cobbles, layout, mesh, package, textures
 from mapcreator.core import section as sec
 from mapcreator.core.layout import RoadModel, grid
 from mapcreator.core.scene import LocalFrame
@@ -219,7 +219,7 @@ def test_chunks_split_where_the_surface_changes_and_share_the_boundary_row():
 
 
 def test_every_road_material_has_a_texture():
-    assert set(mesh.ROAD_TEXTURE) == set(sec.STYLES)
+    assert set(mesh.ROAD_TEXTURE) == {*sec.STYLES, *cobbles.MATERIALS.values()}
     assert all(t in textures.LIBRARY for t in mesh.ROAD_TEXTURE.values())
 
 

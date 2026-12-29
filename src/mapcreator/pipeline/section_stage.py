@@ -18,7 +18,7 @@ from mapcreator.config import Settings
 from mapcreator.core import ai_line, banking
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
-from mapcreator.core import coarse_ground, combined
+from mapcreator.core import coarse_ground, cobbles, combined
 from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
@@ -113,6 +113,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
     bare = np.array([r.bare for r in per_run], dtype=bool)[c["run"]]
+    paving = np.array([cobbles.KINDS.index(r.paving) for r in per_run], dtype=np.int8)[c["run"]]
     own_lines = np.array([usual_roads.KINDS.index(r.lines) for r in per_run], dtype=np.int8)[c["run"]]
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
@@ -238,6 +239,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **({"bare": bare} if bare.any() else {}),
+                        **({"paving": paving} if paving.any() else {}),  # `cobbles.KINDS`
                         **({"aside_left": aside_l, "aside_right": aside_r} if (aside_l + aside_r).any() else {}),
                         # The country's own lines, by `usual_roads.KINDS`: the mesh stage paints them.
                         **({"own_lines": own_lines} if own_lines.any() else {}),

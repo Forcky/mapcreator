@@ -17,7 +17,7 @@ route     01_route     snapped OSM centreline and its ways' tags (roads from the
 profile   02_profile   DEM sampling, smoothing with a grade-change limit and grade cap, bridge dips filled, humps
                        under a road crossing over bridged; bridges the DEM doesn't hold (older than them, or too
                        coarse) found and warned about (dem_age.json)
-section   03_section   sealed or unsealed (OSM surface, short runs merged), width (OSM width → lanes × lane width →
+section   03_section   sealed or unsealed (OSM surface, short runs merged), setts, blocks or bricks, width (OSM width → lanes × lane width →
                        narrow → class default, narrower on gravel; the lane width from a road authority's survey where there is one; +15% / +30%), camber from the DEM (limited by
                        width, less so on race tracks; crown only on bridges and tunnels), crown; kerbs and footpaths on town stretches,
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
