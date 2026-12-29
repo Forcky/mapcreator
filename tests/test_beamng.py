@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config, regions
-from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
+from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, fences, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
 from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, openings, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
@@ -432,8 +432,10 @@ PICTURES = beamng_pictures.Pictures(None, [], given=Image.new("RGB", (64, 64))) 
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, **more):
     with pytest.MonkeyPatch.context() as m:
+        if fence is not None:
+            m.setattr(beamng_level.OneRoad, "drawn", with_a_fence(beamng_level.OneRoad.drawn, fence, out))
         region = made_up_region(ROUTE.waypoints)
         region = dataclasses.replace(region, rules=dataclasses.replace(region.rules, right=right))
         m.setattr(ground, "CELLS_M", cells)
@@ -446,6 +448,19 @@ def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses
             region = dataclasses.replace(region, building_records=lambda box, settings: [
                 buildings.Building(p) for p in houses if p.intersects(shapely.box(*box))])
         return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", **more)
+
+
+def with_a_fence(drawn, line, folder):
+    """`drawn` with a paddock's fence along a `line`, 100 m over the sea, among the mesh stage's own."""
+    def its(self):
+        (scene, meshes), *rest = drawn(self)
+        fences.atlas().save(folder / "fence.png")
+        scene.materials |= fences.materials()
+        scene.textures[fences.TEXTURE] = str(folder / "fence.png")
+        made = fences.build(fences.Plan([fences.Run(line, "L", np.zeros(len(line)))]), scene.frame, lambda x, y: np.full(np.shape(x), 100.0))
+        return [(scene, [*meshes, *made.meshes]), *rest]
+
+    return its
 
 
 @pytest.fixture(scope="module")
@@ -2493,7 +2508,20 @@ def winter(built, tmp_path_factory):  # noqa: F811
     """The same in a winter whose snow line runs through the block, with the lighter trees."""
     out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
     line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
-    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True)
+    fence = np.array([(E0 + 60, N0 - 60), (E0 + 60, N0)], float)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence)
+
+
+def test_a_paddock_s_fence_is_in_pieces_that_go_down(level, winter):
+    root = winter[0] / "levels" / "the_block"
+    told = json.loads((root / loose.FILE).read_text(encoding="utf-8"))["fences"]
+    pieces = [o for o in check.objects(root) if re.match(r"fence_\d+$", o["name"])]
+    assert winter[1]["fence_bays"] == len(told["bays"]) == 12 and len(pieces) == told["pieces"] == 2 and level[1]["fence_bays"] == 0
+    for path in [*told["shapes"], told["wire"]]:
+        assert (root / path.removeprefix("/levels/the_block/")).exists()
+    drawn = np.concatenate([p.pos for _, p in shapes(root, "fence_")])
+    assert np.ptp(drawn[drawn[:, 2] > 0], axis=0)[1] == pytest.approx(60, abs=11)
+    assert "fences" not in json.loads((level[0] / "levels" / "the_block" / loose.FILE).read_text(encoding="utf-8"))
 
 
 def test_a_winter_level_has_snow_on_the_ground_the_verges_and_the_roofs(level, winter):
