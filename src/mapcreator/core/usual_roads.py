@@ -283,3 +283,15 @@ POLAND = UsualRoads(
     shared_m={"motorway": 7.0, "trunk": 6.0, "primary": 5.5, "secondary": 5.0, "tertiary": 4.4, "unclassified": 3.6,
               "residential": 4.0, "living_street": 4.0, "road": 3.6},
     unlined_m={"primary": 6.0, "secondary": 5.6, "tertiary": 5.2, "unclassified": 3.8, "residential": 4.7})
+# The United States' say next to nothing: hardly a road there has a width mapped (seventeen areas, 21 Dec 2026). These are within the
+# ranges its designers work to: a lane of 11 to 12 ft on main roads, 10 to 12 on collectors and 9 to 12 on local ones (AASHTO's
+# Green Book, in the Federal Highway Administration's "Mitigation Strategies for Design Exceptions", 2007, table 3), and a
+# street wide enough to park on. Paved roads under 5.5 m have no line here, though the manual allows one from 4.9.
+USA = UsualRoads(
+    lane_m={"motorway": 3.66, "trunk": 3.6, "primary": 3.5, "secondary": 3.35, "tertiary": 3.05, "unclassified": 2.9,
+            "residential": 3.6, "living_street": 2.9, "road": 2.9},
+    single_m={"motorway": 4.9, "trunk": 4.9, "primary": 4.6, "secondary": 4.3, "tertiary": 4.0, "unclassified": 3.4,
+              "residential": 3.8, "living_street": 3.6, "road": 3.4},
+    unsaid_m={"motorway": 7.3, "trunk": 7.2, "primary": 7.0, "secondary": 6.7, "tertiary": 6.1, "unclassified": 5.2,
+              "residential": 7.2, "living_street": 5.4, "road": 5.2}, line_from_m=5.5,
+    edged=("motorway", "trunk", "primary", "secondary", "tertiary"))

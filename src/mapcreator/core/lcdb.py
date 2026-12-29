@@ -79,15 +79,19 @@ class Planting:
 NEW_ZEALAND = Planting()
 
 
+Codes = Callable[[np.ndarray], np.ndarray]  # points -> their classes, -1 where one isn't known
+
+
 class LcdbMap:
     """The land cover round one corridor as the trees' map (what `species.VegetationMap` gives the scenery stage).
-    `elsewhere`: the class of a point in no area, -1 where that isn't known. With no areas at all the trees still get
+    `elsewhere`: the class of a point in no area, -1 where that isn't known, or what gives it for points. With no areas at all the trees still get
     families, by height: no gums grow wild here, and that's what the scenery stage makes of trees without a map."""
 
-    def __init__(self, areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elsewhere: int = -1,
+    def __init__(self, areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elsewhere: int | Codes = -1,
                  planting: Planting = NEW_ZEALAND):
         self.areas, self.attributions, self.planting = areas, attributions, planting
-        self._codes = np.append(np.array([k for _, k in areas], dtype=np.int64), elsewhere)  # the last: "in none"
+        self.elsewhere = elsewhere if callable(elsewhere) else None
+        self._codes = np.append(np.array([k for _, k in areas], dtype=np.int64), -1 if self.elsewhere else elsewhere)  # the last: "in none"
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -103,7 +107,10 @@ class LcdbMap:
         if len(xy) and len(self.areas):
             polys, points = shapely.STRtree(shapely.points(xy)).query([g for g, _ in self.areas], predicate="intersects")
             where[points[::-1]] = polys[::-1]  # the first, where two meet
-        return self._codes[where]
+        out = self._codes[where]
+        if self.elsewhere is not None and (nowhere := where < 0).any():
+            out[nowhere] = self.elsewhere(xy[nowhere])
+        return out
 
     def codes(self, where: np.ndarray) -> np.ndarray:
         return np.array([f"LCDB{int(n):02d}" if n >= 0 else "" for n in where], dtype=object)
@@ -151,11 +158,18 @@ class CoverGround(GroundMap):
     grown: Heights | None = None
     rough_from_m: float = TUSSOCK_FROM_M
     rough: int = TUSSOCK
+    unmapped: Codes | None = None  # the class of land in none of the areas, for a map that leaves out woods and scrub too
+    ground_of: dict[int, str] | None = None
     towns: shapely.Geometry | None = None  # whose gardens and houses aren't bush, however thick
+
+    def __len__(self) -> int:
+        return len(self.areas) or int(self.unmapped is not None)  # it knows the ground where the map has nothing
 
     def classes(self, xy: np.ndarray) -> np.ndarray:
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         out = super().classes(xy)
+        if self.unmapped is not None and (nowhere := np.flatnonzero(out == UNKNOWN)).size:
+            out[nowhere] = [self.ground_of.get(int(k), UNKNOWN) for k in self.unmapped(xy[nowhere])]
         open_land = np.flatnonzero(out == UNKNOWN) if self.elevation is not None else ()
         if len(open_land):
             high = self.elevation(*xy[open_land].T) >= self.rough_from_m
@@ -186,13 +200,16 @@ class CoverGround(GroundMap):
 
 def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
                grown: Heights | None = None, *, ground_of: dict[int, int] | None = None,
-               rough_from_m: float = TUSSOCK_FROM_M, rough: int = TUSSOCK, look: Look = TEMPERATE) -> GroundMap:
+               rough_from_m: float = TUSSOCK_FROM_M, rough: int = TUSSOCK, look: Look = TEMPERATE,
+               unmapped: Codes | None = None) -> GroundMap:
     """The land cover as the ground's classes, in the temperate look (`CoverGround`). A country gives its own classes'
-    ground (`ground_of`), from what height its open land is no longer farmed and what it is there, and its look."""
+    ground (`ground_of`), from what height its open land is no longer farmed and what it is there, its look, and what
+    says the class of land no map has (`unmapped`)."""
     ground_of = GROUND_OF if ground_of is None else ground_of
     out = CoverGround([(g, ground_of.get(k, PASTURE)) for g, k in areas], attributions)
     out.elevation, out.grown, out.rough_from_m, out.rough = elevation, grown, rough_from_m, rough
     out.growth = None if grown is None else out._around
+    out.unmapped, out.ground_of = unmapped, ground_of
     towns = [g for g, k in areas if k in TOWN]
     if towns:
         out.towns = shapely.union_all(towns)

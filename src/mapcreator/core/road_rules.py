@@ -118,6 +118,20 @@ PORTUGAL, DENMARK, SWEDEN, ESTONIA and POLAND drive on the right as well. From t
 - **Curve boards:** red on white in Denmark and Poland, yellow on blue in Sweden (the blue is from memory). Portugal's, white on black,
   and Estonia's, red on white, are from memory altogether.
 - **Post boxes** (Wikipedia, "Post box"): red in Portugal, Denmark and Poland, orange in Estonia, yellow in Sweden.
+
+THE UNITED STATES drive on the right, in miles an hour. From the Manual on Uniform Traffic Control Devices, 11th edition, part 3
+and chapters 2B and 2C, read 29 Dec 2026. States add to it, and theirs aren't in here:
+- **Limits:** each State's own, 50 to 75 mph outside towns, and nearly every road is signed: SPEED LIMIT over the number, black on
+  white, 0.61 by 0.76 m, on the driver's own side. Only mapped ones are drawn.
+- **Lines:** yellow between the two ways, white at the edges. Dashes of 10 ft and gaps of 30 (3.05 and 9.14 m), and no longer ones
+  before an unbroken line. That's on the side of those who see less than 450 ft at 25 mph to 1,200 at 70 (137 to 366 m), and on
+  both where neither does, so a winding road has two all the way. Two such stretches less than 400 ft apart are one. A road
+  of four lanes has two all along, and a lane both ways turn from has one and dashes inside it on either side.
+- **Side roads stop.** The manual leaves which ones to an engineer; here every one that isn't mapped with a sign, or at traffic
+  signals, has a STOP sign and a line 0.3 m wide. A yield line is triangles, 0.3 to 0.6 m across and half as deep again.
+- **Posts:** only motorways must have them. Other roads have none here.
+- **Curve boards:** black on yellow, as all its warnings.
+- **Street names:** white on green. **Post boxes:** blue, from memory.
 """
 
 from __future__ import annotations
@@ -144,6 +158,8 @@ class GiveWay:
     triangles: bool = False
     # With `everywhere`: only where the side road is of a lower class. Elsewhere the car from the right goes first.
     lower_only: bool = False
+    # With `everywhere`: those with no sign mapped stop, at a line and a STOP sign we make up (`core.signs`).
+    stop: bool = False
 
 
 @dataclass(frozen=True)
@@ -171,6 +187,9 @@ class LineRules:
     edge: tuple[float, float] = (3.0, 3.0)
     edge_width_m: float = 0.10
     edges_broken: bool = False
+    minor_too: bool = False  # whether the lesser roads with a line have two where nobody may pass (`centre_lines.major`)
+    lanes_twin: bool = False  # whether the line between the two ways has another beside it on a road of three lanes or more
+    least_m: float = 60.0  # two unbroken lines closer than this are joined, and none is under half as long
 
 
 @dataclass(frozen=True)
@@ -182,6 +201,9 @@ class RoadRules:
     post_right: tuple[str, str] = ("post", "reflector_white")
     post_band: tuple[int, int, int] = (20, 20, 20)  # the colour of the band near a "post" face's top
     disc_m: float = 0.0  # across a round speed sign; 0: the limit is a ring on a rectangular board
+    # The words over the number on a limit's board, in place of a ring round it, and the board's width and height.
+    limit_words: tuple[str, ...] = ()
+    limit_board_m: tuple[float, float] = (0.45, 0.6)
     both_sides: bool = False  # whether a new limit's sign stands on the right as well
     posts: bool = True  # whether marker posts stand along a road at all
     post_roads: tuple[str, ...] = ()  # the classes of road they stand along; () for every one
@@ -328,3 +350,14 @@ POLAND = replace(
     post_right=("post", "reflector_white"), post_roads=("motorway", "trunk", "primary", "secondary"),
     centre=replace(SLOVAKIA.centre, slow_to_kmh=75.0, ordinary=((2.0, 4.0), (4.0, 8.0)), warning=((4.0, 2.0), (4.0, 2.0)),
                    lane=((2.0, 4.0), (4.0, 8.0)), solid_from_m=5.8))
+_AMERICAN_SIGHT = ((41.0, 137.0), (49.0, 152.0), (57.0, 168.0), (65.0, 183.0), (73.0, 213.0), (81.0, 244.0), (89.0, 274.0),
+                   (97.0, 305.0), (105.0, 335.0), (999.0, 366.0))
+_AMERICAN_DASHES = ((3.05, 9.14), (3.05, 9.14))
+_BLUE_BOX = (("red", (24, 60, 124)), ("slot", (24, 60, 124)))
+USA = RoadRules(
+    right=True, signs="american", posts=False, mph=True, limit_words=("SPEED", "LIMIT"), limit_board_m=(0.61, 0.76),
+    australian_signs=False, usual=usual_roads.USA, street_names=((0, 98, 62), (246, 246, 242)), street_paints=_BLUE_BOX,
+    centre=LineRules(slow_to_kmh=65.0, ordinary=_AMERICAN_DASHES, warning=_AMERICAN_DASHES, lane=_AMERICAN_DASHES,
+                     warn_m=((999.0, 0.0),), solid_m=_AMERICAN_SIGHT, solid_from_m=4.9, solid_from_kmh=0.0, by_bends=True,
+                     colour="yellow", minor_too=True, lanes_twin=True, least_m=122.0),
+    give_way=GiveWay(0.68, 0.45, 0.2, everywhere=True, triangles=True, stop=True))
