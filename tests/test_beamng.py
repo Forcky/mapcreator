@@ -470,8 +470,8 @@ def test_a_level_ships_the_data_its_notes_tell_of(level, tmp_path):
     text = beamng_level._notes(WorkDir(tmp_path), "Here")
     assert "combined_data.geojson holds the lists" in text and "power.geojson holds" in text and "centreline.geojson holds" in text
     assert "road_guide" not in text and "on-screen app" not in text and "\nalso under the ODbL 1.0.\ncombined_data" in text
-    root = tmp_path / "levels" / "the_block"
-    shutil.copytree(level[0] / "levels" / "the_block", root)
+    root = tmp_path / "out" / "levels" / "the_block"
+    shutil.copytree(level[0], tmp_path / "out", ignore=shutil.ignore_patterns("*.zip"))
     track, = (work.root / "05_track").glob("*/centreline.geojson")
     assert {p.name for p in track.parent.glob("*.geojson")} | {"side_roads.geojson"} == {p.name for p in root.glob("*.geojson")}
     (root / "ATTRIBUTION.txt").write_text(text, encoding="utf-8")
