@@ -4,6 +4,13 @@ England, Wales and Scotland. For now a road there is built from a job file only 
 
 Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **None has been driven in the game yet.**
 
+**Race tracks.** 21 circuits and six hillclimbs are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers them once Britain is on. Until then their job files are in `examples/`.
+
+- Circuits: Silverstone (Grand Prix, International and National), Brands Hatch, Donington Park, Oulton Park, Snetterton, Thruxton, Cadwell Park, Croft, Castle Combe, Goodwood, Knockhill, Lydden Hill, Mallory Park, Anglesey, Pembrey, Rockingham as it was until 2018, Llandow, Three Sisters, Aintree and Darley Moor.
+- Hillclimbs: Shelsley Walsh, Prescott, Harewood, Gurston Down, Loton Park and the Goodwood Festival of Speed's.
+
+They're built and looked at in drawn views, and not yet driven. Laps come from OpenStreetMap and are checked against the lengths in Motorsport UK's yearbook of 2023; most agree within 2%. Few widths are published, so most are an estimate or the gap between the grass OpenStreetMap maps either side.
+
 Northern Ireland isn't in it. Its heights are open, but in no set of tiles the builder can read, and its roads join another country's.
 
 ## What it's built from

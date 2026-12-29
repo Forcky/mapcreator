@@ -124,13 +124,18 @@ def _with(data: dict, ways: list[dict], where: dict[int, tuple[float, float]]) -
 
 def with_lanes(data: dict, tracks: dict, points_xy: np.ndarray, to_xy) -> dict:
     """`data` with the ways of a hillclimb (`venues.HILLCLIMBS`) as raceways, the lanes that lead to its start and on from
-    its finish with it, where the points of a run are all on them (ROAD_CIRCUIT_M); as it is for any other."""
+    its finish with it, where the points of a run are all on them (ROAD_CIRCUIT_M); as it is for any other. A piece that
+    OpenStreetMap hasn't got comes with the venue (`venues.joins`)."""
     everything = [*data["elements"], *tracks.get("elements", [])]
-    for ids in venues.HILLCLIMBS.values():
+    for key, ids in venues.HILLCLIMBS.items():
         ways = {e["id"]: e for e in reversed(everything) if e["type"] == "way" and e["id"] in ids}
         if not ways:
             continue
-        at = {e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
+        joins = venues.joins(key)
+        ways |= {w["way"]: {"type": "way", "id": w["way"], "nodes": [n[0] for n in w["nodes"]],
+                            "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in joins}
+        at = {i: (lon, lat) for w in joins for i, lon, lat in w["nodes"]} | {
+            e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
         lines = [_metres([at[n] for n in w["nodes"]], to_xy) for w in ways.values()]
         road = shapely.MultiLineString([x for x in lines if len(x) > 1])
         if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():

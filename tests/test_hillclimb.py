@@ -123,6 +123,13 @@ def test_the_lanes_to_and_from_a_climb_are_driven_with_it(monkeypatch):
     assert got[WAY] == {"highway": "raceway", "name": "Climb", "oneway": "yes"}
 
 
+def test_a_piece_the_map_hasnt_got_comes_with_the_climb(monkeypatch):
+    """Harewood's last corner: its nodes go on from the climb's end."""
+    monkeypatch.setattr(venues, "joins", lambda key: [{"way": 7, "nodes": [(401, 400, 0), (9001, 400, 90)]}])
+    got = tags([(5, 0), (250, 0), (400, 80)], monkeypatch)
+    assert got[7] == {"highway": "raceway", "surface": "asphalt"}
+
+
 def test_a_road_that_goes_on_past_a_climb_keeps_its_own_roads(monkeypatch):
     assert set(tags([(5, 0), (250, 0), (800, 0)], monkeypatch)) == {ROAD, OTHER}
 

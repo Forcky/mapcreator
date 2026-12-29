@@ -140,6 +140,21 @@ HILLCLIMBS: dict[int, tuple[int, ...]] = {
     1423017738: (1423017734, 1423017738, 1423017742, 1423017739, 1423017740, 1423017733, 1423017741, 1423017736),
     # Noosa, Queensland: Gyndier Drive, closed to cars the rest of the year.
     84983277: (895076722, 84983277, 895076723),
+    # Shelsley Walsh, Worcestershire, England: the paddock's lane, the climb in two pieces, and the loop where cars
+    # turn at its top.
+    306501331: (306501326, 661290386, 306501331, 661290385),
+    # Prescott, Gloucestershire, England: the paddock's lane, the climb, and the road on past its finish.
+    300949284: (300949285, 300949282, 300949284, 6300949284),
+    # Harewood, West Yorkshire, England: the paddock's lane, the climb in fourteen pieces, and its last corner with the
+    # road on from there.
+    186892813: (178402228, 186889916, 186892846, 186892837, 186892830, 186892848, 186892836, 186892825, 186892835,
+                186892847, 186892813, 186892811, 186892833, 186892819, 186892822, 6186892813),
+    # Gurston Down, Wiltshire, England: the farm's lane, and the climb.
+    581020630: (206188745, 581020630),
+    # Loton Park, Shropshire, England: the paddock's lane, and the climb with the road on past its finish.
+    377112802: (852343297, 377112802),
+    # Goodwood House, West Sussex, England: the estate's drives that the Festival of Speed runs on.
+    61093898: (36834888, 61093898),
 }
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
