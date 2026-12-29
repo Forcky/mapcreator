@@ -88,8 +88,10 @@ class Tree:
     data: bytes
 
 
-def tree(settings: Settings | None, name: str) -> Tree:
-    """The Tree FX model `name` (`treefx.model`), with the textures it uses."""
+def tree(settings: Settings | None, name: str, north: bool = False) -> Tree:
+    """The Tree FX model `name` (`treefx.model`), with the textures it uses. `north`: for a track north of the equator, where
+    some are lighter (`treefx.NORTH_BRIGHTNESS`)."""
+    north = north and name in treefx.NORTH_BRIGHTNESS
     model = functools.cache(lambda: treefx.model(name))
 
     def sizes() -> bytes:
@@ -99,7 +101,8 @@ def tree(settings: Settings | None, name: str) -> Tree:
            else treefx.shrub_textures if name in treefx.SHRUBS
            else treefx.street_textures if name in treefx.STREET_MODELS else dict)
     size = json.loads(kept(settings, f"tree_{name}.json", sizes))
-    data = kept(settings, f"tree_{name}.bin", lambda: treefx.model_bin(model(), _tree_textures() | own()))
+    data = kept(settings, f"tree_{name}{'_north' if north else ''}.bin",
+                lambda: treefx.model_bin(model(), _tree_textures() | own(), north))
     return Tree(name, tuple(size["box"]), size["trunk_radius"], data)
 
 

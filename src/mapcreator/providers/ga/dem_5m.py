@@ -254,6 +254,7 @@ class NationalElevation:
         hole = ~np.isfinite(fine)
         if hole.any():
             fine = np.where(hole, coarse, fine)
+        if hole.any() and not getattr(self.coarse, "meets", False):
             fine[hole] += step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
         return fine
 

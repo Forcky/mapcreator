@@ -918,6 +918,10 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  # At 0.5, on darker leaves, it was a third as bright as the moor round it, and at 0.65 half (Snake Pass,
                  # Dec 2026).
                  GORSE_SHRUB: {"BRIGHTNESS": "0.9", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
+# North of the equator the woods' own trees are lighter: at 0.6 they were 21 to 33% as bright as the grass at Snake Pass. At
+# 0.9 they were 36 to 38% there and 66 to 79% on Dartmoor, with no white pixel in full beam (the gaming PC's test, 29 Dec
+# 2026). In Australia and New Zealand they stay as they were judged there.
+NORTH_BRIGHTNESS = dict.fromkeys(("deciduous", "deciduous_small", "oak_tree", "pine", "pine_young", "spruce"), "0.9")
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
 MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2", MANUKA_SHRUB: "0.2"}
@@ -929,7 +933,7 @@ MODEL_LOD_ENDS_M = {TREE_FERN: FERN_LOD_ENDS_M, HEATH_SHRUB: SHRUB_LOD_ENDS_M, G
                     **{name: PLANTED_LOD_ENDS_M for name in PLANTED}}
 
 
-def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:
+def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "", north: bool = False) -> str:
     """The model's settings. LOD distances follow Content Manager's converter: the LODs share ten model heights,
     or `LOD_REACH_M` if that's less (LOD 0 ends 28-90 m out, the last 84-270 m). Past the last, Tree FX draws the
     tree as a baked billboard
@@ -938,7 +942,8 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
     sections = [
         ("BASIC", {"HEIGHT": f"{height:.3f}", "WIDTH": f"{2 * half_w:.3f}", "CACHE_RESOLUTION": "256,512",
                    "VERTICAL_OFFSET": "0"}),
-        ("SHADING", SHADING | MODEL_SHADING.get(model, {})),
+        ("SHADING", SHADING | MODEL_SHADING.get(model, {})
+         | ({"BRIGHTNESS": NORTH_BRIGHTNESS[model]} if north and model in NORTH_BRIGHTNESS else {})),
         ("NORMALS", {"BOOST": "0.9", "SPHERE": MODEL_SPHERE.get(model, "1.0")}),
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": MODEL_SHADOW.get(model, "1.0")}),
@@ -985,8 +990,9 @@ def thinned(xy: np.ndarray, height: np.ndarray, edge_m: np.ndarray, rise: np.nda
     return keep
 
 
-def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
-    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
+def model_bin(model: TreeModel, tex: dict[str, bytes], north: bool = False) -> bytes:
+    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use. `north`: for
+    a track north of the equator (`NORTH_BRIGHTNESS`)."""
     height, half_w = model.box
     used = {f for lod in model.lods for material in lod for f in MATERIALS[material]}
     names = sorted(used & set(tex))
@@ -997,7 +1003,7 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
         def put(name, data):
             z.writestr(zipfile.ZipInfo(name, ZIP_DATE), data, compress_type=zipfile.ZIP_DEFLATED)
 
-        put("tree.ini", tree_ini(height, half_w, meshes, model.name).encode("utf-8"))
+        put("tree.ini", tree_ini(height, half_w, meshes, model.name, north).encode("utf-8"))
         for mesh, lod in zip(meshes, written(model)):
             put(mesh, mesh_file(lod, names, hashes, height, half_w))
         for n in names:

@@ -93,6 +93,7 @@ src/mapcreator/
                britain/: Scotland's newer heights and trees, where the National Grid lies, and what has been surveyed
                mapterhorn, pmtiles: many countries' own 1 m heights, from one set of map tiles
                nrcan/: Canada's 1 m, 2 m and 30 m heights
+               ahn/: the Netherlands' heights, with the gaps over its water filled in
                ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask
                copernicus/: how high snow lies, by place and month (national); 30 m heights of the world
                osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development),
@@ -103,8 +104,9 @@ src/mapcreator/
                new_zealand: `docs/new-zealand.md`
                mapped: a country on open data that covers more than one; britain, cyprus, switzerland, austria, slovenia,
                norway, belgium, luxembourg, slovakia, germany, france, portugal, denmark,
-               sweden, estonia, poland, usa and canada fill it in (`docs/britain.md`, `docs/cyprus.md`,
-               `docs/alps.md`, `docs/europe.md`, `docs/usa.md`, `docs/canada.md`); borders: which country a road is in
+               sweden, estonia, poland, usa, canada and netherlands fill it in (`docs/britain.md`,
+               `docs/cyprus.md`, `docs/alps.md`, `docs/europe.md`, `docs/usa.md`, `docs/canada.md`, `docs/netherlands.md`);
+               borders: which country a road is in
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
                joins, network, network_track: several roads in one track (`docs/joined-roads.md`)
   cli/         `mapcreator build job.json` and per-stage commands

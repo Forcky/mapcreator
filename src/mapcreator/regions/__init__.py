@@ -2141,7 +2141,7 @@ def australia(zone: int) -> Region:
 COUNTRIES = {"new_zealand": True, "britain": False, "cyprus": False, "switzerland": False, "austria": False,
              "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False,
              "germany": False, "france": False, "portugal": False, "denmark": False, "sweden": False, "estonia": False,
-             "poland": False, "usa": False, "canada": False}
+             "poland": False, "usa": False, "canada": False, "netherlands": False}
 
 
 def _abroad(all_of_them: bool = False) -> list[Region]:
