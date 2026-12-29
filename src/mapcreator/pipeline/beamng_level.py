@@ -1367,6 +1367,7 @@ class Mapped:
     ways: list[side_bridges.Way]
     of_route: set[int]  # the points on the ways that a route takes
     theirs: set[int] = field(default_factory=set)  # the ways whose bridges over a route are its track's
+    no_room: set[int] = field(default_factory=set)  # those on bridges that aren't drawn, by their place among the `ways`
 
     @classmethod
     def read(cls, roads: list[OneRoad], settings: Settings, region, grid: ground.Grid) -> Mapped:
@@ -1421,6 +1422,7 @@ class Mapped:
         up = side_bridges.over_roads(found, self.ways, layers, lambda xy: grid.height(z, xy), routed | theirs)
         near = shapely.MultiLineString(near)
         out = [self._clear_of(higher, near, road_z, layers, routed) or self._clear_of(b, near, road_z, layers, routed) for b, higher in zip(found, up)]
+        self.no_room = {i for b, clear in zip(found, out) if clear is None for i in b.ways}
         return [b for b in out if b is not None]
 
     def _clear_of(self, b: side_bridges.Bridge, near, road_z, layers: list[int], routed: set[int]) -> side_bridges.Bridge | None:
@@ -1456,7 +1458,8 @@ class Mapped:
         whose own top is in the heights, from here on. Not beside the routes, whose own ground is as the track has it."""
         up = {i for b in self.bridges(grid, z, roads, over) for i in b.ways}
         down = {i for i, w in enumerate(self.ways) if w.bridge} - up
-        self.ways = [replace(w, bridge=False) if i in down else w for i, w in enumerate(self.ways)]
+        # One that there's no room for is still a bridge to those it meets, or a viaduct came down to the ground where its ramp does.
+        self.ways = [replace(w, bridge=False) if i in down - self.no_room else w for i, w in enumerate(self.ways)]
         region = shapely.box(grid.x0, grid.y0, grid.x0 + grid.side, grid.y0 + grid.side)
         for r in roads:
             half = float(np.max(r.sec["half_left"] + r.sec["half_right"])) / 2

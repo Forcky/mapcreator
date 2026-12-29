@@ -1453,6 +1453,7 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert all(np.hypot(*(drawn - at).T).min() < 5 for at in ((100, 0), (210, -100))) and np.hypot(*(drawn - (180, 0)).T).min() > 30
     z = land.top.copy()  # heights that have a bridge's own top in them: it's levelled as any road on the ground is
     lying = [mapped.beds(grid, z, [road])]
+    assert [mapped.ways[i].bridge for i in mapped.no_room] == [True]  # to what it meets it's a bridge, drawn or not
     x, y = np.meshgrid(grid.x0 + np.arange(grid.size) * grid.cell, grid.y0 + np.arange(grid.size) * grid.cell)
     creek = np.abs(y - (N0 - scene.frame.n0 - 100)) < 9.5
     assert mapped.ways[-2].bridge
