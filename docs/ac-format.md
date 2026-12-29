@@ -836,8 +836,8 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 - **Curve alignment markers** (CAMs: black chevron on yellow, 0.45 x 0.6 m, 1.2 m up, 2 m beyond the edge) go on the outside of a bend whose advisory speed is at least 15 km/h below the speed limit and no more than 60 km/h.
   - Advisory speed is v = sqrt(127 R (e + 0.35)) km/h. The limit is the speed signs' (below): a State road's own zone where one covers, else OSM's `maxspeed`; where neither has one, 80 km/h. Where a zone differs by direction, the higher of the two. (At 100 km/h and with no 60 km/h ceiling, the Esperance Coast Road got 723 CAMs over 20 km.)
   - Three to six per bend, spaced at twice the outside guide post spacing (12-40 m), starting one spacing before the bend and ending one after.
-  - Boards stand back to back, so each direction sees its own chevron.
-  - Each bend of an S-bend is treated on its own.
+  - Boards stand back to back, one on each side of the post, so each direction sees its own chevron with nothing in front of it.
+  - Each bend of an S-bend is treated on its own. Where two bends are closer than the markers before and after them need, each one's stop half a spacing short of the middle between them, so none stands among the other's.
   - **Never on a pram ramp** (Dec 2026): on a kerbed street a marker or a speed sign due on one (`pram_ramps.zone`) moves along to the nearest place clear of it, up to 12 m, or isn't put up. On Christine Avenue, Robina, two had stood in the ramps' yellow pads. The furniture's `off_pram_ramps` counts them.
   - None on unsealed road. A bend partly on gravel counts only by its sealed part: that must qualify on its own (tight, and at least 15 m long), and any of its markers whose place falls on the gravel, such as the one after the bend, isn't put up.
 - **On gravel** there are no guide posts and no CAMs (the maintainer's decision), and speed signs go up as mapped.
