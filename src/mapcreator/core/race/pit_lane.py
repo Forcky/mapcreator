@@ -47,6 +47,7 @@ OLD = re.compile(r"\b(old|former|disused|closed)\b", re.IGNORECASE)
 BIKES = re.compile(r"\b(motor ?cycles?|motor ?bikes?|bikes?)\b", re.IGNORECASE)
 GAP_M = 1.0  # two ways' ends this near each other meet
 MEETS_M = 5.0  # and a lane's end this near the circuit is on it: smoothing moves the circuit a metre or so off OSM's nodes
+ANOTHERS_M = 60.0  # a lane with neither end this near the circuit is another one's: a kart track lies beside many a circuit
 PIECES_MAX = 8  # in one way through the pits
 
 FAST_M = 4.5  # the fast lane, entry and exit: FIM's Standards for Circuits 2024 give a fast lane 3.5 to 5 m
@@ -181,7 +182,8 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
     """The way through the pits, turned the way the circuit runs beside it: the line along `ways`, joined where they
     share a point and never against a one-way piece, from the circuit back to the circuit. Of several (a second pit
     lane, an exit for motorcycles alone) the one the start line is beside, then the cars', then the longest. None where
-    the ways don't make one line and none of them comes back to the circuit."""
+    the ways don't make one line and none of them comes back to the circuit, or where it's the pit lane of a circuit
+    beside this one (`ANOTHERS_M`)."""
     route = Line(loop_xy)
     pieces = _pieces(ways, route)
     if not pieces:
@@ -207,6 +209,8 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
         if (route.way[np.clip(at.astype(int), 0, len(route.t) - 1)] * line.way[i]).sum() < 0:
             xy = xy[::-1]
         (a, b), off = route.locate(*xy[[0, -1]].T)
+        if np.abs(off).min() > ANOTHERS_M:
+            continue
         ends = int((np.abs(off) <= MEETS_M).sum())
         beside = start_m is not None and (start_m - a) % route.length <= (b - a) % route.length
         score = (ends, beside, -sum(p[1] for p in path), round(line.length, 1), xy.tolist())

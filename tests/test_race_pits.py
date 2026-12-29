@@ -100,6 +100,16 @@ def test_of_two_pit_lanes_the_one_beside_the_start_line_is_built():
     assert ends(pit_lane.through([LANE, north], ctx.xy, at))[0] == (40.0, 0.0)
 
 
+def test_the_pit_lane_of_the_circuit_next_door_isnt_this_ones():
+    """The kart tracks at Teretonga Park and Hampton Downs were given the car circuit's, and Victor Harbor a street of today's
+    that's called Pit Lane, 90 m off its lap: none of them passed its checks."""
+    ctx = track()
+    beside = way(15, [(40, -90), (80, -110), (320, -110), (360, -90)], highway="raceway", name="Pit lane", oneway="yes")
+    assert pit_lane.through([beside], ctx.xy) is None
+    assert pit_lane.lane(venue(ways=[beside]), ctx) is None
+    assert ends(pit_lane.through([LANE, beside], ctx.xy)) == [(40.0, 0.0), (360.0, 0.0)]
+
+
 def test_a_lane_that_begins_on_another_circuit_starts_where_it_meets_this_one():
     xy = [(20, 15), (40, 0), (80, -20), (320, -20), (360, 0)]
     got = pit_lane.through([way(1, xy, highway="raceway", oneway="yes")], track().xy, start_m=0.0)
