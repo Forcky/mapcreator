@@ -132,6 +132,20 @@ and chapters 2B and 2C, read 29 Dec 2026. States add to it, and theirs aren't in
 - **Posts:** only motorways must have them. Other roads have none here.
 - **Curve boards:** black on yellow, as all its warnings.
 - **Street names:** white on green. **Post boxes:** blue, from memory.
+
+CANADA drives on the right, in kilometres an hour. Each province has a manual of its own, all close to a national one that's sold.
+From Ontario's (book 11), Alberta's (its pavement marking guide of 2003 and its design guide, table B-2-5a) and Québec's
+("Manuel technique de marquage routier"), read 29 Dec 2026:
+- **Limits:** 50 km/h in towns, 80 outside, 90 in Manitoba and Québec. MAXIMUM over the number, black on white, 0.6 by 0.75 m, from
+  memory. Only mapped ones are drawn.
+- **Lines** as in the United States, but with dashes of 3 m and gaps of 6. One is unbroken where drivers see less than 240 m at
+  70 km/h to 475 from 100; for less than 70 it's the United States' figure. Two such stretches less than 100 m apart are one.
+  Which roads have a centre line goes by traffic: from 5 to 6 m in Ontario if they're busy, from 6 in British Columbia and
+  from 7 in Alberta's counties. Here it's 5.9.
+- **Québec's** lines are 12 cm wide, not 10. Drivers must see 350 m at 90 km/h there (from one road's study).
+- **Side roads stop,** by the same guess. **Posts:** none.
+- **Curve boards:** black on yellow, and white on red in Québec.
+- **Street names:** white on green, by eye.
 """
 
 from __future__ import annotations
@@ -363,3 +377,14 @@ USA = RoadRules(
                      warn_m=((999.0, 0.0),), solid_m=_AMERICAN_SIGHT, solid_from_m=4.9, solid_from_kmh=0.0, by_bends=True,
                      colour="yellow", minor_too=True, lanes_twin=True, least_m=122.0),
     give_way=GiveWay(0.68, 0.45, 0.2, everywhere=True, triangles=True, stop=True))
+
+_CANADIAN_SIGHT = (*((v, far) for v, far in _AMERICAN_SIGHT if v < 70.0), (71.0, 240.0), (81.0, 275.0), (91.0, 330.0), (999.0, 475.0))
+_CANADIAN_DASHES = ((3.0, 6.0), (3.0, 6.0))
+CANADA = replace(
+    USA, signs="canadian", mph=False, limit_words=("MAXIMUM",), limit_board_m=(0.6, 0.75), usual=usual_roads.CANADA, street_paints=(),
+    centre=replace(USA.centre, ordinary=_CANADIAN_DASHES, warning=_CANADIAN_DASHES, lane=_CANADIAN_DASHES, solid_m=_CANADIAN_SIGHT,
+                   solid_from_m=5.9, least_m=100.0))
+QUEBEC = replace(
+    CANADA, signs="quebec", chevron=((196, 24, 32), (246, 246, 242)), bus_words=(), usual=usual_roads.QUEBEC,
+    centre=replace(CANADA.centre, solid_m=tuple((v, 350.0 if v == 91.0 else far) for v, far in _CANADIAN_SIGHT), width_m=0.12,
+                   apart_m=0.12, edge_width_m=0.12))
