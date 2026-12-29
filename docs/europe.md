@@ -24,7 +24,7 @@ Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A ro
 
 ## Race tracks
 
-Thirty-nine are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+Fifty-three are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
 
 | | |
 |---|---|
@@ -34,10 +34,17 @@ Thirty-nine are in the catalogue by name (`providers/venues/catalogue.py`, `docs
 | Slovakia | Slovakia Ring (5.93 km) |
 | Germany | The Nürburgring's Grand Prix circuit (5.12 km, and its sprint circuit), the Nordschleife (20.78 km) and the 24 hours' lap over both (25.35 km), the Hockenheimring (4.57 km, with its short and national circuits), the Sachsenring (3.66 km), the Lausitzring (4.60 km) and its oval (3.25 km), Oschersleben (3.67 km), Bilster Berg (4.19 km), the Norisring (2.25 km), Schleiz's Dreieck (3.82 km) and Wackersdorf's kart track (1.20 km) |
 | France | Le Mans' 24 hours' circuit (13.63 km) and the Bugatti circuit (4.17 km), Paul Ricard (5.77 km, its short circuit, and the lap with the chicane on the Mistral straight, 5.86 km), Magny-Cours (4.46 km), Dijon-Prenois (3.73 km, and its short circuit), Pau's streets (2.80 km), Nogaro (3.52 km), Lédenon (3.15 km), the Val de Vienne (3.79 km), Albi (3.57 km), Charade (3.95 km), Croix-en-Ternois (1.81 km), Carole (2.07 km), the Anneau du Rhin (3.49 km), Pau-Arnos (2.97 km) and Folembray (2.03 km) |
+| Portugal | Portimão (4.64 km, and the lap with the chicane), Estoril (4.19 km, and the lap round the Tanque corner) and Vila Real's streets (4.76 km) |
+| Denmark | Jyllandsringen (2.27 km, and the short lap) and Ring Djursland (1.74 km) |
+| Sweden | Anderstorp (4.03 km), Mantorp Park (3.11 km), Karlskoga's Gelleråsen (2.35 km), Ring Knutstorp (2.07 km), Kinnekulle Ring (2.06 km) and Falkenberg (1.84 km) |
+| Estonia | Audru's Porsche Ring (3.17 km) |
+| Poland | Tor Poznań (4.09 km) and Silesia Ring (3.65 km) |
 
 The satellite land cover takes the dark asphalt of a paddock for water, and Arctic Circle's was a pond. So within 150 m of a race track's pit lane and pit buildings there's only the water that OpenStreetMap maps.
 
-Left out so far: Montlhéry (its banking leans up to 52°, and which way its laps go isn't settled), Haute Saintonge (nothing found says where its start line is), the Nürburgring's 24.36 km lap, Bilster Berg's two loops and Magny-Cours' club circuit, and the old laps on public roads at Reims, Rouen and Solitude.
+Left out so far: Montlhéry (its banking leans up to 52°, and which way its laps go isn't settled), Haute Saintonge (nothing found says where its start line is), the Nürburgring's 24.36 km lap, Bilster Berg's two loops and Magny-Cours' club circuit, and the old laps on public roads at Reims, Rouen and Solitude. Denmark's Padborg Park stands where the survey has no heights. Sturup's lap is 7% short of the published one, nothing found says where the Gotland Ring starts or which way it goes, and Kielce, Modlin, Jastrząb, Słomczyn and Toruń are practice grounds, or partly on a main road.
+
+Where OpenStreetMap doesn't say which way a lap goes, a race's regulations do (Audru, Tor Poznań), or the bends are matched to a description of the lap (Kinnekulle, Knutstorp).
 
 ## Their rules of the road
 
