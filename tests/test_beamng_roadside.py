@@ -38,7 +38,7 @@ def test_a_map_is_asked_for_squares_the_nearest_first_that_hold_all_that_s_besid
 def land(size=1024, cell=4.0):
     grid = ground.Grid(-1000.0, -1500.0, cell, size)
     x, _ = grid.points()
-    names = ["terrain", "terrain_canopy", "terrain_forest", "terrain_street"]
+    names = ["terrain", "terrain_canopy", "terrain_forest", "terrain_mown"]
     # Forest on the route's one side and open ground on its other; further out trees, then a town.
     layers = np.where(x < 0, 2, np.where(x < 700, 0, np.where(x < 1000, 1, 3)))
     return grid, layers.astype(np.uint8), names

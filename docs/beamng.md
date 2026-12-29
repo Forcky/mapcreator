@@ -26,7 +26,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Part | In the level |
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
-| Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
+| Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
 | Fences, wires, bins | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
@@ -41,6 +41,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
+| Guard rails, wire ropes | Drawn as the ordinary track's, and felt as one smooth face from the ground to a little over the beam (`core/beamng/guard_rails.py`), so that a car slides along it. As it's drawn, a bumper went under the beam and caught on the posts, and three cars out of three stopped dead there (Snake Pass) †. A concrete barrier is felt as it's drawn. |
 | Traffic lights' poles, shelters, parked cars | They stop a car, by the ordinary track's own invisible shapes, and so do gates, goal posts and signs too wide or too tall to fall. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |
@@ -359,6 +360,8 @@ how the game's own levels do it.
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
+- **Towns past the track's own ground** are lawn between the houses, with no tufts in it, and their streets are the side roads. The
+  far ground knows only that a place is built up, and that was asphalt here from house to house †.
 - **Bends between side roads.** A `DecalRoad`'s picture ends square, so two that go on from each other at a bend leave a wedge of
   grass at its outside. A short third one goes round it (`_corners_filled`), with a `drivability` under 0, which keeps it off the
   traffic's map †.
@@ -372,6 +375,10 @@ how the game's own levels do it.
     another, and not beside the route or a bridge, which keep their heights.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
+  - What's laid stays as it is, and so does the ground's own edge there. The road's ground comes to its level within a metre of it.
+    That was 6 m, and a car fell into a hole 0.9 m deep on the low side of an opening's end (Turnip Fields Road, Tasmania) †. A road
+    that leaves a street at a narrow angle lies about as high as the street does while the two are side by side, and comes to the
+    ground's own height from there: one leaned 38 % along the street's bank.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
@@ -381,10 +388,13 @@ how the game's own levels do it.
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
 - **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
   one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
-  roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted along its middle
+  roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle
   half, unknown to the traffic. It has the smaller `renderPriority`: the documentation says that roads are drawn in descending order
-  of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. On a side road's own bridge they're thin
-  shapes just over it.
+  of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. In the game a line with 2 lies on asphalt
+  with 10, and one with 20 is gone. On a side road's own bridge they're thin shapes just over it.
+- **A `DecalRoad`'s picture and material.** Its picture goes along the road from its top to its bottom, not from side to side, as the
+  game showed: turned the other way, edge lines were half metre dashes. Its material (`formats.LAID`) is blended, with its depth
+  written, as the game's own roads' are †. Solid asphalt tore the lines on it wherever the ground is bumpy.
 - **Houses and trees further out** (`core/beamng/roadside.py`, `pipeline/beamng_roadside.py`). An ordinary track has them as far as 600 m
   from the road, and most side roads go on past that: 130 of 158 km round Fern Tree. So along the side roads as far as 1.5 km from the
   road there are houses within 60 m of them, from the maps the track has its own from and drawn as those are, and trees within 45 m.

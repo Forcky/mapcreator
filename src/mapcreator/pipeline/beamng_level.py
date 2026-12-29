@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -59,6 +59,7 @@ NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGS
             "KS_START_LIGHT")
 # What stops a car at those of them that would: the ordinary track's invisible boxes and posts. `1WALL_SIGN` is signals too.
 POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SPORTS", "1WALL_PLAYGROUND", "1WALL_PARKED", "1WALL_MARSHAL")
+GUARD = "1WALL_RAIL"  # and at a guard rail (`core.beamng.guard_rails`)
 # What falls over when a car reaches it, but for the wide and the tall of it (`core.beamng.loose`).
 LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
@@ -74,7 +75,8 @@ SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come 
 UNDER, UNDER_LOOSE, UNDER_SEAL, UNDER_GRAVEL, UNDER_WATER = (
     "under_road", "under_road_gravel", "under_side_road", "under_side_road_gravel", "under_water")
 FEELS = {UNDER: "ASPHALT", UNDER_LOOSE: "GRAVEL", UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL", UNDER_WATER: "DIRT"}
-MOWN = "_mown"  # what a material's name ends with beside a side road: the same ground with no grass, whose tufts would reach over it
+MOWN = "_mown"  # in a material's name: the same ground with no grass, as it is beside a side road, whose tufts would reach over it
+YARDS = roadside.YARDS  # the ground between a town's houses past the track's own, mown too: its streets are the side roads
 SOFT_MODELS = ("GRASS", "DIRT", "SAND", "SNOW")  # what such a road is painted over: the rest is paved
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal", "ASPHALT"), ("paddock_concrete", "CONCRETE"),
@@ -146,6 +148,7 @@ BUS_M = 13.0  # a bus stands at least this far from the road's end
 LINE_PIECE_M, LINE_PICTURE_M, LINE_UP_M = 0.4, 2.0, 0.015  # in pieces that follow the road, how long its picture is, and how far over the road
 PAINT_OFF_M = 0.3  # it stops this far inside the road's edge
 STANDS_M = 1.0  # what's no further than this over the ground or under it stands on it
+FAR_OFF_M = 1e6  # a height a post, so no infinity
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -646,7 +649,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
         ponds, data, lakes = with_lakes(ground.filled(np.where(np.isfinite(data), data, built)).astype(np.float32), ponds)
         top = z = ground.heights(grid, data, built, laid, ponds)
         if side_of is not None:
-            top = z = _levelled(grid, z, side_of(z), np.isfinite(laid) | np.isfinite(ponds) | holes, [scene, far])
+            top = z = _levelled(grid, z, side_of(z), np.isfinite(laid) | np.isfinite(ponds) | holes, [scene, far], laid=laid_on)
         z = ground.sunk(grid, z, laid_on, np.full(len(laid_on), ground.UNDER_M[0] / 2), holes)
     else:
         flat = ground.under_decks(laid, built)
@@ -674,10 +677,10 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
 
     # What it's covered in: our ground's classes, and past them the far ground's.
     like = {far_ground.OPEN: far.materials[far_ground.OPEN].texture if far_ground.OPEN in far.materials else "",
-            far_ground.TREES: "ground_canopy", far_ground.TOWN: "ground_street", far_ground.WATER: "ground_wet"}
+            far_ground.TREES: "ground_canopy", far_ground.WATER: "ground_wet"}
     by_texture = {m.texture: m.name for m in scene.materials.values() if m.name in grass.BY_MATERIAL}
-    wide = [(m, m.material) for m in own] + [(m, by_texture.get(like.get(m.material, ""), "terrain")) for m in far.meshes
-                                             if m.name.startswith(FAR)]
+    wide = [(m, m.material) for m in own] + [
+        (m, YARDS if m.material == far_ground.TOWN else by_texture.get(like.get(m.material, ""), "terrain")) for m in far.meshes if m.name.startswith(FAR)]
     names = sorted({name for _, name in wide})
     # The track's own ground wins over the far ground where they meet: rasterised last.
     layers = np.full((grid.size, grid.size), 255, np.uint8)
@@ -722,7 +725,7 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
     """The heights with a level bed under each side road, but at the posts that stay as they are (`still`). What stands beside one
     in the `scenes`, such as a fence or a power pole, goes down with the ground it stood on. The track's `own` ground over the
     terrain is levelled as that is, but where it meets something `laid`."""
-    free = np.clip(ndimage.distance_transform_edt(~still, sampling=grid.cell) / beds.FREE_M, 0, 1) if still.any() else np.ones(z.shape)
+    apart = ndimage.distance_transform_edt(~still, sampling=grid.cell) if still.any() else np.full(z.shape, FAR_OFF_M)
     reach = float(side.half.max(initial=0)) + grid.cell + beds.REACH_M
     near = np.zeros(z.shape, bool)
     at = np.round((side.xy - (grid.x0, grid.y0)) / grid.cell).astype(int)
@@ -731,18 +734,24 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
     row, column = np.nonzero(ndimage.distance_transform_edt(~near, sampling=grid.cell) < reach + grid.cell if near.any() else near)
     points = np.column_stack([grid.x0 + column * grid.cell, grid.y0 + row * grid.cell, z[row, column]])
     out = z.copy()
-    out[row, column] = side.standing(lambda xy: grid.height(z, xy), lambda xy: grid.height(free, xy)).levelled(points, free[row, column], grid.cell)
+    beside = None
+    if laid is not None and len(laid):  # as much of it as the side roads come near
+        about = np.zeros(z.shape, bool)
+        about[row, column] = True
+        i, j = (np.round((laid[..., a] - o) / grid.cell).astype(int).clip(0, grid.size - 1) for a, o in ((1, grid.y0), (0, grid.x0)))
+        beside = beds.Laid(laid[about[i, j].any(axis=1)])
+    side.standing(lambda xy: grid.height(z, xy), lambda xy: grid.height(apart, xy), beside)
+    out[row, column] = side.levelled(points, apart[row, column], grid.cell)
     down = np.minimum(out - z, 0)
     for m in (m for s in scenes for m in s.meshes if len(m.positions) and not _laid(m) and not _own(m) and not m.name.startswith((*WIDE, "WATER", "RAILWAY"))):
         at = from_ac(m.positions)
         less = np.where(np.abs(at[:, 2] - grid.height(z, at)) < STANDS_M, grid.height(down, at), 0) * grid.inside(at)
         if less.any():
             m.positions = m.positions + np.column_stack([np.zeros(len(less)), less, np.zeros(len(less))]).astype(m.positions.dtype)
-    meets = cKDTree(np.unique(np.round(laid[:, :, :2].reshape(-1, 2), 2), axis=0)) if own and laid is not None and len(laid) else None
-    for m in own if meets is not None else ():
+    for m in own if beside is not None else ():
         at = from_ac(m.positions)
-        clear = np.clip((meets.query(at[:, :2], workers=cpus.count())[0] - TOUCHES_M) / beds.FREE_M, 0, 1)
-        up = side.levelled(at, np.minimum(clear, grid.height(free, at)) * grid.inside(at), grid.cell) - at[:, 2]
+        clear = np.maximum(beside.nearest(at[:, :2], beds.FREE_M)[0] - TOUCHES_M, 0)
+        up = side.levelled(at, np.where(grid.inside(at), np.minimum(clear, grid.height(apart, at)), 0), grid.cell) - at[:, 2]
         if up.any():
             m.positions = m.positions + np.column_stack([np.zeros(len(up)), up, np.zeros(len(up))]).astype(m.positions.dtype)
     return out
@@ -768,7 +777,7 @@ def _snow_on(at: seasons.Look, grid: ground.Grid, z: np.ndarray, layers: np.ndar
         state, these = seasons.states(at, x[0], y[:, 0], z[rows], steep), layers[rows]
         was = these.copy()
         for k, s in np.unique(np.stack([was[state > 0], state[state > 0]]), axis=1).T:
-            if k < plain and seasons.shows(names[k], s):
+            if k < plain and seasons.shows(_source(names[k])[0], s):
                 called = f"{names[k]}{_snowy(s)}"
                 if called not in names:
                     names.append(called)
@@ -789,7 +798,7 @@ def _layer(level: Level, name: str) -> str:
 
 def _source(layer: str) -> tuple[str, int]:
     """Which of our ground's materials a layer of the terrain looks like, and the state of the snow on it."""
-    layer = layer.removesuffix(MOWN)
+    layer = layer.replace(MOWN, "")
     plain = snow.base(layer)
     looks = "terrain_bare" if plain == UNDER_WATER else "terrain" if plain in FEELS else plain
     return looks, int(layer.rpartition(snow.SUFFIX)[2]) if plain != layer else snow.BARE
@@ -819,10 +828,11 @@ def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.L
     made = {m.get("internalName"): m for m in level.materials.get("art/terrains", {}).values()}
     for k in np.unique(layers[beside & (layers < len(names))]):
         if _tufts(look, names[k]):
-            now[beside & (layers == k)] = len(names)
-            names.append(names[k] + MOWN)
-            called.append(called[k] + MOWN)
-            level.material("art/terrains", formats.terrain_material_as(made[called[k]], called[-1]))
+            if (bare := names[k] + MOWN) not in names:  # a town's yards are that already
+                names.append(bare)
+                called.append(called[k] + MOWN)
+                level.material("art/terrains", formats.terrain_material_as(made[called[k]], called[-1]))
+            now[beside & (layers == k)] = names.index(bare)
     now = np.where((found < 255) & soft[layers], found, now).astype(np.uint8)
     _put_terrain(level, stored, now, called)
     return now
@@ -971,7 +981,7 @@ def grass_atlas(look: grass.Look) -> str:
 def _tufts(look: grass.Look, layer: str) -> grass.GroundClass | None:
     """The class of a layer of the terrain that grass grows on, or None."""
     ground_class = grass.BY_MATERIAL.get(snow.base(layer))
-    bare = layer.endswith((_snowy(snow.FULL), MOWN)) or ground_class is None or look.config(ground_class)[0] is None
+    bare = layer.endswith(_snowy(snow.FULL)) or MOWN in layer or ground_class is None or look.config(ground_class)[0] is None
     return None if bare else ground_class
 
 
@@ -1325,10 +1335,9 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
         f"{level.name}_unseen", level.picture("unseen", Image.new("RGB", (16, 16), (128, 128, 128)), folder),
         opacity=level.picture("unseen_o", clear, folder, "data"), alpha_ref=255, blend=True))
     seal = level.material(folder, formats.material(
-        f"{level.name}_side_road", level.picture("side_road", _drawn("asphalt"), folder), roughness=0.9))
+        f"{level.name}_side_road", level.picture("side_road", _drawn("asphalt"), folder), roughness=0.9) | formats.LAID)
     loose = level.material(folder, formats.material(
-        f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow").transpose(
-            Image.Transpose.ROTATE_90), folder), roughness=0.95))
+        f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow"), folder), roughness=0.95) | formats.LAID)
     routes, joins, out = [shapely.LineString(r.route.xy) for r in roads], [[] for _ in roads], []
     lonlat = region.to_lonlat()
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
@@ -1465,22 +1474,22 @@ def _strip(line: np.ndarray, along: np.ndarray, how: side_lines.Paint, top: Call
     sides, n = [side_lines.beside(line[:, :2], d) for d in (how.width, -how.width)], len(line)
     pos = np.concatenate([np.column_stack([xy, np.where(np.isfinite(z := top(xy)), z, line[:, 2]) + LINE_UP_M]) for xy in sides])
     a = np.arange(n - 1)
-    return formats.Part(paint, pos, np.tile([0.0, 0.0, 1.0], (2 * n, 1)), np.column_stack([np.tile(along / (how.mark + how.gap), 2), np.repeat([0.0, 1.0], n)]),
+    return formats.Part(paint, pos, np.tile([0.0, 0.0, 1.0], (2 * n, 1)), np.column_stack([np.repeat([0.0, 1.0], n), np.tile(along / (how.mark + how.gap), 2)]),
                         np.concatenate([np.column_stack([a, a + n, a + 1]), np.column_stack([a + 1, a + n, a + n + 1])]))
 
 
 def _line(level: Level, how: side_lines.Paint) -> str:
-    """The material of a painted line: a mark and a gap along its picture, whose middle half is painted across."""
+    """The material of a painted line: a mark and a gap down its picture, whose middle half is painted."""
     name = f"side_line_{'yellow' if how.colour else 'white'}_{how.mark:g}_{how.gap:g}".replace(".", "p")
     if (known := f"{level.name}_{name}") in level.materials.get("art/road", {}):
         return known
     colour = _in_the_sun(Image.new("RGB", (16, 16), lane_marks.PAINT_YELLOW if how.colour else lane_marks.PAINT_WHITE))
-    paint = np.zeros((16, 256), np.uint8)
-    paint[4:12, :round(256 * how.mark / (how.mark + how.gap))] = LINE_CLEAR
+    paint = np.zeros((256, 16), np.uint8)
+    paint[:round(256 * how.mark / (how.mark + how.gap)), 4:12] = LINE_CLEAR
     return level.material("art/road", formats.material(
         known, level.picture(f"side_line_{'yellow' if how.colour else 'white'}", colour, "art/road"),
-        opacity=level.picture(f"{name}_o", Image.fromarray(paint), "art/road", "data"), roughness=0.6, blend=True)
-        | {"translucentZWrite": True, "castShadows": False})
+        opacity=level.picture(f"{name}_o", Image.fromarray(paint), "art/road", "data"), roughness=0.6)
+        | formats.LAID | {"castShadows": False})
 
 
 # -- where a player starts, and the sky ----------------------------------------------------
@@ -2159,6 +2168,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         if joined:
             beamng_network.share_out(roads, joined)
         scene, far = (_as_one([getattr(r, which) for r in roads]) for which in ("scene", "far"))
+        scene.materials.setdefault("terrain", Material("terrain", first.look.texture(grass.BY_MATERIAL["terrain"])))  # what a town's yards are
         grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
         level.across = (grid.size - 1) * grid.cell
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
@@ -2193,9 +2203,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             lists[combined.FILE] = both.read_bytes()
 
         lamps = [lamp for r in roads for lamp in beamng_track.lamps(r.added)]
-        solid, bare, small, marks, wide, ponds, falls = [], [], [], [], [], [], []
+        solid, bare, small, marks, wide, ponds, falls, rails = [], [], [], [], [], [], [], []
         posts = [p for r in roads for x in (r.scene, r.far, *r.extras) for m in x.meshes
                  if m.name.startswith(POSTS) and len(m.triangles) and (p := left(_part(m, ""), m)) is not None]
+        guards = {m.name: guard_rails.face(_part(m, "")) for r in roads for x in (r.scene, r.far) for m in x.meshes
+                  if m.name.startswith(GUARD) and len(m.triangles)}
         for r, s, its in (*((r, s, its) for r in roads for s, its in r.drawn()), (first, bridges, bridges.meshes), (first, opened, opened.meshes),
                           (first, beside.scene, beside.scene.meshes)):
             for m in its:
@@ -2216,6 +2228,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     for part, kind in ((off, solid), (on, marks)):
                         if part is not None:
                             kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
+                elif f"1WALL_{m.name}" in guards and m.material == guard_rails.MATERIAL:
+                    rails.append((_lying(level, s, _part(m, ""), s.materials[m.material], m.name), guards[f"1WALL_{m.name}"]))
                 elif not m.name.startswith(LEFT_OUT) and (part := left(_part(m, ""), m)) is not None:
                     of_verge = s is r.scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else falls if LOOSE.match(m.name) else small if m.name.startswith(NOT_FELT) or any(s is e for e in r.extras) else solid
@@ -2235,6 +2249,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
+                  + _statics(level, "rails", [p for seen, _ in rails for p in seen], felt=False, px=SOLID_PX, posts=[face for _, face in rails])
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
     if fallen:
         level.objects(loose.GROUP, _loose(level, fallen, kinds))

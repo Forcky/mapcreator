@@ -23,7 +23,8 @@ from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, road_app, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, openings, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core import roadside as roadside_core
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
@@ -560,7 +561,7 @@ def test_the_ordinary_track_s_posts_stop_a_car_and_its_walls_don_t():
     solid = [f"1WALL_{p}" for p in (signs.MESH_PREFIX, "SIGN_BOARD", "SIGNAL", "BUSSTOP", parking.MESH_PREFIX, gates.PREFIX, "MARSHAL")]
     solid += [sports_grounds.COLLIDER_MESH, playgrounds.COLLIDER_MESH, car_parks.COLLIDER_MESH]
     assert all(f"{name}_000".startswith(beamng_level.POSTS) for name in solid)
-    # A closed side road is open here, a tree has its own trunk, and the rest are felt as they're drawn.
+    # A closed side road is open here, a tree has its own trunk, a guard rail a solid of its own, and the rest are felt as they're drawn.
     for name in ("CLOSURE", "POLICE", "END_START", "BANK", "TRUNK", "RAIL_L", "BRIDGE", "BUILDINGS", "FENCE", "TUNNEL"):
         assert not f"1WALL_{name}_000".startswith(beamng_level.POSTS)
 
@@ -710,11 +711,60 @@ def test_a_level_does_without_height_data_past_the_track_s_own_ground(level):
     assert np.abs(land.z - before)[near].mean() < 0.5  # the same beside the road
 
 
+def test_a_town_past_the_track_s_own_ground_is_yards_and_not_asphalt(level):
+    """It was all one grey street between the houses, whose streets are drawn as side roads."""
+    class Flat:
+        resolution_m = 5.0
+
+        def load_corridor(self, xy, reach_m):
+            pass
+
+        def sample(self, x, y):
+            return np.zeros(np.shape(x))
+
+    work = level[2]
+    scene, grid = Scene.load(work.root / "04_mesh"), land_of(level[0] / "levels" / "the_block")[0]
+    x0, y0, side = grid.x0, grid.y0, grid.side
+    town = Mesh("FARGROUND_0", far_ground.TOWN, np.array([[x0, 0, -y0], [x0 + side, 0, -y0], [x0, 0, -y0 - side]], np.float32),
+                np.tile([0, 1, 0], (3, 1)).astype(np.float32), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    made = beamng_level.Level("town", level[0] / "town")
+    land = beamng_level._terrain(made, grid, Flat(), scene, Scene(scene.frame, [town]))
+    k = land.names.index(beamng_level.YARDS)
+    own, there = (np.isfinite(ground.rasterise(grid, beamng_level._corners(some))[0]) for some in ([m for m in scene.meshes if beamng_level._own(m)], [town]))
+    assert (land.beside[there & ~own] == k).all() and (land.beside[own] != k).all() and (there & ~own).any()
+    assert beamng_level._feels(land.names[k]) == "GRASS"
+    at = np.array([[x0 + 4, y0 + 4], [x0 + 4, y0 + side / 2], [x0 + side - 4, y0 + side / 2]])
+    road = beamng_level._decal_road(made, "road_1_0", at, np.zeros(3), 6.0, "side_road", 1.0)
+    beamng_level._under_side_roads(made, land, [road], grass.TASMANIA)
+    assert len(set(land.names)) == len(land.names)  # where a street is beside a paddock too, there's one layer of short grass
+    assert beamng_level._tufts(grass.TASMANIA, beamng_level.YARDS) is None is not beamng_level._tufts(grass.TASMANIA, "terrain")
+    for name in (beamng_level.YARDS, "terrain_snow2_mown", "terrain_mown_snow2"):  # beside a side road, and under snow
+        assert beamng_level._source(name)[0] == "terrain" and beamng_level._tufts(grass.TASMANIA, name) is None
+
+
 def test_marks_on_the_road_are_drawn_and_never_felt(level):
     root, scene = level[0] / "levels" / "the_block", Scene.load(level[2].root / "04_mesh")
     assert any(m.name.startswith(beamng_level.MARKS) for m in scene.meshes)
     marks = [o for o in check.objects(root) if o["class"] == "TSStatic" and o["name"].startswith("marks")]
     assert marks and all(o["collisionType"] == "None" for o in marks)
+
+
+def test_a_guard_rail_is_felt_as_one_smooth_face_from_the_ground_up():
+    """Round a bend, on a road that climbs: a closed solid, thicker than the posts that stand out of the beam."""
+    turn = np.linspace(0, 1.2, 25)
+    line, base = np.column_stack([40 * np.sin(turn), 40 * np.cos(turn)]), 3 * turn
+    frame = LocalFrame(0, 0, 0)
+    wall, seen = roadside_core._collider("1WALL_RAIL_L000", line, base, frame), roadside_core._rail_visual("RAIL_L000", line, base, frame)
+    solid = guard_rails.face(beamng_level._part(wall, ""))
+    corner = solid.pos[solid.tri]
+    assert len(np.unique(np.sort(solid.tri[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)) * 2 == 3 * len(solid.tri)  # no gap in it
+    volume = np.einsum("ij,ij->i", corner[:, 0], np.cross(corner[:, 1], corner[:, 2])).sum() / 6  # more than none: it faces outwards
+    assert volume == pytest.approx(shapely.LineString(line).length * 2 * guard_rails.HALF_M * guard_rails.HIGH_M, rel=0.02)
+    posts, rail = from_ac(seen.positions), shapely.LineString(line)
+    assert max(rail.distance(shapely.Point(p)) for p in posts[:, :2]) < guard_rails.HALF_M
+    top = np.interp(np.arctan2(*solid.pos[:, :2].T), turn, base)
+    assert (solid.pos[:, 2] - top).max() == pytest.approx(0.85, abs=0.02) and 0.75 < 0.85  # a little over the beam's top
+    assert (solid.pos[:, 2] - top).min() == pytest.approx(-0.3, abs=0.02)
 
 
 def test_what_s_laid_on_the_ground_is_known_by_its_name():
@@ -1135,16 +1185,48 @@ def test_a_side_road_along_a_hillside_is_level_across():
     side = beds.Beds.of([(np.array([[0.0, 0], [100, 0]]), 6.0)]).standing(hill)
     at = np.array([[50.3, y] for y in np.arange(-16, 16.5)])
     before = hill(at)
-    after = side.levelled(np.column_stack([at, before]), np.ones(len(at)), 1.0)
+    away = np.full(len(at), np.inf)
+    after = side.levelled(np.column_stack([at, before]), away, 1.0)
     on, middle = np.abs(at[:, 1]) <= 3, 0.05 * 50.3
     assert np.abs(after[on] - middle).max() < 3 * beds.CAMBER + 0.01  # its middle stays where it was, and its edges come to it
     assert np.abs(np.diff(after)).max() <= beds.BANK + 0.01 and np.abs(after - before)[np.abs(at[:, 1]) > 14].max() == 0
     flat = np.column_stack([at, 0.05 * at[:, 1] + middle])
-    assert (side.levelled(flat, np.ones(len(at))) == flat[:, 2]).all()  # level enough as it was
+    assert (side.levelled(flat, away) == flat[:, 2]).all()  # level enough as it was
     assert (side.levelled(np.column_stack([at, before]), np.zeros(len(at))) == before).all()  # beside something laid
     past = np.array([[x, 2.5] for x in np.arange(95, 125.0)])  # its end is no step: the ground comes back to the hillside
-    assert np.abs(np.diff(side.levelled(np.column_stack([past, hill(past)]), np.ones(len(past))))).max() <= beds.BANK + 0.01
+    assert np.abs(np.diff(side.levelled(np.column_stack([past, hill(past)]), np.full(len(past), np.inf)))).max() <= beds.BANK + 0.01
     assert not len(beds.Beds.of([]).xy)
+
+
+def test_a_side_road_meets_what_s_laid_without_a_hole_at_its_low_side():
+    """A hillside 40 % steep: a level slab ends at x = 0, and a road 5 m wide goes on from it along the hill."""
+    slab = np.array([[[-20.0, -2.5, 0], [0, -2.5, 0], [0, 2.5, 0]], [[-20, -2.5, 0], [0, 2.5, 0], [-20, 2.5, 0]]])
+    laid = beds.Laid(slab)
+    assert len(laid.ends) == 4  # not where its two triangles meet
+    off, at = laid.nearest(np.array([[-10.0, 5.0], [3, 0], [90, 0]]), 6.0)
+    assert off[:2] == pytest.approx([2.5, 3]) and at[0] == pytest.approx([-10, 2.5, 0]) and np.isinf(off[2]) and np.isnan(at[2]).all()
+    side = beds.Beds.of([(np.array([[-20.0, 0], [100, 0]]), 5.0)]).standing(lambda p: np.zeros(len(p)), lambda p: np.maximum(p[:, 0], 0), laid)
+    low = np.array([[x, -2.0] for x in (0, 1.0, 2.0, 4.0, 30.0)])
+    after = side.levelled(np.column_stack([low, 0.4 * low[:, 1]]), low[:, 0], 0.0)
+    assert after == pytest.approx([-0.8, *[-2 * beds.CAMBER] * 4], abs=0.01)  # the edge itself is the slab's own, and stays
+    bank = np.array([[1.0, -8.0]])
+    assert side.levelled(np.array([[1.0, -8.0, -3.2]]), bank[:, 0]) - -3.2 == pytest.approx([0], abs=0.15)  # its bank comes up over more
+
+
+def test_a_side_road_beside_something_laid_lies_as_high_as_it():
+    """A street's edge along y = 2, 1 m up at the top of a bank; a road leaves it at a narrow angle, and passes under a bridge."""
+    def ground_(p):
+        return np.where(p[:, 1] >= 2, 1.0, np.maximum(1.0 - 0.5 * (2 - p[:, 1]), 0))
+
+    slab = lambda x0, y0, x1, y1, z: [[[x0, y0, z], [x1, y0, z], [x1, y1, z]], [[x0, y0, z], [x1, y1, z], [x0, y1, z]]]  # noqa: E731
+    line = np.array([[0.0, 1.0], [40, -1.0], [100, -30]])
+    side = beds.Beds.of([(line, 6.0)])
+    alone = side.standing(ground_).z.copy()
+    laid = beds.Laid(np.array(slab(-50, 2, 150, 9, 1.0) + slab(70, -40, 80, 0, 6.0)))
+    z = side.standing(ground_, lambda p: np.maximum(2 - p[:, 1], 0), laid).z
+    beside = side.xy[:, 0] < 38
+    assert alone[beside].min() < 0.1 and z[beside].min() > 0.55  # its middle is 3 m from the edge at most, and it leans no more than 12 % to there
+    assert np.abs(np.diff(z)).max() < 0.15 and np.abs(z[side.xy[:, 0] > 70]).max() < 0.1  # and it goes down to the ground from there
 
 
 def test_a_side_road_s_humps_are_smoothed_across_its_joints():
@@ -1308,6 +1390,29 @@ def test_the_lines_on_a_side_road_stop_at_the_route_and_go_over_its_own_bridge(t
     for p in parts:
         a, b, c_ = p.pos[p.tri].transpose(1, 0, 2)
         assert (np.cross(b - a, c_ - a)[:, 2] > 0).all()  # seen from above
+        assert {0.0, 1.0} == set(p.uv[:, 0].round(3)) and np.ptp(p.uv[:, 1]) >= 2.5  # its picture goes along it from top to bottom
+
+
+def test_a_road_s_picture_goes_along_it_from_top_to_bottom(tmp_path):
+    """In the game an edge line was dashes of half a metre, and the grass between a gravel road's wheel tracks lay across it."""
+    level = beamng_level.Level("t", tmp_path / "levels" / "t")
+    for mark, gap, share in ((1.0, 0.0, 1.0), (3.0, 9.0, 0.25)):
+        name = beamng_level._line(level, side_lines.Paint(mark, gap)).removeprefix("t_")
+        paint = np.asarray(Image.open(level.root / f"art/road/{name}_o.data.dds").convert("L"))
+        assert paint.shape == (256, 16) and (paint[:round(256 * share), 5:11] > 200).all()
+        assert not paint[:, [0, 1, 14, 15]].any() and not paint[round(256 * share) + 4:].any()
+    assert all(m["translucent"] and m["translucentZWrite"] for m in level.materials["art/road"].values())  # or bumpy asphalt tears it
+
+
+def test_a_gravel_side_road_s_wheel_tracks_go_along_it(level):
+    root = level[0] / "levels/the_block"
+    materials = json.loads((root / "art/road/main.materials.json").read_text(encoding="utf-8"))
+    for kind in ("", "_gravel"):
+        assert formats.LAID.items() <= materials[f"the_block_side_road{kind}"].items()
+    picture = np.asarray(Image.open(root / "art/road/side_road_gravel.color.dds").convert("RGB"), float)
+    assert picture.shape[0] > picture.shape[1]  # as long as the ordinary track's is, down the picture
+    green = picture[..., 1] - picture[..., 0]
+    assert green.mean(axis=0).std() > 3 * green.mean(axis=1).std()  # the grass is a stripe down it
 
 
 def test_a_town_street_s_usual_limit_is_a_whole_number_on_its_country_s_signs():

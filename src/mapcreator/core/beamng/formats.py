@@ -223,6 +223,10 @@ def turned(degrees: float) -> list[float]:
     return _matrix((c, s), (-s, c))
 
 
+# What a `DecalRoad` is made of, as in the game's own levels. A solid one covers bits of the lines on it where the ground is bumpy.
+LAID = {"translucent": True, "translucentBlendOp": "LerpAlpha", "translucentZWrite": True}
+
+
 def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9,
              alpha_ref: int = 0, blend: bool = False, both_sides: bool = False, ground: str = "",
              leaf: bool = False, retro: bool = False, shiny: bool = False) -> dict:
