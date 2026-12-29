@@ -164,7 +164,7 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
 
     x0, y0, x1, y1 = cell("post", 0, 0)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 244, 240))
-    d.rectangle([x0, y0 + 10, x1 - 1, y0 + 40], fill=(20, 20, 20))  # the black band near the top
+    d.rectangle([x0, y0 + 10, x1 - 1, y0 + 40], fill=rules.post_band)  # near the top
     for name, col, colour in (("reflector_red", 1, (200, 24, 24)), ("reflector_white", 6, (250, 250, 250))):
         x0, y0, x1, y1 = cell(name, col, 0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=colour)
@@ -182,6 +182,8 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
     if rules.post_left[0] == "post_left":
         _marker_posts(d, cell)
+    elif "reflector_yellow" in (rules.post_left[1], rules.post_right[1]):
+        _yellow_reflector(d, cell)
     if "reflector_orange" in (rules.post_left[1], rules.post_right[1]):
         x0, y0, x1, y1 = cell("reflector_orange", 7, 0, 0.25)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 120, 16))
@@ -268,6 +270,10 @@ def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=white)
         for a, b in zip(strips[::2], strips[1::2]):
             d.rectangle([x0 + a * (x1 - x0), y0 + 10, x0 + b * (x1 - x0) - 1, y0 + 40], fill=red)
+    _yellow_reflector(d, cell)
+
+
+def _yellow_reflector(d: ImageDraw.ImageDraw, cell) -> None:
     x0, y0, x1, y1 = cell("reflector_yellow", 7.75, 0, 0.25)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 180, 0))
     # Only its middle is drawn from: seen from 25 m the whole of it is two pixels wide, and a mip that small mixes in the

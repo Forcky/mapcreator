@@ -14,9 +14,10 @@ The records are LINZ's (Toitū Te Whenua Land Information New Zealand), NZTA's a
 CC BY 4.0 (each provider's module says where its licence was read).
 
 The file is written beside the target as `.part` and moved into place when complete, so a build never reads half of
-one. A layer that fails, or answers with fewer features than it counts, leaves the old file as it was. So does a day
-when the published speed limits are short, as on 28 December 2026 (`providers/nzta/speed_limits.py`): try again the day
-after, or make the file without them (`--only` the other three) and add them later.
+one. A layer that fails, or answers with fewer features than it counts, leaves the old file as it was. So do the speed
+limits while they're being published (every evening, for about three hours from 6 PM in New Zealand) and on a day when
+they came out short (`providers/nzta/speed_limits.py`): try again later or the day after, or make the file without them
+(`--only` the other three) and add them another day.
 """
 
 from __future__ import annotations
