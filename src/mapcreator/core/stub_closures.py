@@ -322,10 +322,17 @@ class _Stub:
         lat = (np.asarray(pieces[0].coords) - p) @ nl
         return float(lat.min()), float(lat.max())
 
+    def clears(self, d: float) -> bool:
+        """Whether the line of props `d` in, as `span` has it, keeps off the road. One leaving at so sharp an angle that it's
+        still beside the road there has no line to give: `span` then gives the least a closure can be."""
+        stake = closures.STAKE_OUT_M + closures.STAKE_W
+        lo, hi, _ = self.span(d)
+        return self.clearance(d, lo - stake, hi + stake) >= LINE_CLEAR_M - 0.05  # the road grown by a polygon of few sides
+
     def origin(self) -> float:
         """The closure's origin: the first d (ORIGIN_STEP_M apart) where the tape keeps TAPE_CLEAR_M from the road, and
         the outline's extent there, stake to stake, keeps off the other side roads in its cluster (two leaving one node
-        share their first metres)."""
+        share their first metres). Where there's none, the first where the tape, cut short, is off the road."""
         stake = closures.STAKE_OUT_M + closures.STAKE_W
         last = float(self.record["length_m"]) - closures.TAPE_M - 1.0
         d0 = 0.0
@@ -336,7 +343,8 @@ class _Stub:
                     self.mates is None or not self.on_mates(d, lo - stake, hi + stake)):
                 return d0
             d0 += ORIGIN_STEP_M
-        return 0.0
+        return next((d0 for d0 in np.arange(0.0, max(last, 0.0) + 1e-9, ORIGIN_STEP_M).tolist()
+                     if self.clears(d0 + closures.TAPE_M)), 0.0)
 
 
 # -- placing -----------------------------------------------------------------------------------------------------
@@ -869,6 +877,12 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
         if rec["id"] in gated:
             records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"],
                             "side": rec.get("side"), "left_out": "shut_gate"})
+            continue
+        # A track that runs along beside the road for as far as it's mapped here can't be closed off it: its tape would stand
+        # in the road, as one did by 1.7 m on Schauinsland (Dec 2026).
+        if not all(st.clears(origin + zz) for zz in lines.values()):
+            records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"],
+                            "side": rec.get("side"), "left_out": "beside_road"})
             continue
         spans = {name: st.span(origin + zz) for name, zz in lines.items()}
 
