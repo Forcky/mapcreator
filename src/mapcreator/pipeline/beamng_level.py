@@ -1528,14 +1528,15 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
             if tags.get("name"):
                 named.append((tags["name"], which, piece, width))
             nodes = _nodes(piece)
-            for end, put in ((0, 0), (-1, len(nodes))):  # it meets the route in the middle, as the real one's centre line does
+            z = heights(nodes)
+            for end in (0, -1):  # it meets the route in the middle, as the real one's centre line does, and as high as it is there
                 p = shapely.Point(nodes[end])
                 k = int(np.argmin(shapely.distance(near, p)))
                 if meets[end] and routes[k].distance(p) < JOINS_M:
                     joins[k].append(routes[k].project(p))
-                    nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
-                        routes[k].interpolate(joins[k][-1]))[0], axis=0)
-            out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, heights(nodes), width, unseen if on_bridge else loose if gravel else seal, used,
+                    middle = shapely.get_coordinates(routes[k].interpolate(joins[k][-1]))
+                    nodes, z = (np.concatenate(some if end == 0 else some[::-1]) for some in ((middle, nodes), (road_z(middle), z)))
+            out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, z, width, unseen if on_bridge else loose if gravel else seal, used,
                                    lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width),
                                    priority=LOOSE_OVER if gravel else SEAL_OVER))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
