@@ -34,8 +34,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -2084,6 +2084,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     trees = _forest(level, roads, land, drivable, lighter)
     cover = _grass(level, scene, first.look, land.names)
+    town = _sounds(level, roads, far, first.look, trees, waters)
     spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
 
     level.objects("terrain", [land.block])
@@ -2108,13 +2109,15 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     paint, zones = _drift_zones(level, roads, preview)
     if zones:
         level.objects(drift_zones.FOLDER, paint)
+    if town:
+        level.objects("sounds", town)
     _road_names(level, roads, drivable, mapped, region.rules.mph)
     stops, buses = _bus_routes(level, roads, preview)
     if buses:
         level.objects(bus_routes.GROUP, stops)
     groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
               "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()),
-              *((bus_routes.GROUP,) if buses else ()))
+              *((bus_routes.GROUP,) if buses else ()), *(("sounds",) if town else ()))
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
@@ -2141,6 +2144,16 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     "rally_stages": stages, "races": against, "drift_zones": zones, "bus_routes": buses,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
+
+
+def _sounds(level: Level, roads: list[OneRoad], far: Scene, look: grass.Look, trees: dict[str, int], waters: list[dict]) -> list[dict]:
+    """The files that name the game's own sounds for this country and its rivers. Returns the boxes over its towns."""
+    if trees:  # the game plays the wind from them
+        strip = shapely.union_all([shapely.buffer(shapely.LineString(r.route.xy).simplify(5), reach.SCENERY_M) for r in roads])
+        level.put(sounds.FOREST, sounds.forest(sounds.country(look.key, trees, strip.area / 1e4)))
+    if heard := sounds.rivers(level.name, waters):
+        level.put(sounds.RIVERS, heard)
+    return sounds.towns(_corners(m for m in far.meshes if m.name.startswith("BUILDING_ROOF")))
 
 
 def _as_one(scenes: list[Scene]) -> Scene:

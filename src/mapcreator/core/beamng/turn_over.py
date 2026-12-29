@@ -45,7 +45,7 @@ def turned(path: str, data: bytes | str, across: float = 0.0) -> bytes | str:
         return formats.ter(heights[:, ::-1], layers, names)
     if path.endswith(".json"):
         text = data.decode("utf-8") if isinstance(data, bytes) else data
-        if path.endswith((".level.json", ".forest4.json")):
+        if path.endswith((".level.json", ".forest4.json", ".audioSFX.json")):
             return formats.lines(_over(json.loads(line), across) for line in text.splitlines())
         return json.dumps(_over(json.loads(text), across), indent=1)
     return data
@@ -54,7 +54,7 @@ def turned(path: str, data: bytes | str, across: float = 0.0) -> bytes | str:
 def _over(o, across: float, key: str = ""):
     if isinstance(o, dict):
         o = {k: _over(v, across, k) for k, v in o.items()}
-        if o.keys() == {"x", "y", "z"}:
+        if o.keys() in ({"x", "y", "z"}, {"x", "y", "z", "depth"}):  # the second is a point on a river's bank, for its sound
             o["x"] = _minus(o["x"])
         elif o.keys() == {"x", "y", "z", "w"}:  # a turn of w degrees about the vertical
             if o["x"] or o["y"]:

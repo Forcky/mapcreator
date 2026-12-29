@@ -339,6 +339,11 @@ how the game's own levels do it.
   half, unknown to the traffic. It has the smaller `renderPriority`: the documentation says that roads are drawn in descending order
   of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. On a side road's own bridge they're thin
   shapes just over it.
+- **Sound** (`core/beamng/sounds.py`). The game has its sounds in banks that are loaded for every level, and a level only names them, so
+  none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
+  background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second
+  file has the banks of each river, a pair of points every 11 m at most. Over the built-up part of a town stand boxes (`SFXSpace`) that
+  name its distant traffic, the only one of the game's old names for a place that still has a sound to it.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
   about a metre higher on both sides it found neither edge, took the road to be endless, and lost every other road of the level in it:
