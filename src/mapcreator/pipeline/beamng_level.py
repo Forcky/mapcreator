@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, plates, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -2452,9 +2452,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         for f in (_timed_runs, _rally_stages, _races, _chases))
     km = f"{sum(float(r.c['s'][-1]) for r in roads) / 1000:.1f} km"
     length = f"{km} of {'real roads' if joined else 'a real road'}"
+    where = _whereabouts(region, c)
+    level.beside(plates.BESIDE.format(level.name), plates.sheet(where))
     level.put("info.json", json.dumps({
         # With its length, as the game has all levels of one title on one card: two maps of a road couldn't be told apart.
-        "title": f"{title}{f' in {season}' if season != seasons.Season.SUMMER else ''}, {km}", "description": f"{length} in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
+        "title": f"{title}{f' in {season}' if season != seasons.Season.SUMMER else ''}, {km}", "description": f"{length} in {where}, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.jpg"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": f"previews/{n}.jpg"} for n, words, *_ in spawns],
         "supportsTraffic": True, "supportsTimeOfDay": True, **_country(region),

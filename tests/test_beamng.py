@@ -1027,6 +1027,7 @@ def test_a_lap_can_be_driven_against_the_clock(level):
             assert im.size == size
     with zipfile.ZipFile(level[0] / "the_block.zip") as z:
         assert "gameplay/missions/the_block/timeTrial/forward/info.json" in z.namelist()
+        assert '"TASMANIA"' in z.read("vehicles/common/licenseplates/the_block/licensePlate-default.sktemplate.json").decode()
 
 
 def straight(length=12_000.0, step=10.0):

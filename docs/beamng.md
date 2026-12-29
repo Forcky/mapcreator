@@ -38,6 +38,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). Each layout of a race track has its own, and its own place to start. |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
+| Number plates | The cars' plates are in the style of the state the road is in, or of New Zealand or Britain (below). |
 | Police chases | On a road of 2 km or more with two ends, each way it's driven: three police cars behind you, and the other end to reach (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
@@ -208,6 +209,18 @@ post at a fence's end that a stay leans on stays up, and so do the bays an openi
 Grasstree Hill has 1,900 posts with four wires between each two, too many to be objects of their own. So a fence stands in pieces of 8
 bays, about 40 m, a shape each. Once a car reaches one, the script puts that piece away under the ground and makes its posts and wires
 out of three small shapes, which it can move. When the player's car is reset they're taken away again and the piece comes back.
+
+## Number plates
+
+A car that has no plate of its own takes the design that goes by the level's name, and the game's traffic has none of its own. So each
+level brings one, beside it in the zip: `vehicles/common/licenseplates/<level>/licensePlate-default.sktemplate.json`
+(`core/beamng/plates.py`). It's a file of words and numbers, and the game draws the plate from it. The letters, digits and colours follow
+the ordinary plate of each Australian state and territory, of New Zealand and of Britain today, with the state's name and without its
+slogan or badge. The numbers are made up, and after the first letter have no vowels, so that none spells a word. Another country's
+cars have a plain white plate.
+
+The game's cars have two sizes of plate, 305 x 152 mm and 520 x 110 mm. An Australian one is 372 x 134 mm, so it's laid out again for each.
+A design is the same at both ends of a car: a British one is white at the back too.
 
 ## Joined roads
 
