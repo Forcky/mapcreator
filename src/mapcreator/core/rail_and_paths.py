@@ -71,7 +71,7 @@ import shapely
 
 from mapcreator.core import crossing_roads as style
 from mapcreator.core import crossings as crossings_core
-from mapcreator.core import decks, section
+from mapcreator.core import decks, section, usual_roads
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import Mesh
 
@@ -333,7 +333,7 @@ def roads_crossed(line: np.ndarray, net, *, route_ways=()) -> list[dict]:
                         "xy": np.round(p, 2).tolist(),
                         "dir": np.round(v / max(float(np.hypot(*v)), 1e-12), 4).tolist(),
                         "route": net.ways[wi]["id"] in route_ways,
-                        "tags": {t: tags[t] for t in ("highway", "lanes", "width", "oneway", "narrow", "maxheight")
+                        "tags": {t: tags[t] for t in ("highway", "lanes", "width", "oneway", "narrow", "maxheight", *usual_roads.TAGS)
                                  if t in tags}})
     return sorted(out, key=lambda r: r["line_at_m"])
 

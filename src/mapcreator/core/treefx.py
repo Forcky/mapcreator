@@ -271,8 +271,8 @@ PLANTED = {"orchard_tree": Kind(3.1, 0.13, (5, 6), (12, 30), 0.3, 0.055, sprites
 PLANTED_LOD_ENDS_M = (10.0, 22.0, 45.0)  # about 1.65 times further in game; only the first rows are models
 # The street trees' own models, for the ones whose species a council names (`core.street_models`, which builds them).
 STREET_MODELS = ("palm_feather", "palm_date", "palm_fan", "norfolk_pine", "plane_tree", "shade_tree", "evergreen_tree",
-                 "jacaranda", "she_oak_tree")
-DECIDUOUS = ("deciduous", "deciduous_small", "plane_tree", "shade_tree")
+                 "jacaranda", "she_oak_tree", "oak_tree", "spruce")
+DECIDUOUS = ("deciduous", "deciduous_small", "plane_tree", "shade_tree", "oak_tree")
 MODEL_NAMES = (*KINDS, *VARIANTS, *STREET_MODELS)
 # Which models suit trees of each height: (up to metres, {model: share}).
 HEIGHT_BANDS = (
@@ -331,6 +331,9 @@ FAMILY_BANDS = {
                       (np.inf, {"euc_spread_rough": 0.6, "euc_tall_rough": 0.4})),
     "savanna_smooth": ((15.0, {"euc_spread": 0.8, "euc_young": 0.2}), (np.inf, {"euc_spread": 0.6, "euc_tall": 0.4})),
     "savanna_low": ((np.inf, {"euc_young": 0.6, "wattle": 0.4}),),
+    # Europe's woods and hedgerows (`core.woods`).
+    "oak": ((7.0, {"deciduous_small": 1.0}), (np.inf, {"oak_tree": 1.0})),
+    "spruce": ((6.0, {"pine_young": 1.0}), (np.inf, {"spruce": 1.0})),
     # Street trees with a look of their own (`species.street_look`): one model at every height, 3 to 27 m.
     **{look: ((np.inf, {name: 1.0}),) for look, name in {
         "palm_feather": "palm_feather", "palm_date": "palm_date", "palm_fan": "palm_fan", "norfolk_pine": "norfolk_pine",
@@ -376,6 +379,8 @@ FOLD_INTO = {
     "evergreen_tree": ("myrtle", "wattle"),
     "jacaranda": ("evergreen_tree", "myrtle", "wattle"),
     "she_oak_tree": ("tea_tree", "evergreen_tree"),
+    "oak_tree": ("shade_tree", "plane_tree", "deciduous"),
+    "spruce": ("pine", "pine_young"),
 }
 
 

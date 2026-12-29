@@ -1,6 +1,6 @@
 """New Zealand's land cover classes (the Land Cover Database's): each tree's family by the class it stands in, and the
 ground's. OpenStreetMap's land cover comes in the same classes (`providers.osm.land_cover`), so it does for another
-country too, which says what grows in each (`Planting`; `core.european_woods` is one).
+country too, which says what grows in each (`Planting`; `core.woods` is Europe's).
 
 New Zealand's families are the models there are, drawn for Australia, matched to what grows here:
 - Southern beech (Nothofagus) stands as `species.RAINFOREST`, whose model is Tasmania's own southern beech. So does the
@@ -22,7 +22,7 @@ import shapely
 
 from mapcreator.core import species
 from mapcreator.core.grass import (ALPINE, BARE, BRACKEN, BUSH_M, CROP, FOREST, HEATH, PASTURE, ROUGH, SHORT, TEMPERATE,
-                                   TUSSOCK, UNKNOWN, WET, GroundMap)
+                                   TUSSOCK, UNKNOWN, WET, GroundMap, Look)
 
 # Class codes, as in the database's own list ("LCDB Class Names and codes").
 FARMED = (30, 33, 40, 41, 44)
@@ -72,6 +72,7 @@ class Planting:
     wild: tuple[str, ...] = NATIVE
     scrub: tuple[str, ...] = SCRUB
     tall_m: dict[str, float] = field(default_factory=lambda: TALL_M, hash=False)
+    tall: str = species.CONIFER  # what a crown taller than its family's `tall_m` is
 
 
 NEW_ZEALAND = Planting()
@@ -116,7 +117,7 @@ class LcdbMap:
                 pick = np.minimum((u[mine] * len(kinds)).astype(int), len(kinds) - 1)
                 out[mine] = np.array(kinds, dtype=object)[pick]
         for family, most in self.planting.tall_m.items():
-            out[(out == family) & (height >= most)] = species.CONIFER
+            out[(out == family) & (height >= most)] = self.planting.tall
         return out
 
     def keep_made_up(self, xy: np.ndarray, corridor, rng, *, mask_agreed: bool) -> np.ndarray:
@@ -180,9 +181,9 @@ class CoverGround(GroundMap):
 
 def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
                grown: Heights | None = None, *, ground_of: dict[int, int] | None = None,
-               rough_from_m: float = TUSSOCK_FROM_M, rough: int = TUSSOCK) -> GroundMap:
+               rough_from_m: float = TUSSOCK_FROM_M, rough: int = TUSSOCK, look: Look = TEMPERATE) -> GroundMap:
     """The land cover as the ground's classes, in the temperate look (`CoverGround`). A country gives its own classes'
-    ground (`ground_of`), and from what height its open land is no longer farmed and what it is there."""
+    ground (`ground_of`), from what height its open land is no longer farmed and what it is there, and its look."""
     ground_of = GROUND_OF if ground_of is None else ground_of
     out = CoverGround([(g, ground_of.get(k, PASTURE)) for g, k in areas], attributions)
     out.elevation, out.grown, out.rough_from_m, out.rough = elevation, grown, rough_from_m, rough
@@ -191,6 +192,6 @@ def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = 
     if towns:
         out.towns = shapely.union_all(towns)
         shapely.prepare(out.towns)
-    out.look = TEMPERATE
+    out.look = look
     out.water_areas = [g for g, k in areas if k in WATER]
     return out

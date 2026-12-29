@@ -990,9 +990,9 @@ def _osm_playgrounds(epsg: int) -> Callable[[tuple, Settings], list]:
     return playgrounds
 
 
-def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
+def _osm_streets(epsg: int, what: str = "ways", **more) -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
-    what's only scenery. `what`: which of `providers.osm.streets`' lists."""
+    what's only scenery. `what`: which of `providers.osm.streets`' lists; `more` goes to it."""
 
     def streets(bbox: tuple, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1001,7 +1001,7 @@ def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], l
         from mapcreator.providers.osm.roads import INDEX_ERRORS
 
         try:
-            return getattr(osm, what)(settings, bbox, epsg)
+            return getattr(osm, what)(settings, bbox, epsg, **more)
         except INDEX_ERRORS as e:
             log.warning("OSM's %s beside the route unavailable: %s", "streets" if what == "ways" else what, e)
             return []

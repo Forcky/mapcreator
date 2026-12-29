@@ -143,16 +143,18 @@ def _rise(ground: Callable, xy: np.ndarray) -> np.ndarray:
 
 
 def from_ground(gmap, ground: Callable | None = None) -> Callable[[np.ndarray], Cover]:
-    """The mainland's cover at points, from its ground classes (`grass.GroundMap`): heath only. Where the map knows how
-    high what grows on it stands (`grown`, New Zealand's), bushes stand where there are some, that tall; under trees too on
-    a face as steep as a cutting (by `ground`, its height at points), where they're seen and not hidden by the wood's edge."""
+    """The mainland's cover at points, from its ground classes (`grass.GroundMap`): heath only, or
+    what the map's own `bushes` says. Where the map knows how high what grows on it stands (`grown`, New Zealand's), bushes
+    stand where there are some, that tall; under trees too on a face as steep as a cutting (by `ground`, its height at
+    points), where they're seen and not hidden by the wood's edge."""
     grown = getattr(gmap, "grown", None)
 
     def at(xy: np.ndarray) -> Cover:
         out = Cover.none(len(xy))
         key = gmap.classes(xy)
-        heath = key == grass.HEATH
-        out.share[heath], out.height[heath] = MAINLAND_HEATH
+        for k, (share, height, model) in (getattr(gmap, "bushes", None) or {grass.HEATH: (*MAINLAND_HEATH, HEATH)}).items():
+            mine = key == k
+            out.share[mine], out.height[mine], out.model[mine] = share, height, model
         if grown is not None and len(xy):
             tall = grown(*np.asarray(xy, dtype=float).T)
             known = np.isfinite(tall)

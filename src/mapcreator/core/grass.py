@@ -311,6 +311,9 @@ class GroundMap:
         self.yards = None  # petrol stations', car parks' and streets' ground, whose edge is a sharp line (`paved.Roofs`)
         # How high what grows round points stands (metres, NaN where nobody measured it), for a map that knows.
         self.growth: Callable[[np.ndarray], np.ndarray] | None = None
+        # How bushes stand on a class, where it isn't heath as the mainland's: (share of the ground, metres high, one of
+        # `core.shrubs`' models).
+        self.bushes: dict[str, tuple[float, float, int]] | None = None
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -591,6 +594,13 @@ SAVANNA_LOOK = Look("savanna", (
 }, {WET: ("D", 1.0), ROUGH: ("B", 0.6), HEATH: ("C", 0.5), CHENOPOD: ("", 1.0), CHENOPOD_W: ("", 1.0)},
     {CUT: "ground_cut_red"}, verge="verge_savanna", roads="_red")
 
+# Europe, north of the Mediterranean (`regions.mapped`): green fields all year, olive hill grass, brown heather, grey stone
+# in the cuttings. Its plants are the temperate look's: heath's low shrubs, half as high, are its heather.
+EUROPE = replace(TEMPERATE, key="europe", plants="temperate",
+                 configurations={**TEMPERATE.configurations, "C": {**TEMPERATE.configurations["C"], "SHAPE_SIZE": "1.5"}},
+                 textures={PASTURE: "ground_meadow", TUSSOCK: "ground_hill_grass", HEATH: "ground_heather",
+                           CUT: "ground_cut_grey"})
+
 # How dry the grass is in midsummer (`providers.silo.dry_country`, whose values these are), for the looks that are green:
 # Tasmania's two and the temperate mainland's (`cured`). The bush, heath, wetland and native tussock keep their own ground.
 # - Fading: verges and paddocks part green, part straw.
@@ -631,7 +641,7 @@ _STRAW_LOOKS = (*map(_straw_look, GREEN_LOOKS), TEMPERATE_DRY)
 # A straw look on a road mostly in town: its verge is as green as the lawns behind it (`in_town`).
 _TOWN_LOOKS = tuple(replace(look, key=look.key + "_town", verge="verge_fading", roads="_fading") for look in _STRAW_LOOKS)
 LOOKS = {look.key: look for look in (*GREEN_LOOKS, *map(_faded_look, GREEN_LOOKS), *_STRAW_LOOKS, *_TOWN_LOOKS, ARID,
-                                     SAVANNA_LOOK)}
+                                     SAVANNA_LOOK, EUROPE)}
 TOWN_SHARE = 0.4  # of the ground beside the road, for it to be mostly in town; the rest is often trees over houses
 
 
@@ -644,7 +654,7 @@ def in_month(look: Look, state: int) -> Look | None:
     """The look whose textures a track built in `look` takes while its grass is GREEN, FADING or STRAW; None for a look
     whose grass is the same all year (the arid one and the savanna's)."""
     green = LOOKS[look.plants or look.key]
-    if green not in GREEN_LOOKS:
+    if green not in GREEN_LOOKS or look is EUROPE:
         return None
     found = cured(green, DRY if state == STRAW and look.summer == DRY else state)
     return LOOKS[found.key + "_town"] if look in _TOWN_LOOKS and state >= STRAW else found

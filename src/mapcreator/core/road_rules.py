@@ -11,13 +11,56 @@ from the NZ Transport Agency Waka Kotahi's own documents, read 27 Dec 2026:
   vehicles a day; no open record gives a road's traffic everywhere, so ours always do.
 - Curve chevrons are black on yellow, and warranted where the advisory speed is 15 km/h or more under the speed driven:
   the same as Australia's.
+
+BRITAIN's are from the Department for Transport's own documents, read 29 Dec 2026, and the Highway Code:
+- Speed limit signs in miles an hour, round, 0.6 m across for the usual ones, on both sides where a limit starts. The
+  national limit's is white with a black stripe: 60 mph, and 70 on a dual carriageway. Curve chevrons are white on black.
+  There are no marker posts along ordinary roads.
+- Lines (Traffic Signs Manual, chapter 5): dashes and gaps come to 6 m at 40 mph or less and 9 m over it (2.4.3). The
+  centre line's are a third dash, and the warning line's two thirds, painted where a driver sees less than table 2-4's
+  distances. Two lines, one or both unbroken, where they see less than its shorter ones, and not on a road narrower than
+  6.1 m (3.1.4). None on a rural road narrower than 5.5 m (2.2.6).
+- A give way line is two rows of 0.6 m dashes, 0.3 m apart (diagram 1003 of the Traffic Signs Regulations and General
+  Directions 2016), at the mouth of every side road.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-MILE_KM = 1.609344
+from mapcreator.core import usual_roads
+from mapcreator.core.usual_roads import MILE_KM as MILE_KM
+from mapcreator.core.usual_roads import UsualRoads
+
+
+@dataclass(frozen=True)
+class GiveWay:
+    """A country's give way line (`core.hold_lines`), metres. `everywhere`: at the mouth of every public side road, not only
+    where a sign is mapped."""
+
+    width_m: float = 0.3
+    segment_m: float = 0.6
+    gap_m: float = 0.6
+    rows: int = 1
+    apart_m: float = 0.0  # between two rows
+    everywhere: bool = False
+
+
+@dataclass(frozen=True)
+class LineRules:
+    """A country's centre lines (`core.centre_lines`): marks and gaps in metres at 40 mph or less and over it, and how far
+    drivers must see, by speed."""
+
+    slow_to_kmh: float
+    ordinary: tuple[tuple[float, float], tuple[float, float]]
+    warning: tuple[tuple[float, float], tuple[float, float]]
+    lane: tuple[tuple[float, float], tuple[float, float]]
+    warn_m: tuple[tuple[float, float], ...]  # (up to km/h, metres), slowest first
+    solid_m: tuple[tuple[float, float], ...]
+    solid_from_m: float  # the narrowest road with two lines
+    solid_from_kmh: float
+    width_m: float = 0.10
+    apart_m: float = 0.10  # half the way between the two lines' middles
 
 
 @dataclass(frozen=True)
@@ -38,6 +81,10 @@ class RoadRules:
     # The made-up signs that are drawn to Australian standards (`core.town_names`, `core.distance_signs`,
     # `core.school_zones`, `core.bus_stops`, `core.police_car`) and stand in Australia only.
     australian_signs: bool = True
+    # How wide its roads usually are and which lines they have, where that isn't Australia's (`core.usual_roads`).
+    usual: UsualRoads | None = None
+    centre: LineRules | None = None  # its own centre lines (`core.centre_lines`)
+    give_way: GiveWay = GiveWay()
 
 
 AUSTRALIA = RoadRules()
@@ -45,4 +92,11 @@ NEW_ZEALAND = RoadRules(post_height_m=0.9, post_straight_m=100.0, post_left=("po
                         post_right=("post_right", "reflector_yellow"), disc_m=0.75, both_sides=True,
                         australian_signs=False)
 BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national_limits=(60, 70),
-                    chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False)
+                    chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False, usual=usual_roads.BRITAIN,
+                    centre=LineRules(
+                        slow_to_kmh=65.0, ordinary=((2.0, 4.0), (3.0, 6.0)), warning=((4.0, 2.0), (6.0, 3.0)),
+                        lane=((1.0, 5.0), (2.0, 7.0)),
+                        warn_m=((49.0, 115.0), (65.0, 160.0), (81.0, 195.0), (97.0, 240.0), (999.0, 275.0)),
+                        solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
+                        solid_from_m=6.1, solid_from_kmh=80.0),
+                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True))

@@ -34,6 +34,7 @@ from mapcreator.core import lane_marks
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import school_zones, speed_humps
+from mapcreator.core import usual_roads
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
 from mapcreator.pipeline import follow_road, joins, race_track
@@ -844,7 +845,7 @@ def _distance(m: float) -> str:
 
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
-             "narrow", "lane_markings",
+             "narrow", "lane_markings", *usual_roads.TAGS,
              "sport",  # a kart track's width (`core.section`)
              # A raised table mapped as the way over it (`core.speed_humps`).
              "traffic_calming",
@@ -956,7 +957,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
 
-    data = osm_roads.for_bbox(_bbox(job, 0.02), settings)
+    data = usual_roads.on(osm_roads.for_bbox(_bbox(job, 0.02), settings), region.rules.usual)
     tracks, routable = tracks_for(_bbox(job, 0.02), settings)
     to_xy = region.to_xy()
     wx, wy = to_xy.transform([w.lon for w in job.waypoints], [w.lat for w in job.waypoints])

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 import numpy as np
+import shapely
 
 from mapcreator import regions
 from mapcreator.config import Settings
@@ -23,7 +24,6 @@ from mapcreator.providers.base import (OSM, OSM_BUILDINGS, OSM_LAND_COVER, OSM_L
 from mapcreator.providers.copernicus import glo30
 
 log = logging.getLogger(__name__)
-CANOPY_KNOWN = 0.97  # of the road, as for the trees (`scenery_stage.CANOPY_KNOWN`)
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ def region(country: Country) -> regions.Region:
             petrol_stations=r._osm_petrol_stations(epsg), car_parks=r._osm_car_parks(epsg),
             sports_grounds=r._osm_sports_grounds(epsg), playgrounds=r._osm_playgrounds(epsg), sand=r._osm_sand(epsg),
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
-            streets=r._osm_streets(epsg), paths=r._osm_paths(epsg), fences=r._osm_fences(epsg),
+            streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg), fences=r._osm_fences(epsg),
             road_barriers=r._osm_road_barriers(epsg), mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),
@@ -102,11 +102,47 @@ def _land_cover(country: Country, centre_xy, settings: Settings) -> list | None:
         return None
     boxes = speed_zones.boxes(np.asarray(centre_xy, float), pad=reach.GROUND_M, length=5000.0)
     try:
-        return land_cover.areas(settings, boxes, country.epsg, classes=land_cover.european_class,
-                                kinds=("land_cover", "open_land"))
+        found = land_cover.areas(settings, boxes, country.epsg, classes=land_cover.european_class,
+                                 kinds=("land_cover", "open_land"))
     except INDEX_ERRORS as e:
         log.warning("OSM land cover unavailable (%s); trees and ground by height alone", e)
         return None
+    return _farmed(country, np.asarray(centre_xy, float), found, settings)
+
+
+def _farmed(country: Country, xy: np.ndarray, found: list, settings: Settings) -> list:
+    """`landuse=farmland` is ploughed or grazed alike in OpenStreetMap: ESA WorldCover says which, field by field, and a
+    ploughed one has a crop (`woods.field_crop`). Grazed, all of them, where that can't be read."""
+    from mapcreator.core import reach, woods
+    from mapcreator.providers.esa import worldcover
+
+    fields = [i for i, (_, code) in enumerate(found) if code == woods.PLOUGHED]
+    if not fields:
+        return found
+    try:
+        cover = worldcover.WorldCover(settings.cache_dir, country.epsg)
+        cover.load_corridor(xy, reach.GROUND_M)
+        points = [_spots(found[i][0]) for i in fields]
+        crop = cover.classes(*np.vstack(points).T) == worldcover.CROP
+    except Exception as e:  # noqa: BLE001 - the ground's look, not the road
+        log.warning("ESA WorldCover unavailable (%s: %s); farmland is drawn as grass", type(e).__name__, e)
+        points, crop = [np.zeros((1, 2)) for _ in fields], np.zeros(len(fields), dtype=bool)
+    out, at = list(found), 0
+    for i, spots in zip(fields, points):
+        ploughed = crop[at:at + len(spots)].mean() >= 0.5
+        out[i], at = (found[i][0], woods.field_crop(found[i][0]) if ploughed else woods.GRAZED), at + len(spots)
+    return out
+
+
+def _spots(shape, across: int = 9) -> np.ndarray:
+    """Points spread over a field, one at least."""
+    x0, y0, x1, y1 = shape.bounds
+    t = (np.arange(across) + 0.5) / across
+    gx, gy = np.meshgrid(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+    inside = shapely.contains_xy(shape, gx.ravel(), gy.ravel())
+    if not inside.any():
+        return shapely.get_coordinates(shape.representative_point())
+    return np.column_stack([gx.ravel(), gy.ravel()])[inside]
 
 
 def _vegetation(country: Country, centre_xy, settings: Settings):
@@ -118,25 +154,14 @@ def _vegetation(country: Country, centre_xy, settings: Settings):
 
 def _grass(country: Country, centre_xy, settings: Settings, elevation):
     from mapcreator.core import woods
+    from mapcreator.core.grass import EUROPE
     from mapcreator.core.lcdb import ground_map
+    from mapcreator.providers.esa import worldcover
 
     found = _land_cover(country, centre_xy, settings)
     if found is None:
         return None
-    return ground_map(found, (OSM_LAND_COVER,), elevation, _grown(country, centre_xy, settings), ground_of=woods.GROUND_OF,
-                      rough_from_m=country.rough_from_m)
-
-
-def _grown(country: Country, centre_xy, settings: Settings):
-    """How high what grows near the road stands, by the model that places the trees; None where that isn't used."""
-    from mapcreator.core import scenery
-
-    canopy, xy = country.canopy(settings) if country.canopy else None, np.asarray(centre_xy, float)
-    if canopy is None:
-        return None
-    try:
-        canopy.load_corridor(xy, scenery.TREE_REACH_M + 10)
-    except Exception as e:  # noqa: BLE001 - the ground's look, not the road
-        log.warning("canopy model unavailable (%s: %s); forest's ground is by the land cover alone", type(e).__name__, e)
-        return None
-    return canopy.sample if canopy.known(*xy.T).mean() >= CANOPY_KNOWN else None
+    out = ground_map(found, (OSM_LAND_COVER, worldcover.LAND_COVER), elevation, ground_of=woods.GROUND_OF,
+                     rough_from_m=country.rough_from_m, look=EUROPE)
+    out.bushes = woods.BUSHES
+    return out

@@ -214,6 +214,13 @@ GROUND_COVERS = {
                                                ((122, 108, 82), 0.05, 0.9))),
     "ground_woodland_green": ((104, 120, 64), (((106, 92, 68), 0.28, 1.1), ((86, 110, 54), 0.25, 1.0),
                                                 ((136, 126, 110), 0.04, 0.6))),
+    # Europe's (`grass.EUROPE`). A grazed field that is green all summer, thicker than Tasmania's town lawns, with the
+    # darker tufts the animals leave.
+    "ground_meadow": ((92, 124, 54), (((108, 136, 64), 0.35, 1.1), ((74, 106, 46), 0.2, 1.0), ((134, 132, 78), 0.05, 1.1))),
+    # Wild hill grass (purple moor grass, mat grass): olive, with last year's straw through it.
+    "ground_hill_grass": ((130, 134, 76), (((154, 146, 94), 0.28, 1.0), ((100, 116, 60), 0.25, 1.1), ((86, 80, 54), 0.05, 0.8))),
+    # Heather, out of flower but for some of it: brown and dark, with grass and moss between.
+    "ground_heather": ((88, 78, 58), (((110, 86, 88), 0.22, 1.0), ((100, 110, 62), 0.28, 1.0), ((62, 56, 46), 0.15, 0.9))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep
@@ -290,6 +297,8 @@ def _streaks(size: int, beta: float, stretch: float, seed: int) -> np.ndarray:
 CUT_CLAY = ((142.0, 110.0, 80.0), (92.0, 72.0, 56.0), (170.0, 146.0, 112.0))
 # In the arid look (`grass.ARID`): red-orange rock and earth.
 CUT_RED = ((168.0, 92.0, 56.0), (110.0, 60.0, 42.0), (196.0, 140.0, 100.0))
+# In Europe's (`grass.EUROPE`): grey stone, mossed over.
+CUT_GREY = ((116.0, 112.0, 98.0), (78.0, 84.0, 58.0), (146.0, 142.0, 130.0))
 
 
 def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY) -> Image.Image:
@@ -1014,6 +1023,7 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
            "ground_bush": ground_bush, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
+           "ground_cut_grey": partial(ground_cut, seed=277, colours=CUT_GREY),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
 LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
