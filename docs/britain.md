@@ -44,6 +44,8 @@ Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and
 | Cat's eyes, SLOW on the road, zigzags at crossings | | | no |
 | Give way, bus stop and street name signs | | another look | no: drawn as Australia's |
 
+A street is as wide between its kerbs as the road is out of town, with a channel's room each side: the wider streets and grass strips of Australian suburbs aren't added. Its footpaths are asphalt, against the kerb.
+
 Where the lines are long or unbroken comes from the manual's sight distances and the road's own bends and crests. It isn't mapped, so it differs from the real road's in places.
 
 Left out, because each was measured in Australian streets or follows an Australian standard: driveways, letterboxes, solar panels and fences made up for houses, signs with towns' names and distances, school zones' signs, and police cars.

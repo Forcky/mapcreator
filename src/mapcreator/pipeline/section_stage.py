@@ -1163,7 +1163,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             return None
         return wrap.out(shapely.contains_xy(area, *np.asarray(c["xy"], float).T))
 
-    at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
+    at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's and Britain's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
     if met is not None:

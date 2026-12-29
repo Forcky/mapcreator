@@ -70,4 +70,5 @@ def _houses(lonlat: tuple[float, float]) -> Houses:
 BRITAIN = region(Country(
     key="gb", name="Britain", epsg=grid.EPSG, bbox=BBOX, outline=OUTLINE, fine=_fine, credits=(heights.ENGLAND,), rules=RULES,
     planting=woods.planting(wood=(woods.D, woods.D, woods.D, woods.D, woods.D, woods.C)), rough_from_m=300.0,
-    canopy=_canopy, drystone=True, houses=_houses, rail_rise_m=0.915, height_datum="ODN"))
+    canopy=_canopy, drystone=True, houses=_houses, rail_rise_m=0.915, height_datum="ODN",
+    more={"asphalt_footpaths": True}))

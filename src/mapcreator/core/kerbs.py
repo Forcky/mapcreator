@@ -117,7 +117,7 @@ from scipy.ndimage import binary_dilation, maximum_filter1d, minimum_filter1d, u
 from scipy.spatial import cKDTree
 
 from mapcreator.core import section as sec
-from mapcreator.core import streets
+from mapcreator.core import streets, usual_roads
 
 FORMAT_VERSION = 1
 
@@ -513,7 +513,12 @@ def kerb_to_kerb(tags: dict, today_m: float, cbd: bool, divided: bool = False) -
     and no CBD floor: the carriageway, outer kerb to the median's, not the road. Never under `today_m` (the road as it
     was, with the job's width option: on a multi-lane road, its `lanes` x the lane width) plus two channels, nor over
     `section.MAX_WIDTH`. A road's extra lanes add nothing more: the lanes tagged on Hobart's multi-lane streets take
-    the room of the lanes by the kerb (fitted, an extra lane added 0 m over the road's own width)."""
+    the room of the lanes by the kerb (fitted, an extra lane added 0 m over the road's own width).
+
+    Where a country has its own usual widths (`core.usual_roads`), a road is as wide in town as out of it: those
+    medians, with their parking lanes, are of Australian streets."""
+    if usual_roads.LINES in tags:
+        return float(min(today_m + 2 * CHANNEL_M, sec.MAX_WIDTH))
     w = sec._parse_metres(tags.get("width"))
     if w is not None and 0 < w <= sec.MAX_WIDTH:
         kk = w
