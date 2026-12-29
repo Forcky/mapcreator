@@ -80,13 +80,15 @@ GROUND_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT", "1GRASS")  # the meshes props st
 class TopSurface:
     """Heights of the built ground (road, stub, verge and terrain meshes) under region points: the highest triangle
     over each, NaN where none is. Only triangles inside `areas` ((minx, miny, maxx, maxy), region metres) are kept, of
-    the meshes whose names start with `prefixes` (a town road's footpaths too, for the stage boards)."""
+    the meshes whose names start with `prefixes` (a town road's footpaths too, for the stage boards). `only_inside`: no point
+    outside the areas' own box is asked for, so nothing is worked out for the rest of a triangle that reaches past it: a
+    lake's go on for kilometres."""
 
     CELL_M = 2.0
     PAIRS = 500_000  # points against triangles at once
 
     def __init__(self, meshes: list[Mesh], frame: LocalFrame, areas: list[tuple[float, float, float, float]],
-                 prefixes: tuple[str, ...] = GROUND_PREFIXES):
+                 prefixes: tuple[str, ...] = GROUND_PREFIXES, only_inside: bool = False):
         self.frame = frame
         boxes = np.array([(x0 - frame.e0, Z_SIGN * (y1 - frame.n0), x1 - frame.e0, Z_SIGN * (y0 - frame.n0))
                           for x0, y0, x1, y1 in areas]).reshape(-1, 4)
@@ -110,8 +112,11 @@ class TopSurface:
         # Which triangles each cell has, all in arrays: the cells in order, and each one's stretch of `_of`. (Lists filled
         # triangle by triangle took a minute of a town's build with trams, Dec 2026.)
         xz = self.tri[:, :, [0, 2]]
-        lo = np.floor(xz.min(axis=1) / self.CELL_M).astype(np.int64)
-        size = np.floor(xz.max(axis=1) / self.CELL_M).astype(np.int64) - lo + 1
+        least, most = xz.min(axis=1), xz.max(axis=1)
+        if only_inside and len(boxes):
+            least, most = np.maximum(least, boxes[:, :2].min(axis=0)), np.minimum(most, boxes[:, 2:].max(axis=0))
+        lo = np.floor(least / self.CELL_M).astype(np.int64)
+        size = np.floor(most / self.CELL_M).astype(np.int64) - lo + 1
         self._lo = lo.min(axis=0) if len(lo) else np.zeros(2, np.int64)
         self._wide = (lo + size).max(axis=0) - self._lo if len(lo) else np.ones(2, np.int64)
         many = size.prod(axis=1)
