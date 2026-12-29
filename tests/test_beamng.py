@@ -1288,6 +1288,24 @@ def test_bridges_that_meet_over_the_water_meet_at_one_height():
     assert rails[:, 0].min() < -50
 
 
+def test_two_bridges_that_a_road_forks_into_each_begin_on_its_ground():
+    """As one, they were a deck from the one's far end to the other's: 5 m over the road that comes to them, by Turbot Street."""
+    high = lambda xy: np.interp(xy[:, 0], [0, 10, 11, 49, 50], [2.0, 2.0, -4.0, -4.0, 7.0])  # noqa: E731
+    ways = [a_way([(-40, 0), (0, 0)], (1, 2)), a_way([(0, 0), (60, 12)], (2, 3), bridge=True), a_way([(0, 0), (60, -12)], (2, 4), bridge=True),
+            a_way([(60, 12), (90, 18)], (3, 5)), a_way([(60, -12), (90, -18)], (4, 6))]
+    found = side_bridges.find(ways, high)
+    assert sorted(b.ways for b in found) == [[1], [2]]
+    for b in found:
+        assert abs(float(b.height(np.array([[1.0, 0.0]]))[0]) - 2) < 0.3  # its road's height, and up from there
+        assert float(b.height(np.array([[30.0, 6.0 if b.ways == [1] else -6.0]]))[0]) > 3.5
+        other = shapely.LineString(ways[3 - b.ways[0]].line).buffer(2.9)
+        rails = np.concatenate([p.pos for p in side_bridges.pieces(b)[2]])
+        assert not shapely.contains_xy(other, rails[:, 0], rails[:, 1]).any()  # and no barrier across the other
+    # Two that go straight on are one deck still, with another road at the place they meet.
+    straight = [*ways[:2], a_way([(60, 12), (120, 24)], (3, 7), bridge=True), a_way([(60, 12), (60, 60)], (3, 5))]
+    assert sorted(side_bridges.find(straight, lambda xy: np.where(np.abs(xy[:, 0] - 60) < 50, -4.0, 2.0))[0].ways) == [1, 2]
+
+
 def test_a_bridge_s_columns_stand_beside_the_road_below():
     ways = [a_way([(-90, 0), (-60, 0)], (1, 2)), a_way([(-60, 0), (60, 0)], (2, 3), bridge=True), a_way([(60, 0), (90, 0)], (3, 4))]
     b, = side_bridges.find(ways, lambda xy: creek(xy, 60.0, 8.0))
