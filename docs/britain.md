@@ -1,0 +1,72 @@
+# Britain
+
+England, Wales and Scotland. For now a road there is built from a job file only (`mapcreator build job.json`); the service refuses one until `BRITAIN_OPEN` in `regions/__init__.py` is on ("Hosting it", below). A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
+
+Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 2 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **None has been driven in the game yet.**
+
+Northern Ireland isn't in it. Its heights are open, but in no set of tiles the builder can read, and its roads join another country's.
+
+## What it's built from
+
+`regions/mapped.py` builds a country from open data that covers more than one, and `regions/britain.py` fills in what's Britain's own. Licences and addresses are in `docs/data-sources.md`, "Britain".
+
+| | From |
+|---|---|
+| Road, streets, paths, buildings, walls, hedges, water, power lines, land cover and the like | OpenStreetMap |
+| Heights | the laser surveys of England (99% of it), Wales (all) and Scotland (about half), 1 m apart |
+| Heights where nothing has been flown, and the land seen from kilometres off | Copernicus GLO-30, 30 m apart |
+| Trees in Scotland | each crown where it stands, from the surveys' surface less their ground |
+| Trees elsewhere | ESA WorldCover's tree cover, with made-up positions, and OpenStreetMap's mapped trees and rows |
+| Whether a field is ploughed or grazed | ESA WorldCover: OpenStreetMap calls both farmland |
+
+Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and heights above Ordnance Datum Newlyn.
+
+**Half of the Highlands has 30 m heights only.** A road there comes out about a metre off, with the tops of woods in it. The Scottish Government is still flying its national survey, and its new squares are taken as they're published.
+
+**The National Grid.** Every British height model is on it, and putting one on another map with PROJ's single shift lands it 1 to 5 m from where it is: 1.7 m in the middle of England, 3.6 m on Lewis. That's enough to put a road on the bank beside it. `providers/britain/grid.py` has the Ordnance Survey's own correction (OSTN15) as a small table, within 0.1 m over 99% of the land. Mapterhorn's tiles, where England's, Wales' and most of Scotland's heights are read from, were made with the single shift, so they're read where that shift put them.
+
+**A tile can hide a gap.** Mapterhorn fills a hole in a survey from a 30 m model with nothing to say so. `providers/britain/heights.py` has a table of which half kilometres have been surveyed, and anywhere else a height counts as missing.
+
+## What Australia's rules were, and what Britain has
+
+`core/road_rules.py` holds what a country's own rules change, with where each figure was read. Lines follow the Traffic Signs Manual, chapter 5.
+
+| | Australia | Britain | Built |
+|---|---|---|---|
+| Width of a road with none mapped | by class: 5 m for a lane nobody has counted | by class, from 45,000 mapped widths: 3.5 m for such a lane, 6.7 m for an A road (`core/usual_roads.py`) | yes |
+| Centre line | 3 m dashes, 9 m gaps, everywhere | short dashes; long ones where a driver sees less far; one or two unbroken lines on main roads where they can't see to pass; none on a road under 5.5 m (`core/centre_lines.py`) | yes |
+| Edge lines | everywhere but local streets | A roads and wider B roads out of town | yes |
+| Give way line | one row of dashes, where a sign is mapped | two rows, at every public side road | yes |
+| Marker posts | 1 m posts with reflectors | none | yes |
+| Speed limit signs | a ring on a board, km/h | a round sign 0.6 m across, mph, both sides; a black stripe on white for the country's own limit | yes |
+| Curve chevrons | black on yellow | white on black, and none on a lane with no centre line | yes |
+| Kerbs | a concrete channel along the foot | none: asphalt to the kerb | yes |
+| Cat's eyes, SLOW on the road, zigzags at crossings | | | no |
+| Give way, bus stop and street name signs | | another look | no: drawn as Australia's |
+
+Where the lines are long or unbroken comes from the manual's sight distances and the road's own bends and crests. It isn't mapped, so it differs from the real road's in places.
+
+Left out, because each was measured in Australian streets or follows an Australian standard: driveways, letterboxes, solar panels and fences made up for houses, signs with towns' names and distances, school zones' signs, and police cars.
+
+## What grows and stands there
+
+- **Woods** (`core/woods.py`): oak stands for every broadleaved tree and spruce for every fir, with pine and willow. A wood is broadleaved or a plantation as OpenStreetMap says, and mostly oak where it doesn't. None of the gums is used.
+- **Ground:** green fields, two kinds of crop, hill grass from 300 m up, brown heather with a little gorse, and grey rock in cuttings.
+- **Seasons:** autumn comes in October and trees are bare of green until April (`treefx.AUTUMN_LUT_NORTH`). Snow isn't drawn: the snow line is Australia's own map.
+- **Walls:** a wall of stone, or one nobody has said more of, is a dry stone wall out of town (`core/mapped_fences.py`).
+- **Houses** (`core/houses.py`): brick, buff or grey stone, white render or pebbledash, by where the road is; slate, stone or tile roofs of 35 to 45°, two floors and chimneys. Houses that share walls become one terrace under one roof. The shares of each are estimates.
+
+## Another country
+
+Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look. Read the surveys' own licences first. A country that drives on the right needs more than that: nothing here mirrors a road yet.
+
+## Hosting it
+
+What a service needs before it can offer Britain.
+
+1. **The router** needs Britain's roads.
+2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use.
+3. **The worker's allowlist** needs three more hosts, each of which serves the one thing: `download.mapterhorn.com` (heights), `srsp-open-data.s3.eu-west-2.amazonaws.com` (Scotland's newer heights, and its trees) and `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` (30 m heights).
+4. **The switch** is `BRITAIN_OPEN` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
+5. **The map page's names, twisty roads and words** (`service/static/`), made again with Britain's extract as New Zealand's were (`docs/new-zealand.md`, "Hosting it", item 6).
+6. **Roads driven in the game.**

@@ -96,8 +96,8 @@ def rows(found: list, homes: tuple[str, ...] = ("house", "unknown")) -> list:
 
 def chimneys(slopes: np.ndarray, homes: int, share: float, poly: shapely.Polygon, wall: str, storey_m: float, group, ac,
              ac_dir) -> int:
-    """Chimney stacks along a roof's ridge: at each wall two homes of a row share and at one end, or at an end or both of a
-    house on its own. `slopes`: the roof's triangles (n, 3, 3), easting, northing, height. Gives how many it drew."""
+    """Chimney stacks along a roof's ridge: at each wall two homes of a row share, and at one end or both; the ends are all a
+    house on its own has. `slopes`: the roof's triangles (n, 3, 3), easting, northing, height. Gives how many it drew."""
     rng = np.random.default_rng([5, *(int(abs(v) * 10) for v in poly.centroid.coords[0])])
     if not len(slopes) or rng.random() >= share:
         return 0

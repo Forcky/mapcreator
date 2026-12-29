@@ -231,9 +231,12 @@ class Region:
     state: str = ""
     height_datum: str = "AHD"
 
+    # Its land, as a `shapely` polygon of longitudes and latitudes, where `bbox` holds some of another country's; else None.
+    outline: object | None = field(default=None, hash=False)
+
     def contains(self, lon: float, lat: float) -> bool:
         w, s, e, n = self.bbox
-        return w <= lon <= e and s <= lat <= n
+        return w <= lon <= e and s <= lat <= n and (self.outline is None or self.outline.covers(shapely.Point(lon, lat)))
 
     @property
     def north(self) -> bool:
@@ -2117,10 +2120,10 @@ def _abroad(all_of_them: bool = False) -> list[Region]:
             if is_open or all_of_them]
 
 
-def supported() -> str:
-    """The countries the service offers, as a sentence has them: "Australia and New Zealand"."""
-    *most, last = ["Australia", *(r.name for r in _abroad())]
-    return f"{', '.join(most)} and {last}" if most else last
+def supported(joined: str = "and", each: str = "") -> str:
+    """The countries the service offers, as a sentence has them: "Australia and New Zealand". `each`: words before one."""
+    *most, last = [f"{each}{name}" for name in ("Australia", *(r.name for r in _abroad()))]
+    return f"{', '.join(most)} {joined} {last}" if most else last
 
 
 class OutOfArea(ValueError):

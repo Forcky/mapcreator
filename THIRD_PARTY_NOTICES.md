@@ -28,6 +28,14 @@ To update: download the same three files for the new version, delete the `source
 
 To update: run that script on a newer extract (its docstring says how) and commit what it writes.
 
+### Where the British National Grid lies, from OSTN15
+
+- Where: the table at the end of `src/mapcreator/providers/britain/grid.py`
+- Source: `uk_os_OSTN15_NTv2_OSGBtoETRS.tif`, the Ordnance Survey's OSTN15 as the PROJ project converted it, https://github.com/OSGeo/PROJ-data/tree/master/uk_os
+- "Derived from work by Ordnance Survey. The 2-Clause BSD License https://opensource.org/licenses/bsd-license.php" (the file's own copyright tag)
+- Licence: BSD-2-Clause. Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer. 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+- Change: read every 10 km as its difference from PROJ's single shift, by `scripts/make_british_grid.py`
+
 ### The twisty roads of Australia and New Zealand, from OpenStreetMap
 
 - Where: `src/mapcreator/service/static/vendor/osm-twisty/` (the map page's map of twisty roads)

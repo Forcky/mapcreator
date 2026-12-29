@@ -43,6 +43,7 @@ class Country:
     canopy: Callable[[Settings], object] | None = None
     drystone: bool = False  # whether a field's walls are of stone laid with no mortar
     houses: Callable[[tuple[float, float]], Houses] | None = None  # how houses look at a longitude and latitude
+    outline: shapely.Polygon | None = field(default=None, hash=False)  # its land, where the box holds another country's too
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
 
 
@@ -51,7 +52,7 @@ def region(country: Country) -> regions.Region:
     r = regions
     return r.Region(**{
         **dict(
-            key=country.key, name=country.name, epsg=epsg, bbox=country.bbox, country=country.name,
+            key=country.key, name=country.name, epsg=epsg, bbox=country.bbox, outline=country.outline, country=country.name,
             height_datum=country.height_datum, rules=country.rules,
             elevation=lambda settings: _elevation(country, settings), attributions=(OSM, *country.credits),
             far_heights=lambda settings, epsg, overview: (glo30.Glo30(settings.cache_dir, epsg, overview=overview),
@@ -62,7 +63,8 @@ def region(country: Country) -> regions.Region:
             petrol_stations=r._osm_petrol_stations(epsg), car_parks=r._osm_car_parks(epsg),
             sports_grounds=r._osm_sports_grounds(epsg), playgrounds=r._osm_playgrounds(epsg), sand=r._osm_sand(epsg),
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
-            streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg), fences=r._osm_fences(epsg, drystone=country.drystone),
+            streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg),
+            fences=r._osm_fences(epsg, drystone=country.drystone),
             road_barriers=r._osm_road_barriers(epsg), mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),

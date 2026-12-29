@@ -22,6 +22,11 @@ from mapcreator.providers.britain import grid, heights, scotland
 from mapcreator.regions.mapped import Country, region
 
 BBOX = (-8.75, 49.8, 1.85, 60.95)
+# Down the middle of the seas between it and Ireland, the Isle of Man and France, which its box has parts of.
+OUTLINE = shapely.Polygon([
+    (-8.75, 60.95), (-8.75, 55.9), (-7.0, 55.5), (-6.1, 55.4), (-5.92, 55.25), (-5.6, 55.1), (-5.35, 54.85), (-5.15, 54.58),
+    (-4.6, 54.55), (-4.1, 54.45), (-4.1, 53.9), (-4.9, 53.7), (-5.3, 53.5), (-5.55, 52.3), (-5.75, 51.8), (-6.6, 50.6),
+    (-6.6, 49.8), (0.3, 49.8), (0.5, 50.3), (0.9, 50.6), (1.4, 51.0), (1.55, 51.1), (1.85, 51.35), (1.85, 60.95)])
 
 
 def _fine(settings: Settings) -> list:
@@ -63,6 +68,6 @@ def _houses(lonlat: tuple[float, float]) -> Houses:
 
 
 BRITAIN = region(Country(
-    key="gb", name="Britain", epsg=grid.EPSG, bbox=BBOX, fine=_fine, credits=(heights.ENGLAND,), rules=RULES,
+    key="gb", name="Britain", epsg=grid.EPSG, bbox=BBOX, outline=OUTLINE, fine=_fine, credits=(heights.ENGLAND,), rules=RULES,
     planting=woods.planting(wood=(woods.D, woods.D, woods.D, woods.D, woods.D, woods.C)), rough_from_m=300.0,
     canopy=_canopy, drystone=True, houses=_houses, rail_rise_m=0.915, height_datum="ODN"))

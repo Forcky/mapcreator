@@ -31,9 +31,9 @@ class Season(StrEnum):
 # of the two months with the most snow; and green again.
 DAYS = {Season.SUMMER: date(2026, 1, 15), Season.AUTUMN: date(2026, 5, 1), Season.WINTER: date(2026, 7, 15),
         Season.SPRING: date(2026, 10, 15)}
-# When the level starts, as the game counts a day: 0 at noon, so 0.9 is a bit past half past nine. Later in the short days.
 NORTH = {Season.SUMMER: date(2026, 7, 15), Season.AUTUMN: date(2026, 11, 5), Season.WINTER: date(2026, 1, 15),
          Season.SPRING: date(2026, 5, 20)}  # north of the equator
+# When the level starts, as the game counts a day: 0 at noon, so 0.9 is a bit past half past nine. Later in the short days.
 STARTS = {Season.SUMMER: 0.9, Season.AUTUMN: 0.93, Season.WINTER: 0.95, Season.SPRING: 0.91}
 TURNED, BARE, SNOWY = "turned", "bare", "snowy"  # what a tree's leaves can be, other than green
 LEAVES = {Season.AUTUMN: TURNED, Season.WINTER: BARE}  # of the trees that turn

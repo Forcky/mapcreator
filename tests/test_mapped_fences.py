@@ -244,6 +244,22 @@ def test_the_region_s_fences_come_from_the_index_and_from_no_public_server(tmp_p
     assert australia(55).fences(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
 
 
+def test_a_country_of_dry_stone_walls_has_them_out_of_town(tmp_path):
+    out, bbox = tmp_path / "i.sqlite", (E0 - 200, N0 - 200, E0 + 500, N0 + 200)
+    index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
+    found = barriers.fences(settings, bbox, 28355, drystone=True)
+    assert sorted(f.look for f in found) == [mf.FIELD_WALL, mf.MESH]
+    wall = fence((20, 12), (60, 12), look=mf.FIELD_WALL)
+    (field,), (yard,) = settled(wall, houses=[]), settled(wall)
+    assert (field.look, field.height_m) == (mf.DRYSTONE, mf.HEIGHT_M[mf.DRYSTONE])
+    assert yard.look in (mf.BRICK, mf.DRYSTONE)
+    got, _ = placed(field)
+    built = [m for m in mf.build(got, FRAME, flat()).meshes if not m.name.startswith("1WALL")]
+    assert {(m.material, m.cast_shadows, m.lod_out_m) for m in built} == {(mf.DRY, True, mf.LOD_M)}
+    assert np.ptp(np.concatenate([m.positions for m in built])[:, 1]) == pytest.approx(mf.HEIGHT_M[mf.DRYSTONE], abs=0.35)
+
+
 def test_a_source_that_fails_costs_the_fences_not_the_track():
     class Region:
         buildings = None
