@@ -10,8 +10,9 @@ OSM = {"source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False}
 FACTS = {
     "name": {"value": "Cadwell Park", "source": "The track's operator", "licence": "none needed: a fact",
              "estimated": False},
-    # Beside the small building at the pit lane's exit, which we take for race control.
-    "start_line": {"line": [[-0.0612373, 53.3100991], [-0.0610958, 53.3100687]],
+    # On the straight before Coppice, past where the Club Circuit joins it and before the Woodland Circuit leaves it,
+    # so all three laps pass it. No source we may use says where along it.
+    "start_line": {"line": [[-0.0606193, 53.308337], [-0.0607633, 53.308363]],
                    "source": "Our estimate, on OpenStreetMap's line", "licence": "ODbL 1.0", "estimated": True},
     # The rows' spacing isn't known: it's the grid's usual one.
     "car_grid": {"pole": "left", "source": "SMRC, drivers' briefing, 2021",

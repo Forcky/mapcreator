@@ -335,6 +335,27 @@ def test_the_pipeline_drives_each_layout_and_closes_the_link_to_the_others():
     assert "IS_VALID_TRACK=1" in package.surfaces_ini(race=["LINK"]).split("KEY=LINK")[1]
 
 
+def test_a_links_layout_has_its_ai_line_on_the_ground_as_built():
+    """Where a link leaves the loop there may be a crest between its middle and its edge, which its own crossfall, read
+    from middle to edge, misses: at Cadwell Park the line was 13 cm too low."""
+    from mapcreator.core import ai_line
+    from mapcreator.pipeline import race_track
+
+    def crested(e, n):
+        off = np.hypot(np.asarray(e, float) - (E0 + 440), np.asarray(n, float) - (N0 + 28))
+        return ground(e, n) + 0.13 * np.clip(1 - off / 10, 0, 1)
+
+    ctx = context()
+    e, n = E0 + np.array([438.0, 440.0, 500.0, 520.0]), N0 + np.array([28.0, 30.0, 0.0, 0.0])
+    pos = ctx.frame.to_ac(e, n, ground(e, n) + ai_line.LIFT_M)
+    pos[3, 1] -= 4.0  # on a road under a bridge: left alone
+    line = ai_line.AiLine(pos, np.arange(4.0), np.zeros((4, 18)))
+    placed = race_track.on_ground(line, dataclasses.replace(ctx, ground=crested))
+    lift = placed.pos[:, 1] + ctx.frame.h0 - crested(e, n)
+    assert lift[:3] == pytest.approx(ai_line.LIFT_M) and lift[3] == pytest.approx(ai_line.LIFT_M - 4.0)
+    assert (placed.pos[:, [0, 2]] == pos[:, [0, 2]]).all() and (line.pos == pos).all()
+
+
 def test_the_piece_a_link_replaces_has_its_own_surface_and_the_edge_line_opens_for_the_link():
     from mapcreator.core.scene import Mesh
     from mapcreator.pipeline import race_track
