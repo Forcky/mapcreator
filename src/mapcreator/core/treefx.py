@@ -271,8 +271,8 @@ PLANTED = {"orchard_tree": Kind(3.1, 0.13, (5, 6), (12, 30), 0.3, 0.055, sprites
 PLANTED_LOD_ENDS_M = (10.0, 22.0, 45.0)  # about 1.65 times further in game; only the first rows are models
 # The street trees' own models, for the ones whose species a council names (`core.street_models`, which builds them).
 STREET_MODELS = ("palm_feather", "palm_date", "palm_fan", "norfolk_pine", "plane_tree", "shade_tree", "evergreen_tree",
-                 "jacaranda", "she_oak_tree")
-DECIDUOUS = ("deciduous", "deciduous_small", "plane_tree", "shade_tree")
+                 "jacaranda", "she_oak_tree", "oak_tree", "spruce")
+DECIDUOUS = ("deciduous", "deciduous_small", "plane_tree", "shade_tree", "oak_tree")
 MODEL_NAMES = (*KINDS, *VARIANTS, *STREET_MODELS)
 # Which models suit trees of each height: (up to metres, {model: share}).
 HEIGHT_BANDS = (
@@ -331,6 +331,9 @@ FAMILY_BANDS = {
                       (np.inf, {"euc_spread_rough": 0.6, "euc_tall_rough": 0.4})),
     "savanna_smooth": ((15.0, {"euc_spread": 0.8, "euc_young": 0.2}), (np.inf, {"euc_spread": 0.6, "euc_tall": 0.4})),
     "savanna_low": ((np.inf, {"euc_young": 0.6, "wattle": 0.4}),),
+    # Europe's woods and hedgerows (`core.woods`).
+    "oak": ((7.0, {"deciduous_small": 1.0}), (np.inf, {"oak_tree": 1.0})),
+    "spruce": ((6.0, {"pine_young": 1.0}), (np.inf, {"spruce": 1.0})),
     # Street trees with a look of their own (`species.street_look`): one model at every height, 3 to 27 m.
     **{look: ((np.inf, {name: 1.0}),) for look, name in {
         "palm_feather": "palm_feather", "palm_date": "palm_date", "palm_fan": "palm_fan", "norfolk_pine": "norfolk_pine",
@@ -376,6 +379,8 @@ FOLD_INTO = {
     "evergreen_tree": ("myrtle", "wattle"),
     "jacaranda": ("evergreen_tree", "myrtle", "wattle"),
     "she_oak_tree": ("tea_tree", "evergreen_tree"),
+    "oak_tree": ("shade_tree", "plane_tree", "deciduous"),
+    "spruce": ("pine", "pine_young"),
 }
 
 
@@ -1006,20 +1011,24 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
 # tree by a condition. SEASON_WINTER whitens trees as snow does: only the trees above the snow line take it (`core.snow`).
 AUTUMN = "MC_AUTUMN"
 AUTUMN_LUT = ((-1, 0), (0, 0), (0.2, 0), (0.3, 0.75), (0.66, 0.75), (0.75, 0), (1, 0))
+# North of the equator the same trees turn from early October (0.77) to early November (0.85), and are green again between
+# mid-April (0.28) and mid-May (0.36): estimates too, for Britain.
+AUTUMN_LUT_NORTH = ((-1, 0), (0, 0.75), (0.28, 0.75), (0.36, 0), (0.77, 0), (0.85, 0.75), (1, 0.75))
 WINTER = "MC_WINTER"
 
 
-def seasons(names: list[str], snowy: Sequence[str] = (), winter_lut: Sequence[tuple[float, float]] = ()
+def seasons(names: list[str], snowy: Sequence[str] = (), winter_lut: Sequence[tuple[float, float]] = (), north: bool = False
             ) -> tuple[list[tuple[str, dict[str, str]]], dict[str, str]]:
     """The seasons of a track with the models `names`: the config sections to put before [TREES] and the keys to add to
     it. The deciduous ones take the autumn colour, and the `snowy` ones, those that stand above the snow line, CSP's
     winter look by `winter_lut` (`core.snow.tree_lut`); nothing on a track with neither. In the form CSP documents
     (Tracks: Trees, "Seasonal conditions"): the condition for every tree, then the models it leaves alone with 0. So every
     other model, whatever it is, is listed, each under a key of its own: CSP's page lists several in one, but CSP 0.2.11
-    takes only the first of them, and the other gums turned yellow (seen in game, Dec 2026)."""
+    takes only the first of them, and the other gums turned yellow (seen in game, Dec 2026). `north`: of the equator."""
     sections, keys = [], {}
     turning = [n for n in names if n in DECIDUOUS]
-    for season, condition, taking, curve in (("AUTUMN", AUTUMN, turning, AUTUMN_LUT), ("WINTER", WINTER, snowy, winter_lut)):
+    autumn = AUTUMN_LUT_NORTH if north else AUTUMN_LUT
+    for season, condition, taking, curve in (("AUTUMN", AUTUMN, turning, autumn), ("WINTER", WINTER, snowy, winter_lut)):
         if not taking:
             continue
         lut = "".join(f"|{x:g}={y:g}" for x, y in curve)

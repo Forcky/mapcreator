@@ -144,7 +144,8 @@ def test_each_look_is_drawn_from_its_own_band_of_the_texture_and_faces_outwards(
     got, _ = placed(fence((100, 12), (112, 12), (112, 20), look=look, height=mf.HEIGHT_M[look]))
     built = mf.build(got, FRAME, flat())
     seen = [m for m in built.meshes if m.renderable]
-    assert len(seen) == 1 and seen[0].material == (mf.SHUT if look in mf.THICK_M else mf.OPEN)
+    assert len(seen) == 1 and seen[0].material == (
+        mf.DRY if look == mf.DRYSTONE else mf.SHUT if look in mf.THICK_M else mf.OPEN)
     m = seen[0]
     m.validate()
     assert m.positions[:, 1].max() == pytest.approx(20 + mf.HEIGHT_M[look], abs=1e-3)
@@ -182,7 +183,7 @@ def test_the_scene_keeps_them_with_their_materials_and_textures(tmp_path):
     got, _ = placed(*(fence((20 + 20 * k, 12), (35 + 20 * k, 12), look=look, height=mf.HEIGHT_M[look])
                       for k, look in enumerate(LOOKS)))
     built = mf.build(got, FRAME, flat())
-    assert set(built.materials) == set(built.textures) == {mf.SHUT, mf.OPEN}
+    assert set(built.materials) == set(built.textures) == {mf.SHUT, mf.OPEN, mf.DRY}
     for name, image in built.textures.items():
         assert image.size == (mf.WIDE_PX, mf.TALL_PX[name]) and image.mode == ("RGBA" if name == mf.OPEN else "RGB")
         image.save(tmp_path / f"{name}.png")
@@ -190,7 +191,7 @@ def test_the_scene_keeps_them_with_their_materials_and_textures(tmp_path):
           ).save(tmp_path)
     back = Scene.load(tmp_path)
     assert [m.name for m in back.meshes] == [m.name for m in built.meshes]
-    assert {n: m.kind for n, m in back.materials.items()} == {mf.SHUT: "opaque", mf.OPEN: "alpha_test"}
+    assert {n: m.kind for n, m in back.materials.items()} == {mf.SHUT: "opaque", mf.OPEN: "alpha_test", mf.DRY: "opaque"}
 
 
 def test_the_textures_repeat_along_a_fence_and_have_room_for_every_band():
@@ -241,6 +242,24 @@ def test_the_region_s_fences_come_from_the_index_and_from_no_public_server(tmp_p
     assert sorted((f.look, round(f.line.length)) for f in found) == [(mf.MESH, 138), (mf.WALL, 60)]
     assert australia(55).fences(bbox, replace(settings, osm_index="")) == []
     assert australia(55).fences(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
+
+
+def test_a_country_of_dry_stone_walls_has_them_out_of_town(tmp_path):
+    out, bbox = tmp_path / "i.sqlite", (E0 - 200, N0 - 200, E0 + 500, N0 + 200)
+    index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
+    found = barriers.fences(settings, bbox, 28355, drystone=True)
+    assert sorted(f.look for f in found) == [mf.FIELD_WALL, mf.MESH]
+    found = barriers.fences(settings, bbox, 28355, drystone=True, stone_towns=True)
+    assert sorted(f.look for f in found) == [mf.DRYSTONE, mf.MESH]
+    wall = fence((20, 12), (60, 12), look=mf.FIELD_WALL)
+    (field,), (yard,) = settled(wall, houses=[]), settled(wall)
+    assert (field.look, field.height_m) == (mf.DRYSTONE, mf.HEIGHT_M[mf.DRYSTONE])
+    assert yard.look in (mf.BRICK, mf.DRYSTONE)
+    got, _ = placed(field)
+    built = [m for m in mf.build(got, FRAME, flat()).meshes if not m.name.startswith("1WALL")]
+    assert {(m.material, m.cast_shadows, m.lod_out_m) for m in built} == {(mf.DRY, True, mf.LOD_M)}
+    assert np.ptp(np.concatenate([m.positions for m in built])[:, 1]) == pytest.approx(mf.HEIGHT_M[mf.DRYSTONE], abs=0.35)
 
 
 def test_a_source_that_fails_costs_the_fences_not_the_track():

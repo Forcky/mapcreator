@@ -34,21 +34,24 @@ class Kind:
     wants: tuple[tuple[str, str], ...]  # (key, value): an object with any of them is one
     shapes: frozenset[str]  # which of POINT (nodes), LINE (ways) and AREA (closed ways and multipolygons) to take
     tags: tuple[str, ...]  # the tags kept
-    # Only what's in this box (west, south, east, north) is one: for what another map says better everywhere else.
-    within: tuple[float, float, float, float] | None = None
+    # Only what's in one of these boxes (west, south, east, north) is one: for what another map says better elsewhere.
+    within: tuple[tuple[float, float, float, float], ...] = ()
     # A closed way is an area where the kind takes areas (unless `area=no`), else a line.
 
     def matches(self, tags) -> bool:
         return any(tags.get(k) == v for k, v in self.wants)
 
     def holds(self, bounds: tuple[float, float, float, float]) -> bool:
-        """Whether something with these bounds (lon/lat) is in the kind's box."""
-        b = self.within
-        return b is None or not (bounds[2] < b[0] or bounds[0] > b[2] or bounds[3] < b[1] or bounds[1] > b[3])
+        """Whether something with these bounds (lon/lat) is in one of the kind's boxes."""
+        return not self.within or any(not (bounds[2] < b[0] or bounds[0] > b[2] or bounds[3] < b[1] or bounds[1] > b[3])
+                                      for b in self.within)
 
 
 # What says a thing isn't in the open air on the ground, or isn't there.
 _WHERE = ("layer", "level", "location", "indoor", "tunnel", "disused", "abandoned", "construction", "proposed")
+
+NEW_ZEALAND = (166.0, -47.6, 179.0, -34.0)
+EUROPE = (-25.0, 34.0, 45.0, 72.0)
 
 # Adding a kind, or changing one, needs an index rebuilt from the extract before a build finds it.
 KINDS: dict[str, Kind] = {
@@ -137,12 +140,16 @@ KINDS: dict[str, Kind] = {
     # and beaches, sand, dunes and bare rock.
     "bare_ground": Kind((("natural", "beach"), ("natural", "sand"), ("natural", "dune"), ("natural", "shingle"),
                          ("natural", "scree"), ("natural", "bare_rock")), frozenset({AREA}), ("natural", "surface")),
-    # What covers the land in New Zealand (`osm.land_cover`): forest, scrub, swamps and towns, most of them brought into
-    # OSM from its national map. Australia's come from maps of vegetation, and its index leaves these out.
+    # What covers the land in New Zealand and Europe (`osm.land_cover`): forest, scrub, swamps and towns. Australia's come
+    # from maps of vegetation, and its index leaves these out.
     "land_cover": Kind((("natural", "wood"), ("landuse", "forest"), ("natural", "scrub"), ("natural", "heath"),
                         ("natural", "wetland"), ("landuse", "residential"), ("landuse", "commercial"),
                         ("landuse", "retail"), ("landuse", "industrial")), frozenset({AREA}),
-                       ("natural", "landuse", "leaf_type", "leaf_cycle", "wetland"), within=(166.0, -47.6, 179.0, -34.0)),
+                       ("natural", "landuse", "leaf_type", "leaf_cycle", "wetland"), within=(NEW_ZEALAND, EUROPE)),
+    # And the open land in Europe, where most of it is mapped: ploughed, mown or grazed, or left as grass and moor.
+    "open_land": Kind((("landuse", "farmland"), ("landuse", "meadow"), ("natural", "grassland"), ("natural", "moor"),
+                       ("natural", "fell")), frozenset({AREA}), ("natural", "landuse", "crop", "meadow", "grassland"),
+                      within=(EUROPE,)),
 }
 
 SCHEMA = """

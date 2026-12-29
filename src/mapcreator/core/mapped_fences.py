@@ -37,6 +37,8 @@ FORMAT_VERSION = 1
 TIMBER, METAL, SHEET, MESH = "timber", "metal", "sheet", "mesh"
 BARS, PICKET, RAILS, WIRE = "bars", "picket", "rails", "wire"
 BRICK, STONE, RENDER, NOISE, HEDGE, WALL = "brick", "stone", "render", "noise", "hedge", "wall"
+# A field's wall of stones laid with no mortar, and a wall nobody has said more of in a country where most out of town are.
+DRYSTONE, FIELD_WALL = "drystone", "field_wall"
 
 # -- what they are
 HOME_M, HOME_SHARE, HOME_M2 = 15.0, 0.4, (50.0, 600.0)
@@ -45,7 +47,7 @@ FRONT_REACH_M, PAST_HOUSE_M = 30.0, 8.0  # from the road's middle; how far it go
 ALONG_DEG = 35.0  # a fence nearer the road's own direction than this runs along it
 SHEET_SHARE = {"vic": 0.6, "nsw": 0.62, "qld": 0.37, "sa": 0.7, "wa": 0.65, "tas": 0.3, "nt": 0.84, "act": 0.65}
 HEIGHT_M = {TIMBER: 1.8, SHEET: 1.8, MESH: 2.0, BARS: 1.8, PICKET: 1.1, RAILS: 1.1, WIRE: 1.2, BRICK: 1.0, STONE: 1.0,
-            RENDER: 1.0, NOISE: 4.0, HEDGE: 1.5}
+            RENDER: 1.0, NOISE: 4.0, HEDGE: 1.5, DRYSTONE: 1.2}
 FRONT_HEIGHT_M = 1.2
 LEAST_M, MOST_M = 0.4, 6.0  # a lower or taller one is a slip or not a fence
 
@@ -65,23 +67,26 @@ MAX_GRADE = 0.8
 SINK_M = 0.15
 CHUNK_M = 250.0
 LOD_M, OPEN_LOD_M = 700.0, 350.0
-THICK_M = {TIMBER: 0.06, SHEET: 0.06, BRICK: 0.24, STONE: 0.4, RENDER: 0.2, NOISE: 0.2, HEDGE: 0.9}
+THICK_M = {TIMBER: 0.06, SHEET: 0.06, BRICK: 0.24, STONE: 0.4, RENDER: 0.2, NOISE: 0.2, HEDGE: 0.9, DRYSTONE: 0.5}
 SOLID_M, SOLID_LEAST_M, SOLID_TOP_M = 25.0, 0.6, 1.2
 PREFIX, OPEN_PREFIX, COLLIDER = "FENCING", "FENCING_OPEN", "1WALL_FENCE"
 
-SHUT, OPEN = "fencing", "fencing_open"  # the materials, and their textures
+SHUT, OPEN, DRY = "fencing", "fencing_open", "fencing_drystone"  # the materials, and their textures
 KN5 = {SHUT: {"ksAmbient": 0.38, "ksDiffuse": 0.46, "ksSpecular": 0.03, "ksSpecularEXP": 12.0},
        OPEN: {"ksAmbient": 0.4, "ksDiffuse": 0.45, "ksSpecular": 0.05, "ksSpecularEXP": 15.0}}
+KN5[DRY] = KN5[SHUT]
+NAMES = {SHUT: PREFIX, OPEN: OPEN_PREFIX, DRY: "FENCING_DRYSTONE"}  # their meshes'
 TILE_M = 4.8  # one repeat of the textures along a fence
 WIDE_PX = 1024
 # Each texture is bands, one over another: (look, how many tones it has, pixels high).
 BANDS = {SHUT: ((TIMBER, 3, 128), (SHEET, 4, 128), (BRICK, 2, 256), (STONE, 1, 256), (RENDER, 2, 64), (NOISE, 1, 128),
                 (HEDGE, 1, 128)),
-         OPEN: ((MESH, 1, 256), (BARS, 2, 128), (PICKET, 2, 128), (RAILS, 1, 128))}
-TALL_PX = {SHUT: 2048, OPEN: 1024}
+         OPEN: ((MESH, 1, 256), (BARS, 2, 128), (PICKET, 2, 128), (RAILS, 1, 128)),
+         DRY: ((DRYSTONE, 1, 512),)}
+TALL_PX = {SHUT: 2048, OPEN: 1024, DRY: 512}
 UPRIGHTS = (256 / 1024, 896 / 1024)  # the part of OPEN's height that's bars, pickets and posts, kept however far off
 PAD_PX = 4
-SCALED_M = {BRICK: 2.5, STONE: 2.5, HEDGE: 2.5}  # looks drawn to scale: how high their band is, and a taller one stretches it
+SCALED_M = {BRICK: 2.5, STONE: 2.5, HEDGE: 2.5, DRYSTONE: 2.0}  # looks drawn to scale: how high their band is, and a taller one stretches it
 
 
 @dataclass(frozen=True)
@@ -115,7 +120,7 @@ class Built:
         used = {m.material for m in self.meshes}
         return {m: Material(m, m, kind="alpha_test" if m == OPEN else "opaque", properties=dict(KN5[m]),
                             uprights=UPRIGHTS if m == OPEN else None)
-                for m in (SHUT, OPEN) if m in used}
+                for m in (SHUT, OPEN, DRY) if m in used}
 
     @property
     def textures(self) -> dict[str, Image.Image]:
@@ -178,6 +183,10 @@ def _look(f: Mapped, yard: bool, in_town: bool, state: str, at: np.ndarray) -> t
         look = RAILS
     elif look == METAL:
         look = SHEET if yard else BARS
+    elif look == FIELD_WALL and not (yard or in_town):
+        look = DRYSTONE
+    elif look == FIELD_WALL:
+        look = (BRICK, DRYSTONE)[_pick(at, 2, 3)]
     elif look == WALL:
         look = (BRICK, RENDER)[_pick(at, 2, 3)]
     elif not look:
@@ -379,7 +388,7 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
     for f in placed_:
         if f.look == WIRE:
             continue
-        material = SHUT if f.look in THICK_M else OPEN
+        material = DRY if f.look == DRYSTONE else SHUT if f.look in THICK_M else OPEN
         chunk = int(f.s // CHUNK_M)
         for xy, z in _stand(f.xy, ground):
             count += 1
@@ -396,9 +405,9 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
                 solid.setdefault(chunk, []).append(
                     _faces(xy, z, max(THICK_M.get(f.look, 0.0), 0.1), max(f.height_m, SOLID_TOP_M), (0.0, 1.0), None))
     for (material, chunk), pieces in sorted(parts.items()):
-        for m in decks.meshes(f"{PREFIX if material == SHUT else OPEN_PREFIX}_{chunk:03d}", material, pieces, frame):
-            m.lod_out_m = LOD_M if material == SHUT else OPEN_LOD_M
-            m.cast_shadows = material == SHUT
+        for m in decks.meshes(f"{NAMES[material]}_{chunk:03d}", material, pieces, frame):
+            m.lod_out_m = OPEN_LOD_M if material == OPEN else LOD_M
+            m.cast_shadows = material != OPEN
             out.meshes.append(m)
     for chunk, pieces in sorted(solid.items()):
         out.meshes += decks.meshes(f"{COLLIDER}_{chunk:03d}", next(iter(sorted({m.material for m in out.meshes}))), pieces,
@@ -488,6 +497,24 @@ def _brick(px: int, tone: int) -> np.ndarray:
 
 def _stone(px: int, _tone: int) -> np.ndarray:
     return _masonry("fieldrock", px)
+
+
+def _drystone(px: int, _tone: int) -> np.ndarray:
+    """Stones laid with no mortar in rough courses, the row along the top on edge (cope stones); lichen here and there."""
+    high = SCALED_M[DRYSTONE]
+    tile = masonry("drystone", 1024)
+    a = np.asarray(tile.resize((round(WIDE_PX * 4.0 / TILE_M), round(px * 4.0 / high)), Image.Resampling.LANCZOS), float)
+    wide = np.concatenate([a, a], axis=1)[:, :WIDE_PX]
+    fade = np.clip((np.arange(WIDE_PX) - (WIDE_PX - 48)) / 48, 0, 1)[None, :, None]
+    img = (wide * (1 - fade) + np.roll(np.concatenate([a, a], axis=1), WIDE_PX, axis=1)[:, :WIDE_PX] * fade)[:px].copy()
+    cope = round(px * 0.22 / high)
+    stone, across = _columns(0.12)
+    tone = 1.0 + 0.3 * np.random.default_rng(95).uniform(-1, 1, stone.max() + 1)[stone]
+    img[:cope] = np.array([122.0, 120.0, 110.0]) * (np.where(across < 0.14, 0.4, tone)[None] *
+                                                    (1.0 + 0.5 * (tileable_noise((cope, WIDE_PX), 0.8, 96) - 0.5)))[..., None]
+    img[cope:cope + 2] *= 0.45
+    lichen = np.clip((tileable_noise((px, WIDE_PX), 1.0, 97) - 0.66) * 6.0, 0.0, 0.6)[..., None]
+    return img * (1 - lichen) + np.array([168.0, 170.0, 152.0]) * lichen
 
 
 def _render(px: int, tone: int) -> np.ndarray:
@@ -583,4 +610,4 @@ def _rails(px: int, _tone: int) -> np.ndarray:
 
 
 _DRAW = {TIMBER: _timber, SHEET: _sheet, BRICK: _brick, STONE: _stone, RENDER: _render, NOISE: _noise, HEDGE: _hedge,
-         MESH: _mesh, BARS: _bars, PICKET: _picket, RAILS: _rails}
+         MESH: _mesh, BARS: _bars, PICKET: _picket, RAILS: _rails, DRYSTONE: _drystone}

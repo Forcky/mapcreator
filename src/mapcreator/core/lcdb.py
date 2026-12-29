@@ -1,7 +1,8 @@
 """New Zealand's land cover classes (the Land Cover Database's): each tree's family by the class it stands in, and the
-ground's. OpenStreetMap's land cover comes in the same classes (`providers.osm.land_cover`).
+ground's. OpenStreetMap's land cover comes in the same classes (`providers.osm.land_cover`), so it does for another
+country too, which says what grows in each (`Planting`; `core.woods` is Europe's).
 
-The families are the models there are, drawn for Australia, matched to what grows here:
+New Zealand's families are the models there are, drawn for Australia, matched to what grows here:
 - Southern beech (Nothofagus) stands as `species.RAINFOREST`, whose model is Tasmania's own southern beech. So does the
   rest of the native forest.
 - Kānuka, mānuka, matagouri, gorse and the subalpine scrub stand as tea-tree: mānuka is one (Leptospermum scoparium).
@@ -14,13 +15,14 @@ No class gives a eucalypt. Tree ferns and damp roads aren't placed: their figure
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
 
 from mapcreator.core import species
 from mapcreator.core.grass import (ALPINE, BARE, BRACKEN, BUSH_M, CROP, FOREST, HEATH, PASTURE, ROUGH, SHORT, TEMPERATE,
-                                   TUSSOCK, UNKNOWN, WET, GroundMap)
+                                   TUSSOCK, UNKNOWN, WET, GroundMap, Look)
 
 # Class codes, as in the database's own list ("LCDB Class Names and codes").
 FARMED = (30, 33, 40, 41, 44)
@@ -62,13 +64,28 @@ WIDER = np.array([(x, y) for x in np.linspace(-14, 14, 5) for y in np.linspace(-
 AROUND = np.array([(x, y) for x in (-5.0, 0.0, 5.0) for y in (-5.0, 0.0, 5.0)])  # where its height is read
 
 
+@dataclass(frozen=True)
+class Planting:
+    """What grows in a country's classes: the families of each, and of a taller and a lower crown on open land."""
+
+    families: dict[int, tuple[str, ...]] = field(default_factory=lambda: FAMILIES, hash=False)
+    wild: tuple[str, ...] = NATIVE
+    scrub: tuple[str, ...] = SCRUB
+    tall_m: dict[str, float] = field(default_factory=lambda: TALL_M, hash=False)
+    tall: str = species.CONIFER  # what a crown taller than its family's `tall_m` is
+
+
+NEW_ZEALAND = Planting()
+
+
 class LcdbMap:
     """The land cover round one corridor as the trees' map (what `species.VegetationMap` gives the scenery stage).
     `elsewhere`: the class of a point in no area, -1 where that isn't known. With no areas at all the trees still get
     families, by height: no gums grow wild here, and that's what the scenery stage makes of trees without a map."""
 
-    def __init__(self, areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elsewhere: int = -1):
-        self.areas, self.attributions = areas, attributions
+    def __init__(self, areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elsewhere: int = -1,
+                 planting: Planting = NEW_ZEALAND):
+        self.areas, self.attributions, self.planting = areas, attributions, planting
         self._codes = np.append(np.array([k for _, k in areas], dtype=np.int64), elsewhere)  # the last: "in none"
 
     def __len__(self) -> int:
@@ -95,11 +112,12 @@ class LcdbMap:
         for code in np.unique(where):
             here = where == code
             open_land = code not in CLOSED and code not in TOWN
-            for mine, kinds in ((here & ~(open_land & low), FAMILIES.get(int(code), NATIVE)), (here & open_land & low, SCRUB)):
+            for mine, kinds in ((here & ~(open_land & low), self.planting.families.get(int(code), self.planting.wild)),
+                                (here & open_land & low, self.planting.scrub)):
                 pick = np.minimum((u[mine] * len(kinds)).astype(int), len(kinds) - 1)
                 out[mine] = np.array(kinds, dtype=object)[pick]
-        for family, most in TALL_M.items():
-            out[(out == family) & (height >= most)] = species.CONIFER
+        for family, most in self.planting.tall_m.items():
+            out[(out == family) & (height >= most)] = self.planting.tall
         return out
 
     def keep_made_up(self, xy: np.ndarray, corridor, rng, *, mask_agreed: bool) -> np.ndarray:
@@ -126,6 +144,8 @@ class CoverGround(GroundMap):
 
     elevation: Heights | None = None
     grown: Heights | None = None
+    rough_from_m: float = TUSSOCK_FROM_M
+    rough: int = TUSSOCK
     towns: shapely.Geometry | None = None  # whose gardens and houses aren't bush, however thick
 
     def classes(self, xy: np.ndarray) -> np.ndarray:
@@ -133,8 +153,8 @@ class CoverGround(GroundMap):
         out = super().classes(xy)
         open_land = np.flatnonzero(out == UNKNOWN) if self.elevation is not None else ()
         if len(open_land):
-            high = self.elevation(*xy[open_land].T) >= TUSSOCK_FROM_M
-            out[open_land] = np.where(high, TUSSOCK, PASTURE)
+            high = self.elevation(*xy[open_land].T) >= self.rough_from_m
+            out[open_land] = np.where(high, self.rough, PASTURE)
         if self.grown is None:
             return out
         open_land = np.flatnonzero(np.isin(out, (PASTURE, TUSSOCK, ROUGH)))
@@ -160,15 +180,18 @@ class CoverGround(GroundMap):
 
 
 def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,
-               grown: Heights | None = None) -> GroundMap:
-    """The land cover as the ground's classes, in the temperate look (`CoverGround`)."""
-    out = CoverGround([(g, GROUND_OF.get(k, PASTURE)) for g, k in areas], attributions)
-    out.elevation, out.grown = elevation, grown
+               grown: Heights | None = None, *, ground_of: dict[int, int] | None = None,
+               rough_from_m: float = TUSSOCK_FROM_M, rough: int = TUSSOCK, look: Look = TEMPERATE) -> GroundMap:
+    """The land cover as the ground's classes, in the temperate look (`CoverGround`). A country gives its own classes'
+    ground (`ground_of`), from what height its open land is no longer farmed and what it is there, and its look."""
+    ground_of = GROUND_OF if ground_of is None else ground_of
+    out = CoverGround([(g, ground_of.get(k, PASTURE)) for g, k in areas], attributions)
+    out.elevation, out.grown, out.rough_from_m, out.rough = elevation, grown, rough_from_m, rough
     out.growth = None if grown is None else out._around
     towns = [g for g, k in areas if k in TOWN]
     if towns:
         out.towns = shapely.union_all(towns)
         shapely.prepare(out.towns)
-    out.look = TEMPERATE
+    out.look = look
     out.water_areas = [g for g, k in areas if k in WATER]
     return out

@@ -24,8 +24,9 @@ Regions are checked in order, best data first:
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
-- New Zealand (`regions.new_zealand`). A service without its maps can refuse it (`NEW_ZEALAND_OPEN`): `job_region` still
-  knows it then, and `region_for`, which the service asks first, doesn't.
+- New Zealand (`regions.new_zealand`), and the countries built on data that covers more than one (`regions.mapped`):
+  Britain (`regions.britain`). A service without a country's maps can refuse it (`NEW_ZEALAND_OPEN`, `BRITAIN_OPEN`):
+  `job_region` still knows it then, and `region_for`, which the service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 """
@@ -71,6 +72,8 @@ class Region:
     building_records: Callable[[tuple, Settings], list] | None = None
     # The credits of the measured outlines among them, by `Building.source` ("" is `buildings_attribution`'s).
     buildings_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # How the houses look along a route (its points, in `epsg`), as a `core.houses.Houses`, or None: Australia's.
+    houses: Callable[[np.ndarray], object] | None = None
     # Petrol stations by bbox (`shapely` points, or the ground or building of each), or None (`core.canopies`).
     petrol_stations: Callable[[tuple, Settings], list] | None = None
     # Car parks by bbox (`core.car_parks.CarPark`s), or None.
@@ -228,9 +231,17 @@ class Region:
     state: str = ""
     height_datum: str = "AHD"
 
+    # Its land, as a `shapely` polygon of longitudes and latitudes, where `bbox` holds some of another country's; else None.
+    outline: object | None = field(default=None, hash=False)
+
     def contains(self, lon: float, lat: float) -> bool:
         w, s, e, n = self.bbox
-        return w <= lon <= e and s <= lat <= n
+        return w <= lon <= e and s <= lat <= n and (self.outline is None or self.outline.covers(shapely.Point(lon, lat)))
+
+    @property
+    def north(self) -> bool:
+        """Whether it's north of the equator, where autumn comes in October."""
+        return self.bbox[1] > 0
 
     def to_xy(self) -> Transformer:
         return Transformer.from_crs(LONLAT_CRS, self.epsg, always_xy=True)
@@ -989,9 +1000,9 @@ def _osm_playgrounds(epsg: int) -> Callable[[tuple, Settings], list]:
     return playgrounds
 
 
-def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
+def _osm_streets(epsg: int, what: str = "ways", **more) -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
-    what's only scenery. `what`: which of `providers.osm.streets`' lists."""
+    what's only scenery. `what`: which of `providers.osm.streets`' lists; `more` goes to it."""
 
     def streets(bbox: tuple, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1000,7 +1011,7 @@ def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], l
         from mapcreator.providers.osm.roads import INDEX_ERRORS
 
         try:
-            return getattr(osm, what)(settings, bbox, epsg)
+            return getattr(osm, what)(settings, bbox, epsg, **more)
         except INDEX_ERRORS as e:
             log.warning("OSM's %s beside the route unavailable: %s", "streets" if what == "ways" else what, e)
             return []
@@ -1058,9 +1069,9 @@ def _paths_attributions() -> dict[str, list[Attribution]]:
     return ATTRIBUTIONS
 
 
-def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
+def _osm_fences(epsg: int, **more) -> Callable[[tuple, Settings], list]:
     """OSM's fences, walls and hedges in a box, from the local index. None without an index, or from one built before they
-    were indexed."""
+    were indexed. `more` goes to `providers.osm.barriers.fences`."""
 
     def fences(bbox: tuple, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1069,7 +1080,7 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers.osm.roads import INDEX_ERRORS
 
         try:
-            return barriers.fences(settings, bbox, epsg)
+            return barriers.fences(settings, bbox, epsg, **more)
         except INDEX_ERRORS as e:
             log.warning("OSM's fences and walls unavailable: %s", e)
             return []
@@ -2091,12 +2102,28 @@ def australia(zone: int) -> Region:
 # Whether the hosted service offers New Zealand (`regions.new_zealand`). A job file can ask for a road there either way.
 # docs/new-zealand.md ("Hosting it") has what must be in place for this to be True.
 NEW_ZEALAND_OPEN = True
+# The same for Britain (`regions.britain`, docs/britain.md).
+BRITAIN_OPEN = False
 
 
 def _new_zealand() -> Region:
     from mapcreator.regions import new_zealand  # which is made from this module
 
     return new_zealand.NEW_ZEALAND
+
+
+def _abroad(all_of_them: bool = False) -> list[Region]:
+    """The countries besides Australia: those the service offers, or all a job file can ask for."""
+    from mapcreator.regions import britain  # which is made from this module
+
+    return [r for r, is_open in ((_new_zealand(), NEW_ZEALAND_OPEN), (britain.BRITAIN, BRITAIN_OPEN))
+            if is_open or all_of_them]
+
+
+def supported(joined: str = "and", each: str = "") -> str:
+    """The countries the service offers, as a sentence has them: "Australia and New Zealand". `each`: words before one."""
+    *most, last = [f"{each}{name}" for name in ("Australia", *(r.name for r in _abroad()))]
+    return f"{', '.join(most)} {joined} {last}" if most else last
 
 
 class OutOfArea(ValueError):
@@ -2109,19 +2136,19 @@ def region_for(lon: float, lat: float) -> Region:
     w, s, e, n = AUSTRALIA_BBOX
     if w <= lon <= e and s <= lat <= n:
         return australia(mga_zone(lon))
-    if NEW_ZEALAND_OPEN and _new_zealand().contains(lon, lat):
-        return _new_zealand()
-    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: "
-                    f"{'Australia and New Zealand' if NEW_ZEALAND_OPEN else 'Australia'}")
+    for country in _abroad():
+        if country.contains(lon, lat):
+            return country
+    raise OutOfArea(f"({lon:.4f}, {lat:.4f}) is outside the supported area: {supported()}")
 
 
 def same_region(points: list[tuple[float, float]]) -> Region:
-    """The region for a set of points. All must be in Tasmania, all in New Zealand, or all on the national fallback; there,
-    the MGA zone is the one for the points' mean longitude, so a route can cross a zone boundary."""
+    """The region for a set of points. All must be in Tasmania, all in one other country, or all on the national fallback;
+    there, the MGA zone is the one for the points' mean longitude, so a route can cross a zone boundary."""
     if not points:
         raise OutOfArea("no points given")
     regions = [region_for(lon, lat) for lon, lat in points]
-    alone = [r for r in regions if not r.key.startswith("au")]  # Tasmania's and New Zealand's
+    alone = [r for r in regions if not r.key.startswith("au")]  # Tasmania's and the other countries'
     if alone and all(r is alone[0] for r in regions):
         return alone[0]
     if alone:
@@ -2131,15 +2158,16 @@ def same_region(points: list[tuple[float, float]]) -> Region:
 
 
 def job_region(waypoints) -> Region:
-    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). New Zealand
-    (`regions.new_zealand`) is always here: a job file can ask for a road there, and the service, which asks `region_for`
-    first, can refuse one (`NEW_ZEALAND_OPEN`)."""
+    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). Every country is
+    always here: a job file can ask for a road there, and the service, which asks `region_for` first, can refuse one
+    (`_abroad`)."""
     points = [(w.lon, w.lat) for w in waypoints]
-    if points and all(_new_zealand().contains(*p) for p in points):
-        return _new_zealand()
+    for country in _abroad(all_of_them=True):
+        if points and all(country.contains(*p) for p in points):
+            return country
     return same_region(points)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with detailed data, the rest of Australia
-# on the national fallback, and New Zealand once it's open. Last, since New Zealand's module is made from this one.
-REGIONS = (TASMANIA, australia(55), *((_new_zealand(),) if NEW_ZEALAND_OPEN else ()))
+# on the national fallback, and the other countries that are open. Last, since theirs are made from this module.
+REGIONS = (TASMANIA, australia(55), *_abroad())

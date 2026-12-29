@@ -37,6 +37,7 @@ import re
 import numpy as np
 import shapely
 
+from mapcreator.core import usual_roads
 from mapcreator.core.centreline import cumulative
 
 FORMAT_VERSION = 1
@@ -50,7 +51,7 @@ ROAD_REACH_M = 300.0  # the crossing road's line (`road_through`) is followed th
 ROAD_TURN_MAX_DEG = 60.0
 # The crossing way's tags kept in crossings.json.
 KEEP_TAGS = ("highway", "name", "ref", "bridge", "tunnel", "layer", "lanes", "width", "oneway", "surface", "maxspeed",
-             "bridge:structure", "bridge:name", "maxheight")
+             "bridge:structure", "bridge:name", "maxheight", *usual_roads.TAGS)
 
 
 def _no(value) -> bool:

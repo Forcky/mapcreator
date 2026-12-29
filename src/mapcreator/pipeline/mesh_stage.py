@@ -64,7 +64,8 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import banks, validate
 from mapcreator.core import timber_bridges
-from mapcreator.core.road_rules import AUSTRALIA
+from mapcreator.core import centre_lines, usual_roads
+from mapcreator.core.road_rules import AUSTRALIA, GiveWay
 from mapcreator.core import water as water_core
 from mapcreator.core.centreline import normals
 from mapcreator.core.layout import layouts_for
@@ -833,7 +834,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         on = {k: kerb.kerbs.k[k] > 0 for k in "LR"}
         edge_break = on if edge_break is None else {k: np.asarray(edge_break[k], bool) | on[k] for k in "LR"}
     # No centre line where the lanes are painted one by one (`core.lane_marks`), nor on a street with no lines at all.
+    # Nor where a country has centre lines of its own (`core.centre_lines`).
     no_centre = [sec[k] for k in ("lane_marked", "bare") if k in sec]
+    no_centre += [sec["own_lines"] > 0] if "own_lines" in sec else []
     if no_centre:
         deck_kw = deck_kw | {"lanes": np.logical_or.reduce(no_centre)}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
@@ -1286,10 +1289,12 @@ def _signal_lines(work: WorkDir, job: Job, planned, found, plan, c, sec, rb, fra
 
 
 def _hold_lines(work: WorkDir, job: Job, found, plan, rings, c, sec, rb, frame: LocalFrame, meshes: list,
-                runs) -> hold_lines.Built:
+                runs, give_way: GiveWay = GiveWay()) -> hold_lines.Built:
     """The give way and stop lines away from the traffic signals (`core.hold_lines`): at the roundabouts as built, and
-    where a sign is mapped."""
+    where a sign is mapped, or in some countries at every public side road."""
     signs = [r for r in route_stage.signs(work, job).get("signs", []) if r["kind"] in ("give_way", "stop")]
+    if give_way.everywhere:
+        signs += hold_lines.unsigned(found or [], signs, runs, lambda at_m: int(c["run"][np.argmin(np.abs(c["s"] - at_m))]))
     if not signs and not rings:
         return hold_lines.Built([], {})
     s, xy = c["s"], c["xy"]
@@ -1314,7 +1319,47 @@ def _hold_lines(work: WorkDir, job: Job, found, plan, rings, c, sec, rb, frame: 
     ends = [leg.line[0] for leg in legs]
     top = stub_closures.TopSurface(meshes, frame, [(e - reach, n - reach, e + reach, n + reach) for e, n in ends],
                                    prefixes=mesh.ROAD_PREFIXES)
-    return hold_lines.build(legs, top, frame)
+    return hold_lines.build(legs, top, frame, give_way)
+
+
+def _no_cams(rings, c, sec, rules) -> dict:
+    """Where no curve markers stand, as `furniture.furniture` takes it: on a roundabout, and in some countries on a road
+    with no centre line."""
+    off = [rb_core.cam_mask(rings, c["s"])] if rings else []
+    if not rules.chevrons_unlined and "own_lines" in sec:
+        off.append(sec["own_lines"] == usual_roads.KINDS.index(usual_roads.NONE))
+    return {"no_cams": np.logical_or.reduce(off)} if off else {}
+
+
+def _no_edges(sec) -> np.ndarray:
+    """The stations with no painted edge lines: on streets with no lines at all, and where the country's rules have a
+    centre line alone."""
+    none = np.asarray(sec["bare"], bool) if "bare" in sec else np.zeros(len(sec["half_left"]), bool)
+    if "own_lines" in sec:
+        none = none | np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in (usual_roads.NONE, usual_roads.CENTRE)])
+    return none
+
+
+def _centre_lines(work: WorkDir, region, c, sec, runs, rb, frame: LocalFrame, no_lines, mouths, limits
+                  ) -> centre_lines.Built:
+    """The country's own centre lines (`core.centre_lines`), but where lanes are painted one by one and where nothing is
+    (`no_lines`)."""
+    (work.stage(STAGE) / centre_lines.FILE).unlink(missing_ok=True)
+    rules = getattr(region, "rules", AUSTRALIA).centre
+    if rules is None or limits is None or "own_lines" not in sec:
+        return centre_lines.Built([])
+    marked = np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in (usual_roads.CENTRE, usual_roads.EDGED)])
+    for off in (sec["lane_marked"] if "lane_marked" in sec else None, no_lines):
+        marked = marked if off is None else marked & ~np.asarray(off, bool)
+    classes = [str(r["tags"].get("highway") or "") for r in runs]
+    two_way = np.array([hold_lines.both_ways(r["tags"]) for r in runs])[c["run"]]
+    kind = centre_lines.plan(c["s"], c["xy"], c["z"], (sec["half_left"] + sec["half_right"]) / 2, limits, marked,
+                             centre_lines.major(classes)[c["run"]], rules, lane=~two_way, mouths=mouths)
+    built = centre_lines.build(kind, limits, rb, c["s"], frame, rules)
+    if built.records:
+        work.write_json(STAGE, centre_lines.FILE, {"version": centre_lines.FORMAT_VERSION, "metres": built.stats,
+                                                   "drawn": built.records})
+    return built
 
 
 def _one_way(c, runs) -> np.ndarray:
@@ -1973,7 +2018,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
     unpainted = (race_track.unpainted(place, c, sec, frame) if place is not None
-                 else {side: sec["bare"] for side in "LR"} if "bare" in sec else None)
+                 else {side: _no_edges(sec) for side in "LR"} if "bare" in sec or "own_lines" in sec else None)
 
     # A road authority's survey (`core.road_survey`): its sealed shoulders, and further down its barriers.
     survey = section_stage.road_survey(work) if place is None else None
@@ -2257,7 +2302,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         unsealed=sec["unsealed"] if "unsealed" in sec else None,
         mouth_l=furn_mouths["L"] if furn_mouths is not None else None,
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
-        **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
+        **_no_cams(rings, c, sec, rules),
         kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back, shoulder=shoulder,
         ramps=ramp_zone, rules=rules,
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
@@ -2390,6 +2435,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         zones=section_stage.kerb_use(work),
         crossings=crossings_at + [r["station_m"] for r in humps.records if "station_m" in r])
     meshes += lane_paint.meshes
+    centre_paint = _centre_lines(work, region, c, sec, runs, rb, frame, no_lines, in_mouth, limits)
+    meshes += centre_paint.meshes
     if lane_paint.records:
         work.write_json(STAGE, LANES, {"version": lane_marks.FORMAT_VERSION, **lane_paint.stats,
                                        "drawn": lane_paint.records})
@@ -2401,12 +2448,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, SIGNAL_LINES, {"version": signal_lines.FORMAT_VERSION, **sig_lines.stats,
                                               "drawn": sig_lines.records})
     # The give way and stop lines elsewhere: at roundabouts, and where a sign is mapped (`core.hold_lines`).
-    held = _hold_lines(work, job, found, plan, rings, c, sec, rb, frame, meshes, runs)
+    held = _hold_lines(work, job, found, plan, rings, c, sec, rb, frame, meshes, runs,
+                       getattr(region, "rules", AUSTRALIA).give_way)
     meshes += held.meshes
     (out / HOLD_LINES).unlink(missing_ok=True)
     if held.records:
         work.write_json(STAGE, HOLD_LINES, {"version": hold_lines.FORMAT_VERSION, **held.stats, "drawn": held.records})
-    if lane_paint.meshes or sig_lines.meshes or held.meshes:
+    if lane_paint.meshes or sig_lines.meshes or held.meshes or centre_paint.meshes:
         textures[lane_marks.TEXTURE] = str(out / f"{lane_marks.TEXTURE}.png")
         lane_marks.texture().save(textures[lane_marks.TEXTURE])
     if any(m.material == speed_humps.PAINT_MATERIAL for m in humps.meshes):
@@ -2656,6 +2704,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Kerbs and footpaths as built (`core.kerbs`): their crossings at driveways, and the returns at side roads.
     (out / KERBS).unlink(missing_ok=True)
     kerb_stats = None
+    if not rules.channels:
+        meshes = kerbs_core.without_channels(meshes)
     if kerb is not None:
         returns = built.stats.get("kerb_returns", 0) if built is not None else 0
         kerb_stats = {**kerb.stats, "returns": returns,
@@ -2780,7 +2830,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                for name in sorted({m.material for m in park.meshes if m.renderable})},
             **({lane_marks.MATERIAL: Material(lane_marks.MATERIAL, lane_marks.TEXTURE,
                                               properties=lane_marks.KN5_PROPERTIES)}
-               if lane_paint.meshes or sig_lines.meshes or held.meshes else {}),
+               if lane_paint.meshes or sig_lines.meshes or held.meshes or centre_paint.meshes else {}),
              **speed_humps.materials(used),
             **({road_wear.MATERIAL: road_wear.material()} if worn.meshes else {}),
             **wired.materials(),
@@ -2891,6 +2941,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"ford_water": len(ford_water)} if ford_water else {}) | ({"dry_fords": dry_fords} if dry_fords else {}) | ({"tunnels": tun.stats} if tun else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
         {"parking": park.stats} if park.stats else {}) | (
         {"lane_marks": lane_paint.stats} if lane_paint.records else {}) | (
+        {"centre_lines": centre_paint.stats} if centre_paint.records else {}) | (
         {"signal_lines": sig_lines.stats} if sig_lines.records else {}) | (
         {"hold_lines": held.stats} if held.records else {}) | (
         {"bus_stops": bus.stats} if bus.records else {}) | (

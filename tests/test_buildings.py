@@ -102,7 +102,7 @@ def test_every_building_kind_draws_and_validates():
     assert not collider.renderable and collider.positions[:, 1].min() == pytest.approx(10.0 - B.SINK_M)
 
 
-@pytest.mark.parametrize("wall", [w for w in B.BAY_M if w not in B.HOUSE_WALLS and w != B.BASE])
+@pytest.mark.parametrize("wall", [w for w in B.BAY_M if w not in B.HOUSE_LOOKS and w != B.BASE])
 def test_the_foot_of_every_wall_can_be_drawn_out_down_a_slope(wall):
     """A shop's, an office's or a shed's base takes the texture's last rows, so they must all be the same: no bricks."""
     size = facades.SIZE

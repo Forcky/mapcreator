@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from mapcreator.regions import NEW_ZEALAND_OPEN
+from mapcreator.regions import supported
 
 # The route stage's refusals of the route as drawn (`osm_graph.RouteError` and the route stage's own), as
 # `worker.public_error` words them, in the order they're tried. The store keeps a failed job's message, so the
@@ -103,10 +103,8 @@ TEXT: dict[str, tuple[str, str]] = {
     "no_roads": ("There are no drivable roads here",
                  "Put the points on a public road or track."),
     "out_of_area": ("This area isn't supported",
-                    "Put every point in Australia, and all of them either in Tasmania or on the mainland."
-                    if not NEW_ZEALAND_OPEN else
-                    "Put every point in Australia or every point in New Zealand. In Australia, all of them must be either "
-                    "in Tasmania or on the mainland."),
+                    f"Put {supported('or', each='every point in ')}. In Australia, all of them must be either in Tasmania "
+                    "or on the mainland."),
     "no_elevation": ("There's no height data for this road",
                      "The road may be over water or past the edge of the elevation data. Try a road on land nearby."),
     "gate_blocked": ("A hairpin is too close to the start or finish",

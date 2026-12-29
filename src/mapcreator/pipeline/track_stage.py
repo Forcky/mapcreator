@@ -31,7 +31,7 @@ from mapcreator.core import police_car
 from mapcreator.core import platforms, rail_wires, railways, road_guide, road_survey, road_wear, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import (damp, far_ground, farm_rows, ferns, grass_year, hold_lines, landmarks, marshal_flags, race, sprites,
+from mapcreator.core import (centre_lines, damp, far_ground, farm_rows, ferns, grass_year, hold_lines, landmarks, marshal_flags, race, sprites,
                              tunnels)
 from mapcreator.core import road_cameras
 from mapcreator.core.mesh import RACE_ROAD
@@ -731,6 +731,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        + [note for note, name in ((lane_marks.ATTRIBUTION_NOTE, mesh_stage.LANES),
                                                   (signal_lines.ATTRIBUTION_NOTE, mesh_stage.SIGNAL_LINES),
                                                   (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES),
+                                                  (centre_lines.ATTRIBUTION_NOTE, centre_lines.FILE),
                                                   (road_wear.ATTRIBUTION_NOTE, mesh_stage.ROAD_WEAR))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
@@ -810,7 +811,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                     or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
         tree_seasons=treefx.seasons(tree_list[2], snowy_trees, snow.tree_lut(snow.tree_line(snow_line)[1]) if snowy_trees
-                                    else ()) if tree_list else ((), {}),
+                                    else (), north=getattr(region, "north", False)) if tree_list else ((), {}),
         tree_surfaces=[*ground, *verge],
         retro_materials=retro_materials(mat_scenes, mats),
         night_glow={name: furniture.SIGN_FACE_GLOW for name in SIGN_FACES},

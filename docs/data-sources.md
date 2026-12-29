@@ -304,6 +304,25 @@ What a New Zealand road is built from (`docs/new-zealand.md`). Each licence was 
 | Road widths (not used) | NZTA's "Carriageway" layer | Not settled: its item only points to "Legal Constraints" | They'd also sit beside OSM's `width` for the same road, which needs a decision of its own |
 | Roads, and everything else mapped | OpenStreetMap (Geofabrik's New Zealand extract) | ODbL | An index of its own, built as Australia's is |
 
+## Britain
+
+What a British road is built from (`docs/britain.md`). Each licence was read at its source on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, England (in use) | Environment Agency, LIDAR Composite DTM 1 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | Open Government Licence v3.0 | 99% of the country. Its notice is "© Environment Agency copyright and/or database right 2022. All rights reserved." |
+| Elevation, Wales (in use) | Welsh Government and Natural Resources Wales, LiDAR DTM 1 m, in the same tiles | Open Government Licence v3.0 | All of the country |
+| Elevation, Scotland (in use) | Scottish Government, Scottish Public Sector LiDAR: up to 2019 in the same tiles, and Orkney 2023, the National LiDAR Programme and the coast of 2025 and 2026 from its own bucket (`srsp-open-data.s3.eu-west-2.amazonaws.com`) | Open Government Licence v3.0 (the [Registry of Open Data](https://registry.opendata.aws/scottish-lidar/) has it for all but some point clouds, which nothing here reads) | About half of the country. One GeoTIFF a square of the National Grid. The bucket's list of squares is asked for again every 30 days |
+| Trees, Scotland (in use) | the same surveys' DSM, from the same bucket | Open Government Licence v3.0 | Its height over the ground of the same survey is a canopy model, read as Tasmania's is |
+| Heights where no survey went, and the far ground (in use) | Copernicus DEM GLO-30 (`copernicus-dem-30m.s3.eu-central-1.amazonaws.com`) | The Copernicus DEM's own licence: free to adapt and pass on, with its notice and its disclaimer, which every track's `ATTRIBUTION.txt` has | The whole world, one GeoTIFF a degree square. It shows the tops of woods and houses |
+| How the tiles are made | Mapterhorn (`mapterhorn.com`) | It asks for no licence of its own on the heights; each country's applies (`mapterhorn.com/attribution`) | Web map tiles of 512 by 512 heights in PMTiles files, read a tile at a time by range. Its files are one a square of zoom 6 |
+| Where the National Grid lies (in use) | Ordnance Survey, OSTN15, as the [PROJ project](https://github.com/OSGeo/PROJ-data/tree/master/uk_os) passes it on | BSD-2-Clause | A table of 67 by 124 made from it is in `providers/britain/grid.py` (`THIRD_PARTY_NOTICES.md`) |
+| Fields, and tree cover outside Scotland (in use) | ESA WorldCover 2021 | CC BY 4.0 | As in Australia |
+| Land cover (in use) | OSM (`natural=wood`, `scrub`, `heath`, `moor`, `grassland`, `wetland`, bare rock and scree, `landuse=forest`, `farmland`, `meadow` and built-up areas) | ODbL | From the local index, kept for Europe and New Zealand only |
+| Road classes, signs and lines | Department for Transport, [Traffic Signs Manual](https://www.gov.uk/government/publications/traffic-signs-manual), chapter 5, the Traffic Signs Regulations and General Directions 2016, and the Highway Code | Open Government Licence v3.0 | Facts and sizes only: every sign and line is drawn here |
+| Tree heights in England and Wales (not used yet) | Environment Agency, Vegetation Object Model; Welsh Government, DSM | Open Government Licence v3.0 | They'd put each tree where it stands, as in Scotland |
+| Roads, and everything else mapped | OpenStreetMap (Geofabrik's Great Britain extract) | ODbL | An index of its own, built as Australia's is |
+
 ## Old masonry bridges' arches
 
 `providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.

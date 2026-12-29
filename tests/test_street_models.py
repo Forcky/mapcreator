@@ -88,7 +88,7 @@ def test_a_crown_has_no_gap_through_it_and_little_drawn_twice(lib):
 def test_every_lod_keeps_the_outline(lib):
     for name, model in lib.items():
         tops = [max(g.pos[:, 1].max() for g in lod.values()) for lod in model.lods]
-        wide = [np.percentile(np.hypot(*lod["street"].pos[:, [0, 2]].T), 90) for lod in model.lods]
+        wide = [np.percentile(np.hypot(*lod["street"].pos[:, [0, 2]].T), 98) for lod in model.lods]
         assert max(tops) - min(tops) < 0.09 * max(tops), (name, tops)
         assert max(wide) < 1.25 * min(wide), (name, wide)
 

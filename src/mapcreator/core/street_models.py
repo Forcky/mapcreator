@@ -3,7 +3,8 @@ and figs, jacaranda and she-oak (`species.street_look` says which council tree i
 
 The bush's models (`treefx.KINDS`) are open crowns of hanging gum leaves and forest myrtles, and a palm or a plane drawn
 as one of those is a different street. These are drawn only for a tree whose council names its species, so a track
-without one doesn't carry them, and every unnamed tree looks as it did.
+without one doesn't carry them, and every unnamed tree looks as it did. The last two, `oak_tree` and `spruce`, are the
+woods of Europe's (`core.woods`), and no street's.
 
 Everything is made here in code, as the other models are, so there's no licensing question: the shapes are ours, from
 general descriptions of the species, not a survey of any tree. All of them share one more texture (`atlas`), which no
@@ -14,7 +15,7 @@ Three ways of building a crown:
   royal, foxtail) has a dozen or so long ones above a green crownshaft; a date palm a great ball of them on a trunk 0.6 m
   thick; a fan palm (cabbage tree palm, Washingtonia) round leaves on stalks in a tight head.
 - **Tiers** (`_tiers`): a Norfolk Island pine's level whorls of flat branches, with gaps between them, up a straight
-  leader.
+  leader; and a spruce's, closer and hanging.
 - **Lobes** (`_lobes`): a broad street crown as several rounded clumps on the ends of the limbs, each a shell of leaf
   cards facing out. A clump is full with far fewer cards than the bush's twigs need, so these are lighter than the models
   they stand in for (`tests/test_street_models.py`).
@@ -258,31 +259,53 @@ def _palm(name: str, p: Palm, seed: int) -> TreeModel:
     return TreeModel(name, lods)
 
 
-# Norfolk Island pine: whorls per LOD the same, so its outline doesn't change; fewer branches in each, drawn wider.
-TIERS, TIER_BRANCHES, TIER_HEIGHT_M, TIER_REACH = 14, ((5, 2), (4, 1), (4, 1)), 9.8, 0.165
+@dataclass(frozen=True)
+class Spire:
+    """Whorls of flat branches up a straight leader. As many whorls in every LOD, so its outline doesn't change; fewer
+    branches in each, drawn wider."""
+
+    tiers: int = 14
+    branches: tuple = ((5, 2), (4, 1), (4, 1))  # per LOD: in a whorl, and segments along each
+    height: float = 9.8
+    reach: float = 0.165  # the lowest whorl's, a share of the height
+    radius: float = 0.17  # the trunk's, metres
+    foot: float = 0.15  # how high the lowest whorl is, a share of the height
+    wide: float = 0.72  # a branch's width, a share of its length
+    rise: float = -4.0  # degrees above level the lowest branches leave the trunk at
+    bend: float = -0.35  # radians a branch turns down along its length; below 0, up
+    fold: float = -0.2
+    lift: float = 38.0  # degrees more that the highest leave it at
 
 
-def _tiers(name: str, seed: int) -> TreeModel:
-    h = TIER_HEIGHT_M
+SPIRES = {
+    "norfolk_pine": Spire(),
+    # A plantation's spruce: a full, narrow cone from near the ground, its branches hanging and turned up at their ends.
+    "spruce": Spire(18, ((5, 2), (4, 1), (4, 1)), 18.0, 0.185, 0.2, 0.06, 1.25, -42.0, -0.35, 0.2, 14.0),
+}
+
+
+def _tiers(name: str, spire: Spire, seed: int) -> TreeModel:
+    h = spire.height
     ys = np.r_[-0.4, np.linspace(0.0, 0.985 * h, 6)]
     trunk = np.column_stack([np.zeros(len(ys)), ys, np.zeros(len(ys))])
-    radii = 0.17 * (1 - 0.93 * np.clip(ys / h, 0, 1))
+    radii = spire.radius * (1 - 0.93 * np.clip(ys / h, 0, 1))
     radii[:2] *= 1.2
     lods = []
-    for lod, (branches, segments) in enumerate(TIER_BRANCHES):
+    for lod, (branches, segments) in enumerate(spire.branches):
         rng = np.random.default_rng(seed)
         bark, leaves = _Parts(), _Parts()
         keep = np.arange(len(ys)) if lod < 2 else np.array([0, 1, 6])
         tube(trunk[keep], radii[keep], (8, 6, 4)[lod], bark, sprites.GREY_BARK)
-        for w in range(TIERS):
-            f = w / (TIERS - 1)  # 0 the lowest whorl
-            y = h * (0.15 + 0.81 * f ** 0.95)
-            reach = TIER_REACH * h * (1 - f) ** 0.85 + 0.035 * h
+        for w in range(spire.tiers):
+            f = w / (spire.tiers - 1)  # 0 the lowest whorl
+            y = h * (spire.foot + (0.96 - spire.foot) * f ** 0.95)
+            reach = spire.reach * h * (1 - f) ** 0.85 + 0.035 * h
             turn = rng.uniform(0, 2 * np.pi)
             for k in range(branches):
                 _strip(np.array([0, y, 0]), turn + 2 * np.pi * k / branches + rng.normal(0, 0.08),
-                       np.radians(-4 + 38 * f ** 2 + rng.normal(0, 3)), -0.35, reach * rng.uniform(0.94, 1.06),
-                       reach * 0.72 * (5 / branches) ** 0.7, segments, -0.2 if lod < 2 else 0.0, TIER, leaves)
+                       np.radians(spire.rise + spire.lift * f ** 2 + rng.normal(0, 3)), spire.bend, reach * rng.uniform(0.94, 1.06),
+                       reach * spire.wide * (spire.branches[0][0] / branches) ** 0.7, segments, spire.fold if lod < 2 else 0.0, TIER,
+                       leaves)
         for a in (0.0, np.pi / 2, np.pi, 1.5 * np.pi)[:4 if lod == 0 else 2]:  # the leader's upright tip
             _strip(np.array([0, 0.93 * h, 0]), a, np.radians(80), 0.0, 0.075 * h, 0.05 * h, 1, 0.0, TIER, leaves)
         lods.append({"bark": bark.geometry(), "street": leaves.geometry()})
@@ -398,11 +421,14 @@ CROWNS = {
     "she_oak_tree": Crown(9.7, 0.16, 0.13, sprites.GREY_BARK, NEEDLES,
                           ((5, 0.3, 0.14, 0.11), (5, 0.48, 0.14, 0.12), (4, 0.66, 0.1, 0.115), (3, 0.83, 0.045, 0.095)),
                           (11, 7, 4), 1.3, flat=1.05, droop=0.75),
+    # A grown oak, ash or beech of a European wood or hedgerow: a deep crown from low down, in many clumps.
+    "oak_tree": Crown(15.0, 0.16, 0.3, sprites.GREY_BARK, SHADE,
+                      ((6, 0.33, 0.23, 0.125), (7, 0.52, 0.27, 0.13), (6, 0.71, 0.19, 0.13), (3, 0.87, 0.075, 0.11)),
+                      (9, 6, 3), 1.15),
 }
 # The other shade trees (oak, elm, ash, celtis, pistachio): the plane's crown on darker bark. Not the rough column: under
 # Tree FX's dimmed shading that reads near black (`treefx.KINDS`, the wet-forest eucalypt).
 SAME_CROWN = {"shade_tree": ("plane_tree", sprites.GREY_BARK)}
-NORFOLK_PINE = "norfolk_pine"
 
 
 def build(name: str, seed: int = 5) -> TreeModel:
@@ -413,4 +439,4 @@ def build(name: str, seed: int = 5) -> TreeModel:
     seed += STREET_MODELS.index(name)
     if name in PALMS:
         return _palm(name, PALMS[name], seed)
-    return _tiers(name, seed) if name == NORFOLK_PINE else _lobes(name, CROWNS[name], seed)
+    return _tiers(name, SPIRES[name], seed) if name in SPIRES else _lobes(name, CROWNS[name], seed)
