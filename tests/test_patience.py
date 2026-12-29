@@ -204,6 +204,7 @@ def test_an_answer_that_only_trickles_in_is_dropped_and_what_came_before_is_kept
                                     page=10, sort_by="pfi")
 
     assert lots(0) == ANSWER["features"]
+    patience.forget()  # on a busy computer that alone can take longer than what follows allows
     monkeypatch.setattr(patience, "TOTAL_S", 0.5)
     monkeypatch.setattr(patience, "LEAST_S", 0.2)
     server.slow, began = True, time.monotonic()

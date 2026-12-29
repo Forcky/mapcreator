@@ -128,7 +128,8 @@ PATCHES, PATCH_BETA = 4.0, 1.2
 
 
 def _grass_rgb(size: int | tuple[int, int], seed: int, name: str = "grass") -> np.ndarray:
-    """The mown verge `grass`, green with a few dry patches; or `verge_fading`, part cured all over (`_faded`)."""
+    """The mown verge `grass`, green with a few dry patches; `verge_fading`, part cured all over (`_faded`); or `verge_moor`,
+    grazed grass with a hill's tawny grass all through it."""
     patches = even_noise(size, PATCH_BETA, seed, PATCHES, tileable_noise(size, 1.6, seed))
     blades = tileable_noise(size, 0.4, seed + 1)
     v = 0.6 * patches + 0.4 * blades
@@ -137,6 +138,10 @@ def _grass_rgb(size: int | tuple[int, int], seed: int, name: str = "grass") -> n
     straw = _mix(np.array([150.0, 140.0, 88.0]), v, np.array([0.35, 0.35, 0.4])).astype(float)
     if name == "verge_fading":
         return _faded(green, dry[..., 0])
+    if name == "verge_moor":
+        tawny = green.mean(axis=2, keepdims=True) / 88.0 * np.array([122.0, 108.0, 66.0])
+        t = (0.3 + 0.5 * np.clip((_uniform(dry[..., 0]) - 0.2) * 1.5, 0, 1))[..., None]
+        return green * (1 - t) + tawny * t
     t = np.clip((dry - 0.55) * 3, 0, 1)
     return green * (1 - t) + straw * t
 
@@ -170,6 +175,10 @@ def ground(size: int = 1024, seed: int = 3) -> Image.Image:
 
 def verge_fading(size: int = 512, seed: int = 2) -> Image.Image:
     return Image.fromarray(_grass_rgb(size, seed, "verge_fading").astype(np.uint8))
+
+
+def verge_moor(size: int = 512, seed: int = 2) -> Image.Image:
+    return Image.fromarray(_grass_rgb(size, seed, "verge_moor").astype(np.uint8))
 
 
 def ground_fading(size: int = 1024, seed: int = 3) -> Image.Image:
@@ -1086,7 +1095,7 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            "road_race": road_race, "road_wear": wear_pictures.sheet, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground,
-           "verge_fading": verge_fading, "ground_fading": ground_fading, "steel": steel, "water": water,
+           "verge_fading": verge_fading, "verge_moor": verge_moor, "ground_fading": ground_fading, "steel": steel, "water": water,
            "ford_water": ford_water,
            "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_flush": rail_flush,
            "rail_flush_old": partial(rail_flush, old=True),
