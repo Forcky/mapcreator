@@ -518,3 +518,20 @@ def test_only_coarse_heights_have_their_shores_sloped(monkeypatch):
         assert house in mesh_stage._stays(place, None, None, c, dem)
     assert mesh_stage._coarse_at(coarse) is None  # everywhere
     assert mesh_stage._coarse_at(mixed)(np.array([E0, E0 + 90]), np.array([N0, N0])).tolist() == [True, False]
+
+
+def test_a_sports_ground_the_satellite_takes_for_water_stays_dry():
+    from types import SimpleNamespace
+
+    from mapcreator.pipeline import mesh_stage
+
+    def seen(x, y):  # artificial grass at 0 to 100 m, and a lake from 300 m
+        return ((x > 0) & (x < 100) | (x > 300) & (x < 420)) & (np.abs(y) < 40)
+
+    region = shapely.box(-50, -100, 500, 100)
+    yards = SimpleNamespace(courts=[shapely.box(3, -38, 97, 38)], ovals=[])
+    level = lambda x, y: np.full(np.shape(x), 5.0)  # noqa: E731
+    dry = water.bodies(mesh_stage._not_pitches(seen, yards), region, level)
+    assert len(water.bodies(seen, region, level)) == 2
+    assert len(dry) == 1 and dry[0].polygon.bounds[0] > 280
+    assert mesh_stage._not_pitches(seen, None) is seen

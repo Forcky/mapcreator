@@ -201,7 +201,7 @@ HEATH_GREENS = ((85.0, 108.0, 67.0), (101.0, 120.0, 83.0), (69.0, 92.0, 53.0))  
 # reads right in game: darker leaves went near black and blue with the sky's light.
 BUSH_LEAVES = (((90.0, 106.0, 62.0), (0.04, 0.012)), ((74.0, 100.0, 54.0), (0.046, 0.022)))
 BUSH_LEAVES_A_STEP = (8, 5)
-GORSE_GREEN, GORSE_FLOWER = (58.0, 82.0, 40.0), (214, 174, 30)
+GORSE_GREEN, GORSE_FLOWER = (82.0, 106.0, 52.0), (214, 174, 30)  # at (58, 82, 40) it was near black in game
 
 
 def _bush(rng: np.random.Generator, gorse: bool) -> Image.Image:

@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import os
 
 import httpx
 import numpy as np
@@ -197,6 +198,20 @@ def test_where_there_is_no_tile_or_no_survey_there_is_no_height(tmp_path, monkey
     assert got[0] == 10.0 and np.isnan(got[1])
     server.asked.clear()
     assert src.load_corridor([(x1, y), (x1 + 50, y)], 20.0) is not None and not server.asked  # none of its ground
+
+
+def test_the_oldest_tiles_go_when_too_many_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(mapterhorn, "MOST_KEPT", 3 * (512 * 512 * 4 + 128))
+    monkeypatch.setattr(mapterhorn, "LEAVE_FREE", 0)
+    src, _ = source(tmp_path, monkeypatch, {(8191, 5000): 10.0, (8192, 5000): 30.0})
+    src.cache.mkdir(parents=True, exist_ok=True)
+    for k in range(4):
+        np.save(src.cache / f"0_{k}.npy", np.zeros((512, 512), np.float32))
+        os.utime(src.cache / f"0_{k}.npy", (k + 1.0, k + 1.0))
+    (x0, y), (x1, _) = at(8191, 5000), at(8192, 5000)
+    src.load_corridor([(x0, y), (x1, y)], 20.0)
+    assert {p.name for p in src.cache.glob("*.npy")} == {"0_3.npy", "8191_5000.npy", "8192_5000.npy"}
+    assert src.sample(np.array([x0, x1]), np.array([y, y])).tolist() == [10.0, 30.0]
 
 
 def test_a_country_can_put_the_tiles_ground_in_its_true_place(tmp_path, monkeypatch):
