@@ -58,7 +58,8 @@ def info(player: timed_runs.Gate, runaway: timed_runs.Gate, end: timed_runs.Gate
             "useAiParameters": True, "aiAggression": AGGRESSION, "racePathActive": False, "scriptAIActive": False,
             "arrestDuration": ARREST_S, "arrestRadius": ARREST_M,
             "distanceLimitActive": True, "distanceLimit": LOST_M, "distanceCheck": 0,
-            "delayedFleeActive": False, "fleeDelay": 0,
+            "delayedFleeActive": False, "fleeDelay": 0,  # and the place that would set it off, which the game looks for all the same
+            "fleeTriggerPos": [0, 0, 0], "fleeTriggerRot": [0, 0, 0, 1], "fleeTriggerScl": 10,
             "hideoutActive": True, "hideoutFailActive": True, "hideoutFleeDelay": 0, "hideoutPos": formats.rounded(end.at),
             "hideoutRot": timed_runs.turn(end.along), "hideoutScl": escape.circle(end),
             "timeLimitActive": False, "timeLimit": 600, "collisionFailActive": False,
