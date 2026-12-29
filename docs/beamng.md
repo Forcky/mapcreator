@@ -35,7 +35,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Grip | Each surface is one of the game's own ground models: asphalt, concrete, gravel, dirt, grass, sand, a race track's ripple strips. Where the track has damp road under wet forest, it's the game's wet asphalt or wet gravel. |
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). Each layout of a race track has its own, and its own place to start. |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
-| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). On a race track with several layouts, the main one alone: the others' roads aren't on the map the game's cars drive by. |
+| Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
@@ -134,6 +134,12 @@ races (0.9 and 1), every car ran wide on Grasstree Hill Road, whose half is 3.2 
 1.5 m before the edge a car uses, so at 1 its line is the edge. At 0.7 and 0.6 all three finished 12.5 km without leaving the road,
 at 113 km/h on average. On a road that narrow the grid's cars stand nearer the middle than the ordinary track's do, as their outer
 wheels would be over the edge line.
+
+A race track's other layouts have races too. Where a layout leaves the main lap (the bus stop at Symmons Plains, a short circuit's
+link), its own stretch is in the level as one more unseen road that starts and ends in the lap's middle, and the race has a gate on
+each such stretch, or the computer's cars would stay on the main lap. A stretch that two layouts drive in opposite directions, as at
+Queensland Raceway, is open both ways. A layout that takes part of the main lap the other way has no race, as the lap is a one-way
+road to them.
 
 ## Joined roads
 

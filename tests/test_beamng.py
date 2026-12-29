@@ -755,7 +755,7 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
     picture = io.BytesIO()
     Image.new("RGB", (64, 64)).save(picture, "PNG")
     assert beamng_level._timed_runs(made, route, "The Block", ways, picture.getvalue()) == 3
-    assert beamng_level._races(made, route, "The Block", ways, picture.getvalue()) == 2  # the game's cars know the main layout's road alone
+    assert beamng_level._races(made, route, "The Block", ways, picture.getvalue()) == 2  # the game's cars know the lap one way, not the link circuit's
     missions = tmp_path / "gameplay/missions/the_block"
     assert {p.relative_to(missions).as_posix() for p in missions.glob("*/*")} == {
         "timeTrial/forward", "timeTrial/reverse", "timeTrial/a_link", "aiRace/forward", "aiRace/reverse"}
@@ -766,6 +766,53 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
     gates = beamng_level._gates(route, ways[2])
     assert sorted(g.name for g in gates) == ["Its own road", "Split 1", "Split 2", "Start and finish"] and gates[0].name == "Start and finish"
     assert np.hypot(*(next(g for g in gates if g.name == "Its own road").at[:2] - ways[2].road[410, :2])) < 3
+
+
+def test_a_race_track_s_other_layout_has_a_race_on_a_road_of_its_own(tmp_path):
+    """An oval lap 1 km round, and two layouts that cut its far end off by the same link, one of them after a chicane."""
+    def way(key, xy, title=""):
+        step = np.concatenate([[0], np.hypot(*np.diff(xy, axis=0).T).cumsum()])
+        at = np.arange(0, step[-1], 1.0)
+        xy = np.column_stack([np.interp(at, step, xy[:, k]) for k in (0, 1)])
+        xy = np.concatenate([xy, xy[:1]])
+        rows = np.column_stack([xy, np.zeros(len(xy)), np.full((len(xy), 2), 5.0)])
+        line = np.array([[0, 5, 0], [0, -5, 0.0]])
+        grid = [(np.array([-10.0 * k, 0, 0]), np.array([1.0, 0, 0])) for k in range(1, 4)]
+        return beamng_track.Way(key, {"line": line}, grid[0], grid[0], title, 60.0, grid, rows)
+
+    def bend(x, y, r, a, b):
+        t = np.radians(np.linspace(a, b, 60))
+        return np.column_stack([x + r * np.cos(t), y + r * np.sin(t)])
+
+    start, rest = [[0, 0]], bend(-100, 50, 50, 90, 270)
+    lap = way("forward", np.concatenate([start, bend(300, 50, 50, -90, 90), rest, start]))
+    short = way("short", np.concatenate([start, bend(100, 50, 50, -90, 90), rest, start]), "Short circuit")
+    chicane = np.array([[20, 0], [40, 6], [60, 0]])
+    both = way("both", np.concatenate([start, chicane, bend(100, 50, 50, -90, 90), rest, start]), "Chicane circuit")
+    other = way("other", np.concatenate([start, chicane, bend(100, 50, 50, -90, 90), rest, start])[::-1], "Backwards circuit")
+    main = beamng_level.Route({"s": np.arange(len(lap.road), dtype=float), "xy": lap.road[:, :2], "z": lap.road[:, 2],
+                               **dict.fromkeys(("bridge", "tunnel"), np.zeros(len(lap.road), bool))},
+                              {"half_left": lap.road[:, 3], "half_right": lap.road[:, 4]}, LocalFrame(0, 0, 0))
+    lap.road = None
+    ways = [lap, short, both, other]
+    made = beamng_level.Level("oval", tmp_path / "levels" / "oval")
+
+    roads, joins = beamng_level._layout_roads(made, main, ways[:3], "unseen")
+    assert [r["name"] for r in roads] == ["route_layout_1", "route_layout_2"]  # the link they share is there once
+    link, bends = (np.array(r["nodes"]) for r in roads)
+    assert np.abs(link[[0, -1], :2] - [(100, 0), (100, 100)]).max() < 12 and np.abs(link[[0, -1], 1] - (0, 100)).max() < 0.1  # both ends on the lap
+    assert 135 < link[:, 0].max() < 151 and bends[:, 1].max() > 5.4 and len(joins) == 4
+    assert {(r["lanesLeft"], r["lanesRight"], r["oneWay"]) for r in roads} == {(1, 0, True)}
+    turned = beamng_level._layout_roads(made, main, ways, "unseen")[0]  # with one that drives both the other way
+    assert len(turned) == 2 and {(r["lanesLeft"], r["lanesRight"], r["oneWay"]) for r in turned} == {(1, 1, False)}
+
+    picture = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(picture, "PNG")
+    assert beamng_level._races(made, main, "Oval", ways, picture.getvalue()) == 3  # none the wrong way round the lap
+    missions = tmp_path / "gameplay/missions/oval/aiRace"
+    assert {p.name for p in missions.iterdir()} == {"forward", "short", "both"}
+    gates = np.array([p["pos"][:2] for p in json.loads((missions / "both/race.race.json").read_text())["pathnodes"]])
+    assert ((gates[:, 0] > 110) & (gates[:, 0] < 151)).any() and ((gates[:, 1] > 1) & (gates[:, 1] < 8)).any()  # one on each stretch of its own
 
 
 def lenses(*at, turned=0.0, key="main"):
@@ -1391,6 +1438,7 @@ def test_a_lap_can_be_raced_from_the_track_s_own_grid(level):
     about, race = (json.loads((folder / "aiRace/forward" / n).read_text(encoding="utf-8")) for n in ("info.json", "race.race.json"))
     told = about["missionTypeData"]
     assert race["endNode"] == -1 and race["segments"][-1]["to"] == race["startNode"] and told["lapCount"] > 1
+    assert {"vehicleGroupByClass", "vehicleFilters", "damageLimit", "stoppedLimit", "damageFailText"} <= set(told)  # the game warns without
     grid = [p for p in race["startPositions"] if p["name"].startswith(races.GRID)]
     assert [p["name"] for p in grid] == [f"{races.GRID} {k + 1}" for k in range(len(grid))] and len(grid) > told["maxRacerCount"] >= told["racerCount"] >= 1
     (folder / "aiRace/forward" / told["raceFile"].split("/")[-1]).resolve(strict=True)
