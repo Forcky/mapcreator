@@ -5,7 +5,7 @@ A player adds it from the game's own list of UI apps, once. It's the same in eve
 game's files, so any of them may bring it and it works in all. So a change here has to go on reading older levels' `FILE`.
 
 Format: documentation.beamng.com, "Creating an app", read December 2026. How it asks the game for something (`bngApi.engineLua`)
-comes from reading the game's own apps (version 0.41).
+and the rest of `app.json` come from reading the game's own apps (version 0.41).
 """
 
 from __future__ import annotations
@@ -59,7 +59,8 @@ def app() -> dict[str, bytes]:
     """The app's own files, by their whole path in the zip."""
     about = {"name": "MapCreator Roads", "author": "mapcreator", "version": "1.0", "description": "The road's name, its number and its speed limit, on maps made with mapcreator.",
              "directive": "mapCreatorRoads", "domElement": "<map-creator-roads></map-creator-roads>",
-             "types": ["ui.apps.categories.navigation"], "preserveAspectRatio": True,
+             "types": ["ui.apps.categories.info"], "category": "Dashboard", "isAuxiliary": False, "preserveAspectRatio": True,
+             "interactive": "no",  # or it takes the mouse's clicks
              "css": {"width": "340px", "height": "80px", "top": "20px", "left": "20px"}}
     return dict(zip(FILES, (SCRIPT.encode(), json.dumps(about, indent=1).encode(), _icon())))
 
