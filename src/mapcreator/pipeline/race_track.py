@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures, tunnels
+from mapcreator.core import ai_line, centreline, crossings, ground_patches, package, race, section, stub_closures, tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
@@ -470,6 +470,16 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
 
 
 STRAIGHT_ON = ("raised_since", "straight_over")
+
+
+def levels(route: osm_graph.Route) -> np.ndarray | None:
+    """Each of the route's segments' level among the roads it crosses (`crossings.level`), for a race track whose lap is
+    known to pass over itself on a bridge (the venue's `over_itself`). None for any other route, which can't: on coarse
+    heights both roads come out at one level."""
+    way = circuit_way(route)
+    if way is None or "over_itself" not in venues.load(way):
+        return None
+    return np.array([crossings.level(w["tags"]) for w in route.ways])[np.asarray(route.seg_way, dtype=int)]
 
 
 def raised_since(place: race.Venue | None, xy: np.ndarray, keys: Sequence[str] = STRAIGHT_ON) -> np.ndarray:

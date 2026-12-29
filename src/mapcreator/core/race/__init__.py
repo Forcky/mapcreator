@@ -96,6 +96,10 @@ class Corner:
     turn_deg: float
 
 
+OVERHEAD_M = 2.0  # the top of the ground this far over the road is another road's: a bridge over it, the lap's own at
+# PF International
+
+
 @dataclass
 class Patch:
     """Ground other than the road, cut into the terrain and joined to the road's edge by the mesh stage."""

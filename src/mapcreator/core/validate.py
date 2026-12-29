@@ -767,6 +767,7 @@ def race_road_checks(rep: Report, label: str, data: dict, line: ai_line.AiLine, 
                   f"{label}: no step in the road along the AI line ({steps[k]:.2f} m in 25 cm at the most, {t[k]:.0f} m along)")
     t, points = along(lane_line, 1.0)
     y = tops(SEALED, points)
+    y[y > points[:, 1] + 2.0] = np.nan  # a bridge over it
     steps = np.nan_to_num(np.abs(np.diff(y)))
     k = int(steps.argmax()) if len(steps) else 0
     rep.check(not len(steps) or steps[k] <= PIT_STEP_M, f"{label}: no step along the pit lane's AI line "

@@ -6,18 +6,22 @@ road, to the last bit. So the stages read it as they read any road, and only wha
 handled here and where a stage says so: smoothing (`Wrap`: a stretch of road from beyond each end is put on before the
 filter and cut off after), values made row by row (`closed`), and distances between two parts of the line (`gap`).
 
-The route stage refuses a loop that meets itself (`meets_itself`), at a junction or over a bridge: a lap would then
-have two roads at one place, which the ground, the gates and the AI line can't tell apart.
+The route stage refuses a loop that meets itself (`crosses_itself`), at a junction or over a bridge: a lap would then
+have two roads at one place, which the ground, the gates and the AI line can't tell apart. A race track known to pass
+over itself on a bridge is the exception (docs/race-tracks.md, "A lap that passes over itself").
 """
 
 from __future__ import annotations
 
 import numpy as np
+import shapely
 
 from mapcreator.core.centreline import CORNER_MIN_DEG, cumulative
 
 # A road that meets itself this short a way along is a point's own splice into the line, not a crossing.
 MEETS_GAP_M = 5.0
+SAME_PLACE_M = 0.05  # two points nearer than this are one node (as `crossings.SAME_POINT_M`)
+UNRINGED_M = 5e-7  # within `is_closed`'s tolerance
 
 DRIVEN_TWICE_M = 1.0
 
@@ -44,6 +48,18 @@ def gap(a, b, length: float, closed: bool):
 def is_closed(xy: np.ndarray, tol_m: float = 1e-6) -> bool:
     """Whether a line's last point is its first."""
     return len(xy) > 3 and float(np.hypot(*(np.asarray(xy[-1]) - np.asarray(xy[0])))) <= tol_m
+
+
+def unringed(xy: np.ndarray) -> np.ndarray:
+    """The line as it is, but a closed lap that passes over itself ends half a micrometre short: closed to `is_closed`,
+    no ring to GEOS. It takes a closed line for a ring round an area, and one shaped like an 8 has no inside: 150 m round
+    PF International's kart track left out part of the track (GEOS 3.14, Dec 2026)."""
+    xy = np.array(xy, dtype=float)
+    if not is_closed(xy) or shapely.is_simple(shapely.LineString(xy)):
+        return xy
+    back = xy[-2] - xy[-1]
+    xy[-1] += back / np.hypot(*back) * UNRINGED_M
+    return xy
 
 
 def roll(xy: np.ndarray, seg_way: np.ndarray, at_m: float) -> tuple[np.ndarray, np.ndarray]:
@@ -99,10 +115,11 @@ def longest_segment_middle(xy: np.ndarray) -> float:
     return float(middles[np.argmax(np.where(once, lengths, 0.0) if once.any() else lengths)])
 
 
-def meets_itself(xy: np.ndarray) -> tuple[float, float] | None:
-    """Where a closed line first meets or crosses itself other than where it closes, as (metres along, metres along the
-    earlier time): a shared node, or two of its segments crossing (a bridge over its own road). None where it never
-    does."""
+def crosses_itself(xy: np.ndarray, level: np.ndarray | None = None) -> tuple[list[tuple[float, float]], list]:
+    """Where a closed line meets or crosses itself other than where it closes, each as (metres along, metres along the
+    earlier time), in order: the places it meets itself (a shared node, or two of its segments crossing), and those
+    where it only passes over itself. `level`, one a segment (`crossings.level`): two that cross at different levels don't
+    meet, as on a bridge over the lap's own road. Without it every crossing is a meeting."""
     import shapely
 
     xy = np.asarray(xy, dtype=float)
@@ -115,13 +132,14 @@ def meets_itself(xy: np.ndarray) -> tuple[float, float] | None:
     # The road between the two segments, whichever way round.
     between = np.minimum(s[a] - s[b + 1], length - s[a + 1] + s[b])
     far = between > MEETS_GAP_M
-    if not far.any():
-        return None
-    a, b = a[far], b[far]
-    k = int(np.lexsort((b, a))[0])
-    at = shapely.intersection(segments[a[k]], segments[b[k]])
-    p = np.asarray(shapely.get_coordinates(at))[0]
-    return (float(s[a[k]] + np.hypot(*(p - xy[a[k]]))), float(s[b[k]] + np.hypot(*(p - xy[b[k]]))))
+    meets, passes = [], []
+    for i, j in sorted(zip(a[far].tolist(), b[far].tolist())):
+        p = np.asarray(shapely.get_coordinates(shapely.intersection(segments[i], segments[j])))[0]
+        at = (float(s[i] + np.hypot(*(p - xy[i]))), float(s[j] + np.hypot(*(p - xy[j]))))
+        node = max(np.hypot(*(xy[k:k + 2] - p).T).min() for k in (i, j)) < SAME_PLACE_M
+        over = level is not None and not node and level[i] != level[j]
+        (passes if over else meets).append(at)
+    return meets, passes
 
 
 def seam(xy: np.ndarray, start_m: float, avoid: list[tuple[float, float]], busy: np.ndarray) -> float | None:

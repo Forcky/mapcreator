@@ -32,7 +32,7 @@ from PIL import Image
 
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.mesh import _grid_triangles, _mesh
-from mapcreator.core.race import Built, Context, Venue, layouts
+from mapcreator.core.race import OVERHEAD_M, Built, Context, Venue, layouts
 from mapcreator.core.scene import Material
 from mapcreator.core.textures import tileable_noise
 
@@ -256,7 +256,7 @@ def _strip(r: dict, name: str, ctx: Context):
 
     def ground(off):
         g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
-        return np.where(np.isfinite(g), g, h)
+        return np.where(g < h + OVERHEAD_M, g, h)  # nor under a bridge, whose deck is the top there
 
     for _ in range(6):
         bank = (width > BANK_MIN_M) & (ground(width) - h > BANK_RISE * width + r["rise_m"])

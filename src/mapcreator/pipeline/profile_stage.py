@@ -8,7 +8,7 @@ from dataclasses import asdict
 import numpy as np
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, banking, dem_age, layout, reach
+from mapcreator.core import ai_line, banking, bridges, dem_age, layout, reach
 from mapcreator.core import centreline as cl
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
@@ -29,6 +29,9 @@ CORRIDOR_M = reach.DEM_M
 FILL_TAGS = {"bridge", "tunnel"}
 # A crossing (route distance) is matched to the nearest smoothed-centreline station within this of where it falls.
 CROSSING_MATCH_M = 50.0
+# A race track's bridge over its own lap is at least this high, road to road: 1.8 m for a car, under a deck 1.2 m deep
+# (estimates).
+OWN_GAP_M = 3.0
 DEM_SOURCES = "dem_sources.json"  # which elevation source each stretch took, where the DEM picks per place
 
 
@@ -80,6 +83,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     joined = joins.load(work)
     if joined is not None:
         line = joined.line(line)
+    if job.circuit:
+        line.xy = circuit_core.unringed(line.xy)
     if not job.circuit and line.s[-1] < layout.MIN_LENGTH_M:
         # Long enough as mapped (`route_stage.refusal`), but smoothing took too much off its bends: 137 m of a winding
         # street came out at 107 m, and only the track stage said so, as an internal error.
@@ -133,6 +138,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     crossed = route_stage.crossings(work) + route_stage.crossing_lines(work)
     over = crossings_core.over(crossed)
     over_at = crossing_stations(line, route["xy"], over)
+    if place is not None:  # and a race track's own bridge, where the lap passes under itself
+        own = bridges.own_meetings(line.s, line.xy, on_bridge)
+        over_at = np.append(over_at, line.s[[low for _, low, _ in own]])
     under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
     # So is an old lap's road where the ground has been built up since it was raced on.
     raised = race_track.raised_since(place, line.xy)
@@ -180,6 +188,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if joined is not None:
         prof.z, prof.grade, prof.vertical_curvature = joined.height(line.s, prof.z, prof.grade,
                                                                     prof.vertical_curvature)
+    if place is not None:
+        for p, low, top in own:
+            if prof.z[top] - prof.z[low] < OWN_GAP_M:  # as on heights too coarse to show the bridge
+                raise route_stage.RouteTurnsBack(route_stage.meets_itself_message(), kind="crosses_itself",
+                                                 xy=(float(p[0]), float(p[1])), along_m=float(line.s[top]))
+        dug = bridges.UnderOwnDecks.of(dem, {"s": line.s, "xy": line.xy, "z": prof.z, "bridge": on_bridge, "under": under},
+                                       width * job.width.factor / 2)
+        if dug is not dem:  # the ground under the bridge as the mesh stage has it
+            z_raw = np.where(on_bridge, dug.sample(line.xy[:, 0], line.xy[:, 1]), z_raw)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
 
