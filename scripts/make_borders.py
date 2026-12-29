@@ -1,9 +1,10 @@
 """Makes `regions/border_lines.py` (`regions.borders`): countries' outer borders from OpenStreetMap, simplified.
 
-    python scripts/make_borders.py NAME=FILE:CODE[+CODE]...
+    python scripts/make_borders.py NAME=FILE:CODE[+CODE][@LON,LAT,LON,LAT...]...
 
 `FILE`: an extract that holds the whole border; `CODE`: the ISO code of a country in it. A name already in the file is
-replaced, and the others stay. Needs osmium's Python package (`pip install -e ".[osm]"`)."""
+replaced, and the others stay. After the `@`, points out at sea: where most of a border is, and outside the extract, its line on
+land is closed through them, from its last point round to its first. Needs osmium's Python package (`pip install -e ".[osm]"`)."""
 
 from __future__ import annotations
 
@@ -27,8 +28,9 @@ LINES = {
 '''
 
 
-def rings(path: str, codes: list[str]) -> list[shapely.Polygon]:
-    """The largest piece of each country's land, without the holes other countries have in it."""
+def rings(path: str, codes: list[str], sea: list[tuple[float, float]] = ()) -> list[shapely.Polygon]:
+    """The largest piece of each country's land, without the holes other countries have in it. `sea`: the points its line on
+    land is closed through."""
     ways: dict[str, list[int]] = {}
     for o in osmium.FileProcessor(path, osmium.osm.RELATION).with_filter(osmium.filter.TagFilter(("admin_level", "2"))):
         code = o.tags.get("ISO3166-1:alpha2", o.tags.get("ISO3166-1"))
@@ -47,7 +49,9 @@ def rings(path: str, codes: list[str]) -> list[shapely.Polygon]:
         areas = list(shapely.get_parts(shapely.polygonize(lines)))
         # A border out at sea may lie outside the extract: what's left is closed straight across.
         whole = max(shapely.get_parts(shapely.line_merge(shapely.union_all(lines))), key=lambda g: g.length)
-        areas.append(shapely.Polygon(whole).buffer(0))
+        ends = np.array(whole.coords)[[0, -1]]
+        round_by = sea if not len(sea) or np.hypot(*(ends[1] - sea[0])) < np.hypot(*(ends[0] - sea[0])) else sea[::-1]
+        areas.append(shapely.Polygon([*whole.coords, *round_by]).buffer(0))
         out.append(shapely.Polygon(max(areas, key=lambda a: a.area).exterior))
     return out
 
@@ -74,7 +78,9 @@ def main(args: list[str]) -> None:
     for arg in args:
         name, source = arg.split("=", 1)
         path, codes = source.rsplit(":", 1)
-        points = simplified(rings(path, codes.split("+")))
+        codes, _, sea = codes.partition("@")
+        sea = [tuple(p) for p in np.array(sea.split(","), float).reshape(-1, 2).tolist()] if sea else []
+        points = simplified(rings(path, codes.split("+"), sea))
         found[name] = borders.packed(points)
         print(name, len(points), "points")
     FILE.write_text(written(found), encoding="utf-8")
