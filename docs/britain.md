@@ -43,7 +43,9 @@ Coordinates are in ETRS89 / UTM zone 30N (EPSG:25830) for the whole country, and
 | Kerbs | a concrete channel along the foot | none: asphalt to the kerb | yes |
 | Passing places | none | 5.5 m of road for 12 m, wherever one is mapped (`core/passing_places.py`) | yes |
 | Cat's eyes, SLOW on the road, zigzags at crossings | | | no |
-| Give way, bus stop and street name signs | | another look | no: drawn as Australia's |
+| Stop, give way, no entry, one way and no turn signs | with boards and words | the Vienna Convention's: a red disc with a white bar, a white arrow on blue (`core/european_signs.py`) | yes |
+| Level crossings | RAILWAY CROSSING on a cross | a cross with red edges and no words, and a red triangle before it | yes; their lamps are Australia's |
+| Bus stop and street name signs | | another look | no: drawn as Australia's |
 
 A street is as wide between its kerbs as the road is out of town, with a channel's room each side: the wider streets and grass strips of Australian suburbs aren't added. Its footpaths are asphalt, against the kerb.
 
@@ -73,7 +75,7 @@ The builder only knows how to make a road that's driven on the left. A road driv
 
 - `core/keep_right.plan` is the UTM zone with its eastings running west. Every stage works in it as in any other plan. `Country.fine` and `Country.canopy` are given it, and a source must use the one it's given, not the country's own.
 - What the map says of left and right (`sidewalk:left`, `turn:lanes`, `direction`) is changed over as it's read: `Region.read` for roads, `keep_right.tags` for anything else.
-- Words on signs are drawn back to front (`Region.faces`), so they read the right way at the end. **A new sign with words on it has to be added to `keep_right.WORDED`.**
+- Words on signs are drawn back to front (`keep_right.drawn`), so they read the right way at the end. **A new sign with words on it has to be added to `keep_right.WORDED`.**
 - `core/turn_over.py` turns over the models, the AI lines, the map, the trees, the cameras, the guide and the lists beside the track. **A new file with places in it has to be added there.**
 - The checks turn a copy back and hold that against what was planned.
 

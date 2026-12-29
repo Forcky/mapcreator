@@ -64,6 +64,11 @@ def faces(texture: str, image: Image.Image, cells: Mapping[str, tuple[float, flo
     return out
 
 
+def drawn(region, texture: str, image: Image.Image, cells: Mapping) -> Image.Image:
+    """A texture's picture as a region needs it: as it is, or with `faces` in a mirror (`regions.Region.mirrored`)."""
+    return faces(texture, image, cells) if getattr(region, "mirrored", False) else image
+
+
 def _partner(name: str) -> str:
     if name.endswith(("_L", "_R")):
         return name[:-1] + ("R" if name.endswith("L") else "L")

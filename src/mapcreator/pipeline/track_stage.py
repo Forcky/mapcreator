@@ -27,7 +27,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
-from mapcreator.core import police_car
+from mapcreator.core import keep_right, police_car
 from mapcreator.core import platforms, rail_wires, railways, road_guide, road_survey, road_wear, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
@@ -1024,7 +1024,7 @@ def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root, region)
     if not any(b.meshes for b in boards.values()):
         return None
     path = out_root / STAGE_BOARDS_PNG
-    region.faces(stage_boards.TEXTURE, stage_boards.atlas(), stage_boards.shares()).save(path)
+    keep_right.drawn(region, stage_boards.TEXTURE, stage_boards.atlas(), stage_boards.shares()).save(path)
     return Scene(frame, materials=stage_boards.materials(), textures={stage_boards.TEXTURE: str(path)})
 
 

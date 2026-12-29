@@ -59,7 +59,7 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
-from mapcreator.core import signals, signs
+from mapcreator.core import european_signs, signals, signs
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
@@ -1003,13 +1003,14 @@ class Built:
 
 
 def furnish(planned: Plan, road: signals._Road, frame: LocalFrame, road_height: Height, *, sealed: np.ndarray,
-            oneway: np.ndarray) -> Built:
-    """The signs, signals, booms and holding lines `plan` placed, as meshes, and a record of each crossing."""
+            oneway: np.ndarray, look: str = "") -> Built:
+    """The signs, signals, booms and holding lines `plan` placed, as meshes, and a record of each crossing. `look`: how the
+    country's signs look (`road_rules.RoadRules.signs`)."""
     stats = {"crossings": len(planned.crossings), "by_control": {}, "estimated": 0, "posts": 0, "warnings": 0,
              "holding_lines": 0, "posts_left_out": 0}
     if not planned.crossings:
         return Built([], None, stats)
-    tex = atlas()
+    tex = atlas(look)
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL, PAINT_MATERIAL))
     records = []
     for c in planned.crossings:
@@ -1028,7 +1029,7 @@ def furnish(planned: Plan, road: signals._Road, frame: LocalFrame, road_height: 
                     continue
                 e, n, h = road.place(i, side, a.post_out_m)
                 back = -road.tangent(i) * (1.0 if a.ahead else -1.0)
-                _assembly(b, (e, n, h), back, c["control"], c["in_use"])
+                _assembly(b, (e, n, h), back, c["control"], c["in_use"], look)
                 if c["control"] == BOOMS:
                     to_road = road.xy[i] - np.array([e, n])
                     reach = float(np.hypot(*to_road))
@@ -1039,7 +1040,7 @@ def furnish(planned: Plan, road: signals._Road, frame: LocalFrame, road_height: 
             if a.warning is not None:
                 e, n, h = road.place(a.warning, a.side, SIGN_OUT_M)
                 back = -road.tangent(a.warning) * (1.0 if a.ahead else -1.0)
-                _warning(b, (e, n, h), back, c["control"] in ACTIVE)
+                _warning(b, (e, n, h), back, c["control"] in ACTIVE, look)
                 b.collider(e, n, h - signals.COLLIDER_BELOW_M, h + signals.COLLIDER_TOP_M, signals.COLLIDER_W)
                 stats["warnings"] += 1
                 r["warning"] = {"s": round(float(road.s[a.warning]), 1), "e": round(e, 2), "n": round(n, 2)}
@@ -1075,8 +1076,10 @@ def _crossbuck(b, at, facing, out) -> None:
         b.quad(at + f * d, -along, over, *BLADE, -f, "back", MATERIAL)
 
 
-def _assembly(b, at, facing, control: str, in_use: int) -> None:
-    """A crossing's post with what it carries, facing `facing`, the traffic it's for."""
+def _assembly(b, at, facing, control: str, in_use: int, look: str = "") -> None:
+    """A crossing's post with what it carries, facing `facing`, the traffic it's for. Europe's has no words on it."""
+    if look:
+        in_use = 1
     e, n, h = at
     base = np.array([e, n, h])
     active = control in ACTIVE
@@ -1093,17 +1096,18 @@ def _assembly(b, at, facing, control: str, in_use: int) -> None:
                 c = lamps + fr * side * LAMP_APART_M / 2 + f * (d / 2 + 0.06)
                 b.disc(c, fr, UP, TARGET_D / 2, f, "target", MATERIAL, sides=20)
                 b.disc(c + f * 0.02, fr, UP, LAMP_D / 2, f, "lens", MATERIAL, sides=16)
-        _plate(b, base + UP * 1.85, facing, 0.6, 0.45, "red_signal", out)
+        if not look:
+            _plate(b, base + UP * 1.85, facing, 0.6, 0.45, "red_signal", out)
     else:
         sign = {STOP: "stop", GIVE_WAY: "give_way"}.get(control)
-        tall = signs.FACES[sign][2] if sign else 0.0
+        faces = signs.faces_of(look)
+        tall = faces[sign][2] if sign else 0.0
         buck = signs.SIGN_BOTTOM_M + (tall + 0.1 if sign else 0.6) + (0.4 if in_use > 1 else 0.0) + 0.45
         top = buck + 0.42
         if sign:
-            _, w, tall, _ = signs.FACES[sign]
             f, r = np.array([*facing, 0.0]), signals._right(facing)
             c = base + UP * (signs.SIGN_BOTTOM_M + tall / 2)
-            shape = signs.outline(sign)
+            shape = signs.outline(sign, look)
             b.polygon(c + f * (out + 0.008), r, UP, shape, f, sign, RETRO_MATERIAL)
             b.polygon(c + f * out, -r, UP, shape * np.array([-1.0, 1.0]), -f, "back", MATERIAL)
     b.prism(e, n, h - 0.3, h + top, d)
@@ -1129,12 +1133,15 @@ def _boom(b, at, facing, to_road, length: float) -> None:
     b.box(np.array([e, n, h + BOOM_PIVOT_M]), facing, 0.32, 0.55, 0.28, ("galv", "galv", "galv", "galv", "galv"))
 
 
-def _warning(b, at, facing, active: bool) -> None:
+def _warning(b, at, facing, active: bool, look: str = "") -> None:
     e, n, h = at
     half = 0.75 / math.sqrt(2)
+    shape = np.array([[0.0, -half], [half, 0.0], [0.0, half], [-half, 0.0]])
+    if look:
+        half = european_signs.WARNING_M * math.sqrt(3) / 4
+        shape = european_signs.warning()
     c = np.array([e, n, h + signs.SIGN_BOTTOM_M + half])
     f, r = np.array([*facing, 0.0]), signals._right(facing)
-    shape = np.array([[0.0, -half], [half, 0.0], [0.0, half], [-half, 0.0]])
     out = signs.POST_D / 2 + 0.01
     b.prism(e, n, h - 0.3, h + signs.SIGN_BOTTOM_M + 2 * half, signs.POST_D)
     b.polygon(c + f * (out + 0.008), r, UP, shape, f, "ahead_signals" if active else "ahead_tracks", RETRO_MATERIAL)
@@ -1200,8 +1207,9 @@ CELLS = {
 }
 
 
-def atlas() -> signals.Atlas:
-    """Every face in one texture, drawn SCALE times larger and reduced. STOP and GIVE WAY are the road signs' own."""
+def atlas(look: str = "") -> signals.Atlas:
+    """Every face in one texture, drawn SCALE times larger and reduced. STOP and GIVE WAY are the road signs' own. `look`:
+    as `signs.atlas`'."""
     big = Image.new("RGB", (ATLAS_PX * SCALE, ATLAS_PX * SCALE), (40, 40, 40))
     d = ImageDraw.Draw(big)
 
@@ -1221,10 +1229,13 @@ def atlas() -> signals.Atlas:
     for name, words in (("railway", ("RAIL", "WAY")), ("crossing", ("CROSS", "ING"))):
         x0, y0, x1, y1 = box(name)
         w, h = x1 - x0, y1 - y0
-        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=WHITE)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=RED if look else WHITE)
+        if look:
+            d.rectangle([x0 + 0.2 * h, y0 + 0.2 * h, x1 - 0.2 * h, y1 - 0.2 * h], fill=WHITE)
+            continue
         signs._text(d, (x0 + 0.05 * w, y0 + 0.14 * h, x0 + 0.39 * w, y1 - 0.14 * h), words[0], BLACK)
         signs._text(d, (x0 + 0.61 * w, y0 + 0.14 * h, x1 - 0.05 * w, y1 - 0.14 * h), words[1], BLACK)
-    faces = signs.atlas()
+    faces = signs.atlas(look)
     fw, fh = faces.image.size
     for name in ("stop", "give_way"):
         u0, v0, u1, v1 = faces.cells[name]
@@ -1250,6 +1261,9 @@ def atlas() -> signals.Atlas:
     for name in ("ahead_signals", "ahead_tracks"):
         x0, y0, x1, y1 = box(name)
         w = x1 - x0
+        if look:
+            european_signs.ahead_face(d, (x0, y0, x1, y0 + round(w * math.sqrt(3) / 2)), gates=name == "ahead_signals")
+            continue
         cx, cy, half = (x0 + x1) / 2, (y0 + y1) / 2, w / 2
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=YELLOW)
         for r, colour in ((0.95, BLACK), (0.90, YELLOW)):
@@ -1274,6 +1288,10 @@ def atlas() -> signals.Atlas:
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     cells = {name: (x / ATLAS_PX, y / ATLAS_PX, (x + w) / ATLAS_PX, (y + h) / ATLAS_PX)
              for name, (x, y, w, h) in CELLS.items()}
+    if look:  # a triangle's cell is as tall as it is
+        for name in ("ahead_signals", "ahead_tracks"):
+            x0, y0, x1, y1 = cells[name]
+            cells[name] = (x0, y0, x1, y0 + (y1 - y0) * math.sqrt(3) / 2)
     return signals.Atlas(img, cells, {})
 
 

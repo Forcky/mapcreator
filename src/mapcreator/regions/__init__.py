@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib import import_module
@@ -257,10 +256,6 @@ class Region:
         """Roads as OpenStreetMap has them (`providers.osm.roads`), with the tags the build goes by: its left and right
         in this region's plan, names in letters a sign can have, and what's usual there (`core.usual_roads`)."""
         return usual_roads.on(keep_right.read(latin.names(data), self.epsg), self.rules.usual)
-
-    def faces(self, texture: str, image, cells: Mapping[str, tuple[float, float, float, float]]):
-        """A picture for its signs, with the words back to front in a mirror (`core.keep_right.faces`)."""
-        return keep_right.faces(texture, image, cells) if self.mirrored else image
 
     def to_xy(self) -> Transformer:
         return Transformer.from_crs(LONLAT_CRS, self.epsg, always_xy=True)

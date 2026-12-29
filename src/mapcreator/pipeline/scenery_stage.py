@@ -39,7 +39,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.core import canopies, car_parks, garage_doors, house_drives, playgrounds, sports_grounds
-from mapcreator.core import coarse_ground, combined
+from mapcreator.core import coarse_ground, combined, keep_right
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import farm_rows
@@ -650,7 +650,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     materials = {"walls": Material("walls", "walls")}
     for name in buildings_core.materials_used(meshes):
         textures[name] = out / f"{name}.png"
-        region.faces(name, buildings_core.texture(name), canopies.PATCHES).save(textures[name])
+        keep_right.drawn(region, name, buildings_core.texture(name), canopies.PATCHES).save(textures[name])
         materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes + landmark_meshes}):
         materials[name] = landmarks.material(name)

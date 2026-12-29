@@ -12,6 +12,9 @@ from the NZ Transport Agency Waka Kotahi's own documents, read 27 Dec 2026:
 - Curve chevrons are black on yellow, and warranted where the advisory speed is 15 km/h or more under the speed driven:
   the same as Australia's.
 
+Whose stop, give way, no entry and one way signs a country has (`signs`) is drawn by `core.signs`, and Europe's by
+`core.european_signs`.
+
 BRITAIN's are from the Department for Transport's own documents, read 29 Dec 2026, and the Highway Code:
 - Speed limit signs in miles an hour, round, 0.6 m across for the usual ones, on both sides where a limit starts. The
   national limit's is white with a black stripe: 60 mph, and 70 on a dual carriageway. Curve chevrons are white on black.
@@ -48,6 +51,10 @@ class GiveWay:
     rows: int = 1
     apart_m: float = 0.0  # between two rows
     everywhere: bool = False
+    # A row of triangles, `segment_m` across their feet and `width_m` tall, their points to the driver who gives way.
+    triangles: bool = False
+    # With `everywhere`: only where the side road is of a lower class. Elsewhere the car from the right goes first.
+    lower_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,6 +96,7 @@ class RoadRules:
     usual: UsualRoads | None = None
     centre: LineRules | None = None  # its own centre lines (`core.centre_lines`)
     give_way: GiveWay = GiveWay()
+    signs: str = ""  # whose stop, give way, no entry and one way signs: "" Australia's (`core.signs`, `core.european_signs`)
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
     # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
@@ -108,6 +116,6 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         warn_m=((49.0, 115.0), (65.0, 160.0), (81.0, 195.0), (97.0, 240.0), (999.0, 275.0)),
                         solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
                         solid_from_m=6.1, solid_from_kmh=80.0),
-                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), channels=False,
+                    give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), signs="british", channels=False,
                     chevrons_unlined=False)
 CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS)

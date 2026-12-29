@@ -12,7 +12,9 @@ incoming traffic keeps to, or all of a one-way road, out to EDGE_M from its pavi
 most FLARE_M). A road that comes in at an angle has its line further back, by at most BACK_M, so that none of it is in
 the traffic it's for.
 
-**Another country's** give way lines may stand at every public side road (`unsigned`), and be of another size.
+**Another country's** give way lines may stand at every public side road (`unsigned`), and be of another size, or a row of
+triangles: 0.4 to 0.6 m across their feet and 0.6 to 0.7 m tall, their points to the driver who gives way (the Protocol on
+Road Markings to the European Agreement supplementing the Convention on Road Signs and Signals, 1973).
 
 **Sizes:** Australia's, by Austroads' AP-R578-18 (Harmonisation of Pavement Markings, 2018), section 2.1.3: a give way line is broken, in
 600 mm segments with 600 mm gaps, and at least 300 mm wide. A stop line away from signals is 300 mm wide in every state
@@ -147,6 +149,9 @@ def _lay(leg: Leg, height, paint: lane_marks.Paint, give_way: GiveWay = GiveWay(
         return None
     if leg.stop:
         n = paint.grid(p, u, left, WIDTH_M, a, b, height, ground, MAX_DROP_M, STEP_M)
+    elif give_way.triangles:  # their feet on the junction's side, where the line would have been
+        n = sum(paint.triangle(p + u * (give_way.width_m - WIDTH_M) / 2 + left * (x + y) / 2, u, left, y - x,
+                               give_way.width_m, height, ground, MAX_DROP_M) for x, y in _dashes(a, b, give_way))
     else:  # further rows behind the first, away from the junction
         n = sum(paint.grid(p + u * row * (give_way.width_m + give_way.apart_m), u, left, give_way.width_m, x, y, height,
                            ground, MAX_DROP_M, STEP_M)
@@ -245,15 +250,17 @@ def ring_legs(mapped: dict, drawn: dict, xy, s, half_left, half_right, road, *, 
 RANK = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "road")
 
 
-def unsigned(found: Sequence[dict], signs: Sequence[dict], runs: Sequence[dict], run_at) -> list[dict]:
+def unsigned(found: Sequence[dict], signs: Sequence[dict], runs: Sequence[dict], run_at,
+             lower_only: bool = False) -> list[dict]:
     """A give way at the mouth of each public side road that has no sign mapped, as signs.json would have one, but for a
-    road of a higher class than the route's own there: the route joins that one. `run_at(at_m)`: the route's run there."""
+    road of a higher class than the route's own there: the route joins that one. `lower_only`: nor for one of the same class. `run_at(at_m)`: the route's run there."""
     have = {r.get("junction") for r in signs if r["kind"] in ("give_way", "stop") and r["on"] == "side_road"}
     out = []
     for j in found:
         side, own = (str((t.get("tags") or {}).get("highway") or "").removesuffix("_link")
                      for t in (j, runs[run_at(float(j["at_m"]))]))
-        if j.get("id") not in have and side in RANK and (own not in RANK or RANK.index(side) >= RANK.index(own)):
+        if j.get("id") not in have and side in RANK and (
+                own not in RANK or RANK.index(side) >= RANK.index(own) + int(lower_only)):
             out.append({"kind": "give_way", "on": "side_road", "junction": j.get("id")})
     return out
 

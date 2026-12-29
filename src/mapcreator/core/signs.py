@@ -61,6 +61,8 @@ so from the route you see its back beside the closure; a closure's own signs and
   mesh `ZEBRA_LIFT_M` above the road's surface, which they follow (its heights sampled under every vertex): the road
   mesh is unchanged, so the physics, the AI line and the road's meshes are byte for byte as without them.
 
+**Another country's** (`road_rules.RoadRules.signs`): the same signs in the same places, with `core.european_signs`' faces.
+
 **Faces** (`atlas`): drawn here from plain written descriptions, shapes, colours and words; no AS 1742 artwork and
 no Commons file is traced or copied, and the pedestrian on R3-1 is our own (`signals._figure`). Lettering in
 Overpass (`core.lettering`). Sizes are estimates (`FACES`). `RETRO_MATERIAL` for the faces, brightened at night as
@@ -81,7 +83,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
 
 from mapcreator.core import junctions as junctions_core
-from mapcreator.core import furniture, lettering, signals
+from mapcreator.core import european_signs, furniture, lettering, signals
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import LocalFrame, Mesh
 
@@ -781,8 +783,15 @@ def _triangle(w: float, h: float) -> np.ndarray:
     return np.array([[-w / 2, h / 2], [0.0, -h / 2], [w / 2, h / 2]])
 
 
-def outline(kind: str) -> np.ndarray:
-    _, w, h, shape = FACES[kind]
+def faces_of(look: str = "") -> dict:
+    """The faces of a country's signs (`road_rules.RoadRules.signs`): `FACES`, or Europe's."""
+    return european_signs.FACES if look else FACES
+
+
+def outline(kind: str, look: str = "") -> np.ndarray:
+    _, w, h, shape = faces_of(look)[kind]
+    if shape == "disc":
+        return european_signs.disc(w, h)
     if shape == "octagon":
         return _octagon(w, h)
     if shape == "triangle":
@@ -797,14 +806,16 @@ def _text(d: ImageDraw.ImageDraw, box, text: str, colour) -> None:
     d.text(((x0 + x1) / 2 - (bx0 + bx1) / 2, (y0 + y1) / 2 - (by0 + by1) / 2), text, fill=colour, font=f)
 
 
-def _ban_face(d: ImageDraw.ImageDraw, cell, kind: str) -> None:
-    """A turn-ban sign's face: the arrow the driver would turn along, in a red ring with a bar across it."""
+def ban_face(d: ImageDraw.ImageDraw, cell, kind: str, board: bool = True) -> None:
+    """A turn-ban sign's face: the arrow the driver would turn along, in a red ring with a bar across it, on a `board` with
+    a black border or to the ring's own edge."""
     x0, y0, x1, y1 = cell
     w, h = x1 - x0, y1 - y0
-    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=BLACK)
-    m = 0.03 * w
+    m = 0.03 * w if board else 0.0
+    if board:
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=BLACK)
     d.rectangle([x0 + m, y0 + m, x1 - 1 - m, y1 - 1 - m], fill=WHITE)
-    cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, 0.44 * w
+    cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, (0.44 if board else 0.49) * w
     turn = -1.0 if kind == "no_left_turn" else 1.0
 
     def at(x, y):  # in ring radii from its middle, y up, x towards the turn
@@ -831,12 +842,13 @@ def _ban_face(d: ImageDraw.ImageDraw, cell, kind: str) -> None:
     d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=RED, width=max(int(0.17 * r), 1))
 
 
-def atlas() -> signals.Atlas:
-    """Every face, in one texture (module docstring): drawn SCALE times larger and reduced."""
+def atlas(look: str = "") -> signals.Atlas:
+    """Every face, in one texture (module docstring): drawn SCALE times larger and reduced. `look`: a country's
+    (`faces_of`)."""
     big = Image.new("RGB", (ATLAS_PX * SCALE, ATLAS_PX * SCALE), (40, 40, 40))
     d = ImageDraw.Draw(big)
     cells = {name: (x / ATLAS_PX, y / ATLAS_PX, (x + w) / ATLAS_PX, (y + h) / ATLAS_PX)
-             for name, (x, y, w, h) in CELLS.items()}
+             for name, (x, y, w, h) in (european_signs.CELLS if look else CELLS).items()}
 
     def box(name):
         x, y, w, h = CELLS[name]
@@ -871,8 +883,9 @@ def atlas() -> signals.Atlas:
     poly("give_way", outline("give_way"), RED)
     poly("give_way", outline("give_way"), WHITE, inset=0.075)
     w, h = x1 - x0, y1 - y0
-    _text(d, (x0 + 0.33 * w, y0 + 0.17 * h, x1 - 0.33 * w, y0 + 0.30 * h), "GIVE", BLACK)
-    _text(d, (x0 + 0.36 * w, y0 + 0.34 * h, x1 - 0.36 * w, y0 + 0.47 * h), "WAY", BLACK)
+    if look != european_signs.EUROPEAN:
+        _text(d, (x0 + 0.33 * w, y0 + 0.17 * h, x1 - 0.33 * w, y0 + 0.30 * h), "GIVE", BLACK)
+        _text(d, (x0 + 0.36 * w, y0 + 0.34 * h, x1 - 0.36 * w, y0 + 0.47 * h), "WAY", BLACK)
     # NO ENTRY: white, a red disc with a white bar across it, NO ENTRY in black below.
     x0, y0, x1, y1 = box("no_entry")
     w, h = x1 - x0, y1 - y0
@@ -912,7 +925,9 @@ def atlas() -> signals.Atlas:
         _text(d, inner, "ONE WAY", BLACK)
     # NO LEFT TURN, NO RIGHT TURN, NO U-TURN: white with a black border, a black arrow in a red ring, struck through.
     for name in BAN_KINDS:
-        _ban_face(d, box(name), name)
+        ban_face(d, box(name), name)
+    if look:
+        european_signs.draw(big, SCALE)
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     return signals.Atlas(img, cells, {})
 
@@ -980,9 +995,10 @@ class Built:
     records: list = field(default_factory=list)  # each sign and zebra as drawn, or why not (`04_mesh/signs.json`)
 
 
-def _draw_sign(b: signals._Builder, p: _Post, bottom: float, kind: str, facing, arrow_right: bool = True) -> None:
+def _draw_sign(b: signals._Builder, p: _Post, bottom: float, kind: str, facing, arrow_right: bool = True,
+               look: str = "") -> None:
     """A sign's plate on its post: the face, lit at night, and a plain back."""
-    cell, w, h, _ = FACES[kind]
+    cell, w, h, _ = faces_of(look)[kind]
     if kind == "one_way":
         cell = "one_way_R" if arrow_right else "one_way_L"
     f = np.array([*_unit(facing), 0.0])
@@ -990,7 +1006,7 @@ def _draw_sign(b: signals._Builder, p: _Post, bottom: float, kind: str, facing, 
     up = np.array([0.0, 0.0, 1.0])
     post_r = (POST_D if p.own else max(signals.POST_D, signals.MAST_D)) / 2  # a mast's column is the widest
     c = np.array([p.e, p.n, p.h + bottom + h / 2]) + f * (post_r + 0.01 + PLATE_M / 2)
-    shape = outline(kind)
+    shape = outline(kind, look)
     b.polygon(c + f * PLATE_M / 2, r, up, shape, f, cell, RETRO_MATERIAL)
     b.polygon(c - f * PLATE_M / 2, -r, up, shape * np.array([-1.0, 1.0]), -f, "back", MATERIAL)
     # A bracket from the post to the back of the plate.
@@ -1009,7 +1025,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
           all_mouths: Sequence = (), keep_out: Sequence = (), blocked: dict | None = None,
           posts: Sequence[tuple[float, float, float]] = (), height: Callable | None = None,
           road_height: Callable | None = None, station_of: Callable | None = None,
-          paved: shapely.Geometry | None = None) -> Built:
+          paved: shapely.Geometry | None = None, look: str = "") -> Built:
     """The signs and zebras of `found` (signs.json) as meshes in AC axes, their atlas, a summary and a record of each.
     `mouths`: the junctions' mouths (`core.junctions.Mouth`) by junction id, only those whose side road has a stub
     (`core.stubs`); `all_mouths`, every junction's, for the corners (`signals.junction_spans`); `keep_out`: geometry a
@@ -1017,8 +1033,9 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     wider); `blocked`: per side, the stations no sign on the route's verge stands at (the furniture's); `posts`: the
     signal, mast and blade posts; `height(e, n)`: the ground; `road_height(e, n)`: the road's surface, for the zebras;
     `station_of(rec)`: a record's station on the centreline; `paved`: footpaths and other paved ground, where a sign
-    beside a side road stands only if there's no place off them within OFF_PAVED_M."""
-    mouths = mouths or {}
+    beside a side road stands only if there's no place off them within OFF_PAVED_M; `look`: how the country's signs look
+    (`faces_of`)."""
+    mouths, size = mouths or {}, faces_of(look)
     stats = {"signs": 0, "by_kind": {}, "left_out": 0, "left_out_by_reason": {}, "posts": 0,
              "on_signal_posts": 0, "zebras": 0, "zebra_stripes": 0, "zebras_left_out": 0}
     records: list = []
@@ -1026,7 +1043,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     zebras = found.get("zebras") or []
     if not signs and not zebras:
         return Built([], None, stats, records)
-    tex = atlas()
+    tex = atlas(look)
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL, PAINT_MATERIAL))
     registry = _Posts(posts)
     spans = signals.junction_spans(all_mouths)
@@ -1053,7 +1070,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     def verge_spot(st: float, side: str, end: str, kind: str, facings: list) -> tuple[_Post, float] | None:
         """A post on the verge at station `st` or moved towards `end` ("before" or "after"), clear of the mouths, with
         room for the sign facing each of `facings`; and the sign's bottom."""
-        h_sign = FACES[kind][2]
+        h_sign = size[kind][2]
         i = signals.clear_station(road, st, side, end, None)
         if i is None:
             return None
@@ -1077,7 +1094,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             return left_out(rec, "no_clear_place")
         p, bottom = got
         for k, f in enumerate(facings):
-            _draw_sign(b, p, bottom, kind, f, True if arrows is None else arrows[k])
+            _draw_sign(b, p, bottom, kind, f, True if arrows is None else arrows[k], look)
         if not p.own:
             stats["on_signal_posts"] += 1
         drawn(rec, kind, p, {"faces": len(facings)})
@@ -1143,7 +1160,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             outs = ([-1.0] if ways in ("both", "ahead") else []) + ([1.0] if ways in ("both", "back") else [])
             places = [(1.0, outs), (-1.0, outs)]
         for lateral, faces in places:
-            got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, FACES[kind][2], faces, registry,
+            got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, size[kind][2], faces, registry,
                           keep, tree, half_max, height, road_height=road_height, paved=paved)
             if got is None:
                 left_out(rec, "no_clear_place")
@@ -1151,7 +1168,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             p, bottom, tangent = got
             facings = [tangent * sgn for sgn in faces]
             for f in facings:
-                _draw_sign(b, p, bottom, kind, f)
+                _draw_sign(b, p, bottom, kind, f, look=look)
             if not p.own:
                 stats["on_signal_posts"] += 1
             drawn(rec, kind, p, {"faces": len(facings)})
