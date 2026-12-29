@@ -221,3 +221,65 @@ FRANCE = UsualRoads(
     shared_m={"motorway": 7.0, "trunk": 5.8, "primary": 5.0, "secondary": 4.6, "tertiary": 4.2, "unclassified": 3.2,
               "residential": 3.8, "living_street": 3.8, "road": 3.2},
     unlined_m={"primary": 5.6, "secondary": 5.0, "tertiary": 4.6, "unclassified": 3.6, "residential": 4.8})
+# Portugal's (12,000 mapped widths, 21 Dec 2026): two lanes 6.5 m on national roads and 5 to 5.5 on municipal ones, a lane
+# between fields 4, streets 4. Mappers say of three in ten of the third class that it has no lines.
+PORTUGAL = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.5, "primary": 3.25, "secondary": 3.15, "tertiary": 2.75, "unclassified": 2.5,
+            "residential": 2.9, "living_street": 2.5, "road": 2.5},
+    single_m={"motorway": 4.5, "trunk": 4.2, "primary": 4.0, "secondary": 3.8, "tertiary": 3.6, "unclassified": 3.2,
+              "residential": 3.6, "living_street": 3.2, "road": 3.2},
+    unsaid_m={"motorway": 7.5, "trunk": 7.0, "primary": 6.4, "secondary": 5.8, "tertiary": 5.0, "unclassified": 3.8,
+              "residential": 4.2, "living_street": 3.4, "road": 3.8}, line_from_m=5.5,
+    shared_m={"motorway": 7.0, "trunk": 5.8, "primary": 5.0, "secondary": 4.6, "tertiary": 4.2, "unclassified": 3.6,
+              "residential": 4.0, "living_street": 3.4, "road": 3.6},
+    unlined_m={"primary": 5.6, "secondary": 5.2, "tertiary": 4.8, "unclassified": 3.8, "residential": 4.2})
+# Denmark's (6,000 mapped widths, few of main roads): numbered roads 7 to 8 m, two lanes of the third class 6 and those with none
+# counted 5, lanes 3.5. No line down the middle under 5.6 m, two lanes of 2.8. Narrower ones out of town have broken edge lines.
+DENMARK = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.6, "primary": 3.6, "secondary": 3.5, "tertiary": 3.0, "unclassified": 2.6,
+            "residential": 2.9, "living_street": 2.7, "road": 2.6},
+    single_m={"motorway": 4.5, "trunk": 4.2, "primary": 4.2, "secondary": 4.0, "tertiary": 3.6, "unclassified": 3.2,
+              "residential": 3.8, "living_street": 3.8, "road": 3.2},
+    unsaid_m={"motorway": 7.5, "trunk": 7.5, "primary": 7.2, "secondary": 6.6, "tertiary": 5.3, "unclassified": 3.6,
+              "residential": 5.2, "living_street": 5.0, "road": 3.6}, line_from_m=5.6,
+    shared_m={"motorway": 7.0, "trunk": 6.0, "primary": 5.8, "secondary": 5.4, "tertiary": 4.8, "unclassified": 3.5,
+              "residential": 4.2, "living_street": 4.2, "road": 3.5},
+    broken=("primary", "secondary", "tertiary"), broken_from_m=4.5,
+    unlined_m={"primary": 6.0, "secondary": 5.8, "tertiary": 5.0, "unclassified": 3.6, "residential": 5.2})
+# Sweden's (54,000 mapped widths, shoulders and all): 8 m on national roads and 7 on the counties' main ones, 6 on the third
+# class and 3.5 on those of its roads, gravel for the most part, mapped with one lane; lanes 4, streets 6. Mappers say of
+# half the third class's two-lane roads that they have no line down the middle, so one starts at 6 m, not the rules' 5.5.
+SWEDEN = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.9, "primary": 3.8, "secondary": 3.5, "tertiary": 3.0, "unclassified": 2.7,
+            "residential": 3.2, "living_street": 2.8, "road": 2.7},
+    single_m={"motorway": 5.0, "trunk": 5.2, "primary": 5.0, "secondary": 4.6, "tertiary": 3.5, "unclassified": 3.2,
+              "residential": 4.0, "living_street": 3.8, "road": 3.2},
+    unsaid_m={"motorway": 8.0, "trunk": 7.5, "primary": 7.4, "secondary": 6.6, "tertiary": 5.8, "unclassified": 4.0,
+              "residential": 5.6, "living_street": 5.0, "road": 4.0}, line_from_m=6.0,
+    edged=("motorway", "trunk", "primary", "secondary", "tertiary"),
+    shared_m={"motorway": 7.5, "trunk": 6.5, "primary": 6.0, "secondary": 5.0, "tertiary": 3.5, "unclassified": 3.2,
+              "residential": 4.2, "living_street": 3.8, "road": 3.2},
+    broken=("trunk", "primary", "secondary", "tertiary"), broken_from_m=5.5,
+    unlined_m={"trunk": 6.4, "primary": 6.2, "secondary": 6.0, "tertiary": 5.5, "unclassified": 4.0, "residential": 5.6})
+# Estonia has few mapped widths (700, most of them streets'), so its State roads' are estimates: a line down the middle starts at
+# 7 m, and narrower main and support roads have edge lines alone. Many of the lesser ones are gravel.
+ESTONIA = UsualRoads(
+    lane_m={**SWEDEN.lane_m, "trunk": 3.75, "primary": 3.6, "secondary": 3.5, "tertiary": 3.2}, single_m=SWEDEN.single_m,
+    unsaid_m={**SWEDEN.unsaid_m, "trunk": 7.5, "primary": 7.2, "secondary": 7.0, "tertiary": 6.0, "unclassified": 4.2},
+    line_from_m=7.0, edged=("motorway", "trunk", "primary", "secondary"),
+    shared_m={**SWEDEN.shared_m, "secondary": 5.5, "tertiary": 4.8}, broken=("trunk", "primary", "secondary"), broken_from_m=5.5,
+    unlined_m={"trunk": 6.8, "primary": 6.6, "secondary": 6.4, "tertiary": 6.0, "unclassified": 4.2, "residential": 5.6})
+# Poland's (24,000 mapped widths, 21 Dec 2026): national roads 7 to 8 m, the counties' 6 to 7, districts' two-lane ones 6 and those with
+# no lanes counted 5 to 5.5, lanes 3 to 4, streets 3.5 to 5. Mappers say of half the districts' two-lane roads that they have no
+# lines.
+POLAND = UsualRoads(
+    lane_m={"motorway": 3.75, "trunk": 3.5, "primary": 3.5, "secondary": 3.1, "tertiary": 2.9, "unclassified": 2.6,
+            "residential": 2.75, "living_street": 2.5, "road": 2.6},
+    single_m={"motorway": 4.5, "trunk": 4.5, "primary": 4.2, "secondary": 4.0, "tertiary": 3.6, "unclassified": 3.2,
+              "residential": 3.8, "living_street": 3.8, "road": 3.2},
+    unsaid_m={"motorway": 7.5, "trunk": 7.0, "primary": 7.0, "secondary": 6.1, "tertiary": 5.3, "unclassified": 3.8,
+              "residential": 4.7, "living_street": 4.7, "road": 3.8}, line_from_m=5.8,
+    edged=("motorway", "trunk", "primary", "secondary"),
+    shared_m={"motorway": 7.0, "trunk": 6.0, "primary": 5.5, "secondary": 5.0, "tertiary": 4.4, "unclassified": 3.6,
+              "residential": 4.0, "living_street": 4.0, "road": 3.6},
+    unlined_m={"primary": 6.0, "secondary": 5.6, "tertiary": 5.2, "unclassified": 3.8, "residential": 4.7})

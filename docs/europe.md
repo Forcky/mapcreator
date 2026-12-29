@@ -1,8 +1,8 @@
-# Norway, Belgium, Luxembourg, Slovakia, Germany and France
+# From Norway to Poland
 
 For now a road there is built from a job file only, as in Britain (`docs/britain.md`, which says how a country is filled in and what offering one takes). Each country has a file of its own under `regions/`. They drive on the right, which `core/keep_right.py` explains, and `regions/borders.py` says which country a road is in.
 
-Sixty-three roads were built on 29 Dec 2026 and pass their checks: nine in Norway, ten in Belgium, five in Luxembourg, seven in Slovakia, sixteen in Germany and sixteen in France. Trollstigen, the Atlantic Road, Lysevegen, La Roche-en-Ardenne, the Muur of Geraardsbergen, the Čertovica pass, Schauinsland, the Kesselberg, the Col du Galibier and the Calanques de Piana are among them; the rest were mostly picked at random. Each took 28 s to 4 min 3 s and 0.5 to 1.8 GB of memory. **None has been driven in the game yet.**
+Ninety-five roads were built on 29 Dec 2026 and pass their checks: nine in Norway, ten in Belgium, five in Luxembourg, seven in Slovakia, sixteen in Germany, sixteen in France, seven in Portugal, six in Denmark, six in Sweden, five in Estonia and eight in Poland. Trollstigen, the Atlantic Road, Lysevegen, La Roche-en-Ardenne, the Muur of Geraardsbergen, the Čertovica pass, Schauinsland, the Kesselberg, the Col du Galibier, the Calanques de Piana, the N222 along the Douro, Stekenjokk and the road of a hundred bends at Kudowa are among them; the rest were mostly picked at random. Each took 28 s to 4 min 44 s and 0.5 to 1.8 GB of memory. **None has been driven in the game yet.**
 
 | | Heights from |
 |---|---|
@@ -11,9 +11,14 @@ Sixty-three roads were built on 29 Dec 2026 and pass their checks: nine in Norwa
 | Luxembourg | the land registry's laser survey of 2019, half a metre apart, over all of it |
 | Slovakia | the mapping authority's laser survey, 1 m apart, over all of it |
 | France, with Corsica | IGN's laser survey, half a metre apart, over 86% of it, and its older 1 m model over the rest. Not its lands overseas |
+| Portugal's mainland | the State's laser survey, half a metre apart, over 82% of it. Not offered where it hasn't been: the north-east, strips along the border by Elvas and Barrancos, and pieces round Porto and Braga |
+| Denmark, with Bornholm | the State's laser survey, 0.4 m apart, over all but a strip along the German border with Tønder in it, which isn't offered |
+| Sweden, with Gotland | the mapping authority's laser survey, 1 m apart, over all of it |
+| Estonia | the State's laser survey, 1 m apart, over all of it |
+| Poland | the State's laser survey, 1 m apart over 83% of it and 5 m over 16%: a band from Płock past Warsaw to Siedlce, and single map sheets in the middle west. The little with neither isn't offered |
 | Germany | the laser surveys of its sixteen states, 1 m apart, over all but 0.3% of it: Lake Constance, Hamburg's harbour and strips along the border |
 
-They're all read from Mapterhorn's tiles, which have the ground within 0.15 m of its true place. Everything else is as in Britain: OpenStreetMap, ESA WorldCover and Copernicus GLO-30. Licences are in `docs/data-sources.md`, "Norway, Belgium, Luxembourg and Slovakia" and "Germany and France". A German track names the states its road runs through or within a kilometre of, each in the words it asks for (`providers/mapterhorn.py`, `parts`).
+They're all read from Mapterhorn's tiles, which have the ground within 0.15 m of its true place (not checked in Sweden and Estonia). The tiles fill what a survey left out from a coarser one and don't say so, so where Portugal's, Denmark's and Poland's stop is kept in `regions/survey_gaps.py`, made from the surveys' own outlines by `scripts/make_survey_gaps.py`. Everything else is as in Britain: OpenStreetMap, ESA WorldCover and Copernicus GLO-30. Licences are in `docs/data-sources.md`, "Norway, Belgium, Luxembourg and Slovakia", "Germany and France" and "Portugal, Denmark, Sweden, Estonia and Poland". A German track names the states its road runs through or within a kilometre of, each in the words it asks for (`providers/mapterhorn.py`, `parts`).
 
 Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A road on Norway's west coast, in Brittany or in Corsica comes out up to 0.4% too long.
 
@@ -28,6 +33,12 @@ Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A ro
 - **Germany:** marker posts every 50 m on both sides of every classified road out of town, with one tall reflector on the right and two round ones on the left. Bend boards are red on white. Its rule books are sold and not published, so the figures are from reports that quote them.
 - **France:** no marker posts along straights. Bends have thick white ones on the outside, or white arrows on blue boards where they're tight. The lines at a main road's edges are broken, and a wider gap parts the dashes down its middle.
 
+- **Portugal:** dashes of 4 m and gaps of 10. Nothing we read says how wide a road must be to have them, or what colour bend boards are: 5.5 m, and white on black, are guesses.
+- **Denmark:** a road under 5.6 m wide has broken lines at its edges and none in the middle. Marker posts have a red band and a yellow reflector on the driver's own side, 100 m apart on straights.
+- **Sweden:** broken lines at the edges of every road that has any, 1 m of paint to 2 m without. Marker posts stand on the fastest roads only. Bend boards are yellow on blue.
+- **Estonia:** a line down the middle from 7 m up, and edge lines alone on narrower main roads. The standard with the dashes' lengths is sold, so they're Sweden's, as a guess.
+- **Poland:** no line down the middle under 5.8 m. Marker posts have a red reflector on the driver's own side.
+
 `core/usual_roads.py` has how wide roads are, from the widths OpenStreetMap maps, and what lines a road of that width has.
 
 ## What grows and stands there
@@ -40,6 +51,11 @@ Shares and shapes are estimates, and so are the lines round the Ardennes and Slo
 - **Slovakia:** rendered houses under tiled roofs, with spruce and beech in the mountains, and oak and beech round them.
 - **Germany:** red brick in the north, half-timbered houses among rendered ones in the middle, and farmhouses under wide low roofs in the Alps. Spruce grows on the hills, pine on the sand round Berlin, and beech and oak elsewhere.
 - **France:** cream walls under low roofs of round tiles in the south, granite and slate in Brittany, brick in the north, half-timbered houses in Alsace and chalets in the Alps. By the Mediterranean and in Corsica the grass is straw all summer, among pines and holm oaks.
+- **Portugal:** pine and eucalyptus in the hills of the middle and north, cork and holm oaks in the south, and white or stone houses under low roofs of round tiles. The grass is straw all summer, but for the north-west.
+- **Denmark:** brick houses, and beech woods with spruce among them.
+- **Sweden:** timber houses painted red, ochre and white, spruce, pine and birch, and open fell from 650 m up. The far south has brick houses, oak and beech.
+- **Estonia:** painted timber and rendered houses under grey roofs, with pine, spruce and birch.
+- **Poland:** rendered houses under tiled roofs, and steep-roofed timber ones round Zakopane. Pine grows on the plains, spruce, fir and beech in the mountains.
 
 ## What isn't drawn
 
@@ -48,4 +64,5 @@ Shares and shapes are estimates, and so are the lines round the Ardennes and Slo
 - Slovakia's blue posts beside bridges.
 - The red top a French bend post has in snow country, and the red band of those at junctions.
 - The slanting black band on a German marker post, and a German bus stop's yellow and green H.
+- Sweden's snow poles, and the plain sticks of Estonia's winter roads.
 - A road that winds over itself inside a hill, as Lysevegen does at its foot. The track has to start above it.
