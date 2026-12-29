@@ -70,7 +70,7 @@ Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapt
 What a service needs before it can offer Britain.
 
 1. **The router** needs Britain's roads.
-2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use.
+2. **The worker's OpenStreetMap index** needs them too: build one from Britain's extract, then `python -m mapcreator.providers.osm.index join` it with the one in use. A country's neighbours join the same way (`docs/deploy.md`).
 3. **The worker's allowlist** needs three more hosts, each of which serves the one thing: `download.mapterhorn.com` (heights), `srsp-open-data.s3.eu-west-2.amazonaws.com` (Scotland's newer heights, and its trees) and `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` (30 m heights).
 4. **The switch** is `BRITAIN_OPEN` in `regions/__init__.py`. On, the service's route check takes the country, the page is told of it by `/api/config`, and a refusal names all the countries there are.
 5. **The map page's names and twisty roads.** Each is in a folder of Britain's own under `service/static/vendor/`, which the page reads only where the service offers Britain, so nobody else's search gets slower. With osmium's Python package (`pip install -e ".[osm]"`), from Britain's extract:

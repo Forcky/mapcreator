@@ -6,6 +6,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -888,3 +889,100 @@ def test_an_index_says_whether_it_keeps_speed_humps(tmp_path):
         con.execute("UPDATE meta SET value = 'crossing|traffic_sign' WHERE key = 'road_node_keys'")
         con.commit()
     assert not index.has_traffic_calming(old)
+
+
+def _extract(folder: Path, name: str, west: float, east: float, crossing_tags: str = "", whole: bool = True) -> Path:
+    """The index of a made-up country between two longitudes, cut the way an extract is: a way it holds a part of is in
+    it whole, or without the points beyond the edge. Ten streets stand 0.01 degrees apart from 9.90 E, each with a bus
+    stop, a crossing, a house and a pond; the road (id 1) and the lake (id 2) cross 10 E, and so does a turn ban."""
+    nodes, ways, relations = {}, [], []
+
+    def way(i, points, tags):
+        held = [n for n, (lon, _) in points if west <= lon <= east]
+        if held:
+            nodes.update({n: (at, "") for n, at in points if n not in nodes and (whole or n in held)})
+            ways.append(f'<way id="{i}">' + "".join(f'<nd ref="{n}"/>' for n, _ in points) + tags + "</way>")
+        return held
+
+    def tag(k, v):
+        return f'<tag k="{k}" v="{v}"/>'
+
+    road = [(100 + k, (9.985 + 0.005 * k, 47.0)) for k in range(7)]
+    if way(1, road, tag("highway", "secondary") + crossing_tags):
+        relations.append('<relation id="9">' + "".join(f'<member type="{t}" ref="{i}" role="{r}"/>' for t, i, r in
+                                                       (("way", 1, "from"), ("node", 103, "via"), ("way", 1, "to")))
+                         + tag("type", "restriction") + tag("restriction", "no_u_turn") + "</relation>")
+        nodes[103] = (road[3][1], tag("highway", "crossing"))
+    shore = [(200, (9.98, 47.1)), (201, (10.02, 47.1)), (202, (10.02, 47.12)), (203, (9.98, 47.12)), (200, (9.98, 47.1))]
+    way(2, shore, tag("natural", "water"))
+    for k in range(20):
+        lon, n = 9.9 + 0.01 * k + 0.002, 1000 + 20 * k
+        if not west <= lon <= east:
+            continue
+        way(n, [(n, (lon, 47.2)), (n + 1, (lon + 0.004, 47.2))], tag("highway", "residential"))
+        nodes[n] = (nodes[n][0], tag("highway", "crossing"))
+        nodes[n + 2] = ((lon, 47.2001), tag("highway", "bus_stop"))
+        for first, lat, tags in ((3, 47.21, tag("building", "house")), (7, 47.22, tag("natural", "water"))):
+            corners = ((0, 0), (.001, 0), (.001, .001), (0, .001))
+            ring = [(n + first + j, (lon + x, lat + y)) for j, (x, y) in enumerate(corners)]
+            way(n + first, [*ring, ring[0]], tags)
+    src = folder / f"{name}.osm"
+    src.write_text('<osm version="0.6">' + "".join(f'<node id="{i}" lon="{x}" lat="{y}">{t}</node>'
+                                                   for i, ((x, y), t) in sorted(nodes.items()))
+                   + "".join(ways) + "".join(relations) + "</osm>", encoding="utf-8")
+    out = folder / f"{name}.sqlite"
+    index.build_index(src, out, reader="xml")
+    return out
+
+
+def _holds(path: Path) -> dict:
+    """Everything an index holds but its metadata and the features' own numbers, and every box with what it's of."""
+    with closing(sqlite3.connect(path)) as con:
+        def rows(sql):
+            return sorted(con.execute(sql).fetchall(), key=repr)
+        return {t: rows(f"SELECT * FROM {t}") for t in ("ways", "road_nodes", "bus_stops", "turn_bans", "bus_stop_rtree",
+                                                       *index._RTREE.values())} | {
+            "features": rows("SELECT kind, osm_type, osm_id, tags_json, geom, minx, maxx, miny, maxy FROM features f "
+                             "JOIN feature_rtree r ON r.id = f.id"),
+            "boxes": rows("SELECT count(*) FROM feature_rtree")}
+
+
+@pytest.mark.parametrize("whole", [True, False], ids=["ways whole", "ways cut at the edge"])
+def test_neighbours_indexes_join_with_what_crosses_the_border_kept_once(tmp_path, whole):
+    """Both extracts hold the road, the lake and the turn ban across the border, and two streets just past it."""
+    west = _extract(tmp_path, "west", 9.0, 10.02 if whole else 10.0135, whole=whole)
+    east = _extract(tmp_path, "east", 9.98 if whole else 9.984, 11.0, whole=whole)
+    joined, both = tmp_path / "joined.sqlite", _extract(tmp_path, "both", 9.0, 11.0)
+    for first, second in ((west, east), (east, west)):
+        counts = index.join_indexes(first, second, joined)
+        got, want = _holds(joined), _holds(both)
+        if not whole:  # neither has the lake whole, so none; the road is the east's, which lacks no point of it
+            want["features"] = [f for f in want["features"] if f[2] != 2]
+            want["boxes"] = [(len(want["features"]),)]
+        assert got == want
+        meta = index.metadata(joined)
+        assert {k: int(meta[k]) for k in counts} == counts
+        assert (counts["roads"], counts["buildings"], counts["bus_stops"], counts["turn_bans"]) == (21, 20, 20, 1)
+        assert counts["water"] == len(got["features"]) and counts["road_nodes"] == len(got["road_nodes"]) == 21
+
+
+def test_a_road_two_indexes_tell_differently_of_is_the_first_s(tmp_path):
+    """Extracts of two days: OSM's id says it's the same road, also when it has become something else since."""
+    west = _extract(tmp_path, "west", 9.0, 10.0, '<tag k="maxspeed" v="80"/>')
+    east = _extract(tmp_path, "east", 10.0, 11.0, '<tag k="maxspeed" v="60"/>')
+    joined, box = tmp_path / "joined.sqlite", (9.98, 46.99, 10.02, 47.01)
+    for first, second, limit in ((west, east, "80"), (east, west, "60")):
+        assert index.join_indexes(first, second, joined)["roads"] == 21
+        (road,) = [w for w in index.query(joined, box)["elements"] if w["id"] == 1]
+        assert road["tags"]["maxspeed"] == limit
+    with closing(sqlite3.connect(east)) as con, con:  # a footpath there now, with a point more
+        coords, = con.execute("SELECT coords FROM ways WHERE id = 1").fetchone()
+        con.execute("UPDATE ways SET kind = 'path', coords = ? WHERE id = 1", (coords + coords[-16:],))
+        con.execute("INSERT INTO path_rtree SELECT * FROM road_rtree WHERE id = 1")
+        con.execute("DELETE FROM road_rtree WHERE id = 1")
+        con.execute("UPDATE meta SET value = CASE key WHEN 'paths' THEN 1 ELSE 10 END WHERE key IN ('roads', 'paths')")
+    counts = index.join_indexes(west, east, joined)
+    assert (counts["roads"], counts["paths"]) == (20, 1)
+    with closing(sqlite3.connect(joined)) as con:
+        for table, n in (("road_rtree", 20), ("path_rtree", 1)):
+            assert con.execute(f"SELECT count(*) FROM {table}").fetchone() == (n,)
