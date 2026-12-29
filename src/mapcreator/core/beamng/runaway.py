@@ -27,6 +27,7 @@ ARREST_S, ARREST_M = 5, 20
 LOST_M = 300  # the game's own are 220 to 500 m, mostly 250
 GIVES_UP = 10000  # the damage it stops at by itself, by the game's own sum over a car's parts
 MEDALS = (("Gold", 0.45), ("Silver", 0.65), ("Bronze", 0.9))  # of the time a fast driver takes to the other end (our choice)
+LONGEST_S = 400.0  # and on a long road of this: nobody needs all of it to catch a car 60 m ahead
 STARS = {"complete": True, "timeSilver": True, "timeGold": True, "perfectArrest": True, "lowDamage": True}
 
 
@@ -48,7 +49,7 @@ def info(player: timed_runs.Gate, runaway: timed_runs.Gate, end: timed_runs.Gate
     """`info.json`. The `player` and the `runaway` wait at theirs, and `end` is where it has got away. `mark`: where it starts from
     on the map. `seconds`: how long a fast driver takes from one end to the other. `keep_right`: which side cars drive on."""
     car = RUNAWAYS[keep_right]
-    data = {**{f"time{medal}": round(seconds * over, 1) for medal, over in MEDALS}, "minTimeWindow": 50, "maxTimeWindow": 60,
+    data = {**{f"time{medal}": round(min(seconds, LONGEST_S) * over, 1) for medal, over in MEDALS}, "minTimeWindow": 50, "maxTimeWindow": 60,
             "distanceGold": 10, "distanceSilver": 20, "distanceBronze": 30, "startText": words,
             **escape.stands("player", player), **escape.stands("suspect", runaway),
             "suspectModel": car["model"], "suspectConfig": car["config"], "suspectConfigPath": car["configPath"], "suspectPaintName": "",

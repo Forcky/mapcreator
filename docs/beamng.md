@@ -164,7 +164,7 @@ in one of the game's police cars or their own (with the wheel on the right where
 once both have all but stood within 20 m of each other for five seconds. The runaway never gives up by itself, so it has to be
 blocked, spun round or run off the road, or hit until it has so much damage that it stops. It gets away at the other end, or 300 m
 ahead of the player, and slows a little when they fall behind. The times to beat are shares of what a fast driver takes to the
-other end.
+other end, or of 400 s on a long road.
 
 ## Drift zones
 
