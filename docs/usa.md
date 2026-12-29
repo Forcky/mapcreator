@@ -43,7 +43,7 @@ They go by where the middle of a road is, by rough lines of ours round seventeen
 
 ## Race tracks
 
-Sixty-four are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+Sixty-four are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once the country is on. Until then their job files are in `examples/`. Daytona's oval has been driven in the game (29 Dec 2026): cars stand still on its banked grid, and a race of six finishes. The others are built and looked over. Laps are as built.
 
 | | |
 |---|---|

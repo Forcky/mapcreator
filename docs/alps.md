@@ -35,7 +35,7 @@ Shares and shapes are estimates. There's no snow outside the game's own winter, 
 
 ## Race tracks
 
-Five are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on: the Red Bull Ring (4.31 km, with the Südschleife and the motorcycles' chicane) and the Salzburgring (4.22 km, with and without its first chicane) in Austria, Lignières (1.27 km, two laps) and Wohlen's kart track (0.81 km) in Switzerland, and Krško's kart track (0.97 km) in Slovenia. Their job files are in `examples/`. All are built and looked over, and none has been driven yet.
+Five are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on: the Red Bull Ring (4.31 km, with the Südschleife and the motorcycles' chicane) and the Salzburgring (4.22 km, with and without its first chicane) in Austria, Lignières (1.27 km, two laps) and Wohlen's kart track (0.81 km) in Switzerland, and Krško's kart track (0.97 km) in Slovenia. Their job files are in `examples/`. The Red Bull Ring has been driven in the game (29 Dec 2026): a race of six cars finishes, pit stops and all. The others are built and looked over.
 
 Seven hillclimbs are too. Each is on a public road and built as that road, both ways, with its timed run between the climb's start and finish. Where the organisers' own lines are isn't published, so they're placed by the climb's length and heights, and may be a little off.
 
