@@ -19,14 +19,15 @@ from scipy import ndimage
 from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config, regions
-from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
-                             snow, sports_grounds, street_lights, textures, treefx, validate)
+from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
+                             scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
+                             validate)
 from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, openings, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season, Waypoint
-from mapcreator.pipeline import beamng_level, beamng_track, track_stage
+from mapcreator.pipeline import beamng_level, beamng_track, mesh_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
@@ -405,7 +406,7 @@ def test_leaves_turn_go_or_take_snow(name):
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), **more):
     with pytest.MonkeyPatch.context() as m:
         region = made_up_region(ROUTE.waypoints)
         region = dataclasses.replace(region, rules=dataclasses.replace(region.rules, right=right))
@@ -413,6 +414,11 @@ def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, **more
         m.setattr(drift_zones, "TURNS", np.radians(170))  # two of the block's corners
         m.setattr(beamng_level, "region_of", lambda w: dataclasses.replace(region, snow_line=snow_line) if snow_line else region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
+        if houses:  # along the block's side road, as if the track's own scenery reached 60 m
+            m.setattr(reach, "SCENERY_M", 60.0)
+            m.setattr(scenery, "BUILDING_REACH_M", 60.0)
+            region = dataclasses.replace(region, building_records=lambda box, settings: [
+                buildings.Building(p) for p in houses if p.intersects(shapely.box(*box))])
         return beamng_level.build(work, dataclasses.replace(config.load(), meta_canopy=False), out, "the_block", **more)
 
 
@@ -427,11 +433,14 @@ def level(built, tmp_path_factory):  # noqa: F811
     return out, stats, work
 
 
+HOUSES = [shapely.box(E0 + x, N0 + y, E0 + x + 12, N0 + y + 9) for x, y in ((222, -100), (222, -130), (204, -140), (222, -40))]
+
+
 @pytest.fixture(scope="module")
 def coarse(built, tmp_path_factory):  # noqa: F811
     """The same with a height every 4 m, as a road that spans 10 km has."""
     out = tmp_path_factory.mktemp("beamng_coarse")
-    return out, a_level(built[0], out, (4.0,)), built[0]
+    return out, a_level(built[0], out, (4.0,), houses=HOUSES), built[0]
 
 
 def land_of(root):
@@ -611,6 +620,18 @@ def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coar
     nodes = np.array(roads[0]["nodes"])
     land.covered[tuple(((nodes[0, :2] - (grid.x0, grid.y0)) // grid.cell).astype(int)[::-1])] = True
     assert beamng_level._over_a_mesh(land, nodes[:, :2], 6.0) and not beamng_level._over_a_mesh(land, nodes[:, :2] + 200, 6.0)
+
+
+def test_houses_and_trees_go_on_along_a_side_road_past_the_track_s_own(coarse, level):
+    out, _, work = coarse
+    root = out / "levels" / "the_block"
+    frame, grid, z = Scene.load(work.root / mesh_stage.STAGE).frame, *land_of(root)[:2]
+    walls = np.concatenate([p.pos for o, p in shapes(root, "built") if "wall_" in p.material])
+    here = shapely.MultiPoint(walls[:, :2] + (frame.e0, frame.n0))
+    assert [here.intersects(h) for h in HOUSES] == [True, True, False, False]  # one stands on the road, and one is the track's to have
+    assert walls[:, 2].min() == pytest.approx(grid.height(z, walls[[walls[:, 2].argmin()], :2])[0], abs=1.0)
+    said = (root / check.NOTES).read_text(encoding="utf-8")
+    assert "LIST 2D Building" in said and "are an estimate" in said
 
 
 def test_height_data_coarser_than_the_ground_is_read_no_finer_than_it_is():

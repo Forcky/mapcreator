@@ -34,11 +34,11 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
-from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
+from mapcreator.pipeline import beamng_network, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
@@ -125,6 +125,7 @@ LAMP_CD, LAMP_DEG = {"main": 20_000, "local": 7_700}, (60, 140)
 LENS_COLOUR, LENS_NITS = (0.85, 0.85, 0.82), 5000.0  # a lamp's lens by day, and how brightly it glows, as the game's own do
 LENSES = {*street_lights.LENS.values(), signals.LENS_MATERIAL}  # made on their own, to be lit
 SPLIT_EVERY_M, MOST_SPLITS = 2500.0, 9  # a timed run's split times
+HOUSE_OFF_M = 1.0  # past a side road's edge, before a house further out than the track's own
 TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first trunk
 BESIDE_LAID_M = 5.0  # the track's own ground goes this far from anything laid where a side road runs
 TOUCHES_M = 0.1  # and a point of it this near something laid is part of that
@@ -835,13 +836,30 @@ def _trees_of(r: OneRoad, land: Land, side_roads: list[dict], lighter: bool) -> 
     return names, {"kind": np.array(names)[p["model"]][keep], "pos": pos[keep], "angle": p["angle"][keep], "size": p["size"][keep]}
 
 
-def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dict], lighter: bool = False) -> dict[str, int]:
+def _far_trees(roads: list[OneRoad], land: Land, side_roads: list[dict], known: dict, strip, houses) -> dict[str, np.ndarray]:
+    """Trees along the side roads past the track's own (`core.beamng.roadside`), stood on the ground: like those `known`, and off the
+    water, the `side_roads` and the `houses` there."""
+    near = [r for r in side_roads if r["name"].startswith("road_") and shapely.dwithin(strip, shapely.LineString(np.array(r["nodes"])[:, :2]), 100.0)]
+    off = shapely.union_all([_side_roads(near, TREES_OFF_M), *shapely.buffer(np.array([b.poly for b in houses], dtype=object), 3.0)])
+    made = roadside.trees(strip, [shapely.LineString(r.route.xy) for r in roads], off, land.grid, land.beside, land.names, known, np.random.default_rng(0))
+    pos, grid = made["pos"], land.grid
+    pos[:, 2] = grid.height(land.z, pos)
+    at = np.round((pos[:, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int).clip(0, grid.size - 1)
+    dry = ~np.isfinite(land.water[at[:, 1], at[:, 0]]) & (pos[:, 2] > (-np.inf if land.sea is None else land.sea))
+    return {k: v[dry] for k, v in made.items()}
+
+
+def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dict], lighter: bool = False, strip=None, houses=()) -> dict[str, int]:
     """The trees, less those a road's own track leaves out (`OneRoad.no_trees`) and those on the `side_roads`, and with `lighter` less those that its lighter
-    trees do. Returns how many of each kind."""
+    trees do. More go along a `strip` of side roads further out, off the `houses` there. Returns how many of each kind."""
     found = [t for r in roads if (t := _trees_of(r, land, side_roads, lighter)) is not None]
     if not found:
         return {}
     p = {k: np.concatenate([t[k] for _, t in found]) for k in found[0][1]}
+    if strip is not None:
+        far = _far_trees(roads, land, side_roads, p, strip, houses)
+        log.info("trees along the side roads further out: %d", len(far["kind"]))
+        p = {k: np.concatenate([v, far[k]]) for k, v in p.items()}
     pos = p["pos"]
     definitions, count, pictures = {}, {}, {}
     for kind in dict.fromkeys(n for names, _ in found for n in names):
@@ -1103,7 +1121,7 @@ def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[
     look = {SIDE_BRIDGE: "asphalt", crossing_roads.CONCRETE: crossing_roads.CONCRETE_TEXTURE, crossing_roads.RAIL_MATERIAL: "steel"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
     return Scene(scene.frame, [m for kind, some in made.items() for m in decks.meshes(f"SIDE_BRIDGE_{kind.upper()}", kind, some, here)],
-                 {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, scene.textures)
+                 {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures)
 
 
 def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shapely.Geometry | None]:
@@ -1151,7 +1169,7 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
     look = {SIDE_BRIDGE: "asphalt", SIDE_GRAVEL: "gravel_road"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
     return (Scene(scene.frame, [m for kind, some in pieces.items() for m in decks.meshes(f"1ROAD_OPEN_{kind.upper()}", kind, some, here)],
-                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, scene.textures), shapely.union_all(cut) if cut else None)
+                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
 
 
 def _route_z(roads: list[OneRoad]) -> Callable[[np.ndarray], np.ndarray]:
@@ -1974,13 +1992,21 @@ def _sky(lat: float, lon: float, at: seasons.Look) -> list[dict]:
 
 # -- the level -----------------------------------------------------------------------------
 
-def _notes(work: WorkDir, title: str) -> str:
-    """The track's own sources and estimates, without what's only so in the other game."""
+def _notes(work: WorkDir, title: str, credits: Sequence = (), mixes: Sequence[str] = ()) -> str:
+    """The track's own sources and estimates, without what's only so in the other game. `credits`: what more the level is made
+    from. `mixes`: the kinds of thing that it adds to the track's combined data (`core.combined`)."""
     text = next((work.root / track_stage.STAGE).glob("*/ATTRIBUTION.txt")).read_text(encoding="utf-8")
     text = re.sub(rf"^{re.escape(road_guide.FILE)} holds .*\n.*\n", "", text, flags=re.MULTILINE)  # it's for the other game's app
     kept = [ln for ln in text.splitlines()[1:] if not any(w in ln for w in ("CSP", "Custom Shaders Patch", "Kunos", "Assetto Corsa", "street light"))]
+    if more := [f"- {a.line()}" for a in credits if f"- {a.line()}" not in kept]:
+        last = max((i for i, ln in enumerate(kept) if ln.startswith("- ")), default=len(kept) - 1)
+        kept[last + 1:last + 1] = more
+    said = " ".join(re.findall(r"other sources' \((.*?)\)", text))
+    if new := [m for m in mixes if m not in said]:
+        kept += track_stage.mixed_lines(new)
     return "\n".join([
         f"{title}: a level for BeamNG.drive, generated by mapcreator.", *kept,
+        "The trees along the side roads more than 600 m from the route are an estimate: they stand as close together as nearer ones do on ground like that.",
         "side_roads.geojson holds the roads round the route, from OpenStreetMap, as they're drawn here and as the game's traffic "
         "uses them. It's available under the Open Database License (ODbL) 1.0 too.",
         "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
@@ -2052,11 +2078,23 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
+        lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
+        inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)
+        strip = roadside.strips([np.array(o["nodes"])[:, :2] for o in drivable if o["name"].startswith("road_") and _on_ground(o)], lines, inside)
+        beside = beamng_roadside.houses(region, settings, frame, lines, strip, _side_roads(drivable, HOUSE_OFF_M),
+                                        lambda xy: grid.height(land.top, xy), Path(scratch))
+        mixed = beside.listed(Path(scratch), region)
+        lists = {p.name: p.read_bytes() for p in (work.root / track_stage.STAGE).glob("*/*.geojson")}  # what the ODbL has us offer with what's made of it
+        if mixed:
+            combined.gather([*(work.root / track_stage.STAGE).glob("*/"), Path(scratch)], both := Path(scratch) / "lists.geojson")
+            lists[combined.FILE] = both.read_bytes()
+
         lamps = [lamp for r in roads for lamp in beamng_track.lamps(r.added)]
         solid, bare, small, marks, wide, ponds = [], [], [], [], [], []
         posts = [p for r in roads for x in (r.scene, r.far, *r.extras) for m in x.meshes
                  if m.name.startswith(POSTS) and len(m.triangles) and (p := left(_part(m, ""), m)) is not None]
-        for r, s, its in (*((r, s, its) for r in roads for s, its in r.drawn()), (first, bridges, bridges.meshes), (first, opened, opened.meshes)):
+        for r, s, its in (*((r, s, its) for r in roads for s, its in r.drawn()), (first, bridges, bridges.meshes), (first, opened, opened.meshes),
+                          (first, beside.scene, beside.scene.meshes)):
             for m in its:
                 if not m.renderable or not m.visible or not len(m.triangles) or m.material in LENSES:
                     continue
@@ -2083,9 +2121,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     _under_side_roads(level, land, drivable, first.look)
     if (bays := _bays(roads, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
-    trees = _forest(level, roads, land, drivable, lighter)
+    trees = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
     cover = _grass(level, scene, first.look, land.names)
-    town = _sounds(level, roads, far, first.look, trees, waters)
+    town = _sounds(level, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
     spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
 
     level.objects("terrain", [land.block])
@@ -2136,10 +2174,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "supportsTraffic": True, "supportsTimeOfDay": True, **_country(region),
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
-    level.put("ATTRIBUTION.txt", _notes(work, title))
+    level.put("ATTRIBUTION.txt", _notes(work, title, beside.credits(region), ("buildings",) if mixed else ()))
     level.put("side_roads.geojson", json.dumps(side_roads))
-    for data in sorted((work.root / track_stage.STAGE).glob("*/*.geojson")):  # what the ODbL has us offer with what's made of it
-        level.put(data.name, data.read_bytes())
+    for local, data in sorted(lists.items()):
+        level.put(local, data)
 
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
@@ -2148,14 +2186,14 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 
 
-def _sounds(level: Level, roads: list[OneRoad], far: Scene, look: grass.Look, trees: dict[str, int], waters: list[dict]) -> list[dict]:
+def _sounds(level: Level, roads: list[OneRoad], houses: list[Mesh], look: grass.Look, trees: dict[str, int], waters: list[dict]) -> list[dict]:
     """The files that name the game's own sounds for this country and its rivers. Returns the boxes over its towns."""
     if trees:  # the game plays the wind from them
         strip = shapely.union_all([shapely.buffer(shapely.LineString(r.route.xy).simplify(5), reach.SCENERY_M) for r in roads])
         level.put(sounds.FOREST, sounds.forest(sounds.country(look.key, trees, strip.area / 1e4)))
     if heard := sounds.rivers(level.name, waters):
         level.put(sounds.RIVERS, heard)
-    return sounds.towns(_corners(m for m in far.meshes if m.name.startswith("BUILDING_ROOF")))
+    return sounds.towns(_corners(m for m in houses if m.name.startswith("BUILDING_ROOF")))
 
 
 def _as_one(scenes: list[Scene]) -> Scene:
