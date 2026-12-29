@@ -1336,6 +1336,27 @@ def test_a_bridge_s_columns_stand_beside_the_road_below():
     assert feet(shapely.LineString([(0, -50), (0, 50)]).buffer(4)) == [x for x in feet(None) if x]
 
 
+def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
+    """As a deck it was flat across, and a street came up to its side 0.9 m lower."""
+    line = np.column_stack([np.arange(201.0), np.zeros(201)])
+    ways = [a_way([(0, 0), (90, 0)], (1, 2), bridge=True), a_way([(200, 0), (90, 0)], (3, 2), bridge=True), a_way([(120, -30), (120, 30)], (4, 5)),
+            a_way([(100, -30), (100, 30)], (6, 7)), a_way([(190, -30), (190, 30)], (8, 9)), a_way([(200, 0), (240, 0)], (3, 10))]
+    dip = lambda xy: 5 - 4.0 * np.exp(-((xy[:, 0] - 50) / 25) ** 2)  # noqa: E731
+    b = side_bridges.Bridge(line, np.full(201, 5.4), 8.0, 5.4 - dip(line), [0, 1], [], shapely.Point(), dip(line))
+    up, = side_bridges.over_roads([b], ways, [1, 1, 0, 0, 0, 0], dip, set(), lift=False)
+    (a, z), (c, d) = up.level  # the first two are one, and the last goes on to the bridge's end
+    assert 90 < a < 97 and 123 < z < 128 and 183 < c < 187 and d == 200
+    drawn = [{"id": k, "tags": {"highway": "residential", **({"bridge": "yes", "layer": "1"} if w.bridge else {})}} for k, w in enumerate(ways)]
+    mapped = beamng_level.Mapped(drawn, ways, set())
+    assert mapped._cut([up]) and not mapped._cut([])
+    assert [w.bridge for w in mapped.ways] == [True, False, True, False, True, False, False, False, False]
+    assert [way["tags"].get("bridge", "no") == "yes" for way in mapped.drawn] == [w.bridge for w in mapped.ways]
+    parts = mapped.ways[1:5]  # the second way, from its own first node to its last
+    assert [p.line[0, 0] for p in parts] == pytest.approx([200, c, z, a], abs=0.1) and parts[-1].line[-1, 0] == 90
+    assert parts[0].nodes[0] == 3 and parts[-1].nodes[-1] == 2 and all(p.nodes[-1] == q.nodes[0] < 0 for p, q in itertools.pairwise(parts))
+    assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
+
+
 def test_no_column_stands_on_a_lower_bridge(monkeypatch):
     """A ramp's stood in the only lane of the one below it."""
     line = np.column_stack([np.arange(121.0), np.zeros(121)])
