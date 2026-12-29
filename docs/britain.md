@@ -10,7 +10,7 @@ Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Ca
 - Kart tracks: Whilton Mill, Buckmore Park, Rowrah, Larkhall, Shenington, Clay Pigeon, Glan y Gors, Warden Law, Hooton Park, Bayford Meadows, Mansell Raceway at Dunkeswell, Kimbolton, Rye House, Littleferry, Crail, Teesside and Ellough Park.
 - Hillclimbs: Shelsley Walsh, Prescott, Harewood, Gurston Down, Loton Park and the Goodwood Festival of Speed's.
 
-They're built and looked at in drawn views, and not yet driven. Laps come from OpenStreetMap and are checked against the lengths in Motorsport UK's yearbook of 2023; most agree within 2%. Few widths are published, so most are an estimate or the gap between the grass OpenStreetMap maps either side.
+Cadwell Park and Shelsley Walsh have been driven in the game (29 Dec 2026), and races of six cars finish on both of Cadwell's laps. The others are built and looked at in drawn views. Laps come from OpenStreetMap and are checked against the lengths in Motorsport UK's yearbook of 2023; most agree within 2%. Few widths are published, so most are an estimate or the gap between the grass OpenStreetMap maps either side.
 
 Northern Ireland isn't in it. Its heights are open, but in no set of tiles the builder can read, and its roads join another country's.
 
