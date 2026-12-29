@@ -10,7 +10,7 @@ nothing. With x the level's easting:
 - **The terrain:** each row of its posts the other way round, and of its squares, which are one fewer.
 
 A tree's shape and its far pictures stay as they are: turned the other way about its trunk, it's as good as the one in the mirror.
-What has words on it was drawn turned over already, and the preview is the finished ordinary track's.
+What has words on it was drawn turned over already, and so were the pictures from above.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ import numpy as np
 
 from mapcreator.core.beamng import formats
 
-PLACES = {"position", "pos", "normal", "dir", "nodes", "vertices", "nmls", "rippleDir", "waveDir", "texDirection", "startDir"}  # x comes first
+PLACES = {"position", "pos", "normal", "dir", "nodes", "vertices", "nmls", "rippleDir", "waveDir", "texDirection", "startDir",
+          "playerTransformPos", "hideoutPos"}  # x comes first
+TURNS = {"rot", "playerTransformRot", "hideoutRot"}  # quaternions, the real part last
 RIVER_NODE, RIVER_UP = 8, 5  # a river's node has a way up too, from here
 # Lists of numbers that aren't places.
 PLAIN = {"scale", "scl", "size", "color", "baseColor", "underwaterColor", "billboardUVs", "distanceFade", "startEndFade", "sidePadding",
@@ -76,7 +78,7 @@ def _over(o, across: float, key: str = ""):
         return [_minus(v) if i == 0 or (len(o) == RIVER_NODE and i == RIVER_UP) else v for i, v in enumerate(o)]
     if key == "rotationMatrix":
         return [_minus(v) if s < 0 else v for v, s in zip(o, _MIRROR, strict=True)]
-    if key == "rot":  # a quaternion, its real part last
+    if key in TURNS:
         x, y, z, w = o
         return [x, _minus(y), _minus(z), w]
     if key in PLAIN or key.startswith("instanceColor"):

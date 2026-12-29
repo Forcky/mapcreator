@@ -96,6 +96,17 @@ def info(level: str, folder: str, name: str, words: str, start: Gate, seconds: f
     return mission(level, KIND, folder, name, words, start, run, STARS, when)
 
 
+def off_road(at, roads: Sequence) -> float:
+    """How far a place is from the nearest of the `roads`, each given by its points, along the ground."""
+    ends = [(r[:-1], r[1:]) for r in (np.asarray(r, float)[:, :2] for r in roads) if len(r) > 1]
+    if not ends:
+        return np.inf
+    a, b = (np.concatenate(e) for e in zip(*ends))
+    p = np.asarray(at, float)[:2]
+    along = np.clip(((p - a) * (b - a)).sum(axis=1) / np.maximum(((b - a) ** 2).sum(axis=1), 1e-9), 0, 1)
+    return float(np.linalg.norm(a + along[:, None] * (b - a) - p, axis=1).min())
+
+
 def unlike(made: dict, name: str) -> list[str]:
     """What's wrong within a `race.race.json`: numbers used twice or pointing nowhere, gates at the same place, or a place to stand
     past its gate."""

@@ -37,6 +37,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). Each layout of a race track has its own, and its own place to start. |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
+| Police chases | On a road of 2 km or more with two ends, each way it's driven: three police cars behind you, and the other end to reach (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
@@ -141,6 +142,17 @@ link), its own stretch is in the level as one more unseen road that starts and e
 each such stretch, or the computer's cars would stay on the main lap. A stretch that two layouts drive in opposite directions, as at
 Queensland Raceway, is open both ways. A layout that takes part of the main lap the other way has no race, as the lap is a one-way
 road to them.
+
+## Police chases
+
+`core/beamng/escape.py` makes one of the game's own "evade" missions for each way a road of 2 km or more is driven, but for a race
+track's laps. The player starts 50 m down the road with three police cars behind, the first 14 m back, and gets away by stopping in
+a circle at the other end. The police win by holding the player's car still. They're the game's own cars, driven by it: they follow
+the level's roads, side roads too, and may close the road ahead. So a chase needs no more of us than the places, the words and the
+times to beat, which are longer than a timed run's. There are stars for getting away, for a silver or a gold time, for little
+damage, and for what the game calls a perfect escape.
+
+The game has a second kind, where the player chases a runaway. It ends only when the runaway's car is wrecked, so we make none.
 
 ## Drift zones
 
@@ -316,6 +328,10 @@ how the game's own levels do it.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the
   computer's cars without a way †. `raceFile`, `lapCount`, the three `racerCount`s and the five goals have to be there †.
+- **Police chases** are under `evade`, with `start.race.json` for the race †. The police stand at the places named `Police Start 1`...
+  and are turned as a race's cars are, but the player's own car is put down by its front, its -y: `playerTransformRot` is the other way
+  round †. The end screen compares every goal there is, so each has to be in `missionTypeData`, with a star for it or not †. Without
+  a list of vehicles the game takes its own police car †.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
   one piece of road a car obeys the first listed †. A car that rolls over the line as it stops goes on through the red once it's
