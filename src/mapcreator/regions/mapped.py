@@ -24,8 +24,24 @@ from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LAND_COVER, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 from mapcreator.providers.copernicus import glo30
+from mapcreator.providers.mapterhorn import Mapterhorn
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Ground:
+    """How open country looks somewhere in a country that hasn't one look all over."""
+
+    look: grass.Look = field(default=grass.EUROPE, hash=False)
+    ground_of: dict = field(default_factory=lambda: woods.GROUND_OF, hash=False)  # land cover's class -> the ground's
+    bushes: dict = field(default_factory=lambda: woods.BUSHES, hash=False)
+    rough_from_m: float = TUSSOCK_FROM_M  # as `Country`'s
+    rough: str = grass.TUSSOCK  # what the wild land is
+
+
+# Where grass is straw all summer (`Country.dry`).
+DRY = dict(look=grass.MEDITERRANEAN, ground_of=woods.DRY_GROUND_OF, bushes=woods.DRY_BUSHES)
 
 
 @dataclass(frozen=True)
@@ -42,13 +58,41 @@ class Country:
     rough_from_m: float = TUSSOCK_FROM_M  # open land no map says anything of is farmed below this and wild from it
     rail_rise_m: float = 0.76  # a platform's height above the rails
     canopy: Callable[[Settings, int | str], object] | None = None  # likewise
+    edges: Callable[[tuple[float, float]], tuple[float, float, float, float]] | None = None  # at a longitude and latitude: how
+    # many of the field roadsides have a hedge, a wall or a fence, and the share of each (`core.field_edges`)
     drystone: bool = False  # whether a field's walls are of stone laid with no mortar
     houses: Callable[[tuple[float, float]], Houses] | None = None  # how houses look at a longitude and latitude
     look: grass.Look = field(default=grass.EUROPE, hash=False)
     ground_of: dict = field(default_factory=lambda: woods.GROUND_OF, hash=False)  # land cover's class -> the ground's
     bushes: dict = field(default_factory=lambda: woods.BUSHES, hash=False)
+    dry: Callable[[tuple[float, float]], bool] | None = None  # where in a country the three above aren't so, its grass being straw
+    # all summer (`grass.MEDITERRANEAN`)
+    ground: Callable[[tuple[float, float]], Ground] | None = None  # or all of them by longitude and latitude, and how high farms go
+    # The heights where `fine` has none, and their credit; None for Copernicus's 30 m model, which is of the treetops.
+    coarse: Callable[[Settings, int | str], tuple[object, Attribution]] | None = None
+    unmapped_woods: bool = False  # whether most of its woods and scrub are on no map, so that ESA's says where they are
     outline: shapely.Polygon | None = field(default=None, hash=False)  # its land, where the box holds another country's too
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
+
+
+def survey(name: str, credit: Attribution, zoom: int = 16, gaps: shapely.Geometry | None = None
+           ) -> Callable[[Settings, int | str], list]:
+    """A country's `fine` heights where one survey of 1 m or finer holds all of it but `gaps`, in Mapterhorn's tiles, which
+    have a coarser model there and don't say so."""
+
+    def fine(settings: Settings, epsg: int | str) -> list:
+        from pyproj import Transformer
+
+        def surveyed(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+            return ~shapely.contains_xy(gaps, *lonlat.transform(x, y))
+
+        if gaps is not None:
+            shapely.prepare(gaps)
+            lonlat = Transformer.from_crs(epsg, 4326, always_xy=True)
+        return [Mapterhorn(settings.cache_dir, epsg, name=name, zoom=zoom, credit=credit,
+                           cover=surveyed if gaps is not None else None, user_agent=settings.user_agent)]
+
+    return fine
 
 
 def region(country: Country) -> regions.Region:
@@ -72,6 +116,7 @@ def region(country: Country) -> regions.Region:
             street_items=r._osm_street_items(epsg), platforms=r._osm_platforms(epsg, rail_rise_m=country.rail_rise_m),
             streets=r._osm_streets(epsg, usual=country.rules.usual), paths=r._osm_paths(epsg),
             fences=lambda bbox, settings: _fences(country, bbox, settings),
+            field_edges=(lambda at: _field_edges(country, at)) if country.edges else None,
             road_barriers=r._osm_road_barriers(epsg), passing_places=r._osm_passing_places(epsg),
             mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
@@ -88,8 +133,10 @@ def region(country: Country) -> regions.Region:
 def _elevation(country: Country, settings: Settings):
     from mapcreator.providers.ga.dem_5m import NationalElevation
 
-    return NationalElevation(settings.cache_dir, country.epsg, fines=country.fine(settings, country.epsg),
-                             coarse=glo30.Glo30(settings.cache_dir, country.epsg), coarse_credit=glo30.ATTRIBUTION)
+    coarse, credit = (country.coarse(settings, country.epsg) if country.coarse
+                      else (glo30.Glo30(settings.cache_dir, country.epsg), glo30.ATTRIBUTION))
+    return NationalElevation(settings.cache_dir, country.epsg, fines=country.fine(settings, country.epsg), coarse=coarse,
+                             coarse_credit=credit)
 
 
 def _lonlat(country: Country, x: float, y: float) -> tuple[float, float]:
@@ -103,16 +150,31 @@ def _middle(country: Country, route_xy) -> tuple[float, float]:
     return _lonlat(country, *np.asarray(route_xy, float)[len(route_xy) // 2, :2])
 
 
-def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
+def _stone(country: Country, lonlat: tuple[float, float]) -> tuple[str, bool]:
+    """The look of a field's stone wall there ("" for a country without them), and whether its towns are of stone too."""
     from mapcreator.core.mapped_fences import DRYSTONE, DRYSTONE_BUFF
 
     drystone, stone_towns = DRYSTONE if country.drystone else "", False
     if country.drystone and country.houses:
-        walls = country.houses(_lonlat(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)).walls
+        walls = country.houses(lonlat).walls
         stone, brick = (sum(share for look, share in walls if look.startswith(of)) for of in ("stone", "brick"))
         stone_towns = stone > brick
         if stone_towns and dict(walls).get("stone_buff", 0.0) > stone / 2:
             drystone = DRYSTONE_BUFF
+    return drystone, stone_towns
+
+
+def _field_edges(country: Country, at: tuple[float, float]):
+    from mapcreator.core import field_edges, mapped_fences
+
+    lonlat = _lonlat(country, *at)
+    some, hedge, wall, fence = country.edges(lonlat)
+    stone = _stone(country, lonlat)[0] or mapped_fences.STONE
+    return field_edges.Edges(some, ((mapped_fences.HEDGE, hedge), (stone, wall), (mapped_fences.WIRE, fence)))
+
+
+def _fences(country: Country, bbox: tuple, settings: Settings) -> list:
+    drystone, stone_towns = _stone(country, _lonlat(country, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2))
     return regions._osm_fences(country.epsg, drystone=drystone, stone_towns=stone_towns)(bbox, settings)
 
 
@@ -175,6 +237,45 @@ def _farmed(country: Country, xy: np.ndarray, found: list, settings: Settings) -
     return out
 
 
+def _unmapped(country: Country, xy, settings: Settings):
+    """Points -> the land cover's class where no map has one, from ESA WorldCover; None where the country's map has them all.
+    Woods Meta's canopy map sees no trees in are scrub: none stand there (`scenery_stage` asks both), and a forest's bare floor
+    would show as brown hills."""
+    from mapcreator.core import reach, scenery
+    from mapcreator.providers.esa import worldcover
+    from mapcreator.providers.meta.canopy import MetaCanopy
+
+    if not country.unmapped_woods:
+        return None
+    cover = worldcover.WorldCover(settings.cache_dir, country.epsg)
+    try:
+        cover.load_corridor(np.asarray(xy, float), reach.GROUND_M)
+    except Exception as e:  # noqa: BLE001 - the ground's look, not the road
+        log.warning("ESA WorldCover unavailable (%s: %s); land no map has is drawn as grass", type(e).__name__, e)
+        return None
+    codes = np.full(256, -1)
+    codes[[worldcover.TREE, worldcover.SHRUB, worldcover.CROP, worldcover.BUILT, worldcover.BARE, worldcover.WETLAND]] = (
+        woods.WOOD, woods.SCRUB, woods.GREEN_CROP, woods.TOWN[0], woods.STONES, woods.MARSH)
+    seen = None
+    if settings.meta_canopy:
+        try:
+            seen = MetaCanopy(settings.cache_dir, country.epsg)
+            seen.load_corridor(np.asarray(xy, float), scenery.TREE_REACH_M + 20)
+        except Exception as e:  # noqa: BLE001 - likewise
+            log.warning("Meta/WRI canopy unavailable (%s: %s); woods no map has are WorldCover's alone", type(e).__name__, e)
+            seen = None
+
+    def code(points: np.ndarray) -> np.ndarray:
+        x, y = np.asarray(points, float).reshape(-1, 2).T
+        out = codes[cover.classes(x, y).astype(np.uint8)]
+        woody = np.flatnonzero(out == woods.WOOD)
+        if seen is not None and len(woody):
+            out[woody[~seen.canopy_near(x[woody], y[woody])]] = woods.SCRUB
+        return out
+
+    return code
+
+
 def _spots(shape, across: int = 9) -> np.ndarray:
     """Points spread over a field, one at least."""
     x0, y0, x1, y1 = shape.bounds
@@ -190,7 +291,13 @@ def _vegetation(country: Country, centre_xy, settings: Settings):
     from mapcreator.core.lcdb import PASTURE_CODE, LcdbMap
 
     found = _land_cover(country, centre_xy, settings)
-    return LcdbMap(found or [], (OSM_LAND_COVER,) if found else (), elsewhere=PASTURE_CODE,
+    unmapped = _unmapped(country, centre_xy, settings)
+
+    def elsewhere(xy: np.ndarray) -> np.ndarray:  # only trees are asked for: one on grass there is of the woods
+        code = unmapped(xy)
+        return np.where((code < 0) | (code == woods.STONES), woods.WOOD, code)
+
+    return LcdbMap(found or [], (OSM_LAND_COVER,) if found else (), elsewhere=elsewhere if unmapped else PASTURE_CODE,
                    planting=country.planting(_middle(country, centre_xy)))
 
 
@@ -217,7 +324,14 @@ def _grass(country: Country, centre_xy, settings: Settings, elevation):
     found = _land_cover(country, centre_xy, settings)
     if found is None:
         return None
-    out = ground_map(found, (OSM_LAND_COVER, worldcover.LAND_COVER), elevation, ground_of=country.ground_of,
-                     rough_from_m=country.rough_from_m, look=country.look)
-    out.bushes = country.bushes
+    ground = Ground(country.look, country.ground_of, country.bushes, country.rough_from_m)
+    if country.dry is not None and country.dry(_middle(country, centre_xy)):
+        ground = replace(ground, **DRY)
+    if country.ground is not None:
+        ground = country.ground(_middle(country, centre_xy))
+    credits = (OSM_LAND_COVER, worldcover.LAND_COVER) if found or not country.unmapped_woods else (worldcover.LAND_COVER,)
+    out = ground_map(found, credits, elevation, ground_of=ground.ground_of,
+                     rough_from_m=ground.rough_from_m, rough=ground.rough, look=ground.look,
+                     unmapped=_unmapped(country, centre_xy, settings))
+    out.bushes = ground.bushes
     return out

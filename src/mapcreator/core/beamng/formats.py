@@ -223,7 +223,7 @@ def turned(degrees: float) -> list[float]:
     return _matrix((c, s), (-s, c))
 
 
-def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9, metallic: float = 0.0,
+def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9,
              alpha_ref: int = 0, blend: bool = False, both_sides: bool = False, ground: str = "",
              leaf: bool = False, retro: bool = False, shiny: bool = False) -> dict:
     """A mesh or decal material. `colour`, `opacity` and `normal` are texture paths; `alpha_ref` (1 to 255) cuts the
@@ -231,7 +231,7 @@ def material(name: str, colour: str, *, opacity: str = "", normal: str = "", rou
     clear they are. `ground`: how it feels under a tyre, one of the game's own ground models.
     `leaf`: light comes through it. Without that, grass seen against the sun is nearly black. `retro`: it sends headlights
     back to where they came from, as a road sign does."""
-    stage = {"baseColorMap": colour, "roughnessFactor": roughness, "metallicFactor": metallic}
+    stage = {"baseColorMap": colour, "roughnessFactor": roughness, "metallicFactor": 0.0}
     if opacity:
         stage["opacityMap"] = opacity
     if normal:

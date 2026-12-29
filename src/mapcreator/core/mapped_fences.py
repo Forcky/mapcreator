@@ -71,6 +71,7 @@ CHUNK_M = 250.0
 LOD_M, OPEN_LOD_M = 700.0, 350.0
 THICK_M = {TIMBER: 0.06, SHEET: 0.06, BRICK: 0.24, STONE: 0.4, RENDER: 0.2, NOISE: 0.2, HEDGE: 0.9, DRYSTONE: 0.5,
            DRYSTONE_BUFF: 0.5}
+CLEAR_M = 0.05  # a fence's own side stands this clear of the ground it's cut at, and so of a kerb's ramp
 SOLID_M, SOLID_LEAST_M, SOLID_TOP_M = 25.0, 0.6, 1.2
 PREFIX, OPEN_PREFIX, COLLIDER = "FENCING", "FENCING_OPEN", "1WALL_FENCE"
 
@@ -78,7 +79,7 @@ PREFIX, OPEN_PREFIX, COLLIDER = "FENCING", "FENCING_OPEN", "1WALL_FENCE"
 SHUT, OPEN, DRY, DRY_BUFF = "fencing", "fencing_open", "fencing_drystone", "fencing_drystone_buff"
 KN5 = {SHUT: {"ksAmbient": 0.38, "ksDiffuse": 0.46, "ksSpecular": 0.03, "ksSpecularEXP": 12.0},
        OPEN: {"ksAmbient": 0.4, "ksDiffuse": 0.45, "ksSpecular": 0.05, "ksSpecularEXP": 15.0}}
-KN5[DRY] = KN5[DRY_BUFF] = KN5[SHUT]
+KN5[DRY] = KN5[DRY_BUFF] = {**KN5[SHUT], "ksAmbient": 0.5}  # more of the sky's light: in game its shaded side was near black
 NAMES = {SHUT: PREFIX, OPEN: OPEN_PREFIX, DRY: "FENCING_DRYSTONE", DRY_BUFF: "FENCING_DRYSTONE_BUFF"}  # their meshes'
 DRY_LOOKS = {DRYSTONE: DRY, DRYSTONE_BUFF: DRY_BUFF}
 TILE_M = 4.8  # one repeat of the textures along a fence
@@ -100,7 +101,7 @@ class Mapped:
     line: shapely.LineString
     look: str = ""  # one of the above; "" where the map doesn't say
     height_m: float | None = None
-    made_up: bool = False  # not on the map (`core.yard_fences`, `core.sports_grounds.fences`)
+    made_up: bool = False  # not on the map (`core.yard_fences`, `core.sports_grounds.fences`, `core.field_edges`)
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,7 @@ class Built:
     meshes: list[Mesh] = field(default_factory=list)
     lines: list = field(default_factory=list)  # each mapped fence's, as [[x, y], ...]
     looks: list[str] = field(default_factory=list)  # and what it is
+    fields: list = field(default_factory=list)  # the lines of those made up along fields (`core.field_edges`), as planned
     stats: dict = field(default_factory=dict)
 
     @property
@@ -167,7 +169,7 @@ def settled(found: list[Mapped], centre_xy: np.ndarray, footprints, state: str =
         look, height = _look(f, yard, in_town, state, xy[0])
         if not LEAST_M <= height <= MOST_M:
             continue
-        whole = Mapped(f.line, look, height)
+        whole = Mapped(f.line, look, height, f.made_up)
         if f.look or f.height_m or not yard:
             out.append(whole)
             continue
@@ -258,8 +260,11 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
     s, centre, heading = np.asarray(c["s"], float), np.asarray(c["xy"], float), np.asarray(c["heading"], float)
     stats = {"mapped": sum(not f.made_up for f in found), "moved_m": 0.0, "on_the_road_m": 0.0}
     out = []
+    clear = {}  # the ground kept clear, for each thickness of fence
     if keep_out is not None:
-        shapely.prepare(keep_out)
+        for thick in {THICK_M.get(f.look, 0.0) for f in found}:
+            clear[thick] = keep_out.buffer(thick / 2 + CLEAR_M)
+            shapely.prepare(clear[thick])
     for f in found:
         line = shapely.segmentize(shapely.simplify(f.line, 0.05), 2.0)
         xy = shapely.get_coordinates(line)
@@ -287,7 +292,7 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
             if not good or b - a < 2:
                 continue
             run = shapely.LineString(xy[a:b])
-            for part in shapely.get_parts(run.difference(keep_out) if keep_out is not None else run):
+            for part in shapely.get_parts(run.difference(clear[THICK_M.get(f.look, 0.0)]) if clear else run):
                 if part.geom_type != "LineString" or part.length < SHORTEST_M:
                     continue
                 q = shapely.get_coordinates(shapely.simplify(part, 0.03))
@@ -343,9 +348,10 @@ def _stand(xy: np.ndarray, ground) -> list[tuple[np.ndarray, np.ndarray]]:
     return out
 
 
-def _faces(xy: np.ndarray, z: np.ndarray, thick: float, top: float, v: tuple[float, float], scaled: float | None
-           ) -> decks.Piece:
-    """A fence `top` high on its line: two sides, a top and two ends; one side seen both ways where it has no thickness."""
+def _faces(xy: np.ndarray, z: np.ndarray, thick: float, top: float, v: tuple[float, float], scaled: float | None,
+           leafy: bool = False) -> decks.Piece:
+    """A fence `top` high on its line: two sides, a top and two ends; one side seen both ways where it has no thickness.
+    `leafy`: its top is as its sides are, not a wall's capping."""
     n = len(xy)
     _, left = decks.frames(xy)
     u = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))] / TILE_M
@@ -367,7 +373,7 @@ def _faces(xy: np.ndarray, z: np.ndarray, thick: float, top: float, v: tuple[flo
         # Seen from its left, a line's quads (low, low, high) turn one way; from its right the other.
         strip(a, z - SINK_M, a, z + top, sign * side, foot, v[0], sign > 0)
     if thick:
-        band = v[0] + 0.02 * (v[1] - v[0])
+        band = v[0] + (thick / scaled if leafy and scaled else 0.02) * (v[1] - v[0])
         up = np.tile([0.0, 0.0, 1.0], (n, 1))
         strip(xy + left * thick / 2, z + top, xy - left * thick / 2, z + top, up, v[0], band, True)
         for k, sign in ((0, -1.0), (n - 1, 1.0)):
@@ -406,7 +412,7 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
                 made += float(np.hypot(*np.diff(xy, axis=0).T).sum())
             parts.setdefault((material, chunk), []).append(
                 _faces(xy, z, THICK_M.get(f.look, 0.0), f.height_m, bands[material][(f.look, f.tone % TONES[f.look])],
-                       SCALED_M.get(f.look)))
+                       SCALED_M.get(f.look), f.look == HEDGE))
             if f.edge_m <= SOLID_M and f.height_m >= SOLID_LEAST_M and f.look != RAILS:
                 solid.setdefault(chunk, []).append(
                     _faces(xy, z, max(THICK_M.get(f.look, 0.0), 0.1), max(f.height_m, SOLID_TOP_M), (0.0, 1.0), None))

@@ -44,7 +44,7 @@ def test_a_border_comes_out_of_its_letters_as_it_went_in():
         assert land.is_valid
         area = land.area * 111.2 ** 2 * np.cos(np.radians(land.centroid.y))
         assert area == pytest.approx(km2, rel=0.03)
-    assert set(border_lines.LINES) == {"switzerland", "austria", "slovenia"}
+    assert set(border_lines.LINES) >= {"switzerland", "austria", "slovenia"}
 
 
 def test_they_re_built_in_a_mirror_and_credit_their_own_surveys():

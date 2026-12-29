@@ -58,6 +58,8 @@ def test_every_choice_on_the_form_is_a_job_option_the_script_sends():
     for name, value, checked in radios:
         groups.setdefault(name, []).append((value, bool(checked)))
     groups.pop("mode")  # a road or a race track: which part of the page shows, not a job option
+    groups.pop("game", None)  # sent as `beamng` (below)
+    groups.pop("season", None)  # sent with it
     assert {"width", "layouts", "signals"} <= set(groups)
     for name, values in groups.items():
         default = Job.model_fields[name].default
@@ -243,6 +245,29 @@ def test_lighter_trees_are_offered_for_any_track_once_the_builder_can_build_them
     assert "if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;" in script
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert '<fieldset id="lighter-choice" hidden>' in html and 'id="lighter-toggle"' in html
+
+
+def test_beamng_is_offered_once_the_builder_can_build_it_and_hides_the_other_games_choices():
+    from mapcreator.job import Season
+
+    html, script = INDEX.read_text(encoding="utf-8"), (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '<fieldset id="game-choice" hidden>' in html and "el.gameChoice.hidden = !state.config.beamng || many;" in script
+    assert re.findall(r'name="game" value="([a-z_]+)"( checked)?', html) == [("assetto_corsa", " checked"), ("beamng", "")]
+    sent = script[script.index("if (isBeamng()) {"):]
+    sent = sent[:sent.index("\n    }\n")]
+    seasons = re.findall(r'name="season" value="([a-z_]+)"( checked)?', html)
+    assert [s for s, _ in seasons] == list(Season) and [s for s, checked in seasons if checked] == [Season.SUMMER]
+    assert '<fieldset id="season-choice" hidden' in html and "el.seasonChoice.hidden = !beamng;" in script
+    assert 'job.season = checkedValue("season");' in sent
+    assert "job.beamng = true;" in sent and 'job.signals = "cycling";' in sent and "job.layouts = " in sent
+    roads = script[script.index("function updateRoads("):]
+    roads = roads[:roads.index("\n  }\n")]
+    assert "!limit || isBeamng()" in roads and "showGameChoices();" in roads  # a map for it has one road
+    assert '<p id="joined-game" hidden>' in html
+    # What's made for one game says nothing of the other's installer.
+    assert "el.contentManagerLink.hidden = el.acInstall.hidden = el.acByHand.hidden = beamng;" in script
+    steps = html[html.index('<div id="beamng-install" hidden>'):html.index('<div id="ac-install">')]
+    assert "Manage User Folder" in steps and "mods" in steps and "Content Manager" not in steps
 
 
 def test_a_race_track_chosen_by_name_sends_its_own_points_and_none_of_a_roads_choices():

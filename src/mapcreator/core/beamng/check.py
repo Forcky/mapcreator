@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import dds, formats, freeroam, races, rally, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import billboards, dds, formats, freeroam, races, rally, street_names, timed_runs, traffic_lights, water
 
 SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
@@ -113,6 +113,10 @@ def problems(root: Path) -> list[str]:
     kinds = json.loads(kinds.read_text(encoding="utf-8")) if kinds.exists() else {}
     for k in kinds.values():
         shape(k["shapeFile"], f"tree {k['name']}")
+        beside = [file(k["shapeFile"] + ending, f"the game, from afar, for tree {k['name']}") for ending in billboards.ENDINGS]
+        at = root / k["shapeFile"].removeprefix(prefix)
+        found += [f"{b.name} is older than its tree, so the game would draw its own" for b in beside
+                  if b and at.exists() and b.stat().st_mtime < at.stat().st_mtime]
     for path in root.glob("forest/*.forest4.json"):
         with path.open(encoding="utf-8") as f:
             found += [f"{path.name} has no kind of tree {n}" for n in {json.loads(ln)["type"] for ln in f} - set(kinds)]
@@ -124,6 +128,8 @@ def problems(root: Path) -> list[str]:
             found.append(f"DecalRoad {o['name']} has its speed limit as a number, which the game passes over")
         if o["class"] == "DecalRoad" and o["oneWay"] and o["lanesRight" if left else "lanesLeft"]:
             found.append(f"DecalRoad {o['name']} is one way, against its own points")
+        if o["class"] == "DecalRoad" and o["useSubdivisions"] and o["name"].startswith("road_"):
+            found.append(f"DecalRoad {o['name']} has its width measured on the ground, which loses every road where both sides rise")
     for p in info["previews"] + [s["preview"] for s in info["spawnPoints"]]:
         file(prefix + p, "info.json")
     starts = {s["objectname"] for s in info["spawnPoints"]} | {info["defaultSpawnPointName"]}

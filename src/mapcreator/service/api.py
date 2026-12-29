@@ -714,6 +714,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "spectators": store.builds("spectators"),
             "speed_humps": store.builds("speed_humps"),
             "lighter_trees": store.builds("lighter_trees"),
+            "beamng": store.builds("beamng"),
             # Several joined roads in one track: how many, and how far in all; or null.
             "joined_roads": {"max_roads": MAX_JOINED_ROADS, "max_length_km": MAX_JOINED_KM}
             if store.builds("joined") else None,
@@ -780,14 +781,18 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(503, "Speed humps can't be added right now. Untick them, or try again later.")
         if body.job.lighter_trees and not store.builds("lighter_trees"):
             raise HTTPException(503, "Lighter trees can't be built right now. Untick them, or try again later.")
+        if body.job.beamng and not store.builds("beamng"):
+            raise HTTPException(503, "Maps for BeamNG.drive can't be built right now. Please try again later.")
         if body.job.joined and not store.builds("joined"):
             raise HTTPException(503, "Joined roads can't be built right now. Please try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:
-            check_region([w for road in (body.job, *(body.job.joined or ())) for w in road.waypoints])
+            region = check_region([w for road in (body.job, *(body.job.joined or ())) for w in road.waypoints])
         except OutOfArea as e:
             raise HTTPException(422, str(e)) from None
+        if body.job.beamng and region.mirrored:  # the level's writer refuses it, after a whole build
+            raise HTTPException(422, "Maps for BeamNG.drive can't be made yet where cars drive on the right.")
 
         # The road the preview showed, for the build to follow (`routing.guide`); only ever ours, never the page's.
         job = body.job.model_copy(update={"guide": None})

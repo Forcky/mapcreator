@@ -304,3 +304,12 @@ def _alpha(dds: bytes) -> list[np.ndarray]:
         out.append(np.asarray(Image.open(io.BytesIO(bytes(head) + dds[at:at + px * px])))[..., 3])
         at += px * px
     return out
+
+
+@pytest.mark.parametrize("look", [mf.SHEET, mf.HEDGE])
+def test_a_fence_s_own_side_ends_clear_of_the_ground_it_s_kept_off(look):
+    ramp = shapely.box(E0 + 148.0, N0 + 5.0, E0 + 152.0, N0 + 11.0)
+    got, _ = placed(fence((100, 8), (200, 8), look=look, height=1.8), keep_out=ramp)
+    assert len(got) == 2
+    clear = mf.THICK_M[look] / 2 + mf.CLEAR_M
+    assert min(ramp.distance(shapely.LineString(f.xy)) for f in got) == pytest.approx(clear, abs=0.01)

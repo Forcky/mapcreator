@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>About mapcreator: how real roads become Assetto Corsa tracks, data and privacy</title>
-  <meta name="description" content="What mapcreator puts on an Assetto Corsa track of a real Australian or New Zealand road, where the data comes from, and what it keeps about you.">
+  <title>About mapcreator: how real roads become Assetto Corsa tracks and BeamNG.drive maps, data and privacy</title>
+  <meta name="description" content="What mapcreator builds from a real road for Assetto Corsa and BeamNG.drive, where the data comes from, and what the site keeps about you.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -16,7 +16,7 @@
 
   <main class="prose">
     <h2>What this is</h2>
-    <p>mapcreator turns a real road into a track for Assetto Corsa on PC. You pick the road on the map. A build server follows it in OpenStreetMap, lays it over a terrain model, adds what stands beside it, the timing gates and an AI line, and packs it as a zip you can install with Content Manager or by hand. It's free, and it uses open data only.</p>
+    <p>mapcreator turns a real road into a track for Assetto Corsa on PC, or <a href="#beamng">a map for BeamNG.drive</a>. You pick the road on the map. A build server follows it in OpenStreetMap, lays it over a terrain model, adds what stands beside it, the timing gates and an AI line, and packs it as a zip you can install with Content Manager or by hand. It's free, and it uses open data only.</p>
     <p>It builds three kinds of track:</p>
     <ul>
       <li><strong>A road from one point to another,</strong> sealed or gravel, up to 64 km, in either direction or both. Not sure which? The map page can show you <a href="./#twisty-roads">the twistiest roads</a> in Australia and New Zealand.</li>
@@ -38,7 +38,7 @@
     <p>Open data doesn't say where every fence, street light or bush stands. Where it doesn't, mapcreator places them by a rule, and the track's <code>ATTRIBUTION.txt</code> says they're estimates.</p>
 
     <h2>How close it is to the real road</h2>
-    <p>You can build roads anywhere in Australia, and on New Zealand's North Island, South Island and Stewart Island. How closely a track matches the real road depends on the open data for that area.</p>
+    <p>You can build roads anywhere in Australia, and on New Zealand's North Island, South Island and Stewart Island. More countries are coming soon, Britain first: <a href="https://github.com/Forcky/mapcreator#countries" rel="noopener">the list on GitHub</a> says how each is going. How closely a track matches the real road depends on the open data for that area.</p>
     <ul>
       <li><strong>Height of the land:</strong> Tasmania's terrain model is on a 2 metre grid, with LiDAR surveys up to August 2026 where they've been flown. Elsewhere, a road uses Geoscience Australia's 5 metre LiDAR model where it covers the whole road. That model covers about 245,000 km², including the populated coast, the Murray-Darling floodplains and towns. Other roads use the 5 metre model of New South Wales, Victoria's 10 metre model or the 30 metre national model. On the 30 metre model, a road comes out smoother than the real thing. New Zealand has a 1 metre LiDAR model where surveys have been flown, and an 8 metre model from contours for other roads.</li>
       <li><strong>Trees:</strong> in Tasmania, a 2 metre canopy height model gives the position and height of each tree. Melbourne, the Dandenongs, Ballarat, Shepparton, Wangaratta and Sale use Victoria's map of each tree and its height. Other places use 10 metre tree cover, checked against canopy height maps, and the trees and rows of trees mapped in OpenStreetMap. Vegetation maps decide the kind of tree, such as tall wet eucalypts, tea tree, myrtle rainforest or pine plantation. In New Zealand, LiDAR gives the position and height of each tree, and OpenStreetMap says whether it's native bush, pine forest or scrub.</li>
@@ -99,7 +99,9 @@
     <p>It works on roads and on circuits on public roads, not on race tracks. A track built before the app came out shows no names until you build it again. The same goes for split times, on tracks built before they were added. The cameras are the ones mapped in OpenStreetMap: some are missing and some have gone, so don't rely on it on a real road.</p>
     <h3 id="joined-roads">Several joined roads in one track</h3>
     <p>Draw a road on the build page, press "Add a road that joins this one", and draw the next from any side street of the first. Up to 6 roads and 40 km go into one track, joined at their real junctions, and you can turn from one onto another as you drive. Each road is a layout of its own: pick the one to start on. The start, the finish, the timing and the computer's cars all keep to that road, and the others are open for you to drive on. Each road runs one way, from its start to its finish. Roads can't be joined at a roundabout yet, nor along a track or a driveway, and two roads may only meet where one of them starts or finishes. The MapCreator Roads app shows no names on a joined track yet.</p>
-    <p>mapcreator is not affiliated with or endorsed by Kunos Simulazioni. Assetto Corsa is a trademark of its owner. The service never runs the game; it only writes files that the game can read.</p>
+    <h3 id="beamng">A map for BeamNG.drive</h3>
+    <p>Choose BeamNG.drive as the game on the build page, and the same road comes as a map for that. It has the same road surface, houses, signs and trees. Its side roads aren't closed off: you can turn into them, and the game's own traffic uses them and the road itself, on the left. Each way along it has a timed run with split times, a race against the computer's cars and, on a longer road, a rally stage with a co-driver. Street lights come on at night, traffic lights change, and the game's traffic stops at them. Speed cameras flash, and you can fill up at the petrol stations, where OpenStreetMap has them. You pick the season it's drawn in: how the leaves turn and how the snow lies are estimates. Side roads are plainer than the road you picked. To install it, put the .zip as it is in the <code>mods</code> folder of the game's user folder. Everything in it is ours or open data: it holds no files from the game.</p>
+    <p>mapcreator is not affiliated with or endorsed by Kunos Simulazioni or BeamNG GmbH. Assetto Corsa and BeamNG.drive are trademarks of their owners. The service never runs either game; it only writes files that the game can read.</p>
 
     <h2 id="privacy">Privacy</h2>
     <p>There are no accounts, no analytics and no advertising, and mapcreator sets no cookies. Here is everything it keeps:</p>
@@ -124,7 +126,7 @@
   </main>
 
   <footer class="site-footer">
-    <p>Not affiliated with or endorsed by Kunos Simulazioni. Assetto Corsa is a trademark of its owner.</p>
+    <p>Not affiliated with or endorsed by Kunos Simulazioni or BeamNG GmbH. Assetto Corsa and BeamNG.drive are trademarks of their owners.</p>
   </footer>
 </body>
 </html>

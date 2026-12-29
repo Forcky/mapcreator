@@ -6,9 +6,11 @@ It keeps the limits of the past and those to come, and those that hold for some 
 the permanent ones in force today. They come from a local file (`providers.nz_records`), which has
 those to come as well, so a new limit starts on its day.
 
-Some nights' publication is short. That of 28 December 2026 had lost the open road's 100 km/h in 50 of 67 districts, and
-its limits in force covered 54,000 km² of the country's 268,000 (`LAYER.least_km2` is what the local file asks for). A
-road it says nothing about has OpenStreetMap's limit.
+Each evening's publication empties the register and fills it again over some hours (29 December 2026's from 05:00 to 07:27
+UTC), and some stop short: that one with 70,071 areas of 92,433, and the evening before's without the open road's 100
+km/h in 50 of 67 districts. A limit missing from such a night isn't only a road without one, since a town's 50 may be
+gone from inside its district's 100. So the local file is only made from a whole register that nobody is filling
+(`LAYER.least`, `nz_records.SETTLED`). A road it says nothing about has OpenStreetMap's limit.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ FIELDS = ("OBJECTID,rcaZoneReferenceName,speedLimitZoneValue,speedLimitZoneName,
 WHERE = ("speedCategoryName = 'Permanent' AND (speedLimitZoneEndDate IS NULL OR speedLimitZoneEndDate > "
          "CURRENT_TIMESTAMP) AND (whenIneffective IS NULL OR whenIneffective > CURRENT_TIMESTAMP)")
 LAYER = nz_records.Layer("speed_limits", URL, FIELDS, cache="nz_speed_limits", where=WHERE, page=200, decimals=1,
-                         least_km2=200_000.0)  # of 268,000: every road has a limit
+                         least=92_000)  # 92,433 on 27 Dec 2026; it keeps the old limits, so it only grows
 KMH = range(10, 121, 10)
 
 

@@ -319,6 +319,7 @@ What a British road is built from (`docs/britain.md`). Each licence was read at 
 | Where the National Grid lies (in use) | Ordnance Survey, OSTN15, as the [PROJ project](https://github.com/OSGeo/PROJ-data/tree/master/uk_os) passes it on | BSD-2-Clause | A table of 67 by 124 made from it is in `providers/britain/grid.py` (`THIRD_PARTY_NOTICES.md`) |
 | Fields, and tree cover outside Scotland (in use) | ESA WorldCover 2021 | CC BY 4.0 | As in Australia |
 | Land cover (in use) | OSM (`natural=wood`, `scrub`, `heath`, `moor`, `grassland`, `wetland`, bare rock and scree, `landuse=forest`, `farmland`, `meadow` and built-up areas) | ODbL | From the local index, kept for Europe and New Zealand only |
+| What stands along fields where nothing is mapped (in use) | OSM's hedges, walls and fences beside country roads, counted by squares of 20 km | ODbL | A table made from it is in `regions/british_edges.py` (`THIRD_PARTY_NOTICES.md`) |
 | Road classes, signs and lines | Department for Transport, [Traffic Signs Manual](https://www.gov.uk/government/publications/traffic-signs-manual), chapter 5, the Traffic Signs Regulations and General Directions 2016, and the Highway Code | Open Government Licence v3.0 | Facts and sizes only: every sign and line is drawn here |
 | Tree heights in England and Wales (not used yet) | Environment Agency, Vegetation Object Model; Welsh Government, DSM | Open Government Licence v3.0 | They'd put each tree where it stands, as in Scotland |
 | Roads, and everything else mapped | OpenStreetMap (Geofabrik's Great Britain extract) | ODbL | An index of its own, built as Australia's is |
@@ -345,6 +346,61 @@ What their roads are built from (`docs/alps.md`), where it isn't what a British 
 | Speed limits | European Commission, [Road rules and safety](https://europa.eu/youreurope/citizens/travel/driving-abroad/road-rules-and-safety/index_en.htm); Switzerland's Verkehrsregelnverordnung, article 4a | Facts only | A sign is only drawn where a limit is mapped |
 | Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
 | Tree heights (not used yet) | swisstopo's swissSURFACE3D Raster and BEV's ALS-DSM | As their ground models | They'd put each tree where it stands, as in Scotland |
+
+## Norway, Belgium, Luxembourg and Slovakia
+
+What their roads are built from (`docs/europe.md`), where it isn't what a British one is. Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, Norway (in use) | Norwegian Mapping Authority (Kartverket), national height model, DTM, 1 m, in Mapterhorn's tiles (`download.mapterhorn.com`) | CC BY 4.0 | The whole mainland |
+| Elevation, Flanders and Brussels (in use) | Digitaal Vlaanderen, Digitaal Hoogtemodel Vlaanderen II, DTM, raster, 1 m, in the same tiles | [Modellicentie Gratis Hergebruik v1.0](https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik): free to use, change and pass on, commercially too, with the source named | The tiles don't say whose a height is, so a Belgian track names both owners |
+| Elevation, Wallonia (in use) | Service public de Wallonie, Relief de la Wallonie, MNT 2021-2022, in the same tiles | CC BY 4.0 | All of Wallonia |
+| Elevation, Luxembourg (in use) | Administration du cadastre et de la topographie, LiDAR 2019, MNT, 0.5 m, in the same tiles | CC0 | All of the country |
+| Elevation, Slovakia (in use) | Geodesy, Cartography and Cadastre Authority (ÚGKK SR), DMR 5.0, 1 m, in the same tiles | CC BY 4.0 | All of the country |
+| Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
+
+## Germany and France
+
+What their roads are built from (`docs/europe.md`), where it isn't what a British one is.
+
+**Germany.** Each of its sixteen states has its own survey and its own terms. All are heights 1 m apart (DGM1), read from Mapterhorn's tiles, and a track names the states its road runs through or within a kilometre of (`regions/germany.py`, `OWNERS`). Rhineland-Palatinate's terms and the wording it asks for, and Berlin's and Hesse's terms, were read on 29 Dec 2026 on their own pages and in the State's records ("ATKIS DGM" in Geodatensuche Berlin, "WMS HE Karten - DGM" in the Geodatenkatalog). The others are as Mapterhorn's catalogue and [OpenDEM's list](https://opendem.info/opendtm_de.html) have them, which agree: their own pages couldn't be read that day. (OpenDEM's list still has Berlin's older terms, and none for Hesse.) **Read each at its source before Germany is opened.**
+
+| Terms | States |
+|---|---|
+| CC BY 4.0 | Bavaria, Bremen, Lower Saxony, Mecklenburg-Vorpommern, Schleswig-Holstein |
+| [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0): free to use, change and pass on, commercially too, with the source and the licence named and a note where the data were changed | Baden-Württemberg, Brandenburg, Hamburg, Rhineland-Palatinate, Saarland, Saxony, Saxony-Anhalt, Thuringia |
+| [dl-de/zero-2-0](https://www.govdata.de/dl-de/zero-2-0): no conditions | Berlin, Hesse, North Rhine-Westphalia |
+
+**France.** One owner for the whole country, IGN. Read at the source on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation (in use) | [LiDAR HD, MNT](https://www.data.gouv.fr/datasets/mnt-lidar-hd), 0.5 m, on 86% of the country, and [RGE ALTI](https://geoservices.ign.fr/rgealti), 1 m, on the rest, in Mapterhorn's tiles | [Licence Ouverte 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0): free to use, change and pass on, commercially too, with the owner named and the data's date, or a link to the data | Still without LiDAR HD: central and eastern Brittany, the Cotentin, the Ardennes and Champagne down to the Saône |
+| Lines, posts and signs | The State's instruction on road signs, parts [1](https://equipementsdelaroute.cerema.fr/IMG/pdf/iisr_1epartie_vc_20250904.pdf) and [7](https://equipementsdelaroute.cerema.fr/IMG/pdf/iisr_7epartie_vc_20250404.pdf) | Facts and sizes only | Every sign and line is drawn here |
+
+## Portugal, Denmark, Sweden, Estonia and Poland
+
+What their roads are built from (`docs/europe.md`), where it isn't what a British one is. All these heights are in Mapterhorn's tiles (`download.mapterhorn.com`). Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation, Portugal (in use) | Direção-Geral do Território, LiDAR, terrain model, 0.5 m | CC BY 4.0 | 82% of the mainland. Madeira has 10 m heights and the Azores 30 m, so neither is built |
+| Elevation, Denmark (in use) | Klimadatastyrelsen, Danmarks Højdemodel, Terræn, 0.4 m | CC BY 4.0. The office's own terms ask for the words "Indeholder data fra Klimadatastyrelsen", the dataset's name and when it was fetched | All but a strip by the German border |
+| Elevation, Sweden (in use) | Lantmäteriet, Markhöjdmodell Nedladdning, 1 m | [CC BY 4.0](https://www.lantmateriet.se/globalassets/geodata/geodataprodukter/anvandningsvillkor_for_vardefulla_datamangder.pdf) by Lantmäteriet's own terms. Mapterhorn's catalogue says CC0 | All of the country |
+| Elevation, Estonia (in use) | Land and Spatial Development Board, elevation data 2021-2024, 1 m | [The board's open data licence](https://geoportaal.maaruum.ee/docs/Avaandmed/ETAK_open_data_licence.pdf) of 1 January 2025: any use, with the owner, the data's name and its age named | All of the country |
+| Elevation, Poland (in use) | Head Office of Geodesy and Cartography (GUGiK), Numeryczny Model Terenu, 1 m and 5 m | [Free for any purpose](https://www.geoportal.gov.pl/en/data/digital-elevation-model-dem/), by article 40a of the Geodetic and Cartographic Law | 5 m on a sixth of the country, and nothing on 0.8% |
+| Lines, posts and signs | The laws and road offices' guidelines `core/road_rules.py` names | Facts and sizes only | Every sign and line is drawn here |
+
+## The United States
+
+What its roads are built from (`docs/usa.md`), where it isn't what a British one is. The heights are in Mapterhorn's tiles (`download.mapterhorn.com`). Licences and rules were read at their sources on 29 Dec 2026.
+
+| Need | Dataset | Licence | Notes |
+|---|---|---|---|
+| Elevation (in use) | U.S. Geological Survey, 3D Elevation Program, 1 meter and 1/3 arc-second Digital Elevation Models | [Public domain](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits), as works of the U.S. Government. The Survey asks to be credited | 1 m over 88% of the lower 48 states, about 10 m elsewhere |
+| Lines, signs and their sizes | [Manual on Uniform Traffic Control Devices](https://mutcd.fhwa.dot.gov/), 11th edition, and the 2009 edition's table 2B-1 | Facts and sizes only | Every sign and line is drawn here |
+| Widths of lanes | Federal Highway Administration, [Mitigation Strategies for Design Exceptions](https://highways.dot.gov/sites/fhwa.dot.gov/files/2022-09/fhwa_sa_07011.pdf), 2007 | Facts only | The ranges of AASHTO's design guide |
 
 ## Old masonry bridges' arches
 

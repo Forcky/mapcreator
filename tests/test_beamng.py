@@ -3,9 +3,11 @@
 import dataclasses
 import io
 import json
+import os
 import shutil
 import struct
 import zipfile
+from pathlib import Path
 from xml.etree import ElementTree
 
 import numpy as np
@@ -20,7 +22,7 @@ from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, g
                              snow, sports_grounds, street_lights, textures, treefx)
 from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, Season
 from mapcreator.pipeline import beamng_level, beamng_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -282,8 +284,9 @@ def test_the_wind_moves_a_tree_s_leaves_and_leaves_its_wood_alone():
         else:
             out = np.hypot(p.pos[:, 0], p.pos[:, 1])
             red, green, blue = p.rgb.T
-            assert set(red) == {plants.LEAF_FLUTTER} and 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
-            assert np.corrcoef(out, blue)[0, 1] > 0.9 and blue.max() <= 1  # the further out, the further it swings
+            assert 0 <= green.min() < 0.3 and 0.7 < green.max() <= 1
+            assert np.corrcoef(out, red)[0, 1] > 0.9 and red.min() < 0.1 and 0.9 < red.max() <= 1  # the further out, the further it swings
+            assert plants.FLUTTER[0] <= blue.min() and blue.max() <= plants.FLUTTER[1]
     tall, low = (plants.definition(n, "", treefx.model(n)) for n in ("euc_tall", "manuka_shrub"))
     assert 0 < tall["trunkBendScale"] < low["trunkBendScale"] < 0.07  # the most the game's own trees have
 
@@ -335,6 +338,10 @@ def test_every_look_has_grass_to_grow():
 # -- seasons -----------------------------------------------------------------------------------------------------------------
 
 LINE = snow.Line((None,) * 4 + (1900, 1500, 1400, 1400, 1500, 1800, None, None), 140.0)
+
+
+def test_a_job_can_ask_for_each_season():
+    assert list(Season) == list(seasons.Season)
 
 
 def test_snow_lies_as_high_as_in_the_season_s_month():
@@ -565,7 +572,11 @@ def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coar
                 assert (above > 0).mean() > 0.8 and above.min() > -2
     assert min(over.values()) > 1000
     roads = [o for o in check.objects(root) if o["class"] == "DecalRoad" and o["name"].startswith("road_")]
+    land = beamng_level.Land(grid, {}, z, [], z, z, {"1GRASS_T0": np.ones(1, bool)}, np.zeros(0), np.zeros(z.shape, bool), z)
     assert roads and all(o["overObjects"] for o in roads)  # drawn on the ground laid over the terrain too
+    nodes = np.array(roads[0]["nodes"])
+    land.covered[tuple(((nodes[0, :2] - (grid.x0, grid.y0)) // grid.cell).astype(int)[::-1])] = True
+    assert beamng_level._over_a_mesh(land, nodes[:, :2], 6.0) and not beamng_level._over_a_mesh(land, nodes[:, :2] + 200, 6.0)
 
 
 def test_height_data_coarser_than_the_ground_is_read_no_finer_than_it_is():
@@ -641,6 +652,8 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     assert sum(o["class"] == "DecalRoad" for o in objects) > 1
     geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
     assert geo["features"] and all(f["properties"]["license"] == "ODbL-1.0" for f in geo["features"])
+    # A side road's width is what its points say. Measured on ground that rises on both sides, it has no end.
+    assert {o["useSubdivisions"] for o in objects if o["name"].startswith("road_")} == {False} and route["useSubdivisions"]
     sides = [o["nodes"][0][3] for o in objects if o["name"].startswith("road_")]
     assert sides == [f["properties"]["width_m"] for f in geo["features"]]
 
@@ -869,6 +882,52 @@ def test_a_side_road_s_bridge_goes_from_bank_to_bank():
     assert not side_bridges.find([dataclasses.replace(w, bridge=False) for w in ways], creek)
 
 
+def test_a_side_road_s_deck_doesn_t_burst_tyres():
+    # In the game a tyre pressed 3 cm into the asphalt was pushed on down by its underside, and all four burst.
+    ways = [a_way([(-60, 0), (-10, 0)], (1, 2)), a_way([(-10, 0), (10, 0)], (2, 3), bridge=True), a_way([(10, 0), (60, 0)], (3, 4))]
+    b, = side_bridges.find(ways, creek)
+    seal, concrete, _ = side_bridges.pieces(b)
+    assert all((p.nrm[p.tri, 2] > 0.9).all() for p in seal)
+    top = max(p.pos[:, 2].max() for p in seal)
+    for p in concrete:
+        z = p.pos[p.tri][..., 2][(p.nrm[p.tri[:, 0], 2] < -0.5) & (np.abs(p.pos[p.tri][..., 1]).max(axis=1) < b.width / 2)]
+        assert not len(z) or z.max() < top - 0.3
+    # It lies on the ground at both ends, and the concrete is under it all the way.
+    ends = np.concatenate([p.pos[np.unique(p.tri)] for p in seal])
+    ends = ends[np.isin(ends[:, 0], (ends[:, 0].min(), ends[:, 0].max()))]
+    assert np.allclose(ends[:, 2], creek(ends), atol=0.01)
+    assert concrete[0].pos[:, 2].max() < top - 0.04
+
+
+@pytest.mark.parametrize("turn_deg, width", [(3, 14.0), (25, 6.0), (40, 14.0)])
+def test_a_bridge_s_deck_doesn_t_fold_at_a_corner(turn_deg, width):
+    on = np.array([np.cos(np.radians(turn_deg)), np.sin(np.radians(turn_deg))])
+    corner = np.array([2.03, 0.0])  # close to one of the points along it
+    ways = [a_way([(-60, 0), (-15, 0)], (1, 2), width), a_way([(-15, 0), corner, corner + 13 * on], (2, 3, 4), width, bridge=True),
+            a_way([corner + 13 * on, corner + 60 * on], (4, 5), width)]
+    b, = side_bridges.find(ways, lambda xy: creek(xy, 10.0, 3.0))
+    seal, concrete, _ = side_bridges.pieces(b)
+    for piece, looks_down in ((seal[0], False), (concrete[0], True)):
+        p = piece.pos[piece.tri]
+        up = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 2] / 2
+        assert (up[up > 0].sum() == pytest.approx(-up[up < 0].sum(), rel=0.01)) if looks_down else (up > 0).all()
+    assert shapely.distance(shapely.LineString(b.line), shapely.Point(corner)) < 1.0
+
+
+def test_a_bridge_ends_past_the_lip_of_its_bank():
+    # The ground goes on up past the bridge's end: by 0.22 m within a metre on one side, and by 0.4 m over 4 m on the other.
+    def bank(xy):
+        x = np.asarray(xy, float)[:, 0]
+        return creek(xy) + 0.22 * np.clip(-x - 11, 0, 1) + 0.1 * np.clip(x - 11, 0, 4)
+    ways = [a_way([(-60, 0), (-10, 0)], (1, 2)), a_way([(-10, 0), (10, 0)], (2, 3), bridge=True), a_way([(10, 0), (60, 0)], (3, 4))]
+    b, = side_bridges.find(ways, bank)
+    assert -13 <= b.line[:, 0].min() <= -12 and 14 <= b.line[:, 0].max() <= 15.5
+    assert b.top[[0, -1]] == pytest.approx(sorted([0.22, 0.4], reverse=b.line[0, 0] > 0), abs=0.03)
+    # A road that climbs steadily from the water is met where the bank ends.
+    b, = side_bridges.find(ways, lambda xy: creek(xy) + 0.08 * np.clip(np.abs(np.asarray(xy, float)[:, 0]) - 10, 0, None))
+    assert np.abs(b.line[:, 0]).max() < 12
+
+
 def test_a_string_pulled_tight_lies_over_every_bump():
     s = np.arange(7.0)
     assert np.allclose(side_bridges.tight(s, np.array([0, -5, -5, 2, -5, -5, 1.0])), [0, 2 / 3, 4 / 3, 2, 5 / 3, 4 / 3, 1])
@@ -931,15 +990,15 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
     grid = ground.fitting(c["xy"] - (scene.frame.e0, scene.frame.n0))
     # The town's south street is in a cutting 9 m deep at x = 100, and in one of 4 m at x = 300: the first alone has room for a road
-    # over it. A creek crosses the side road off its south side.
+    # over it. A creek crosses the side road off its south side, and another the street itself, on a bridge that's the track's.
     x, y = (v + o for v, o in zip(grid.points(), (scene.frame.e0 - E0, scene.frame.n0 - N0)))
     c["z"], level_z = np.full(len(c["z"]), scene.frame.h0 + 20), 20.0
     off = np.clip((np.abs(y) - 9) / 2, 0, 1)
-    top = level_z + off * (9 * (np.abs(x - 100) < 40) + 4 * (np.abs(x - 300) < 40)) - 3 * (np.abs(y + 100) < 6)
+    top = level_z + off * (9 * (np.abs(x - 100) < 40) + 4 * (np.abs(x - 300) < 40)) - 3 * (np.abs(y + 100) < 6) - 3 * (np.abs(x - 180) < 6)
     land = beamng_level.Land(grid, {}, top, [], None, top, {}, None, None, None)
     over = {"highway": "tertiary", "bridge": "yes", "layer": "1"}
     street = block()
-    data = osm((street[:25], STREET), (street[24:], STREET),
+    data = osm((street[:25], STREET | {"bridge": "yes"}), (street[24:], STREET | {"bridge": "yes"}),
                ([(100, -60), (100, -15)], SIDE), ([(100, -15), (100, 15)], over), ([(100, 15), (100, 60)], SIDE),
                ([(300, -60), (300, -15)], SIDE), ([(300, -15), (300, 15)], over), ([(300, 15), (300, 60)], SIDE),
                ([(210, 0), (210, -90)], SIDE), ([(210, -90), (210, -110)], over), ([(210, -110), (210, -150)], SIDE))
@@ -958,6 +1017,8 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert {m.material for m in bridges.meshes} == {"road_side_bridge", "bridge_concrete", "rail"} <= set(bridges.materials)
     tri = np.concatenate([np.asarray(m.positions)[np.asarray(m.triangles)] for m in bridges.meshes])
     assert len(tri) > 100
+    drawn = from_ac(tri.reshape(-1, 3))[:, :2] - (E0 - scene.frame.e0, N0 - scene.frame.n0)
+    assert all(np.hypot(*(drawn - at).T).min() < 5 for at in ((100, 0), (210, -100))) and np.hypot(*(drawn - (180, 0)).T).min() > 30
 
 
 @pytest.mark.parametrize("tags, is_", [
@@ -1180,6 +1241,7 @@ def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
         box = min(boxes, key=lambda o: np.hypot(*np.subtract(o["position"][:2], middle)))
         assert np.hypot(*np.subtract(box["position"][:2], middle)) < 0.05 and 4 < box["position"][2] < 5
         assert abs(np.dot(box["rotationMatrix"][:2], along)) < 0.01  # it reaches out to both sides of the island
+        assert box["scale"][0] == box["scale"][1] > 2  # and as far along it, whichever way the game turns it
     made.pop()
     assert freeroam.problems(level.root, made) != []
     assert beamng_level._petrol_stations(level, [Scene(frame, [])]) == []
@@ -1568,6 +1630,26 @@ def test_lighter_trees_leave_out_some_away_from_the_road(level, winter, built): 
     assert len(fewer) == sum(winter[1]["trees"].values()) < len(all_of_them) and fewer.sum() == all_of_them.sum()
 
 
+def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level, tmp_path, monkeypatch):
+    out, _, work = level
+    copy = WorkDir(tmp_path / "the_block")
+
+    def made(work, settings, to, name, season, waypoints, lighter):
+        assert not lighter and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
+        shutil.copytree(out / "levels" / name, to / "levels" / name)
+        shutil.copy(out / f"{name}.zip", to)
+        return {"zip_mb": 1.0}
+
+    monkeypatch.setattr(beamng_level, "build", made)
+    job = ROUTE.model_copy(update={"track_id": "the_block", "beamng": True, "season": Season.WINTER})
+    got = beamng_level.run(job, None, copy)
+    assert (copy.root / got["zip"]).is_file() and got["zip_mb"] == 1.0
+    assert [p.name for p in (copy.root / beamng_level.STAGE).iterdir()] == ["the_block.zip"]
+    monkeypatch.setattr(check, "problems", lambda root: ["there's no road"])
+    with pytest.raises(ValueError, match="no road"):
+        beamng_level.run(job, None, copy)
+
+
 def test_the_check_finds_what_s_wrong(level, tmp_path):
     root = tmp_path / "the_block"
     shutil.copytree(level[0] / "levels" / "the_block", root)
@@ -1575,12 +1657,16 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     (root / "art/terrains/white.data.png").unlink()
     Image.new("RGB", (512, 512)).save(root / "art/terrains/grey_macro.color.png")
     (root / "art/road/side_road.color.dds").write_bytes(b"")
+    first, other = sorted((root / "art/shapes/trees").glob("*.dae"))[:2]
+    os.utime(f"{first}.imposter.dds", (0, 0))
+    Path(f"{other}.asset.json").unlink()
     path = root / "main/MissionGroup/roads/items.level.json"
     road = json.loads(path.read_text(encoding="utf-8").splitlines()[0]) | {"name": "theTerrain", "material": "gone", "speedLimit": 13.9, "oneWay": True, "lanesRight": 1}
-    path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n", encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8") + json.dumps(road) + "\n" + json.dumps(road | {"name": "road_1_0"}) + "\n", encoding="utf-8")
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     found = "\n".join(check.problems(root))
-    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
-                  "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "two materials are called the_block_texture_set"):
+    for words in ("nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
+                  f"{other.name}.asset.json, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
+                  "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "DecalRoad road_1_0 has its width measured", "two materials are called the_block_texture_set"):
         assert words in found

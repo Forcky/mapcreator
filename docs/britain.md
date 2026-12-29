@@ -2,7 +2,7 @@
 
 England, Wales and Scotland. For now a road there is built from a job file only (`mapcreator build job.json`); the service refuses one until `COUNTRIES` in `regions/__init__.py` has it on ("Hosting it", below). A build needs an OpenStreetMap index of Britain (Geofabrik's extract, `python -m mapcreator.providers.osm.index build`, as `docs/data-sources.md` has it for Australia's).
 
-Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **None has been driven in the game yet.**
+Twelve roads were built on 29 Dec 2026 and pass their checks: Snake Pass, the Cat and Fiddle, Hardknott Pass, one across Dartmoor, a Cotswold road, a street in Bath, the A4069 over the Black Mountain, Pen-y-Pass, Glencoe, the Cairnwell, Galloway's A712 and the Bealach na Bà. Each took 1 to 3 minutes and 0.9 to 1.9 GB of memory. They've been looked at in drawn views. **Snake Pass has been driven in the game:** a car at the limit felt nothing over 0.21 g, and all six computer-driven cars finished. The others haven't been yet.
 
 Northern Ireland isn't in it. Its heights are open, but in no set of tiles the builder can read, and its roads join another country's.
 
@@ -61,11 +61,12 @@ Left out, because each was measured in Australian streets or follows an Australi
 - **Ground:** green fields, two kinds of crop, hill grass from 300 m up, brown heather with a little gorse, and grey rock in cuttings.
 - **Seasons:** autumn comes in October and trees are bare of green until April (`treefx.AUTUMN_LUT_NORTH`). Snow isn't drawn: the snow line is Australia's own map.
 - **Walls:** a wall of stone, or one nobody has said more of, is a dry stone wall out of town, and in town too where more houses are of stone than of brick (`core/mapped_fences.py`). It's grey, and honey-coloured where the houses are: Bath, the Cotswolds and the limestone north-east of them.
+- **Hedges, walls and fences along fields** (`core/field_edges.py`): OpenStreetMap has one for about one field roadside in eleven. Where nearly all of them are mapped, 85 to 95 in 100 have one, so the rest are made up: 87 in 100 beside fields, 55 in the wide arable land of the east and 20 in the Fens. Whether it's a hedge, a dry stone wall or post and wire goes by what's mapped within the same 20 km square of the National Grid (`regions/british_edges.py`), and stays the same for about a field. There's none in front of a house, and none beside one that's mapped. They're estimates, and a real gate or gap isn't known.
 - **Houses** (`core/houses.py`): brick, buff or grey stone, white render or pebbledash, by where the road is; slate, stone or tile roofs of 35 to 45°, two floors and chimneys. Houses that share walls become one terrace under one roof. The shares of each are estimates.
 
 ## Another country
 
-Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look. Read the surveys' own licences first. Names in Greek are put in the Latin letters the signs there have as well (`core/latin.py`).
+Fill in `regions.mapped.Country`: its box, its CRS, its heights (`providers/mapterhorn.py` reads about 35 countries' own surveys from one set of tiles), its `RoadRules`, what grows there and how its houses look, and `edges` where its fields have hedges, walls or fences along the road. Read the surveys' own licences first. Names in Greek are put in the Latin letters the signs there have as well (`core/latin.py`).
 
 ### Driving on the right
 

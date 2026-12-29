@@ -31,7 +31,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator import cpus, memory
-from mapcreator.core import circuit, class_edges, classmap, textures
+from mapcreator.core import circuit, class_edges, classmap, cobbles, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
@@ -501,7 +501,8 @@ def _mesh(name, material, pos, tri, uv, normals=None) -> Mesh:
 ROAD_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT")
 # The texture of each road material (`section.STYLES`).
 ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gravel_road",
-                "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
+                "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow",
+                **{name: name for name in cobbles.MATERIALS.values()}}
 # A sealed race track's material and texture, in place of `road_plain`'s (`race_road`).
 RACE_ROAD = "road_race"
 RACE_VERGE_TILE_M = 16.0  # pasture's (`grass.CLASSES`)
@@ -601,6 +602,11 @@ def road_chunks(style: np.ndarray, per: int, shade: np.ndarray | None = None,
     return out
 
 
+def _each(codes: np.ndarray | None) -> list[np.ndarray]:
+    """Where each code other than 0 is, for `road_chunks`."""
+    return [] if codes is None else [codes == c for c in np.unique(codes) if c]
+
+
 def _verge_strips(rb: Ribbon) -> tuple[slice, slice]:
     """The columns of the mown verge alone, road edge to verge edge, on the left and the right."""
     return slice(rb.road_cols.start - 1, rb.road_cols.start + 1), slice(rb.road_cols.stop - 1, rb.road_cols.stop + 1)
@@ -617,7 +623,7 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                   edge_break: dict[str, np.ndarray] | None = None, name_prefix: str = "",
                   kerb: dict[str, np.ndarray] | None = None, shade: np.ndarray | None = None,
                   lanes: np.ndarray | None = None,
-                  unpainted: dict[str, np.ndarray] | None = None) -> list[Mesh]:
+                  unpainted: dict[str, np.ndarray] | None = None, paving: np.ndarray | None = None) -> list[Mesh]:
     """Road chunks named 1ROAD_### (sealed), 1GRAVEL_### or 1DIRT_### (unsealed), verge/skirt chunks named
     1GRASS_V###.
 
@@ -639,6 +645,7 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     own, its right half textured with the left half's mirror image, both short of the line down the texture's middle.
     `unpainted`, per side, is True for each row of a stretch with no painted edge line: unlike at `edge_break`, whose line
     runs out over a quad, the line ends square at the stretch's first and last rows, on chunks of their own.
+    `paving` is each row's setts, blocks or bricks (`cobbles.KINDS`), drawn on chunks of their own where a sealed road is.
     """
     rows = len(s)
     step = s[1] - s[0] if rows > 1 else 1.0
@@ -653,7 +660,8 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     if lanes is not None:
         lanes = np.asarray(lanes, bool)[:-1] & np.asarray(lanes, bool)[1:]
     bare = {side: np.asarray(on, bool)[:-1] & np.asarray(on, bool)[1:] for side, on in (unpainted or {}).items()}
-    for k, (r0, last) in enumerate(road_chunks(style, per, shade, lanes, *bare.values())):
+    stones = None if paving is None else cobbles.quads(paving)
+    for k, (r0, last) in enumerate(road_chunks(style, per, shade, lanes, *bare.values(), *_each(stones))):
         sl = slice(r0, last + 1)  # include the shared boundary row
         shaded = shade is not None and bool(np.asarray(shade, bool)[r0:last].all())
         material = STYLES[int(style[r0])]
@@ -679,7 +687,10 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                     u = no_centre_line(u)
                 v = np.repeat(s[sl] / (gravel_uv_m if gravel else road_uv_m), nc)
                 name = f"{mesh_key(style[r0])}_{name_prefix}{SHADED_PREFIX if shaded else ''}{k:03d}"
-                out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))
+                if stones is not None and stones[r0] and not gravel:
+                    out.append(_mesh(name, cobbles.MATERIALS[cobbles.KINDS[stones[r0]]], pos, tri, cobbles.uv(pos)))
+                else:
+                    out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))
             else:
                 if nc < 2:
                     continue

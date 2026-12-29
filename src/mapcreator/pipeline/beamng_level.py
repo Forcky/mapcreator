@@ -1,7 +1,8 @@
 """A finished track's work folder made into a level for BeamNG.drive (`docs/beamng.md`).
 
-No build runs this yet, and it changes nothing in the folder it reads: `scripts/beamng_level.py` calls it by hand. It reads what
-the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has.
+A build runs this last, where the job asks for a level (`Job.beamng`), and `scripts/beamng_level.py` calls it by hand. It reads
+what the mesh, scenery and track stages wrote, so a road, its houses and its trees are the ones the ordinary track has, and it
+changes none of that.
 """
 
 from __future__ import annotations
@@ -32,15 +33,17 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
-from mapcreator.core.beamng import dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
+from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads
+from mapcreator.core.beamng import check, dds, formats, freeroam, from_ac, ground, persistent_id, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, water
 from mapcreator.core.scene import LocalFrame, Material, Scene
+from mapcreator.job import Job
 from mapcreator.pipeline import beamng_track, mesh_stage, profile_stage, race_track, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 
 log = logging.getLogger(__name__)
 
+STAGE = "07_beamng"
 TERRAIN = "theTerrain.ter"
 TILE_M = 500.0
 # What an ordinary track closes its side roads with, and its invisible walls: here a car can turn off and drive on.
@@ -89,7 +92,6 @@ GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough
 ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
              ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
 SHINY = 0.3  # under this roughness what's see-through shines however clear it is, as water does
-METALLIC = (("rail", 0.8), ("power_metal", 0.6))
 BOTH_SIDES = ("fence", "power_cable", "farm")
 
 # Side roads drawn and driven by the game's traffic, and how willingly its drivers use them (0 to 1).
@@ -236,7 +238,7 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", sn
     colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, _in_the_sun(im)), "")
     return level.material("art/shapes/world", formats.material(
         name, colour, opacity=opacity, roughness=_first(ROUGHNESS, mat.name, 0.9),
-        metallic=_first(METALLIC, mat.name, 0.0), alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend", shiny=_first(ROUGHNESS, mat.name, 0.9) < SHINY,
+        alpha_ref=127 if mat.kind == "alpha_test" else 0, blend=mat.kind == "alpha_blend", shiny=_first(ROUGHNESS, mat.name, 0.9) < SHINY,
         both_sides=cut or mat.name.startswith(BOTH_SIDES), retro=mat.name.endswith(RETRO),
         ground=DAMP_MODELS.get(damp_step) or _first(GROUND_MODELS, mat.name, "")))
 
@@ -758,22 +760,23 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
         those = np.flatnonzero(keep)
         keep[those[~track_stage._lighter_trees(work, scene.frame, {k: p[k][those] for k in ("pos", "model", "size")},
                                                np.array([treefx.model(n).box[0] for n in names]))]] = False
-    definitions, count, materials = {}, {}, set()
+    definitions, count, pictures = {}, {}, {}
     for k, kind in enumerate(names):
         mine = np.flatnonzero(keep & (p["model"] == k))
         if not len(mine):
             continue
         model, has, folder = treefx.model(kind), level.look.leaves(kind, pos[mine]), "art/shapes/trees"
         for leaves in np.unique(has):
-            own, these = {}, mine[has == leaves]
+            own, look, these = {}, {}, mine[has == leaves]
             for m in sorted({m for lod in model.lods for m in lod}):
                 cut = m in plants.CUT_OUT
                 called = f"{m}_{leaves}" if cut and leaves else m
                 own[m] = f"{level.name}_{called}"
-                if called in materials:
+                if called in pictures:
+                    look[m] = pictures[called]
                     continue
-                materials.add(called)
                 im = seasons.leaves(m, plants.PICTURES[m](), leaves) if called != m else plants.PICTURES[m]()
+                look[m] = pictures[called] = im
                 colour, opacity = level.cut_out(called, im, folder) if cut else (level.picture(called, im, folder), "")
                 level.material(folder, formats.material(
                     own[m], colour, opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
@@ -781,6 +784,8 @@ def _forest(level: Level, work: WorkDir, scene: Scene, land: Land, without: list
             shape = f"{folder}/{kind}{leaves and '_' + leaves}.dae"
             name = f"{level.name}_{Path(shape).stem}"
             level.put(shape, plants.shape(model, own))
+            for ending, picture in plants.far_pictures(model, look).items():
+                level.put(shape + ending, picture)
             definitions[name] = plants.definition(name, level.path(shape), model) | {"persistentId": persistent_id("tree", name)}
             level.put(f"forest/{name}.forest4.json", formats.lines(
                 {"type": name, "pos": formats.rounded(pos[i]), "rotationMatrix": formats.turned(p["angle"][i]),
@@ -829,17 +834,30 @@ def _nodes(line: shapely.LineString, every: float = NODE_EVERY_M) -> np.ndarray:
 
 def _decal_road(level: Level, name: str, xy: np.ndarray, z: np.ndarray, width: float, material: str, drivability: float, *,
                 lanes: tuple[int, int] = (1, 1), limit: float = 0, over_objects: bool = False, priority: int = 10,
-                looped: bool = False) -> dict:
+                looped: bool = False, subdivided: bool = False) -> dict:
     """One road the game's traffic knows. `width` is one for all of it or one a point, `lanes` how many there are its own way
     and the other (none: it's one way), and `limit` its speed limit in km/h, 0 for the game to make one up. Where cars keep left,
-    as in every country we have, the lanes on the left go the road's own way, also on a one-way street."""
+    as in every country we have, the lanes on the left go the road's own way, also on a one-way street. `subdivided`: the game's
+    cars go by the curve the game draws through the points, whose width it measures on the ground, and not by the points and
+    `width`. That's for a road with a flat one of its own under it: where the ground is a metre higher on both sides, it finds
+    no edge, takes the road to be endless, and loses every other road on its map in it."""
     nodes = np.column_stack([xy, z, np.broadcast_to(width, len(xy))])
     return {"class": "DecalRoad", "name": name, "position": formats.rounded(nodes[0, :3]), "material": material,
             "nodes": [formats.rounded(n) for n in nodes], "textureLength": 12, "breakAngle": 3, "renderPriority": priority,
-            "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "drivability": drivability,
+            "improvedSpline": True, "smoothness": 0.5, "overObjects": over_objects, "useSubdivisions": subdivided, "drivability": drivability,
             "autoLanes": False, "lanesLeft": lanes[0], "lanesRight": lanes[1], "oneWay": not lanes[1],
             "speedLimit": f"{limit / 3.6:.2f}",  # as text: the game passes over a number
             "startEndFade": [0, 0], "distanceFade": [0, 0], "looped": looped}
+
+
+def _over_a_mesh(land: Land, nodes: np.ndarray, width: float) -> bool:
+    """Whether a side road runs over any of the track's own ground that lies over the terrain."""
+    if not land.over:
+        return False
+    line = shapely.segmentize(shapely.LineString(nodes), land.grid.cell / 2)
+    xy = np.concatenate([shapely.get_coordinates(line if not off else shapely.offset_curve(line, off)) for off in (0, -width / 2, width / 2)])
+    at = np.floor((xy - (land.grid.x0, land.grid.y0)) / land.grid.cell).astype(int).clip(0, land.grid.size - 1)
+    return bool(land.covered[at[:, 1], at[:, 0]].any())
 
 
 def _limit(tags: dict) -> float:
@@ -897,7 +915,7 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
             continue
         out.append(_decal_road(level, "route" if not out else f"route_{len(out) + 1}", xy[i], c["z"][i] - frame.h0,
                                np.round(width[i], 1), material, 1.0,
-                               lanes=lanes[c["run"][a]], limit=limit[a], over_objects=True, priority=1, looped=looped))
+                               lanes=lanes[c["run"][a]], limit=limit[a], over_objects=True, priority=1, looped=looped, subdivided=True))
     return out
 
 
@@ -1009,7 +1027,9 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
         if tags.get("oneway") == "-1":  # against the way it's drawn
             line, nodes = line[::-1], nodes[::-1]
         drawn.append(way)
-        ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], tags.get("bridge", "no") != "no" and box.contains(shapely.LineString(line))))
+        # The route's own bridges are the track's.
+        bridge = tags.get("bridge", "no") != "no" and way["id"] not in routed and box.contains(shapely.LineString(line))
+        ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], bridge))
     half = float(np.max(sec["half_left"] + sec["half_right"])) / 2
 
     def road_z(xy: np.ndarray) -> np.ndarray:
@@ -1063,7 +1083,7 @@ def _roads(level: Level, work: WorkDir, settings: Settings, region, scene: Scene
                     nodes = np.insert(nodes, put if end == 0 else len(nodes), shapely.get_coordinates(
                         route.interpolate(joins[-1]))[0], axis=0)
             out.append(_decal_road(level, f"road_{way['id']}_{i}", nodes, heights(nodes), width, unseen if on_bridge else loose if gravel else seal, used,
-                                   lanes=lanes, limit=_limit(tags), over_objects=on_bridge or bool(land.over)))
+                                   lanes=lanes, limit=_limit(tags), over_objects=on_bridge or _over_a_mesh(land, nodes, width)))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
                 [round(float(a), 7), round(float(b), 7)] for a, b in zip(glon, glat)]},
@@ -1187,7 +1207,7 @@ def _speed_cameras(level: Level, work: WorkDir, route: Route) -> list[dict]:
     if not looks:
         return []
     folder, grey = "art/shapes/speed_camera", Image.new("RGB", (16, 16), POLE_COLOUR)
-    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, metallic=0.3, ground="METAL"))
+    material = level.material(folder, formats.material(f"{level.name}_speed_camera", level.picture("speed_camera", grey, folder), roughness=0.5, ground="METAL"))
     level.put(f"{folder}/speed_camera.dae", formats.dae([(1, [formats.boxes(material, POLE)])]))
     seen = {station: (foot, i) for station, foot, i in poles}
     return freeroam.cameras(looks) + [
@@ -1430,10 +1450,22 @@ def _notes(work: WorkDir, title: str) -> str:
         "", "Nothing in this level is a file of the game's own. BeamNG.drive is a trademark of BeamNG GmbH, which has nothing to do with this level.", ""])
 
 
+def run(job: Job, settings: Settings, work: WorkDir) -> dict:
+    """The build's last stage, for a job that asks for a level: the level as a zip, checked, without the same files unpacked."""
+    stats = build(work, settings, work.stage(STAGE), job.track_id, season=seasons.Season(job.season), waypoints=job.waypoints,
+                  lighter=job.lighter_trees)
+    root = work.root / STAGE / "levels" / job.track_id
+    if wrong := check.problems(root):
+        raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
+    for made in (root.parent, work.root / STAGE / "gameplay"):
+        shutil.rmtree(made, ignore_errors=True)  # a road too short for gates has no timed runs
+    return stats | {"zip": f"{STAGE}/{job.track_id}.zip"}
+
+
 def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture: Path | None = None,
-          season: seasons.Season = seasons.Season.SUMMER, lighter: bool = False) -> dict:
-    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu.
-    `lighter` is a job's lighter trees. Returns what it holds."""
+          season: seasons.Season = seasons.Season.SUMMER, waypoints=(), lighter: bool = False) -> dict:
+    """The level of the finished track in `work` in a `season`, as `out/<name>.zip`, with `picture` in the game's menu. A
+    hillclimb is known by the job's `waypoints`; `lighter` is the job's lighter trees. Returns what it holds."""
     if region_of(work).mirrored:
         raise ValueError("a road that's driven on the right has no BeamNG level yet: it's built in a mirror, and only the "
                          "finished files of an Assetto Corsa track are turned over")
@@ -1451,7 +1483,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     frame = scene.frame
     region = region_of(work)
     lon, lat = region.to_lonlat().transform(*c["xy"].mean(axis=0))
-    title = track_stage._title(work.read_json("01_route", "runs.json"), name)
+    title = track_stage._title(work.read_json("01_route", "runs.json"), name, race_track.venue(work), waypoints)
     level.look = _season(season, region, c, [scene, far])
     look = _month_s_grass(work, look, level.look.day.month, [scene, far])
     _draw_ahead([scene, far])
@@ -1541,7 +1573,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.put("preview.png", preview)
     runs, stages, against = (f(level, route, title, ways, preview) for f in (_timed_runs, _rally_stages, _races))
     level.put("info.json", json.dumps({
-        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road, made from open data.", "authors": "mapcreator",
+        "title": f"{title} in {season}" if season != seasons.Season.SUMMER else title, "description": f"{c['s'][-1] / 1000:.1f} km of a real road in {_whereabouts(region, c)}, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.png"], "defaultSpawnPointName": "spawns_default",
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
@@ -1579,6 +1611,12 @@ def _month_s_grass(work: WorkDir, look: grass.Look, month: int, scenes: list[Sce
     for s in scenes:
         s.materials |= {name: replace(m, texture=now[name]) for name, m in s.materials.items() if name in now}
     return grass.in_month(look, state)
+
+
+def _whereabouts(region, c) -> str:
+    """The state, or the country, that a road is in."""
+    lonlat = region.to_lonlat().transform(*c["xy"][::50].T)
+    return police_car.state_name(region, list(zip(*lonlat)))
 
 
 def region_of(work: WorkDir) -> regions.Region:

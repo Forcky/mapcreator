@@ -68,6 +68,60 @@ def asphalt(size: int = 512, seed: int = 1) -> Image.Image:
     return Image.fromarray(_mix(np.array([92.0, 92.0, 96.0]), v, np.array([0.45, 0.45, 0.42])))
 
 
+def _setts(size: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Small granite setts in arcs, 20 rows of ten to each metre-wide arc: how far each pixel is from its sett's edge (0 at
+    the edge, 1 a quarter in), each sett's own shade, and where a joint is wide."""
+    y, x = np.mgrid[0:size, 0:size] / size  # of the 2 m picture
+    arc = np.floor(x * 2).astype(int)
+    across = x * 2 - arc
+    up = (y + 0.125 * (1 - (2 * across - 1) ** 2)) * 20  # rows of 0.1 m, a quarter of a metre higher in an arc's middle
+    row = np.floor(up).astype(int) % 20
+    along = across * 10 + 0.5 * (row % 2)
+    n = np.floor(along).astype(int)
+    shift = rng.uniform(-0.12, 0.12, (2, 20, 12))  # no two setts are of one size
+    left, right = shift[arc, row, n], shift[arc, row, n + 1]
+    t = (along - n - left) / (1 + right - left)
+    return np.stack([t, up - np.floor(up)]), rng.uniform(0, 1, (2, 20, 12))[arc, row, n], None
+
+
+def _herringbone(size: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Blocks 0.2 by 0.1 m laid in a herringbone, as `_setts` has it."""
+    y, x = np.mgrid[0:size, 0:size] * 20 / size  # squares of 0.1 m
+    i, j = np.floor(x).astype(int), np.floor(y).astype(int)
+    m = (i - j) % 4
+    lying = m < 2
+    u = np.where(lying, x - i + (m == 1), x - i)
+    v = np.where(lying, y - j, y - j + (m == 2))
+    first = np.where(lying, (i - (m == 1)) % 20, i), np.where(lying, j, (j - (m == 2)) % 20)
+    return np.stack([u / np.where(lying, 2, 1), v / np.where(lying, 1, 2)]), rng.uniform(0, 1, (20, 20))[first], lying
+
+
+# How each kind of paving (`cobbles.KINDS`) looks: its stones' colour, how far that varies from one to the next, the
+# joints' colour and width (of 0.1 m), and how rounded the stones are.
+PAVING = {"setts": ((130.0, 128.0, 125.0), 0.30, (82.0, 78.0, 71.0), 0.09, 0.30),
+          "blocks": ((132.0, 130.0, 126.0), 0.12, (96.0, 93.0, 87.0), 0.05, 0.10),
+          "bricks": ((132.0, 88.0, 72.0), 0.24, (92.0, 82.0, 72.0), 0.06, 0.12)}
+
+
+def paving(kind: str, size: int = 1024, seed: int = 61) -> Image.Image:
+    """A street's setts, blocks or bricks, 2 m of it both ways (`cobbles.TILE_M`), repeating."""
+    colour, varies, joint, gap, round_ = PAVING[kind]
+    rng = np.random.default_rng(seed + sorted(PAVING).index(kind))
+    (u, v), own, lying = (_setts if kind == "setts" else _herringbone)(size, rng)
+    # Metres (of 0.1) to the stone's own nearest edge along each side.
+    long_u = 1.0 if lying is None else np.where(lying, 2.0, 1.0)
+    long_v = 1.0 if lying is None else np.where(lying, 1.0, 2.0)
+    du, dv = np.minimum(u, 1 - u) * long_u, np.minimum(v, 1 - v) * long_v
+    edge = np.minimum(du, dv) - round_ * np.exp(-(du + dv) / round_) * 0.35
+    top = np.clip((edge - gap / 2) / max(round_, 0.05), 0, 1)
+    on = np.clip((edge - gap / 2) * size / 20 / 1.5 + 0.5, 0, 1)[..., None]
+    grain = 0.6 * tileable_noise(size, 0.5, seed + 7) + 0.4 * tileable_noise(size, 1.4, seed + 8)
+    shade = (1 - varies / 2 + varies * own) * (0.80 + 0.20 * top) * (0.86 + 0.28 * grain)
+    stone = np.array(colour) * shade[..., None]
+    filled = np.array(joint) * (0.8 + 0.4 * grain[..., None])
+    return Image.fromarray(np.clip(stone * on + filled * (1 - on), 0, 255).astype(np.uint8))
+
+
 # The verge's and the pasture's patches (`even_noise`): at least this many across their texture, with ragged edges. How
 # much of each is green, and how green, is as it was with one big patch: CSP's grass grows by it.
 PATCHES, PATCH_BETA = 4.0, 1.2
@@ -224,6 +278,8 @@ GROUND_COVERS = {
     # An alpine meadow: short green grass, a little straw and grey stones; and the rock and scree over it.
     "ground_alp": ((106, 128, 62), (((90, 116, 54), 0.28, 1.1), ((140, 140, 88), 0.18, 1.0), ((158, 158, 152), 0.05, 0.7))),
     "ground_scree": ((142, 142, 138), (((116, 116, 114), 0.3, 1.1), ((168, 168, 162), 0.15, 0.8), ((112, 122, 80), 0.06, 0.9))),
+    # The red rock country of Utah and Arizona (`grass.RED_ROCK`): sandstone and its sand, paler than Australia's red.
+    "ground_bare_sandstone": ((202, 146, 110), (((220, 180, 146), 0.25, 1.1), ((142, 114, 98), 0.08, 0.8))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep
@@ -302,6 +358,7 @@ CUT_CLAY = ((142.0, 110.0, 80.0), (92.0, 72.0, 56.0), (170.0, 146.0, 112.0))
 CUT_RED = ((168.0, 92.0, 56.0), (110.0, 60.0, 42.0), (196.0, 140.0, 100.0))
 # In Europe's (`grass.EUROPE`): grey stone, mossed over.
 CUT_GREY = ((116.0, 112.0, 98.0), (78.0, 84.0, 58.0), (146.0, 142.0, 130.0))
+CUT_SANDSTONE = ((190.0, 130.0, 96.0), (138.0, 90.0, 68.0), (212.0, 174.0, 140.0))  # in Utah's (`grass.RED_ROCK`)
 
 
 def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY) -> Image.Image:
@@ -1037,9 +1094,11 @@ LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_whi
            "ground_bush": ground_bush, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            "ground_cut_grey": partial(ground_cut, seed=277, colours=CUT_GREY),
+           "ground_cut_sandstone": partial(ground_cut, seed=281, colours=CUT_SANDSTONE),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {"tgsi_buff": partial(tgsi, base=(178.0, 150.0, 108.0), top=(206.0, 178.0, 134.0)),
             "tgsi_grey": partial(tgsi, base=(150.0, 149.0, 144.0), top=(200.0, 199.0, 193.0))}
+LIBRARY |= {f"road_{kind}": partial(paving, kind) for kind in PAVING}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
 LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
 # Dry country's loose roads: `gravel_road_red`, `gravel_road_narrow_red` and the like (`DRY_LOOKS`).

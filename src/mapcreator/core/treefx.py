@@ -912,9 +912,11 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  TREE_FERN: {"BRIGHTNESS": "0.4"},
                  # Low too, but at 0.4 heath was near black by day in shade, and in headlights both were lost in the
                  # dark (the gaming PC's test, Dec 2026).
-                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"},
+                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"},
                  # As heath, with little of the sky's light and shine: its cards went grey-blue and caught a pale gleam.
-                 MANUKA_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
+                 MANUKA_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"},
+                 # At 0.5, on darker leaves, it was a third as bright as the moor round it (Snake Pass, Dec 2026).
+                 GORSE_SHRUB: {"BRIGHTNESS": "0.65", "SPECULAR": "0.05", "REFLECTIVITY": "0.05"}}
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
 MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2", MANUKA_SHRUB: "0.2"}

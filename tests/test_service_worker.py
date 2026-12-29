@@ -517,6 +517,21 @@ def test_run_pipeline_runs_every_stage_in_order(monkeypatch, tmp_path):
                            "build": buildinfo.version()}
 
 
+def test_a_job_for_beamng_gets_the_level_made_last_and_not_the_track(tmp_path, monkeypatch):
+    import mapcreator.cli.main as cli
+    from mapcreator.pipeline import STAGE_NAMES
+    from mapcreator.service.worker import run_pipeline
+
+    ran, told = [], []
+    canned = {"route": {"length_m": 1234.5, "region": "tas"}, "track": {"title": "Test Road", "zip_mb": 1.2, "layouts": {}}}
+    monkeypatch.setattr(cli, "STAGES", {n: lambda *a, n=n: ran.append(n) or canned.get(n, {}) for n in cli.STAGES})
+    monkeypatch.setattr(cli.beamng_level, "run", lambda *a: ran.append("beamng") or {"zip": "07_beamng/test_road.zip", "zip_mb": 45.0})
+    out = run_pipeline(Job.model_validate(JOB | {"beamng": True, "season": "winter"}), tmp_path, told.append)
+    assert ran == [*STAGE_NAMES, "beamng"] and told == list(STAGE_NAMES)  # the web app refuses a stage it doesn't know
+    assert out.zip_path == tmp_path / "test_road" / "07_beamng" / "test_road.zip"
+    assert out.summary["season"] == "winter" and out.summary["game"] == "beamng" and out.summary["zip_mb"] == 45.0 and out.summary["title"] == "Test Road"
+
+
 def test_joined_roads_are_built_as_one_track(monkeypatch, tmp_path):
     from mapcreator import buildinfo
     from mapcreator.pipeline import network

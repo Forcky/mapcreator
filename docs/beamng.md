@@ -1,7 +1,10 @@
 # BeamNG.drive, the second game
 
-`scripts/beamng_level.py` turns a finished track into a level for BeamNG.drive. No build runs it yet and the website doesn't
-offer it yet. An Assetto Corsa track is the same to the byte with or without it.
+A build makes a level for BeamNG.drive where the job asks for one (`"beamng": true`): it builds and checks the Assetto Corsa
+track first, then makes the level from it as its last stage (`pipeline/beamng_level.py`). The website offers it once the worker
+can build it. An Assetto Corsa track is the same to the byte with or without all this.
+
+`scripts/beamng_level.py` makes one by hand from a track that's already built:
 
 ```
 mapcreator build examples/grasstree_hill_south.json
@@ -34,7 +37,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). On a race track with several layouts, the main one alone: the others' roads aren't on the map the game's cars drive by. |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
-| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. Their leaves move in a light breeze, most at a branch's end. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
 | Signs, posts, parked cars | A sign's post, a traffic light's pole, a bus shelter, a gate, a goal post or a car in a car park stops a car, by the ordinary track's own invisible shapes. Guide posts, bins and farm fences don't. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
@@ -134,8 +137,9 @@ wheels would be over the edge line.
 
 ## Seasons
 
-The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`,
-`--season`), and has a day in it as its date. Everything comes from the rules the ordinary track follows by the game's date:
+The game has none: all a player can pick is a date, which moves the sun. So a level is drawn in one season (`core/beamng/seasons.py`),
+the one the job asks for (`"season": "winter"`) or `--season` says, and has a day in it as its date. Everything comes from the rules
+the ordinary track follows by the game's date:
 
 | | Date | What changes |
 |---|---|---|
@@ -179,6 +183,17 @@ how the game's own levels do it.
   level's texture set gives.
 - **Collada:** `base00/start01`, then meshes whose names end in the height in pixels they're drawn from. `Colmesh-1` is felt
   and not seen. An empty `bb_autobillboard<pixels>` in `base00`, before `start01`, asks for the far picture of a tree †.
+- **Far pictures of a tree** (`core/beamng/billboards.py`), all measured in the game †. They're beside `<shape>.dae`, and no older than
+  it, or the game draws its own: on a map's first load, with the empty part of some of them solid, which showed as dark squares on
+  the far hills. `<shape>.dae.asset.json` says how many there are: ours has 16 round the tree, of 128 dots a side.
+  - They go left to right, four in a row, then down. The first is seen from the shape's +x, and the next from further round towards +y.
+  - Each is a square as wide as the box round all of the shape's details is from corner to corner, with that box's middle in its own,
+    seen without perspective.
+  - `<shape>.dae.imposter.dds` is DXT3: the material's own colours, unlit, solid or empty. The colour runs on into the empty part.
+  - `<shape>.dae.imposter_normals.dds` is DXT5: a normal's part to the right in the alpha and its part upwards in the green, both
+    from 0 for -1 to 255 for 1, and 128 where it's empty.
+    A leaf that's seen from behind keeps its normal as it is.
+  - Our smaller sizes keep as much of a tree solid as the first has, or a pine would be a bare trunk from afar.
 - **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
   is its start's own -y †.
 - **`GroundCover`:** a list of `Types`, one object a kind of plant †.
@@ -201,7 +216,9 @@ how the game's own levels do it.
   `speedTrapType` of "speed", its limit in metres a second as text and the name of a `SpotLight` that flashes †. It counts only cars that
   drive along its own +y †, so a camera has one for each way. It goes off over 1.1 times the limit †.
 - **Petrol stations** are listed in `facilities/facilities.facilities.json`, each pump by the names of a `BeamNGGameplayArea`, whose
-  `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †.
+  `scale` is half its size, and a `BeamNGPointOfInterest` †. A station without `energyTypes` serves any car †. The area is as long as
+  it's wide: one that was 0.6 m along the island missed a car 1.6 m beside the pump, on an island 29 degrees off the map's axes.
+- **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
@@ -228,12 +245,23 @@ how the game's own levels do it.
   ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that
   meet in the air, such as a motorway's ramps, meet at one height. The shape is the ordinary track's generic one, not the real
   bridge's. The road on it is a `DecalRoad` that isn't drawn, with `overObjects`, for the game's traffic and its small map.
+  - The asphalt is its top alone, level with the ground at both ends. A tyre is pressed a few centimetres into what it rolls on, and a
+    face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
+  - It ends past the lip of its bank, or a car hits the ground's edge as a step.
+  - The route's own bridges are the track's, and get no second deck.
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
   had a striped cliff on a far hill until it was.
 - **Bends between side roads.** A `DecalRoad`'s picture ends square, so two that go on from each other at a bend leave a wedge of
   grass at its outside. A short third one goes round it (`_corners_filled`), with a `drivability` under 0, which keeps it off the
   traffic's map †.
+- **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
+  the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
+  about a metre higher on both sides it found neither edge, took the road to be endless, and lost every other road of the level in it:
+  one side road in a gully of 838 round Fern Tree left the map with 1 place where it should have had 8,800, and no traffic, no
+  computer drivers and no way to anywhere †. Without it the game goes by the points and the width we give. The route keeps it: its
+  own road is flat under it, and the curve through its points is the way the computer's cars take. `overObjects` is on only where a
+  side road runs over a bridge or the track's own ground (`_over_a_mesh`).
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
   under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
   if there's 4.6 m under it, and otherwise the side road stops on both sides.
@@ -246,8 +274,11 @@ how the game's own levels do it.
   road †.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
-- **Wind** moves a tree by its points' colours: red for how much a leaf trembles, green for when, blue for how far it lifts and
-  drops. Wood is black †. One `ForestWindEmitter` makes the wind.
+- **Wind** moves a tree by its points' colours: red for how far a branch lifts and drops, green for when, blue for how much a leaf
+  trembles. Wood is black †. One `ForestWindEmitter` makes the wind. On the one PC
+  tried so far no tree moves whatever the numbers, those of the game's own levels neither.
+- **Shade** on a road is a cold blue in the game's own levels too, more so than in ours: blue is 1.7 to 1.85 times red here, and 2 to
+  2.5 times in its Italy. Naming the game's own pictures of the light (a `ScatterSky`'s `...GradientFile`s) changes nothing.
 - **Water** (`core/beamng/water.py`) is a `WaterBlock` (a box whose `position` is the middle of its top †), a `River` (a ribbon
   through `nodes` of eight numbers: a place on its surface, a width, a depth and a way up) or a `WaterPlane` (the sea, without an
   end). The first two are hidden where the ground is higher, so a pond needs its edge in its banks. Where one box would also stand
@@ -282,7 +313,18 @@ Hobart's Davey Street, 2.3 km of one-way street with traffic lights:
 - The game's cars go the right way, at the real limits, and wait at the lights: of eight that met a red, one went through.
 - Street lights light the road at night, and the small map has the streets' names.
 
-Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, speed cameras, petrol stations and any season but
-summer.
+With the frames held to 30 a second, as a gaming PC runs coolest:
 
-Still to do: the trees stand still, and a tuft here and there grows at a paved edge.
+- **Macquarie Pass**, 15.4 km of escarpment forest in New South Wales: loads in 27 seconds, and driven down from end to end and up as a
+  rally stage, with nothing damaged. It's the heaviest on the card.
+- **Baskerville**, a race circuit: five cars ran five laps, and none left the track.
+- **Dyers Pass** near Christchurch, 8.5 km: loads in 31 seconds, driven both ways at the limits, with nothing damaged. The harbour
+  below it is at the right height.
+- **The Great Alpine Road at Mount Hotham**, 12 km, in winter: loads in 30 seconds, and driven from end to end with nothing damaged.
+  From 47 km/h a car stops in 11 m on the cleared road and in 34 m in the snow beside it. The warmest of them on a long drive.
+- **Canterbury Road** in Sydney, 1.4 km: driven both ways, with nothing damaged. Both side roads' bridges were crossed at up to 70 and
+  79 km/h with four whole tyres, and the route's own two can't be felt. The speed camera flashes from 67 km/h.
+
+Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
+
+Still to do: a tuft here and there grows at a paved edge.

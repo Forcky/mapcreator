@@ -16,7 +16,9 @@ there isn't looked at, so an open moor's bends have more unbroken line than they
   wide enough; both unbroken where neither can, or one unbroken line (`LineRules.one_solid`).
 A mountain road whose limit is 100 has bends nobody takes at half of that, so a country can go by the speed driven there
 (`driven`, `LineRules.by_bends`).
-Short stretches join what's beside them, so the line doesn't flicker (`LEAST_M`).
+Short stretches join what's beside them, so the line doesn't flicker (`LineRules.least_m`).
+
+Some countries paint a road too narrow for a line down its middle broken lines along its edges (`usual_roads.BROKEN`).
 """
 
 from __future__ import annotations
@@ -34,11 +36,12 @@ from mapcreator.core.scene import LocalFrame, Mesh
 FORMAT_VERSION = 1
 FILE = "centre_lines.json"
 MESH_NAME = lane_marks.MESH_PREFIX + "C0"
+EDGE_MESH_NAME = lane_marks.MESH_PREFIX + "E0"
+EDGE_INSET_M = 0.15  # the middle of an edge line, from the road's edge: as the road texture's
 NONE, ORDINARY, WARNING, LEFT_SOLID, RIGHT_SOLID, SOLID, LANE = range(7)  # the solid line's side, + = left of the line
 NAMES = ("", "ordinary", "warning", "left_solid", "right_solid", "solid", "lane")
 EYE_M = 1.05
 BESIDE_M = 2.0
-LEAST_M = 60.0
 # The speed driven (`driven`): estimates. OPEN_ROAD_KMH is where a road has no limit mapped, and the fastest one looked at.
 BEND_MS2, BEND_M, BEND_SMOOTH_M, SLOWEST_KMH, OPEN_ROAD_KMH = 3.5, 40.0, 6.0, 30.0, 100.0
 STEPS = 16  # places looked at between a driver and what they look at
@@ -68,9 +71,9 @@ def sight(s, xy, z, half, far: np.ndarray, *, closed: bool = False) -> tuple[np.
     return out[0], out[1]
 
 
-def _settled(mask: np.ndarray, step: float) -> np.ndarray:
-    """Gaps under LEAST_M filled, then stretches under half of it dropped."""
-    n = max(int(round(LEAST_M / step)), 1)
+def _settled(mask: np.ndarray, step: float, least_m: float = LineRules.least_m) -> np.ndarray:
+    """Gaps under `least_m` filled, then stretches under half of it dropped."""
+    n = max(int(round(least_m / step)), 1)
     pad = np.pad(mask, n, mode="edge")
     pad = binary_closing(pad, np.ones(n, bool))
     return binary_opening(pad, np.ones(max(n // 2, 1), bool))[n:-n]
@@ -100,8 +103,8 @@ def plan(s, xy, z, half, limit_kmh, marked: np.ndarray, major: np.ndarray, rules
         speed = driven(s, xy, np.minimum(speed, OPEN_ROAD_KMH))
     kind = np.where(marked, ORDINARY, NONE).astype(np.int8)
     warn = np.logical_or.reduce([~seen for seen in sight(s, xy, z, half, _by_speed(rules.warn_m, speed))])
-    kind[marked & _settled(warn, step)] = WARNING
-    ahead, back = (_settled(~seen, step) for seen in sight(s, xy, z, half, _by_speed(rules.solid_m, speed)))
+    kind[marked & _settled(warn, step, rules.least_m)] = WARNING
+    ahead, back = (_settled(~seen, step, rules.least_m) for seen in sight(s, xy, z, half, _by_speed(rules.solid_m, speed)))
     room = marked & np.asarray(major, bool) & (2 * np.asarray(half, float) >= rules.solid_from_m - 0.05) & (
         signed >= rules.solid_from_kmh)
     kind[room & ahead] = LEFT_SOLID  # traffic keeps left: the line on their own side
@@ -126,24 +129,31 @@ def _runs(kind: np.ndarray) -> list[tuple[int, int, int]]:
     return [(int(a), int(b), int(kind[a])) for a, b in zip(edges, edges[1:]) if kind[a] != NONE]
 
 
-def build(kind: np.ndarray, limit_kmh, rb, s, frame: LocalFrame, rules: LineRules) -> Built:
-    """The lines of `plan` on the ribbon `rb`, whose rows are at stations `s`."""
+def material(rules) -> str:
+    """The paint between opposing lanes. `rules`: a country's `road_rules.LineRules`, or None where the road's texture has its lines."""
+    return lane_marks.YELLOW if rules is not None and rules.colour == "yellow" else lane_marks.MATERIAL
+
+
+def build(kind: np.ndarray, limit_kmh, rb, s, frame: LocalFrame, rules: LineRules,
+          edges: dict[str, np.ndarray] | None = None) -> Built:
+    """The lines of `plan` on the ribbon `rb`, whose rows are at stations `s`. `edges`: per side, the stations with a broken
+    edge line."""
     s, limit = np.asarray(s, float), np.asarray(limit_kmh, float)
-    surf, paint, records = lane_marks._Surface(rb, s), lane_marks.Paint(), []
+    surf, middles, sides, records = lane_marks._Surface(rb, s), lane_marks.Paint(), lane_marks.Paint(), []
     middle = (surf.off[:, -1] + surf.off[:, 0]) / 2
     metres = dict.fromkeys(NAMES[1:], 0.0)
 
-    def line(t0: float, t1: float, side: float) -> None:
+    def line(t0: float, t1: float, side: float, at=middle, width_m: float = rules.width_m, paint=middles) -> None:
         ts = np.unique(np.concatenate([[t0, t1], s[(s > t0) & (s < t1)]]))
-        o = np.interp(ts, s, middle) + side
+        o = np.interp(ts, s, at) + side
         k = np.arange(len(ts) - 1) * 2
-        paint.put(np.stack([surf.at(ts, o + rules.width_m / 2), surf.at(ts, o - rules.width_m / 2)], axis=1).reshape(-1, 3),
+        paint.put(np.stack([surf.at(ts, o + width_m / 2), surf.at(ts, o - width_m / 2)], axis=1).reshape(-1, 3),
                   np.concatenate([np.column_stack([k, k + 1, k + 3]), np.column_stack([k, k + 3, k + 2])]))
 
-    def dashes(a: float, b: float, pattern: tuple[float, float], side: float = 0.0) -> None:
+    def dashes(a: float, b: float, pattern: tuple[float, float], side: float = 0.0, *where) -> None:
         mark, gap = pattern
         for t in np.arange(np.ceil(a / (mark + gap)) * (mark + gap), b - mark / 2, mark + gap):
-            line(float(t), float(min(t + mark, b)), side)
+            line(float(t), float(min(t + mark, b)), side, *where)
 
     for i, j, k in _runs(np.asarray(kind)):
         a, b = float(s[i]), float(s[min(j, len(s) - 1)])
@@ -159,7 +169,15 @@ def build(kind: np.ndarray, limit_kmh, rb, s, frame: LocalFrame, rules: LineRule
                 line(a, b, side) if solid else dashes(a, b, rules.warning[fast], side)
         metres[NAMES[k]] += b - a
         records.append({"from_m": round(a, 1), "to_m": round(b, 1), "kind": NAMES[k]})
-    return Built(paint.meshes(frame, MESH_NAME), {k: round(v) for k, v in metres.items() if v}, records)
+    # The ribbon's first column is on the right of the stations' way, its last on the left.
+    for side, column, inward in (("L", -1, -1.0), ("R", 0, 1.0)):
+        for i, j, _ in _runs(np.asarray((edges or {}).get(side, np.zeros(len(s), bool))).astype(np.int8)):
+            a, b = float(s[i]), float(s[min(j, len(s) - 1)])
+            dashes(a, b, rules.edge, inward * EDGE_INSET_M, surf.off[:, column], rules.edge_width_m, sides)
+            records.append({"from_m": round(a, 1), "to_m": round(b, 1), "kind": "broken_edge", "side": side})
+            metres["broken_edge"] = metres.get("broken_edge", 0.0) + b - a
+    return Built(middles.meshes(frame, MESH_NAME, material=material(rules))
+                 + sides.meshes(frame, EDGE_MESH_NAME), {k: round(v) for k, v in metres.items() if v}, records)
 
 
 def major(classes: Sequence[str]) -> np.ndarray:

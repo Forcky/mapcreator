@@ -86,9 +86,9 @@ EXIT_WAIT_S = 30.0
 # How often the worker looks up from its build process to check the time limit.
 POLL_S = 0.5
 # What this worker builds beyond a plain road with two ends, told to the web app with each claim: it offers a circuit,
-# spectators, speed humps, lighter trees or several joined roads, and hands such a job out, only to a worker that names
-# it. A web app from before this ignores it.
-BUILDS = ("circuit", "spectators", "speed_humps", "lighter_trees", "joined")
+# spectators, speed humps, lighter trees, several joined roads or a map for BeamNG.drive, and hands such a job out, only to a
+# worker that names it. A web app from before this ignores it.
+BUILDS = ("circuit", "spectators", "speed_humps", "lighter_trees", "joined", "beamng")
 # A build process whose worker process has gone ends itself with this code.
 ORPHANED_EXIT_CODE = 71
 
@@ -127,20 +127,22 @@ def run_pipeline(job: Job, work_root: Path,
     settings (`mapcreator.config`); only the work folder is per job.
     """
     from mapcreator import config
-    from mapcreator.cli.main import STAGES
-    from mapcreator.pipeline import track_stage
+    from mapcreator.cli.main import BEAMNG, stages_for
+    from mapcreator.pipeline import STAGE_NAMES, track_stage
     from mapcreator.pipeline.runner import run_stages
     from mapcreator.pipeline.workdir import WorkDir
 
     settings = replace(config.load(), work_dir=work_root)
     def started(name: str) -> None:
         log.info("stage %s", name)
-        on_stage(name)
+        if name in STAGE_NAMES:  # the web app knows no others: a BeamNG.drive map is made while it says the last of them
+            on_stage(name)
 
     if job.joined:
         return _run_network(job, settings, started)
     work = WorkDir.for_job(work_root, job)
-    results = run_stages(STAGES, list(STAGES), job, settings, work, on_stage=started)
+    stages = stages_for(job)
+    results = run_stages(stages, list(stages), job, settings, work, on_stage=started)
     track = results["track"]
     summary = {
         "title": track["title"],
@@ -152,6 +154,9 @@ def run_pipeline(job: Job, work_root: Path,
     if results.get("validate", {}).get("tight_bend"):
         summary["tight_bend"] = results["validate"]["tight_bend"]
     summary["build"] = buildinfo.version()  # which code made it: the web app reuses only a current build
+    if job.beamng:
+        summary |= {"game": BEAMNG, "season": job.season, "zip_mb": results[BEAMNG]["zip_mb"]}
+        return BuildOutput(work.root / results[BEAMNG]["zip"], summary)
     return BuildOutput(work.root / track_stage.STAGE / f"{job.track_id}.zip", summary)
 
 
