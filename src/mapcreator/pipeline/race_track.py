@@ -310,7 +310,7 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
     service = asked("service roads", osm_roads.service_ways_for_bbox, {"elements": []})
     walked = asked("footpaths", osm_roads.railways_and_paths_for_bbox, {"elements": []})
     line = shapely.LineString(route.xy)
-    ways = _ways_near(route, (*tracks, service), facts, to_xy)
+    ways = _ways_near(route, (*tracks, service, _drawn(way)), facts, to_xy)
     near: dict[str, list] = {"barriers": [], "areas": [], "buildings": []}
     for r in found:
         xy = r["xy"]
@@ -337,6 +337,15 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
     return {"race_track": {"way": way, "name": name, **{r: roles.count(r) for r in sorted(set(roles))},
                            **{k: len(v) for k, v in near.items()}, "paths": len(footpaths), "footbridges": len(paths),
                            "facts": sorted(facts), **({"unavailable": unavailable} if unavailable else {})}}
+
+
+def _drawn(way: int) -> dict:
+    """The roads that come with the venue (`venues.beside`), Overpass-shaped: a pit lane OpenStreetMap hasn't got. A
+    circuit on public roads has them among its roads already (`as_raceways`)."""
+    drawn = venues.beside(way)
+    return {"elements": [*({"type": "node", "id": i, "lon": lon, "lat": lat} for w in drawn for i, lon, lat in w["nodes"]),
+                         *({"type": "way", "id": w["way"], "nodes": [n[0] for n in w["nodes"]],
+                            "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in drawn)]}
 
 
 def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy) -> list[dict]:

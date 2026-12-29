@@ -454,10 +454,15 @@
     renderTracks();
   }
 
+  // Small letters without their accents, so that "taupo" finds Taupō.
+  function plain(text) {
+    return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
   function renderTracks() {
-    const words = el.trackSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = plain(el.trackSearch.value).split(/\s+/).filter(Boolean);
     const found = state.tracks.filter((t) => {
-      const text = [t.name, t.place, t.state, t.climb ? "hillclimb" : t.kart ? "kart track" : "", ...t.also].join(" ").toLowerCase();
+      const text = plain([t.name, t.place, t.state, t.climb ? "hillclimb" : t.kart ? "kart track" : "", ...t.also].join(" "));
       return words.every((word) => text.includes(word));
     });
     el.trackList.replaceChildren(...found.map((track) => listItem(track.name,
@@ -495,7 +500,10 @@
   }
 
   function showAllTracks() {
-    if (state.map) state.map.fitBounds(AUSTRALIA, { padding: 16 });
+    if (!state.map) return;
+    const all = new maplibregl.LngLatBounds();
+    for (const track of state.tracks) all.extend([track.waypoints[0].lon, track.waypoints[0].lat]);
+    state.map.fitBounds(all.isEmpty() ? AUSTRALIA : all, { padding: 32 });
   }
 
   function showTrack() {

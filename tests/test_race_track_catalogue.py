@@ -1,6 +1,7 @@
 """The race tracks the map page offers by name (`providers.venues.catalogue`) and the laps kept for them."""
 
 import re
+from importlib import import_module
 from pathlib import Path
 
 import numpy as np
@@ -10,9 +11,9 @@ from fastapi.testclient import TestClient
 
 from mapcreator.job import MAX_WAYPOINTS, Job, Waypoint
 from mapcreator.providers import venues
-from mapcreator.providers.venues.catalogue import TRACKS
+from mapcreator.providers.venues.catalogue import AUSTRALIA, EVERY, TRACKS
 from mapcreator.providers.venues.laps import LAPS
-from mapcreator.regions import job_region
+from mapcreator.regions import COUNTRIES, job_region
 from mapcreator.service.api import create_app
 from mapcreator.service.routing import CatalogueRouter, NoRoute
 from mapcreator.service.settings import ServiceSettings
@@ -38,13 +39,13 @@ def metres(track, points):
 
 
 def test_every_track_has_a_lap_and_every_lap_a_track():
-    keys = [t.key for t in TRACKS]
+    keys = [t.key for t in EVERY]
     assert len(set(keys)) == len(keys) and set(keys) == set(LAPS)
     assert all(re.fullmatch(r"[a-z0-9-]{1,40}", k) for k in keys)  # as app.js reads an address
-    assert len({t.name for t in TRACKS}) == len(TRACKS)
+    assert len({t.name for t in EVERY}) == len(EVERY)
 
 
-@pytest.mark.parametrize("track", TRACKS, ids=lambda t: t.key)
+@pytest.mark.parametrize("track", EVERY, ids=lambda t: t.key)
 def test_a_tracks_points_are_a_job_on_its_own_lap(track):
     """Points that no longer lie on the kept lap mean the script wasn't run after they changed."""
     Job(track_id="t", waypoints=track.waypoints, circuit=not track.climb, layouts="forward")
@@ -58,6 +59,21 @@ def test_a_tracks_points_are_a_job_on_its_own_lap(track):
     assert at == sorted(at)  # in the order it's driven
 
 
+@pytest.mark.parametrize("track", EVERY, ids=lambda t: t.key)
+def test_a_track_says_which_country_it_is_in(track):
+    region = job_region(track.waypoints)
+    if track.country == AUSTRALIA:
+        assert region.key.startswith(("au", "tas"))
+    else:
+        assert region is getattr(import_module(f"mapcreator.regions.{track.country}"), track.country.upper())
+
+
+def test_only_tracks_in_countries_that_are_open_are_offered():
+    assert {t.country for t in TRACKS} <= {AUSTRALIA, *(c for c, is_open in COUNTRIES.items() if is_open)}
+    assert "hampton-downs" in {t.key for t in TRACKS}
+    assert all(t.offered or t not in TRACKS for t in EVERY)
+
+
 def test_a_hillclimb_is_listed_and_answered_as_a_road_with_two_ends():
     climbs = [t for t in TRACKS if t.climb]
     assert climbs and all(t.listed()["climb"] and "Hillclimb" in t.name for t in climbs)
@@ -67,7 +83,7 @@ def test_a_hillclimb_is_listed_and_answered_as_a_road_with_two_ends():
     assert roads.asked == 0
 
 
-@pytest.mark.parametrize("track", TRACKS, ids=lambda t: t.key)
+@pytest.mark.parametrize("track", EVERY, ids=lambda t: t.key)
 def test_a_lap_goes_the_way_its_start_line_is_crossed(track):
     """A venue's start line is given driver's left first, so it says which way the track is raced."""
     lap = metres(track, track.preview["coordinates"])

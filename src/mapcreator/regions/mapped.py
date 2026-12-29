@@ -121,7 +121,8 @@ def region(country: Country) -> regions.Region:
             mapped_trees=r._osm_trees(epsg),
             power=r._osm_power(epsg), power_attribution=OSM_POWER, traced_lights=r._osm_street_lights(epsg),
             vegetation=lambda xy, reach_m, settings: _vegetation(country, xy, settings),
-            grass=lambda xy, reach_m, settings, elevation=None: _grass(country, xy, settings, elevation),
+            grass=lambda xy, reach_m, settings, elevation=None, race=False, along=None: _grass(
+                country, xy, settings, elevation),
             farms=lambda xy, reach_m, settings: _farms(country, xy, reach_m, settings),
             waterways=r._osm_waterways(epsg, australian=False), waterways_attribution=OSM_WATER,
             landmarks=lambda bbox, settings: r._osm_landmarks(bbox, settings, epsg),
