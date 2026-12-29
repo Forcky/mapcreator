@@ -36,9 +36,13 @@ const placeNames = (() => {
 
   let offered = SETS.slice(0, 1); // those for the places the service builds in (`offer`)
 
+  // Letters that are no plain letter with an accent, as people without them on the keyboard type them.
+  const LETTERS = { ø: "o", æ: "ae", œ: "oe", ß: "ss", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i", ς: "σ" };
+
   // The same rule as `words` in the script that writes the files.
   function words(text) {
-    return text.normalize("NFKD").replace(/[\u0300-\u036f'’‘`]/g, "").toLowerCase().match(/[a-z0-9]+/g) || [];
+    return text.normalize("NFKD").replace(/[\u0300-\u036f'’‘`]/g, "").toLowerCase()
+      .replace(/[øæœßłđðþıς]/g, (letter) => LETTERS[letter]).match(/[a-z0-9α-ω]+/g) || [];
   }
 
   function meet(a, b) {

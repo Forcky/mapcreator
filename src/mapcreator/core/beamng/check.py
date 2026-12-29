@@ -12,7 +12,8 @@ from PIL import Image
 
 from mapcreator.core.beamng import billboards, dds, formats, freeroam, races, rally, street_names, timed_runs, traffic_lights, water
 
-SPARE_IS_FINE = ("ATTRIBUTION.txt", "centreline.geojson", "side_roads.geojson")  # the data's licences ask for these
+NOTES = "ATTRIBUTION.txt"
+SPARE_IS_FINE = (NOTES, "centreline.geojson", "side_roads.geojson", "combined_data.geojson", "power.geojson")  # the data's licences ask for these
 PICTURE = re.compile(rf"\.({'|'.join(dds.KINDS)})\.png$")  # what a material calls a picture. Its file is the `.dds` of that name, but for the ground's
 USED_MATERIAL = re.compile(r'<instance_material symbol="[^"]*" target="#([^"]+)"')
 
@@ -146,6 +147,9 @@ def problems(root: Path) -> list[str]:
     found += rally.problems(missions, root.name)
     found += races.problems(missions, root.name, [o["nodes"] for o in everything if o["class"] == "DecalRoad"])
 
+    if (root / NOTES).exists():
+        found += [f"{NOTES} tells of {n}, which isn't there" for n in
+                  re.findall(r"^(\S+\.(?:geo)?json) holds", (root / NOTES).read_text(encoding="utf-8"), re.MULTILINE) if not (root / n).is_file()]
     known = ("info.json", "art/forest/managedItemData.json", *SPARE_IS_FINE)
     for path in sorted(root.rglob("*")):
         local = path.relative_to(root).as_posix()

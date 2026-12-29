@@ -1,9 +1,12 @@
 """The shared textures and trees kept between builds (`pipeline.drawn_once`)."""
 
 import dataclasses
+import io
 import logging
 import os
+import re
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -117,6 +120,16 @@ def test_a_kept_tree_is_the_model_itself(settings, name, own):
         got = drawn_once.tree(settings, name)
         assert (got.name, got.box, got.trunk_radius) == (name, tuple(model.box), treefx.trunk_radius(model))
         assert got.data == want
+
+
+def test_the_north_s_trees_are_lighter_and_kept_apart(settings):
+    def brightness(tree):
+        with zipfile.ZipFile(io.BytesIO(tree.data)) as z:
+            return re.search(r"BRIGHTNESS=(\S+)", z.read("tree.ini").decode()).group(1)
+
+    for _ in range(2):  # drawn, then read back
+        assert [brightness(drawn_once.tree(settings, "pine", north)) for north in (False, True)] == ["0.6", "0.9"]
+    assert drawn_once.tree(settings, "euc_wet", True) == drawn_once.tree(settings, "euc_wet")
 
 
 def test_a_tracks_textures_drawn_together_are_as_drawn_one_by_one(settings, tmp_path, monkeypatch):
