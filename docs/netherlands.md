@@ -2,7 +2,7 @@
 
 For now a road there is built from a job file only, as in Britain (`docs/britain.md`, which says how a country is filled in and what offering one takes). `regions/netherlands.py` is most of it. They drive on the right, which `core/keep_right.py` explains.
 
-Twenty roads were built, and pass every check, none driven in the game yet. Eleven are chosen ones: the hills of South Limburg (the Cauberg, Keutenberg, Camerig and Eyserbosweg), the Posbank and Schelmseweg by Arnhem, dikes along the Lek and the Waal, the Houtribdijk between two lakes, the storm barrier of the Oosterschelde, and the Zeeweg to Bloemendaal's beach. Nine are lanes, streets and main roads picked at random. With nothing else running, the quickest took half a minute and a town with roundabouts a little over two. They took up to 1.6 GB of memory. The Houtribdijk, with water on both sides to the horizon, took 3.1.
+Twenty roads were built, and pass every check, none driven in the game yet. Eleven are chosen ones: the hills of South Limburg (the Cauberg, Keutenberg, Camerig and Eyserbosweg), the Posbank and Schelmseweg by Arnhem, dikes along the Lek and the Waal, the Houtribdijk between two lakes, the storm barrier of the Oosterschelde, and the Zeeweg to Bloemendaal's beach. Nine are lanes, streets and main roads picked at random. With nothing else running, the quickest took half a minute and a town with roundabouts a little over two. They took up to 1.6 GB of memory.
 
 ## Heights
 

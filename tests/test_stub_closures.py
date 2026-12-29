@@ -290,6 +290,19 @@ def test_top_surface_gives_the_highest_ground_under_each_point():
     assert np.isnan(stub_closures.TopSurface(meshes, FRAME, [(50, 50, 60, 60)])(2.0, 5.0))
 
 
+def test_a_lake_s_wide_triangles_are_only_looked_into_where_they_re_asked_about():
+    # The Houtribdijk, between two lakes (Dec 2026): each block of 100 m along it took in every 2 m of triangles 5 km long, and the
+    # replay cameras took 2 GB of memory.
+    corners = FRAME.to_ac(np.array([-3000.0, 3000.0, 0.0]) + FRAME.e0, np.array([-3000.0, -3000.0, 3000.0]) + FRAME.n0, np.full(3, 2.0))
+    lake = Mesh("1GRASS_T000", "grass", corners.astype(np.float32), np.zeros((3, 3), np.float32), np.zeros((3, 2), np.float32),
+                np.array([[0, 1, 2]]))
+    area = (FRAME.e0, FRAME.n0, FRAME.e0 + 100.0, FRAME.n0 + 100.0)
+    every, some = (stub_closures.TopSurface([lake], FRAME, [area], only_inside=only) for only in (False, True))
+    assert len(every._of) > 9_000_000 / stub_closures.TopSurface.CELL_M ** 2 and len(some._of) < 3000
+    at = np.random.default_rng(1).uniform(0.0, 100.0, (2, 200)) + [[FRAME.e0], [FRAME.n0]]
+    assert np.array_equal(every(*at), some(*at)) and some(*at) == pytest.approx(2.0)
+
+
 def test_props_stand_on_the_ground_given():
     _, p = placed([junction(300.0, 90.0)])
     y = np.concatenate([m.positions[:, 1] for m in p.meshes if m.name.startswith("CLOSURE_")])

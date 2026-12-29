@@ -104,10 +104,15 @@ class Road:
 
 # ----- words -----
 
+# Letters that are no plain letter with an accent, as people without them on the keyboard type them.
+LETTERS = str.maketrans({"ø": "o", "æ": "ae", "œ": "oe", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i", "ς": "σ"})
+
+
 def words(name: str) -> list[str]:
-    """A name's words as they're looked up: lower case, no accents or apostrophes. `names.js` has the same rule."""
+    """A name's words as they're looked up: lower case, no accents or apostrophes, Greek ones too. `names.js` has the same
+    rule."""
     plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
-    return re.findall(r"[a-z0-9]+", re.sub(r"['’‘`]", "", plain).lower())
+    return re.findall(r"[a-z0-9α-ω]+", re.sub(r"['’‘`]", "", plain).lower().translate(LETTERS))
 
 
 def road_keys(names: collections.Counter) -> dict[str, list[str]]:
@@ -445,6 +450,15 @@ def _coords(way) -> np.ndarray:
     return np.array([(n.lon, n.lat) for n in way.nodes if n.location.valid()], dtype=float).reshape(-1, 2)
 
 
+def all_names(tags) -> list[str]:
+    """What a road is found by: its name, its other one (`alt_name`), and the English one where its name is in Greek
+    letters, as in Cyprus."""
+    name = tags["name"]
+    english = "" if re.search("[a-z]", "".join(words(name))) else tags.get("name:en", "")
+    names = f"{name};{tags.get('alt_name', '')};{english}".split(";")
+    return [n for n in dict.fromkeys(n.strip() for n in names) if words(n)]
+
+
 def _roads_and_places(path: str) -> tuple[list, list, list]:
     """The named roads, the places, and the main roads by their numbers."""
     import osmium
@@ -465,8 +479,7 @@ def _roads_and_places(path: str) -> tuple[list, list, list]:
             if len(points) > 1:
                 numbered.extend((n, t["highway"], points) for n in number.split(";") if re.fullmatch(NUMBER, n))
             if len(points) > 1 and name:
-                both = dict.fromkeys(n.strip() for n in f"{name};{t.get('alt_name', '')}".split(";"))
-                roads.extend((n, t["highway"], points) for n in both if words(n))
+                roads.extend((n, t["highway"], points) for n in all_names(t))
     return roads, places, numbered
 
 
