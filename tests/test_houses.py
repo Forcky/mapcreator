@@ -119,7 +119,8 @@ def test_every_wall_is_its_own_and_repeats(look):
     a, b = np.asarray(image, float), np.asarray(plain, float)
     assert a.shape == b.shape == (facades.SIZE, facades.SIZE, 3)
     changed = np.abs(a - b).max(axis=2) > 30
-    assert 0.05 < changed.mean() < 0.35 and not changed[:, :10].any() and not changed[:, -10:].any()
+    edge = 7 if look == "half_timbered" else 10  # a brace, which leans less beside a window, starts at the post there
+    assert 0.05 < changed.mean() < 0.35 and not changed[:, :edge].any() and not changed[:, -edge:].any()
     assert np.abs(b[:, 0] - b[:, -1]).mean() <= np.abs(np.diff(b, axis=1)).mean(axis=(0, 2)).max() * 1.2  # a joint
 
 

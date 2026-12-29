@@ -78,7 +78,7 @@ def test_a_narrow_norwegian_road_keeps_its_broken_edges_when_the_stages_read_it(
     paved, = section.run_sections([{**tags, "surface": "sett"}], [500.0])
     assert paved.lines == NONE
     sec = {"half_left": np.ones(3), "own_lines": np.full(3, usual_roads.KINDS.index(BROKEN))}
-    assert mesh_stage._no_edges(sec).all()
+    assert mesh_stage._no_edges(sec, NORWAY).all()
 
 
 def _ribbon(n, half):

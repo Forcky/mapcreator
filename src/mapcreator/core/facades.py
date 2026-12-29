@@ -16,7 +16,7 @@ Roof textures are ROOF_TILE_M square, with the fall down the image: a sheet's ri
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from mapcreator.core import garage_doors, houses
 from mapcreator.core.textures import masonry, tileable_noise
@@ -116,7 +116,28 @@ def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0, window: bool
 WALLS = {"brick_orange": ((164, 92, 62), (188, 176, 158)), "brick_brown": ((122, 78, 60), (160, 148, 132)),
          "stone_buff": "stone_buff", "stone_grey": "stone_grey", "harling": ((226, 223, 214), 0.05),
          "pebbledash": ((176, 166, 148), 0.16), "render_cream": ((228, 208, 168), 0.05), "timber_dark": ((112, 78, 52), 0.1),
-         "timber_white": ((232, 230, 222), 0.03), "timber_red": ((136, 42, 34), 0.05), "timber_ochre": ((208, 164, 88), 0.04)}
+         "timber_white": ((232, 230, 222), 0.03), "timber_red": ((136, 42, 34), 0.05), "timber_ochre": ((208, 164, 88), 0.04),
+         "half_timbered": ((230, 224, 208), 0.05)}
+BEAMS = (74, 50, 36)  # a timber frame's
+
+
+def _frame(img: np.ndarray, bay_m: float, storey_m: float, window: bool) -> None:
+    """A timber frame's beams over the plaster between them: a post at each end of the bay, two by the window (or one in the
+    middle), a rail at its foot and its head, and a brace either side."""
+    beams = Image.new("L", (SIZE, SIZE))
+    draw = ImageDraw.Draw(beams)
+    x, y = (lambda m: m / bay_m * SIZE), (lambda m: SIZE - m / storey_m * SIZE)
+    sill, head, half = 0.76, 2.14, 0.72
+    inner = (bay_m / 2 - half, bay_m / 2 + half) if window else (bay_m / 2,)
+    for at, thick in ((0.0, 0.2), (bay_m, 0.2), *((p, 0.15) for p in inner)):
+        draw.rectangle((x(at - thick / 2), 0, x(at + thick / 2), SIZE), 255)
+    for at in (0.0, sill, head, storey_m):
+        draw.rectangle((0, y(at + 0.09), SIZE, y(at - 0.09)), 255)
+    for foot, top in ((0.05, inner[0]), (bay_m - 0.05, inner[-1])):
+        draw.line((x(foot), y(0.05), x(top), y(head)), 255, int(x(0.15)))
+    grain = 0.9 + 0.2 * tileable_noise(SIZE, 0.6, 69)
+    on = np.asarray(beams) > 127
+    img[on] = np.asarray(BEAMS, float) * grain[on][:, None]
 
 
 def wall(look: str, bay_m: float, storey_m: float, window: bool = True) -> Image.Image:
@@ -131,6 +152,8 @@ def wall(look: str, bay_m: float, storey_m: float, window: bool = True) -> Image
         img, lintel = _canvas(what[0], what[1], 67), None
         if look.startswith("timber"):  # boards: painted, or browned by the sun
             img *= (0.8 + 0.2 * ((np.arange(SIZE)[:, None] % max(4, _px(0.2, storey_m))) / max(4, _px(0.2, storey_m))))[..., None]
+        if look == "half_timbered":
+            _frame(img, bay_m, storey_m, window)
         if look == "pebbledash":
             img *= 1.0 + 0.16 * (tileable_noise(SIZE, 0.1, 68)[..., None] - 0.5)
     if window:

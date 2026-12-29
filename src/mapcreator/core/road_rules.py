@@ -74,6 +74,28 @@ NORWAY, BELGIUM, LUXEMBOURG and SLOVAKIA drive on the right too, and are from th
 - **Curve boards** are yellow on black in Norway (N300). The other three's colours weren't in the texts: red on white, from
   memory.
 - **Street names** are black on white in Norway (Store norske leksikon). The others' white on blue is by eye.
+
+GERMANY drives on the right as well. Its rule books are sold, not published, so its figures are from what quotes them, read 29
+Dec 2026:
+- **Limits:** 50 km/h in towns, 100 outside, none on motorways (europa.eu, "Your Europe").
+- **Lines** (a guide of the Deutscher Verkehrssicherheitsrat): 3 m dashes and 6 m gaps in towns, 4 and 8 outside, 3 and 1.5, 4 and
+  2 before an unbroken line, 12 cm wide. A road of 5.5 m or more has a centre line and two unbroken edge lines (the Federal
+  Highway Research Institute, BASt, report V249). The centre line is unbroken where drivers see less than twice the distance
+  they stop in (its report V282). How long the warning before it is wasn't found: 110 m, as Slovakia's.
+- **Give way:** blocks half a metre square, a quarter of one apart.
+- **Posts** 1 m high and 50 m apart, one tall white reflector on the right and two round ones on the left, beside every
+  classified road out of town.
+- **Curve boards** are red arrows on white, from memory: the law doesn't name the colours.
+
+FRANCE drives on the right too. Its figures are from the State's own instruction on road signs, read 29 Dec 2026: part 7 for
+lines (4 April 2025), part 1 for posts and boards (September 2025):
+- **Limits:** 50 km/h in towns, 80 outside, where 52 departments have signed some of their roads back up to 90.
+- **Lines:** a road of 5.2 m or more has a centre line: 3 m dashes and 10 m gaps (1.5 and 5 in towns here, which it allows), 3 and 1.33
+  for 39 to 234 m before an unbroken line, by speed. That's where drivers see less than 40 to 200 m. Edge lines are broken as well,
+  3 m dashes and 3.5 m gaps, and thicker. They're optional: main roads have them here, from memory.
+- **Give way:** blocks half a metre square, half a metre apart.
+- **Posts** stand on the outside of bends alone, thick and white with a reflecting band. None every so many metres.
+- **Curve boards** are white arrows on blue.
 """
 
 from __future__ import annotations
@@ -122,9 +144,11 @@ class LineRules:
     by_bends: bool = False
     # What the line down the middle is painted in: "" for white, or "yellow".
     colour: str = ""
-    # The broken edge lines of a road too narrow for a centre line (`usual_roads.BROKEN`).
+    # The broken edge lines of a road too narrow for a centre line (`usual_roads.BROKEN`), and whether those beside one are
+    # broken the same way (`usual_roads.EDGED`), not unbroken.
     edge: tuple[float, float] = (3.0, 3.0)
     edge_width_m: float = 0.10
+    edges_broken: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,6 +162,7 @@ class RoadRules:
     both_sides: bool = False  # whether a new limit's sign stands on the right as well
     posts: bool = True  # whether marker posts stand along a road at all
     post_roads: tuple[str, ...] = ()  # the classes of road they stand along; () for every one
+    bollards: bool = False  # whether they stand on the outside of bends alone, thick and with a band round them (`furniture.BOLLARD`)
     mph: bool = False  # whether limits are in miles an hour
     # Limits (as signed) that the sign for the country's own limit stands for, a white disc with a black stripe, unless the
     # map says a road was given that number.
@@ -155,6 +180,7 @@ class RoadRules:
     street_names: tuple[tuple[int, int, int], tuple[int, int, int]] = ((246, 246, 242), (12, 12, 12))  # a plate, its letters
     tactile: str = "tgsi"  # the bumps at a dropped kerb (`textures.tgsi`)
     bus_words: tuple[str, ...] = ("BUS", "STOP")  # on a bus stop's sign; () for a bus and no words
+    street_paints: tuple[tuple[str, tuple[int, int, int]], ...] = ()  # its post and phone boxes (`core.street_items.COLOURS`)
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
     # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
@@ -175,13 +201,15 @@ BRITAIN = RoadRules(posts=False, disc_m=0.6, both_sides=True, mph=True, national
                         solid_m=((49.0, 75.0), (65.0, 95.0), (81.0, 120.0), (97.0, 150.0), (999.0, 175.0)),
                         solid_from_m=6.1, solid_from_kmh=80.0),
                     give_way=GiveWay(0.2, 0.6, 0.3, 2, 0.3, True), signs="british", channels=False, tactile="tgsi_buff",
-                    chevrons_unlined=False)
-CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS)
+                    chevrons_unlined=False, street_paints=(("phone", (172, 34, 38)), ("band", (172, 34, 38))))
+_YELLOW_BOX = (("red", (232, 184, 24)), ("slot", (232, 184, 24)))  # Norway's and Belgium's are red (Wikipedia, "Post box")
+CYPRUS = replace(BRITAIN, mph=False, national_limits=(), usual=usual_roads.CYPRUS, street_paints=_YELLOW_BOX)
 _SIGHT = ((31.0, 40.0), (41.0, 60.0), (51.0, 85.0), (61.0, 115.0), (71.0, 150.0), (81.0, 190.0), (91.0, 230.0), (101.0, 280.0),
           (111.0, 335.0), (121.0, 390.0), (999.0, 450.0))
 _WARNED = tuple((speed, 0.0 if speed < 60.0 else far + 75.0) for speed, far in _SIGHT)  # ten dashes before the unbroken line
 SWITZERLAND = RoadRules(
-    right=True, signs="european", bus_words=(), zebra=(222, 176, 24), street_names=((24, 52, 116), (246, 246, 242)),
+    right=True, signs="european", bus_words=(), street_paints=_YELLOW_BOX, zebra=(222, 176, 24),
+    street_names=((24, 52, 116), (246, 246, 242)),
     tactile="tgsi_grey",
     post_straight_m=50.0, post_left=("post", "reflector_white"),
     post_right=("post", "reflector_twin"), disc_m=0.6, chevron=((15, 15, 15), (250, 250, 250)), australian_signs=False,
@@ -203,7 +231,7 @@ SLOVENIA = replace(
     give_way=GiveWay(0.6, 0.5, 0.5, everywhere=True, triangles=True, lower_only=True))
 _RED_BOARD = ((250, 250, 250), (200, 24, 32))
 NORWAY = replace(
-    SWITZERLAND, usual=usual_roads.NORWAY, zebra=AUSTRALIA.zebra, street_names=((246, 246, 242), (12, 12, 12)),
+    SWITZERLAND, usual=usual_roads.NORWAY, street_paints=(), zebra=AUSTRALIA.zebra, street_names=((246, 246, 242), (12, 12, 12)),
     chevron=((15, 15, 15), (250, 200, 0)), post_height_m=1.1, post_roads=("motorway", "trunk"),
     centre=LineRules(slow_to_kmh=55.0, ordinary=((1.0, 3.0), (3.0, 9.0)), warning=((3.0, 1.0), (9.0, 3.0)),
                      lane=((1.0, 3.0), (3.0, 9.0)), warn_m=_SIGHT, solid_m=_SIGHT, solid_from_m=7.5, solid_from_kmh=60.0,
@@ -218,10 +246,28 @@ BELGIUM = replace(
                      width_m=0.15, apart_m=0.125, one_solid=True, by_bends=True),
     give_way=GiveWay(0.7, 0.5, 0.2, everywhere=True, triangles=True, lower_only=True))
 LUXEMBOURG = replace(
-    BELGIUM, usual=usual_roads.LUXEMBOURG, posts=False,
+    BELGIUM, usual=usual_roads.LUXEMBOURG, posts=False, street_paints=_YELLOW_BOX,
     centre=replace(BELGIUM.centre, ordinary=((3.0, 6.0), (4.0, 8.0)), warning=((3.0, 1.5), (4.0, 2.0)),
                    lane=((3.0, 6.0), (4.0, 8.0)), width_m=0.12, apart_m=0.12))
 SLOVAKIA = replace(
-    BELGIUM, usual=usual_roads.SLOVAKIA, post_height_m=1.05, post_roads=(),
+    BELGIUM, usual=usual_roads.SLOVAKIA, street_paints=_YELLOW_BOX, post_height_m=1.05, post_roads=(),
     centre=replace(LUXEMBOURG.centre, solid_from_m=6.0, edge=(1.5, 1.5), edge_width_m=0.12),
     give_way=GiveWay(0.5, 0.6, 0.25, everywhere=True, triangles=True, lower_only=True))
+_GERMAN_SIGHT = ((41.0, 40.0), (51.0, 60.0), (61.0, 90.0), (71.0, 125.0), (81.0, 170.0), (91.0, 225.0), (999.0, 280.0))
+GERMANY = replace(
+    SLOVAKIA, usual=usual_roads.GERMANY, post_height_m=1.0, post_left=SWITZERLAND.post_left, post_right=SWITZERLAND.post_right,
+    post_roads=("motorway", "trunk", "primary", "secondary", "tertiary"),
+    centre=replace(LUXEMBOURG.centre, warn_m=tuple((v, 0.0 if v < 60.0 else far + 110.0) for v, far in _GERMAN_SIGHT),
+                   solid_m=_GERMAN_SIGHT),
+    give_way=GiveWay(0.5, 0.5, 0.25, everywhere=True, lower_only=True))
+_FRENCH_SIGHT = ((41.0, 40.0), (51.0, 60.0), (61.0, 90.0), (71.0, 120.0), (81.0, 160.0), (999.0, 200.0))
+_FRENCH_DASHES = (39.0, 78.0, 117.0, 156.0, 195.0, 234.0)  # how long the dashes before an unbroken line go on
+FRANCE = replace(
+    GERMANY, usual=usual_roads.FRANCE, chevron=((20, 72, 160), (250, 250, 250)), post_height_m=1.3, bollards=True,
+    post_left=("white", "reflector_white"), post_right=("white", "reflector_white"),
+    centre=replace(GERMANY.centre, slow_to_kmh=55.0, ordinary=((1.5, 5.0), (3.0, 10.0)), warning=((3.0, 1.33), (3.0, 1.33)),
+                   lane=((1.5, 5.0), (3.0, 10.0)), solid_m=_FRENCH_SIGHT,
+                   warn_m=tuple((v, 0.0 if v < 60.0 else far + dashes)
+                                for (v, far), dashes in zip(_FRENCH_SIGHT, _FRENCH_DASHES)),
+                   solid_from_m=5.2, edge=(3.0, 3.5), edge_width_m=0.15, edges_broken=True),
+    give_way=GiveWay(0.5, 0.5, 0.5, everywhere=True, lower_only=True))

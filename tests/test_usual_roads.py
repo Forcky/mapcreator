@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from mapcreator.core import section, usual_roads
-from mapcreator.core.road_rules import AUSTRALIA, BRITAIN
-from mapcreator.core.usual_roads import CENTRE, EDGED, LINES, NONE, WIDTH
+from mapcreator.core.road_rules import AUSTRALIA, BRITAIN, FRANCE, GERMANY
+from mapcreator.core.usual_roads import BROKEN, CENTRE, EDGED, LINES, NONE, WIDTH
 from mapcreator.pipeline import mesh_stage
 
 UK = usual_roads.BRITAIN
@@ -74,10 +74,13 @@ def codes(*lines):
 
 
 def test_edge_lines_are_painted_where_the_country_has_them():
-    sec = {"half_left": np.ones(4), "own_lines": codes("", NONE, CENTRE, EDGED)}
-    assert mesh_stage._no_edges(sec).tolist() == [False, True, True, False]
-    assert mesh_stage._no_edges(sec | {"bare": np.array([True, False, False, False])}).tolist() == [True, True, True, False]
-    assert not mesh_stage._no_edges({"half_left": np.ones(4)}).any()
+    sec = {"half_left": np.ones(5), "own_lines": codes("", NONE, CENTRE, EDGED, BROKEN)}
+    assert mesh_stage._no_edges(sec, BRITAIN).tolist() == [False, True, True, False, True]
+    assert mesh_stage._no_edges(sec | {"bare": np.arange(5) == 0}, BRITAIN).tolist() == [True, True, True, False, True]
+    assert not mesh_stage._no_edges({"half_left": np.ones(4)}, AUSTRALIA).any()
+    # France's are broken lines, which `core.centre_lines` paints, so the road's texture has none.
+    assert mesh_stage._no_edges(sec, FRANCE).tolist() == [False, True, True, True, True]
+    assert EDGED in mesh_stage._broken_edges(FRANCE) and mesh_stage._broken_edges(GERMANY) == (BROKEN,)
 
 
 def test_no_curve_markers_on_a_lane_with_no_lines():
@@ -92,3 +95,10 @@ def test_limits_in_either_unit():
     assert usual_roads.limit_kmh({"maxspeed": "national"}) is None is usual_roads.limit_kmh({})
     assert usual_roads.out_of_town({"maxspeed": "50 mph"}) and not usual_roads.out_of_town({"maxspeed": "40 mph"})
 
+
+
+def test_a_60_km_h_road_is_out_of_town_where_it_has_no_lights_or_footpaths():
+    pass_road = {"highway": "primary", "maxspeed": "60", "sidewalk": "no"}
+    assert usual_roads.out_of_town(pass_road)
+    assert not usual_roads.out_of_town(pass_road | {"lit": "yes"}) and not usual_roads.out_of_town(pass_road | {"sidewalk": "right"})
+    assert not usual_roads.out_of_town(pass_road | {"maxspeed": "50"}) and usual_roads.out_of_town(pass_road | {"maxspeed": "70", "lit": "yes"})

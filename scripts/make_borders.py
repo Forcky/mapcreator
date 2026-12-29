@@ -2,8 +2,8 @@
 
     python scripts/make_borders.py NAME=FILE:CODE[+CODE][@LON,LAT,LON,LAT...]...
 
-`FILE`: an extract that holds the whole border; `CODE`: the ISO code of a country in it. A name already in the file is
-replaced, and the others stay. After the `@`, points out at sea: where most of a border is, and outside the extract, its line on
+`FILE`: an extract that holds the whole border; `CODE`: the ISO code of a country in it, or of a state, as DE-BY, whose border
+is kept to 400 m, not 120. A name already in the file is replaced, and the others stay. After the `@`, points out at sea: where most of a border is, and outside the extract, its line on
 land is closed through them, from its last point round to its first. Needs osmium's Python package (`pip install -e ".[osm]"`)."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pyproj import Transformer
 from mapcreator.regions import borders
 from mapcreator.regions.border_lines import LINES
 
-WITHIN_M = 120.0
+WITHIN_M, STATE_WITHIN_M = 120.0, 400.0
 FILE = Path(borders.__file__).with_name("border_lines.py")
 HEAD = '''"""Made by `scripts/make_borders.py`; `regions.borders` reads it. © OpenStreetMap contributors, ODbL 1.0."""
 
@@ -32,8 +32,9 @@ def rings(path: str, codes: list[str], sea: list[tuple[float, float]] = ()) -> l
     """The largest piece of each country's land, without the holes other countries have in it. `sea`: the points its line on
     land is closed through."""
     ways: dict[str, list[int]] = {}
-    for o in osmium.FileProcessor(path, osmium.osm.RELATION).with_filter(osmium.filter.TagFilter(("admin_level", "2"))):
-        code = o.tags.get("ISO3166-1:alpha2", o.tags.get("ISO3166-1"))
+    for o in osmium.FileProcessor(path, osmium.osm.RELATION).with_filter(
+            osmium.filter.TagFilter(("admin_level", "2"), ("admin_level", "4"))):
+        code = o.tags.get("ISO3166-1:alpha2", o.tags.get("ISO3166-1", o.tags.get("ISO3166-2")))
         if o.tags.get("boundary") == "administrative" and code in codes:
             ways[code] = [m.ref for m in o.members if m.type == "w" and m.role in ("outer", "")]
     want = {w for refs in ways.values() for w in refs}
@@ -56,13 +57,16 @@ def rings(path: str, codes: list[str], sea: list[tuple[float, float]] = ()) -> l
     return out
 
 
-def simplified(land: list[shapely.Polygon]) -> list[list[float]]:
+def simplified(land: list[shapely.Polygon], within_m: float = WITHIN_M) -> list[list[float]]:
     zone = 32600 + int((shapely.union_all(land).centroid.x + 180) // 6) + 1
     to, back = (Transformer.from_crs(a, b, always_xy=True) for a, b in ((4326, zone), (zone, 4326)))
     metres = shapely.union_all([shapely.transform(p, lambda c: np.column_stack(to.transform(*c.T))) for p in land])
     whole = shapely.Polygon(max(shapely.get_parts(metres), key=lambda p: p.area).exterior)
-    line = np.array(shapely.simplify(whole, WITHIN_M).exterior.coords)[:-1]
+    line = np.array(shapely.simplify(whole, within_m).exterior.coords)[:-1]
     out = np.column_stack(back.transform(*line.T)).round(4)
+    if not shapely.Polygon(out).is_valid:  # rounded, a narrow place can cross itself
+        pieces = shapely.get_parts(shapely.Polygon(out).buffer(0))
+        out = np.array(max(pieces, key=lambda p: p.area).exterior.coords)[:-1].round(4)
     if not shapely.Polygon(out).is_valid:
         raise ValueError("the simplified border crosses itself")
     return out.tolist()
@@ -80,7 +84,8 @@ def main(args: list[str]) -> None:
         path, codes = source.rsplit(":", 1)
         codes, _, sea = codes.partition("@")
         sea = [tuple(p) for p in np.array(sea.split(","), float).reshape(-1, 2).tolist()] if sea else []
-        points = simplified(rings(path, codes.split("+"), sea))
+        codes = codes.split("+")
+        points = simplified(rings(path, codes, sea), STATE_WITHIN_M if "-" in codes[0] else WITHIN_M)
         found[name] = borders.packed(points)
         print(name, len(points), "points")
     FILE.write_text(written(found), encoding="utf-8")
