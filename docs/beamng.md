@@ -28,7 +28,8 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
-| Fences, wires, bins | The track's own meshes too, but a car drives through them. |
+| Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
+| Power lines, bins | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
@@ -193,6 +194,17 @@ What hangs together is one thing, with what stands within 3 cm of it: a post, it
 taller than 4.2 m or not on the ground, such as a sign on a traffic light's pole, stays as it was. Things made alike share a shape: Macquarie
 Pass has 1,531 of them, of 22 kinds.
 
+### Wire fences
+
+The fences along paddocks (`core/fences.py`) go down the same way (`core/beamng/wire_fences.py`): the posts on both sides of the car are
+laid over, square to the fence, with the four wires between them, and the wires beside slant down to them from the posts still up.
+Each bay takes 12 kJ off a car of 1.5 t, which is our own guess: 0.5 m/s at 60 km/h, and half of what it has below 17 km/h. A
+post at a fence's end that a stay leans on stays up, and so do the bays an opening for a side road was cut through.
+
+Grasstree Hill has 1,900 posts with four wires between each two, too many to be objects of their own. So a fence stands in pieces of 8
+bays, about 40 m, a shape each. Once a car reaches one, the script puts that piece away under the ground and makes its posts and wires
+out of three small shapes, which it can move. When the player's car is reset they're taken away again and the piece comes back.
+
 ## Joined roads
 
 Roads joined in one track ([joined-roads.md](joined-roads.md)) make one level, where they gain most: the game's traffic turns from one
@@ -326,6 +338,10 @@ how the game's own levels do it.
   wide †. `startDir` is the way in, and `markerObjects` names what in the level shows the line. Ours
   is painted as the lanes' lines are, on a thin shape a little over the road (`_two_lines`): a `DecalRoad` shows on a shape only where
   the shape's `decalType` lets it, even with `overObjects`, and ours let none, or the side roads would be drawn over the route's own †.
+- **Objects made while a level runs** †, as the race markers' own script does it: `createObject("TSStatic")`, `shapeName` by `setField`,
+  `useInstanceRenderData`, then `registerObject` and only then `scenetree.MissionGroup:addObject`. `setScale` takes a scale for each axis.
+- **A push** †: `applyClusterVelocityScaleAdd(node, scale, x, y, z)` on a car, with its `getRefNodeId()`. The game's own scripts pass the scale 0 to
+  stand it still, or 1 with a push in m/s, so ours is a push against the way it goes.
 - **Bays** are `parkingSpots` in `city.sites.json`, beside the streets' zones. One over 3 m wide or 8 m long isn't used †.
 - **Races** are under `aiRace`. The game fills the grid by the numbers in its places' names (`Racer Start 1`...), and with
   `smartStartPlace` puts the player last, so there's a place more than the most cars. A gate over 40 m from any road leaves the

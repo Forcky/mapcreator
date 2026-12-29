@@ -12,12 +12,14 @@ itself feels nothing.
   corner (`_over`): the same builder made both.
 
 That the game loads `levels/<name>/mainLevel.lua` and tells it of the level's start and end, of each frame and of each car's
-reset, the functions it calls, and that the game's own quaternions turn clockwise come from reading the game's Lua (version 0.41).
+reset, the functions it calls, and that the game's own quaternions turn clockwise come from reading the game's Lua (version 0.41). So does
+how it makes and scales an object while a level runs, and pushes a car (`core.beamng.wire_fences`).
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -192,10 +194,11 @@ def objects(things: Sequence[Thing], shape: Callable[[int], str]) -> list[dict]:
              "useInstanceRenderData": True} for t in things]
 
 
-def listed(things: Sequence[Thing], kinds: Sequence[Kind]) -> str:
-    """The level's `FILE`, which its script reads."""
+def listed(things: Sequence[Thing], kinds: Sequence[Kind], fences: dict | None = None) -> str:
+    """The level's `FILE`, which its script reads. `fences`: `core.beamng.wire_fences.listed`."""
     return json.dumps({"kinds": [{"high": round(k.high, 2), "halfLong": round(k.low[0], 2), "halfWide": round(k.low[1], 2), "metal": k.metal} for k in kinds],
-                       "things": [{"name": t.name, "kind": t.kind, "normal": formats.rounded(t.normal)} for t in things]}, separators=(",", ":"))
+                       "things": [{"name": t.name, "kind": t.kind, "normal": formats.rounded(t.normal)} for t in things],
+                       **({"fences": fences} if fences else {})}, separators=(",", ":"))
 
 
 def script(level: str) -> str:
@@ -204,10 +207,10 @@ def script(level: str) -> str:
 
 
 def problems(root: Path, objects: Sequence[dict]) -> list[str]:
-    standing, told = {o["name"] for o in objects if o["name"].startswith(f"{GROUP}_")}, {}
+    standing, told = {o["name"] for o in objects if re.match(rf"({GROUP}|fence)_\d+$", o["name"])}, {}
     if (root / FILE).exists():
         told = json.loads((root / FILE).read_text(encoding="utf-8"))
-        names = {t["name"] for t in told["things"]}
+        names = {t["name"] for t in told["things"]} | {f"fence_{k}" for k in range(told.get("fences", {}).get("pieces", 0))}
         found = [f"{FILE} tells of {n}, which isn't there" for n in sorted(names - standing)]
         found += [f"{n} would never fall: {FILE} doesn't tell of it" for n in sorted(standing - names)]
         found += [f"{t['name']} is of a kind that {FILE} doesn't have" for t in told["things"] if not 0 <= t["kind"] < len(told["kinds"])]
@@ -216,8 +219,8 @@ def problems(root: Path, objects: Sequence[dict]) -> list[str]:
 
 
 SCRIPT = """\
--- Made with mapcreator. Guide posts, signs and letterboxes fall over when a car reaches them, and stand up again when the
--- player's car is reset.
+-- Made with mapcreator. Guide posts, signs, letterboxes and paddocks' wire fences fall over when a car reaches them, and stand
+-- up again when the player's car is reset.
 local M = {}
 
 local SQUARE = 20 -- the posts are kept by squares of the map this wide (m)
@@ -228,31 +231,158 @@ local PROPPED = 0.05 -- a post on the ground lies this far off it (radians)
 local STEEPEST = -0.7 -- it doesn't go down further than this slope, or it would hang down a wall
 local PLASTIC = "event:>Destruction>Vehicle>vehicle_part_impact_plastic"
 local METAL = "event:>Destruction>Vehicle>vehicle_part_impact"
+local MOST_PIECES = 60 -- of fences, down at once: about 2.4 km
+local FENCE_TAKES = 16 -- off a car's speed squared (m2/s2), at each bay: 12 kJ from a car of 1.5 t
+local AWAY = 1000 -- a piece of fence is put away this far under the ground (m)
 
 local floor, abs, sqrt, min, max = math.floor, math.abs, math.sqrt, math.min, math.max
 local squares, going, down = {}, {}, {}
 local cars, iterator = {}, {}
+local fences, spans, away = nil, {}, 0 -- what's told of the fences, their bays by squares, and how many pieces are put away
 local sideways = vec3(1, 0, 0)
 
 local function key(i, j) return i * 65536 + j end
 
+-- What's upright, laid over by so much (radians) towards (dx, dy).
+local function laid(dx, dy, over) return quatFromAxisAngle(vec3(-dy, dx, 0), -over) end
+
+-- Where a fence's post has a wire that's so high up it.
+local function on(post, high)
+  local out = high * math.sin(post.over)
+  return post.x + out * post.dx, post.y + out * post.dy, post.z + high * math.cos(post.over)
+end
+
+-- The wires of a bay, from one of its posts to the other.
+local function stretch(bay)
+  for k, id in ipairs(bay.wires or {}) do
+    local obj = scenetree.findObjectById(id)
+    local ax, ay, az = on(bay.a, fences.wires[k])
+    local bx, by, bz = on(bay.b, fences.wires[k])
+    local dx, dy, dz = bx - ax, by - ay, bz - az
+    local flat = sqrt(dx * dx + dy * dy)
+    local long = sqrt(flat * flat + dz * dz)
+    if obj and flat > 0.01 then
+      local q = laid(dx / flat, dy / flat, math.acos(dz / long))
+      obj:setPosRot(ax, ay, az, q.x, q.y, q.z, q.w)
+      obj:setScale(vec3(1, 1, long))
+      obj:updateInstanceRenderData()
+    end
+  end
+end
+
 local function put(post)
-  local obj = scenetree.findObjectById(post.id)
-  if not obj then return end
-  -- the game does the left one of two turns first, and turns clockwise
-  local q = post.stood * quatFromAxisAngle(vec3(-post.dy, post.dx, 0), -post.over)
-  obj:setPosRot(post.x, post.y, post.z, q.x, q.y, q.z, q.w)
-  obj:updateInstanceRenderData()
+  local obj = post.id and scenetree.findObjectById(post.id)
+  if obj then
+    -- the game does the left one of two turns first, and turns clockwise
+    local q = post.stood * laid(post.dx, post.dy, post.over)
+    obj:setPosRot(post.x, post.y, post.z, q.x, q.y, q.z, q.w)
+    obj:updateInstanceRenderData()
+  end
+  for _, bay in ipairs(post.bays or {}) do stretch(bay) end
 end
 
 local function clear()
   squares, going, down, cars = {}, {}, {}, {}
+  fences, spans, away = nil, {}, 0
+end
+
+local function loadFences(told)
+  if not told then return end
+  fences = {wires = told.wires, shapes = told.shapes, wire = told.wire, pieces = {}}
+  local posts = {}
+  for k, p in ipairs(told.posts) do
+    posts[k] = {
+      x = p[1], y = p[2], z = p[3], nx = p[4], ny = p[5], nz = p[6], kind = p[7] + 1, stays = p[7] < 0, piece = p[8] + 1,
+      stood = quat(0, 0, 0, 1), over = 0, dx = 1, dy = 0, bays = {},
+    }
+  end
+  for k = 1, told.pieces do
+    local obj = scenetree.findObject("fence_" .. (k - 1))
+    local at = obj and obj:getPosition()
+    fences.pieces[k] = {id = obj and obj:getID(), x = at and at.x, y = at and at.y, z = at and at.z, posts = {}, bays = {}}
+  end
+  for _, post in ipairs(posts) do
+    if not post.stays then table.insert(fences.pieces[post.piece].posts, post) end
+  end
+  for _, b in ipairs(told.bays) do
+    local a, c = posts[b[1] + 1], posts[b[2] + 1]
+    local dx, dy = c.x - a.x, c.y - a.y
+    local long = sqrt(dx * dx + dy * dy)
+    local bay = {
+      a = a, b = c, piece = b[3] + 1, x = (a.x + c.x) / 2, y = (a.y + c.y) / 2, z = min(a.z, c.z), high = told.wires[#told.wires] + abs(a.z - c.z),
+      ax = dx / long, ay = dy / long, long = long / 2, wide = 0.05,
+    }
+    table.insert(a.bays, bay)
+    table.insert(c.bays, bay)
+    table.insert(fences.pieces[bay.piece].bays, bay)
+    local k = key(floor(bay.x / SQUARE), floor(bay.y / SQUARE))
+    spans[k] = spans[k] or {}
+    table.insert(spans[k], bay)
+  end
+end
+
+local function piecePlaced(piece, z)
+  local obj = scenetree.findObjectById(piece.id)
+  if not obj then return end
+  obj:setPosRot(piece.x, piece.y, z, 0, 0, 0, 1)
+  obj:updateInstanceRenderData()
+end
+
+local function make(shape)
+  local obj = createObject("TSStatic")
+  obj:setField("shapeName", 0, shape)
+  obj:setField("collisionType", 0, "None")
+  obj:setField("decalType", 0, "None")
+  obj.dynamic = true
+  obj.useInstanceRenderData = true
+  obj.canSave = false
+  fences.made = (fences.made or 0) + 1
+  obj:registerObject("fence_made_" .. fences.made)
+  scenetree.MissionGroup:addObject(obj)
+  return obj:getID()
+end
+
+-- A piece of a fence put away, and posts and wires that can move in its place. Whether it's so.
+local function apart(piece)
+  if piece.away then return true end
+  if not piece.id or away >= MOST_PIECES then return false end
+  piece.away, away = true, away + 1
+  piecePlaced(piece, piece.z - AWAY)
+  for _, post in ipairs(piece.posts) do
+    post.id = make(fences.shapes[post.kind])
+    put(post)
+  end
+  for _, bay in ipairs(piece.bays) do
+    bay.wires = {}
+    for k = 1, #fences.wires do bay.wires[k] = make(fences.wire) end
+    stretch(bay)
+  end
+  return true
+end
+
+local function whole(piece)
+  if not piece.away then return end
+  local function gone(id)
+    local obj = id and scenetree.findObjectById(id)
+    if obj then obj:delete() end
+  end
+  for _, post in ipairs(piece.posts) do
+    gone(post.id)
+    post.id = nil
+  end
+  for _, bay in ipairs(piece.bays) do
+    for _, id in ipairs(bay.wires or {}) do gone(id) end
+    bay.wires, bay.fell = nil, false
+  end
+  piece.away = false
+  piecePlaced(piece, piece.z)
 end
 
 local function load()
   clear()
   local told = jsonReadFile("@FILE@")
   if not told then return end
+  loadFences(told.fences)
   for _, t in ipairs(told.things) do
     local obj = scenetree.findObject(t.name)
     if obj then
@@ -276,17 +406,43 @@ local function standUp()
     put(post)
   end
   going, down = {}, {}
+  if fences then
+    for _, piece in ipairs(fences.pieces) do whole(piece) end
+    away = 0
+  end
 end
 
-local function fall(post, vx, vy, speed)
-  post.fell, post.dx, post.dy = true, vx / speed, vy / speed
+local function sound(x, y, z, speed, which)
+  Engine.Audio.playOnce("AudioGui", which, {position = vec3(x, y, z + 0.5), volume = min(0.8, 0.2 + speed * 0.02), pitch = 1})
+end
+
+-- A post goes over towards (dx, dy).
+local function fall(post, dx, dy, speed)
+  post.fell, post.dx, post.dy = true, dx, dy
   local rise = max(STEEPEST, -(post.nx * post.dx + post.ny * post.dy) / post.nz)
   post.last = math.pi / 2 - math.atan(rise) - PROPPED
   post.rate = min(MOST_TURN, max(LEAST_TURN, speed / BUMPER))
   table.insert(going, post)
   table.insert(down, post)
-  Engine.Audio.playOnce("AudioGui", post.metal and METAL or PLASTIC,
-    {position = vec3(post.x, post.y, post.z + 0.5), volume = min(0.8, 0.2 + speed * 0.02), pitch = 1})
+end
+
+-- A bay's posts go over, square to it and the way the car goes, with the wires they hold. The car loses some of its speed.
+local function flatten(bay, veh, vx, vy, speed)
+  bay.fell = true
+  local falls = {}
+  for _, post in ipairs({bay.a, bay.b}) do
+    if not post.stays and not post.fell then
+      local ready = apart(fences.pieces[post.piece])
+      for _, its in ipairs(post.bays) do ready = apart(fences.pieces[its.piece]) and ready end
+      if ready then table.insert(falls, post) end
+    end
+  end
+  if #falls == 0 then return end
+  local side = bay.ay * vx - bay.ax * vy < 0 and -1 or 1
+  for _, post in ipairs(falls) do fall(post, side * bay.ay, -side * bay.ax, speed) end
+  sound(bay.x, bay.y, bay.z, speed, METAL)
+  local off = 1 - sqrt(max(speed * speed - FENCE_TAKES, speed * speed / 4)) / speed
+  veh:applyClusterVelocityScaleAdd(veh:getRefNodeId(), 1, -off * vx, -off * vy, 0) -- a push, in m/s
 end
 
 -- Whether a car, an upright box at (x, y) that faces (fx, fy), has reached a post, a smaller one.
@@ -315,13 +471,20 @@ local function look(id, veh, dt)
   local flat = sqrt(fx * fx + fy * fy)
   if flat < 0.1 then return end
   fx, fy = fx / flat, fy / flat
-  local reach = car.half + car.wide + 2
+  local reach = car.half + car.wide + 3 -- half as long as the longest bay
   for i = floor((x - reach) / SQUARE), floor((x + reach) / SQUARE) do
     for j = floor((y - reach) / SQUARE), floor((y + reach) / SQUARE) do
       for _, post in ipairs(squares[key(i, j)] or {}) do
         if not post.fell and post.z < z + car.high and post.z + post.high > z - car.high
           and meets(post, x, y, fx, fy, car.half, car.wide) then
-          fall(post, vx, vy, speed)
+          fall(post, vx / speed, vy / speed, speed)
+          sound(post.x, post.y, post.z, speed, post.metal and METAL or PLASTIC)
+        end
+      end
+      for _, bay in ipairs(spans[key(i, j)] or {}) do
+        if not bay.fell and bay.z < z + car.high and bay.z + bay.high > z - car.high
+          and meets(bay, x, y, fx, fy, car.half, car.wide) then
+          flatten(bay, veh, vx, vy, speed)
         end
       end
     end
@@ -329,7 +492,7 @@ local function look(id, veh, dt)
 end
 
 local function onUpdate(dtReal, dtSim)
-  if dtSim <= 0 or not next(squares) then return end
+  if dtSim <= 0 or not (next(squares) or next(spans)) then return end
   for id, veh in activeVehiclesIterator(iterator) do look(id, veh, dtSim) end
   for k = #going, 1, -1 do
     local post = going[k]

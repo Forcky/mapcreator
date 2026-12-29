@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -68,6 +68,7 @@ STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"),
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
 LOOSE_PX = 2  # and a post or sign alone: about 450 m away for a guide post
+FENCE_PX = 40  # and 40 m of a wire fence: about 700 m away
 SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
 # The terrain's materials where no grass grows: under the road and all that's paved, under what's loose and a railway's track,
 # under a side road, sealed or not (that's only drawn on the ground, and it's the ground a car feels there), and the bed of any
@@ -396,16 +397,22 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
     return out
 
 
-def _loose(level: Level, fallen: list[loose.Thing], kinds: list[loose.Kind]) -> list[dict]:
-    """The posts and signs that fall over, a shape a kind, and the script that lays them down."""
-    def shape(k: int) -> str:
-        return f"art/shapes/{loose.GROUP}/{loose.GROUP}_{k}.dae"
+def _loose(level: Level, fallen: list[loose.Thing], kinds: list[loose.Kind], fences: wire_fences.Fences | None, lying: Callable) -> list[dict]:
+    """The posts, signs and wire fences that fall over, a shape a kind or a piece, and the script that lays them down. `lying`: a
+    fence's part in its material."""
+    def shape(k: int | str, group: str = loose.GROUP) -> str:
+        return f"art/shapes/{loose.GROUP}/{group}_{k}.dae"
+
+    def of_fence(k: int | str) -> str:
+        return level.path(shape(k, wire_fences.GROUP))
 
     for k, kind in enumerate(kinds):
         level.put(shape(k), formats.dae([(LOOSE_PX, kind.parts)]))
-    level.put(loose.FILE, loose.listed(fallen, kinds))
+    for k, part in (*enumerate(fences.parts), *wire_fences.shapes().items()) if fences else ():
+        level.put(shape(k, wire_fences.GROUP), formats.dae([(LOOSE_PX if isinstance(k, str) else FENCE_PX, lying(part))]))
+    level.put(loose.FILE, loose.listed(fallen, kinds, wire_fences.listed(fences, of_fence) if fences else None))
     level.put(loose.SCRIPT_FILE, loose.script(level.name))
-    return loose.objects(fallen, lambda k: level.path(shape(k)))
+    return loose.objects(fallen, lambda k: level.path(shape(k))) + (wire_fences.objects(fences, of_fence, of_fence) if fences else [])
 
 
 # -- the ground ----------------------------------------------------------------------
@@ -2287,6 +2294,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
         lamps = [lamp for r in roads for lamp in beamng_track.lamps(r.added)]
         solid, bare, small, marks, wide, ponds, falls, rails = [], [], [], [], [], [], [], []
+        strung = {wire_fences.POSTS: [], wire_fences.WIRES: []}
         posts = [p for r in roads for x in (r.scene, r.far, *r.extras) for m in x.meshes
                  if m.name.startswith(POSTS) and len(m.triangles) and (p := left(_part(m, ""), m)) is not None]
         guards = {m.name: guard_rails.face(_part(m, "")) for r in roads for x in (r.scene, r.far) for m in x.meshes
@@ -2313,6 +2321,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                             kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
                 elif f"1WALL_{m.name}" in guards and m.material == guard_rails.MATERIAL:
                     rails.append((_lying(level, s, _part(m, ""), s.materials[m.material], m.name), guards[f"1WALL_{m.name}"]))
+                elif (string := m.name[:len(wire_fences.POSTS)]) in strung:  # both names are as long
+                    strung[string].append(left(_part(m, ""), m))
+                    strung_in = s, s.materials[m.material]
                 elif not m.name.startswith(LEFT_OUT) and (part := left(_part(m, ""), m)) is not None:
                     of_verge = s is r.scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else falls if LOOSE.match(m.name) else small if m.name.startswith(NOT_FELT) or any(s is e for e in r.extras) else solid
@@ -2321,7 +2332,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         roofs = _roofs([(scene, scene.meshes), (far, far.meshes), (beside.scene, beside.scene.meshes)])
     fallen, kinds, rest = loose.things(falls, lambda xy: grid.height(land.top, xy))
     small, posts = small + rest, loose.standing(posts, fallen, kinds)
-    log.info("posts and signs that fall over: %d of %d kinds", len(fallen), len(kinds))
+    fences, *rest = wire_fences.found(*strung.values(), lambda xy: grid.height(land.top, xy))
+    small += [p for part, mesh in zip(rest, strung) if part is not None for p in _lying(level, strung_in[0], part, strung_in[1], mesh)]
+    log.info("posts and signs that fall over: %d of %d kinds, and %d bays of wire fence", len(fallen), len(kinds), len(fences.bays) if fences else 0)
     layers = _under_side_roads(level, land, drivable, first.look)
     if (bays := _bays(roads, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
@@ -2334,8 +2347,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
                   + _statics(level, "rails", [p for seen, _ in rails for p in seen], felt=False, px=SOLID_PX, posts=[face for _, face in rails])
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
-    if fallen:
-        level.objects(loose.GROUP, _loose(level, fallen, kinds))
+    if fallen or fences:
+        level.objects(loose.GROUP, _loose(level, fallen, kinds, fences, lambda part: _lying(level, strung_in[0], part, strung_in[1], wire_fences.POSTS)))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
     level.objects("water", waters)
     level.objects("roads", [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted + on_bridges)
@@ -2395,6 +2408,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
                     "rally_stages": stages, "races": against, "chases": chases, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
+                    "fence_bays": len(fences.bays) if fences else 0,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
 
