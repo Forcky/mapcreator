@@ -791,7 +791,7 @@ def _triangle(w: float, h: float) -> np.ndarray:
 
 def faces_of(look: str = "") -> dict:
     """The faces of a country's signs (`road_rules.RoadRules.signs`): `FACES`, or Europe's or America's."""
-    return american_signs.FACES if look == american_signs.AMERICAN else european_signs.FACES if look else FACES
+    return american_signs.faces(look) if american_signs.is_one(look) else european_signs.FACES if look else FACES
 
 
 def outline(kind: str, look: str = "") -> np.ndarray:
@@ -941,7 +941,7 @@ def atlas(look: str = "", paint=PAINT_WHITE, beacon=None) -> signals.Atlas:
     if european:
         european_signs.draw(big, SCALE)
     elif look:
-        american_signs.draw(big, box)
+        american_signs.draw(big, box, look)
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     return signals.Atlas(img, cells, {})
 
