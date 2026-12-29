@@ -40,6 +40,8 @@ A circuit whose link goes round such an oval names it in its facts' `ovals`, wit
 
 **Ground built up since.** An old lap on public roads may have had earth banked across it after its last race. The venue's `raised_since` give the two ends of each such stretch, and the road goes straight on between them, whatever today's ground does. Longford has two: the town's flood levee of 2007, just after King's Bridge, and today's main road, which crosses the lap on a bank of its own. Its cars took them at about 1 g.
 
+**Heights that aren't the road's.** A survey's ground model leaves out bridges, and sometimes the road over a tunnel with them, or keeps part of a footbridge as ground. Where the builder's own rules for those miss one, the venue's `straight_over` gives the two ends of it in the same way. Dijon's start straight has a hole 4 m deep over its tunnel, and the Nürburgring's a hole of 3 m.
+
 **Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
 
 ### Venues looked at and left out

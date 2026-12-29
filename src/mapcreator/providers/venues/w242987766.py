@@ -22,5 +22,9 @@ FACTS = {
     # OpenStreetMap's name.
     "layouts": [{"way": 242987766, "key": "gp", "name": "Grand Prix", **OSM},
                 {"way": 196639356, "key": "short", "name": "Petit Circuit", **OSM}],
+    # The heights have a hole 4 m deep over the tunnel under the start straight.
+    "straight_over": [{"line": [[4.8998666, 47.3648772], [4.9005559, 47.3653503]],
+                       "source": "IGN's 1 m heights, and OpenStreetMap's tunnel",
+                       "licence": "none needed: a fact", "estimated": False}],
     "other_links": {"built": False, "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
 }
