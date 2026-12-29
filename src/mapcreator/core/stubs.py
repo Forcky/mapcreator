@@ -77,6 +77,8 @@ FLARE_MAX_M = 25.0  # the longest a flare's tangent runs along the road, on the 
 FLARE_MIN_RADIUS_M = 3.5  # and its tightest corner: over the 2.5 m a skirt always reaches past its verge
 FLARE_MAX_TANGENT_M = 40.0  # a corner needing more than this is too skewed to flare: no stub
 FLARE_SAMPLE_M = 1.0  # flare points no further apart than this, as the ribbons' rows are
+FLARE_BACK_M = 0.5  # beside a bend the road's frame is squeezed, and a flare's last point can lie up to this much
+#                     past its end: an open stub's flare leaves that point out (`_straight_to_end`)
 START_EASE_M = 20.0  # the side road's start moves onto the centreline, easing back to its own line over this
 BACK_M = 40.0  # the side road's first direction carried back across the mainline, to find where its edges leave it
 CORNER_WITHIN_M = 40.0  # an edge must leave the mainline's edge within this of where its centreline does
@@ -238,6 +240,13 @@ def _flare_shape_ok(curve: np.ndarray, corner_deg: float) -> bool:
     return bool(turn <= math.radians(180.0 - corner_deg + 35.0))
 
 
+def _straight_to_end(curve: np.ndarray, corner_deg: float) -> np.ndarray:
+    """A flare's points, without the last before its end where that lies just past the end and the flare turns back."""
+    if math.dist(curve[-2], curve[-1]) < FLARE_BACK_M and not _flare_shape_ok(curve, corner_deg):
+        return np.delete(curve, -2, axis=0)
+    return curve
+
+
 OUTLINE_CLOSE_M = 0.05  # a gap this small between a stub's throat and its carriageway is closed in its outline
 
 
@@ -394,6 +403,8 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
                                   np.array([s_end[0], sign_side * o_end[0]]))
         curve = m.to_xy(so[:, 0], sign_side * so[:, 1])
         curve[0], curve[-1] = m.edge(f["row"], side), end
+        if j.get("open"):
+            curve = _straight_to_end(curve, f["angle"])
         f["points"] = np.vstack([curve, [edge_pt(k, f["es"]) for k in range(f["k"] + 1, first + 1)]]) \
             if f["k"] < first else curve
         f["shape_ok"] = _flare_shape_ok(curve, f["angle"])

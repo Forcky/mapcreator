@@ -25,6 +25,7 @@ SAMPLE_M = 2.0  # how close together the points along each road that the country
 BORDER_TOLERANCE_M = 0.1
 JOINT_M = 12.0  # near a joint the road itself is never cut: whole triangles go to one road or the other
 ON_BORDER_M = 0.02
+EDGE_M = 0.002  # ground this far over the road's edge only touches it
 FADE_M = 60.0  # the ground a road moves to meet another's, at most this far from the line between them
 KEEP_M = 1.5  # past the road's edge, ground that isn't moved
 NEAR_GROUND_M = 1.0  # how far a hem hangs under the ground near the roads,
@@ -182,13 +183,25 @@ def paved(pieces: list[Piece], joints: np.ndarray) -> shapely.Geometry:
     return shapely.union_all(shapely.polygons(np.concatenate(corners))) if corners else shapely.Polygon()
 
 
-def under(p: Piece, road: shapely.Geometry) -> np.ndarray:
-    """Which of a ground mesh's triangles lie where the road is. Where one road ends its ground comes right up to it, and
-    the border, which runs along that same line, cuts a sliver a centimetre wide off it, level with the road: a wheel
-    on it was on grass."""
+def under(p: Piece, road: shapely.Geometry) -> tuple[Piece, np.ndarray]:
+    """A ground mesh, and which of its triangles lie where the road is. Where one road ends its ground comes right up to
+    it, and the border, which runs along that same line, cuts a sliver a few centimetres wide off it, level with the
+    road: a wheel on it was on grass. One that reaches out from under the road is cut along the road's edge, so that what
+    lies beside it stays: a hole a few centimetres wide is still a hole."""
     if not p.name.startswith(GROUND) or road.is_empty:
-        return np.zeros(len(p.tri), bool)
-    return shapely.contains_xy(road, *p.centres().T)
+        return p, np.zeros(len(p.tri), bool)
+    faces = shapely.polygons(p.xz[p.tri])
+    inner, outer = shapely.buffer(road, -EDGE_M), shapely.buffer(road, EDGE_M)
+    shapely.prepare(inner)
+    shapely.prepare(outer)
+    across = shapely.intersects(inner, faces) & ~shapely.covers(outer, faces)
+    if across.any():
+        at, tri, y, extra = mesh_core.cut_along(p.xz, p.tri[across], [road], p.pos[:, 1], p.extra, least_m2=EDGE_M ** 2)
+        pos = np.column_stack([at[:, 0], y, at[:, 1]])
+        pos[:len(p.pos)] = p.pos
+        extra[len(p.pos):] = _unit(extra[len(p.pos):])
+        p = replace(p, pos=pos, extra=extra, tri=np.vstack([p.tri[~across], tri]))
+    return p, shapely.contains_xy(road, *p.centres().T)
 
 
 def _unit(extra: np.ndarray) -> np.ndarray:
