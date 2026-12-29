@@ -169,8 +169,8 @@ def _nearest_corner(xy, ctx: Context) -> int | None:
 
 
 def _clear(r: dict, venue: Venue, ctx: Context, taken: list | None = None) -> list[dict]:
-    """The strip less where a pit lane or a link road leaves the edge it lies on, and, for one put there by the rule,
-    where a barrier OSM maps stands on it or right behind it. On a link, `taken` is the strips there are: it's kept off
+    """The strip less where a pit lane or a link road leaves the edge it lies on, or the road is on a bridge, whose kerb and
+    wall stand there, and, for one put there by the rule, where a barrier OSM maps stands on it or right behind it. On a link, `taken` is the strips there are: it's kept off
     them and off the loop."""
     d = _rows(r, ctx)
     mid = r["width_m"] / 2
@@ -180,6 +180,8 @@ def _clear(r: dict, venue: Venue, ctx: Context, taken: list | None = None) -> li
     others += [ctx.road] if taken is not None and ctx.road is not None else []
     near = [g for g in others if shapely.dwithin(g, points, r["width_m"]).any()]
     roads = list(taken or [])
+    if ctx.bridge_kerbs is not None and shapely.dwithin(ctx.bridge_kerbs, points, r["width_m"]).any():
+        roads.append(ctx.bridge_kerbs)
     if near:
         # A patch's outline may run over the road, and a little out of its far side: only what's beside the road counts.
         own = shapely.LineString(ctx.xy).buffer(float(max(ctx.half_left.max(), ctx.half_right.max())))
