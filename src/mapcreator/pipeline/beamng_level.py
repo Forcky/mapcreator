@@ -94,6 +94,7 @@ SIDE_ROADS = {"motorway": (7.4, 1.0), "trunk": (7.0, 1.0), "primary": (7.0, 1.0)
               "tertiary": (6.4, 0.9), "unclassified": (6.0, 0.8), "residential": (7.0, 0.8), "living_street": (5.0, 0.5)}
 NODE_EVERY_M = 12.0
 LEAST_LANE_M = 2.7
+MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
 STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
 # A speed camera: how far its pole stands off the road, how high it looks from, and its boxes, each a middle and a size, with its
@@ -800,6 +801,10 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
         ahead, other = (signals.lanes_in(r["tags"], along) or 1 for along in (not back, back))
         # No more lanes than the road is drawn wide enough for.
         lanes.append((min(ahead, fit), 0) if signals.is_one_way(r["tags"]) else (ahead, other) if ahead + other <= fit else (1, 1))
+    # A wide one-way street's traffic has its middle two or three lanes (`MOST_LANES`), each as wide as it's painted.
+    left_out = [2 * max(math.ceil((a - MOST_LANES) / 2), 0) if not b else 0 for a, b in lanes]
+    width = width * (1 - np.array([n / (a + b) for n, (a, b) in zip(left_out, lanes)])[c["run"]])
+    lanes = [(a - n, b) for n, (a, b) in zip(left_out, lanes)]
     guide = work.root / mesh_stage.STAGE / "road_guide.json"
     limits = json.loads(guide.read_text(encoding="utf-8"))["limits"] if guide.exists() else []
     limit = np.zeros(len(s))
@@ -1158,9 +1163,16 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
     return made
 
 
-def _on_side_roads(junctions: list[traffic_lights.Junction], roads: list[dict]) -> list[traffic_lights.Junction]:
-    """The same junctions, with every side road's stop line on that road as the game's traffic drives it: a road that bends before
-    the junction isn't where its last few metres point."""
+def _on_the_roads(junctions: list[traffic_lights.Junction], roads: list[dict]) -> list[traffic_lights.Junction]:
+    """The same junctions, with their stop lines where the game's traffic drives. On a one-way street that's the middle of its
+    road: a car that stops with its nose over the line goes on through the red unless it's within its own length of that place,
+    sideways too. A side road's is on that road: one that bends before the junction isn't where its last few metres point."""
+    streets = [shapely.LineString(np.array(r["nodes"])[:, :2]) for r in roads if r["name"].startswith("route") and r["oneWay"]]
+    for way in (w for j in junctions for w in j.ways_in if not w.side):
+        here = shapely.Point(way.stop[:2])
+        line = min(streets, key=here.distance, default=None)
+        if line is not None and line.distance(here) < STOP_OFF_M:
+            way.stop = np.array([*line.interpolate(line.project(here)).coords[0], way.stop[2]])
     lines = [(r, shapely.LineString(np.array(r["nodes"])[:, :2])) for r in roads if not r["name"].startswith("route")]
     for way in (w for j in junctions for w in j.ways_in if w.side):
         here, near = shapely.Point(way.stop[:2]), []
@@ -1333,7 +1345,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     level.objects("water", waters)
     level.objects("roads", roads)
     level.objects("street_lights", _street_lights(level, lamps))
-    level.objects("traffic_lights", _traffic_lights(level, _on_side_roads(beamng_track.junctions(work, scene, route), roads)))
+    level.objects("traffic_lights", _traffic_lights(level, _on_the_roads(beamng_track.junctions(work, scene, route), roads)))
     level.objects("speed_cameras", _speed_cameras(level, work, route))
     level.objects("petrol_stations", _petrol_stations(level, [scene, far]))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
@@ -1358,7 +1370,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "spawnPoints": [{"translationId": words, "description": words, "objectname": n, "preview": "preview.png"} for n, words, *_ in spawns],
         "roadRules": {"rightHandDrive": True, "turnOnRed": False}, "supportsTraffic": True, "supportsTimeOfDay": True,
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
-        "country": "New Zealand" if region.key == "nz" else "Australia", "region": "asiaPacific",  # the game picks its traffic's cars by the region
+        "country": {"nz": "New Zealand", "gb": "United Kingdom"}.get(region.key, "Australia"), "region": "asiaPacific",  # the game picks its traffic's cars by the region
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": "",
         "localUnits": "metric"}, indent=1))
     level.put("ATTRIBUTION.txt", _notes(work, title))

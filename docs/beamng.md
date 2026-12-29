@@ -209,7 +209,9 @@ how the game's own levels do it.
   computer's cars without a way †. `raceFile`, `lapCount`, the three `racerCount`s and the five goals have to be there †.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
-  one piece of road a car obeys the first listed †. A lamp is an object whose `signalInstance` is a light's name. The game sets
+  one piece of road a car obeys the first listed †. A car that rolls over the line as it stops goes on through the red once it's
+  further from that point than it's long, sideways too †. So on a one-way street the point is in the middle of the road, and the
+  game's cars are given no more than its middle three lanes. A lamp is an object whose `signalInstance` is a light's name. The game sets
   its `instanceColor`, `instanceColor1` and `instanceColor2` to black or white, for red, amber and green, and the material's
   `colorPaletteMap` says by its red, green and blue which lens is which †. Words for colours in a state's `lights` count for nothing but `black` †.
 - **A `DecalRoad`** is a picture on the ground, with no grip or shape of its own: a car feels the terrain's material under it, and the
@@ -249,7 +251,14 @@ Grasstree Hill Road, 12.8 km, in December 2026, with a graphics card at the leas
 - 74 to 81 frames a second from the driver's seat without a limit. The forest takes about twice the card's power that open
   country does.
 
-Not seen in the game yet: the start's boards and crowd, street lights at night, damp road, clouds and rain, traffic lights, street
-names, speed cameras, petrol stations, parked cars and any season but summer.
+Hobart's Davey Street, 2.3 km of one-way street with traffic lights:
+
+- Driven from end to end among the game's cars in three and a half minutes, with nothing damaged. Posts, shelters and parked cars stop
+  a car. 47 to 101 frames a second without a limit.
+- The game's cars go the right way, at the real limits, and wait at the lights: of eight that met a red, one went through.
+- Street lights light the road at night, and the small map has the streets' names.
+
+Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, speed cameras, petrol stations and any season but
+summer.
 
 Still to do: the trees stand still, and a tuft here and there grows at a paved edge.
