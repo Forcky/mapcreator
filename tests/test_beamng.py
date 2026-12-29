@@ -573,9 +573,11 @@ def test_a_long_road_s_level_has_the_track_s_own_ground_over_the_coarse_one(coar
     assert check.problems(root) == [] and stats["terrain"] == [1024, 4.0]
     grid, z, _ = land_of(root)
     over = {"the_block_road": 0, "the_block_terrain": 0}
-    for o, p in shapes(root, "built"):
+    for o, p in shapes(root, ("built", "ground")):
         if p.material in over:
             assert o["collisionType"] == "Visible Mesh Final"
+            # A side road shows on the ground, and none on the road.
+            assert o["decalType"] == ("None" if p.material == "the_block_road" else "Visible Mesh Final")
             points = ground.along_edges(p.pos[p.tri], 1.0)
             above = points[:, 2] - grid.height(z, points)
             over[p.material] += len(points)
