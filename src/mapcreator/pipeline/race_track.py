@@ -16,9 +16,11 @@ from collections.abc import Sequence
 import httpx
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, centreline, ground_patches, package, race, section, stub_closures, tunnels
+from mapcreator.core import (ai_line, centreline, ground_patches, package, pit_boxes, race, section, stub_closures,
+                             tunnels, validate)
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
@@ -54,6 +56,7 @@ ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public 
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
 OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
+OFF_LANE_M = 3.0  # from the AI's line through the pits to a parked car's middle beside the road, at least: two cars pass
 PITS_REACH_M = 150.0  # from the pit lane and the pit buildings to the paddock's far side
 OFF_GROUND_M = 0.5  # a layout's line further than this from the ground isn't on it: a bridge is over it, say
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
@@ -794,12 +797,42 @@ def add_data(files: dict[str, str], own: dict[str, str], item: str) -> None:
         files[name] = text
 
 
-def with_dummies(dummies: list, own: list) -> list:
-    """The layout's dummies with the items' `own` in place of those of the same kind (every AC_PIT_, say); where that
-    leaves fewer pit boxes than grid spots, the grid is cut to match, as the game takes no more cars than boxes."""
+def standing(whole: Sequence, line: ai_line.AiLine, solid: cKDTree | None) -> list:
+    """The grid as far back as every car on it stands as the checks have it: facing the way the AI drives there, and clear
+    of what's `solid`. Whilton Mill's reaches back round a bend at its eleventh car, and Cadwell Park's Club Circuit's
+    comes by a rail."""
+    out = []
+    for d in whole:
+        x, _, z = d.position
+        if (validate.facing(line, d.position, d.forward, True) <= validate.FACING_MIN
+                or solid is not None and solid.query([x, z])[0] < validate.TRUNK_SPAWN_CLEARANCE_M + 0.01):
+            break
+        out.append(d)
+    return out
+
+
+def with_dummies(dummies: list, own: list, whole: Sequence = (), lane: ai_line.AiLine | None = None) -> list:
+    """The layout's dummies with the items' `own` in place of those of the same kind (every AC_PIT_, say). The game takes
+    no more cars than there are pit boxes. So where the pit lane has fewer than the grid has spots, the layout's own
+    beside the road (`core.pit_boxes`) make up the number, but for any in the way of its cars or of `lane`, the AI's line
+    through it: Whilton Mill's lane has room for one car. The grid is then as much of `whole` (`standing`) as has boxes,
+    however few there are beside the road."""
     if not own:
         return dummies
     kinds = {d.name.rstrip("0123456789") for d in own}
     out = [d for d in dummies if d.name.rstrip("0123456789") not in kinds] + own
-    boxes = sum(d.name.startswith("AC_PIT_") for d in out)
-    return [d for d in out if not d.name.startswith("AC_START_") or int(d.name.rsplit("_", 1)[1]) < boxes]
+    pits = [d for d in own if d.name.startswith("AC_PIT_")]
+    if not pits:
+        return out
+    grid = list(whole) or [d for d in dummies if d.name.startswith("AC_START_")]
+    if lane is not None:
+        def far(d, places: Sequence, m: float) -> bool:
+            places = np.asarray(places, dtype=float)
+            return np.hypot(places[:, 0] - d.position[0], places[:, 2] - d.position[2]).min() >= m
+
+        for d in dummies:
+            if (d.name.startswith("AC_PIT_") and len(pits) < len(grid) and far(d, [g.position for g in grid], 1.0)
+                    and far(d, [p.position for p in pits], pit_boxes.APART_M) and far(d, lane.pos, OFF_LANE_M)):
+                pits.append(dataclasses.replace(d, name=f"AC_PIT_{len(pits)}"))
+                out.append(pits[-1])
+    return grid[:len(pits)] + [d for d in out if not d.name.startswith("AC_START_")]

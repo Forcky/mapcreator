@@ -16,6 +16,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 
 from mapcreator import __version__, buildinfo, cpus, memory
 from mapcreator.config import Settings
@@ -564,9 +565,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     for condition, name in road_names.items():
         kn5.write(track_dir / name, root=job.track_id, dummies=[],
                   **_only(tex, mats, road_meshes[condition], sorted({m.material for m in road_meshes[condition]})))
+    corners = validate.keeps_off_spawns([m for s in scenes for m in s.meshes]) if race_built else ()
+    solid = cKDTree(corners) if len(corners) else None
     for (lay, road, avoid, wider, _, placed), condition in itertools.product(logic, conditions):
         key = damp.layout_key(lay.key, condition)
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
+        spots = [d for d in dummies if d.name.startswith("AC_START_")]
         islands, line = ring_islands[lay.key], lines[lay.key]
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
             boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], line, placed[0],
@@ -582,7 +586,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             usual_places = (road.start_m, road.finish)
         extra = race_built.get(lay.key)
         if extra is not None:
-            dummies = race_track.with_dummies(dummies, extra.dummies)
+            dummies = race_track.with_dummies(dummies, extra.dummies, race_track.standing(spots, line, solid),
+                                              extra.ai_lines.get("pit_lane.ai"))
         moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), usual_places)
                  if abs(d - usual) > 1e-6}
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))

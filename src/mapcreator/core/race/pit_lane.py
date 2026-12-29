@@ -290,12 +290,31 @@ def _paved(venue: Venue, line: shapely.LineString) -> shapely.Geometry:
 
 
 def lane(venue: Venue, ctx: Context) -> Lane | None:
-    """The venue's pit lane, or None where none is mapped from one end to the other."""
+    """The venue's pit lane, or None where none is mapped from one end to the other. A working lane of our own estimate
+    runs nearly the whole length of the lane where its usual stretch hasn't room for BOX_MAX cars and that has more: the
+    game takes no more cars than there are boxes."""
+    found = _lane(venue, ctx)
+    if found is None or "working_lane" not in found.estimated:
+        return found
+    room = len(boxes(found, _free(found, venue)))
+    longer = _lane(venue, ctx, short=True) if room < BOX_MAX else None
+    return longer if longer is not None and len(boxes(longer, _free(longer, venue))) > room else found
+
+
+def _free(found: Lane, venue: Venue) -> shapely.Geometry:
+    """The lane's ground without the buildings on it."""
+    return found.outline.difference(shapely.unary_union(
+        [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]))
+
+
+def _lane(venue: Venue, ctx: Context, short: bool = False) -> Lane | None:
+    """The lane; `short` of room, its estimated working lane reaches to SHORT_END_M from each end."""
     chain = through(_ways(venue), ctx.xy, ctx.start_m)
     if chain is None:
         return None
     whole, estimated = Line(chain), []
-    drive = short = _off_bridges(whole, ctx)
+    drive = _off_bridges(whole, ctx)
+    short = short or drive.length < whole.length  # what's left has the track beside it from end to end
     route = Line(ctx.xy)
     middle = np.linspace(0.3, 0.7, 9) * drive.length
     nearest = shapely.get_coordinates(shapely.line_interpolate_point(
@@ -331,7 +350,7 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
         parts.append(shapely.make_valid(shapely.Polygon(np.vstack([w.xy, o_xy[::-1]]))))
     if len(parts) == 1:
         a, b = RULE_FROM * drive.length, RULE_TO * drive.length
-        if short.length < whole.length:  # what's left has the track beside it from end to end
+        if short:
             a, b = min(a, SHORT_END_M), max(b, drive.length - SHORT_END_M)
         strip = drive.part(a, b).buffer(side * (LANE_M - FAST_M / 2), single_sided=True)
         parts.append(strip)
@@ -549,8 +568,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     found = lane(venue, ctx)
     if found is None:
         return []
-    built = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
-    free = found.outline.difference(shapely.unary_union(built))
+    free = _free(found, venue)
     drive, side = found.drive, found.side
 
     def rounded(xy):

@@ -701,36 +701,38 @@ def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> 
 PIT_OFF_ROAD_M = 1.0
 
 
-def _in_pit_lane(data: dict, dummies: dict) -> bool:
-    """Whether every pit box stands on a race track's pit lane (1PITLANE meshes)."""
+def _in_pit_lane(data: dict, dummies: dict) -> np.ndarray:
+    """Whether each pit box stands on a race track's pit lane (1PITLANE meshes)."""
     tris = [nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
             if nd["class"] == 2 and nd["name"].startswith("1PITLANE")]
-    if not tris:
-        return False
     at = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if n.startswith("AC_PIT_")])
-    return bool(np.isfinite(_Cover(np.concatenate(tris)).top(at)).all())
+    if not tris:
+        return np.zeros(len(at), dtype=bool)
+    return np.isfinite(_Cover(np.concatenate(tris)).top(at))
 
 
 PIT_LINE_REACH_M = 15.0  # a pit lane's box is at most this from the AI's line through the lane
 
 
-def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, in_lane: bool = False,
+def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, in_lane: np.ndarray | bool = False,
                lane_line: ai_line.AiLine | None = None) -> None:
     """A circuit's pit boxes stand off the road, where the game can leave a stuck car (`core.pit_boxes`): a warning
-    where they don't, since a road with no room beside it keeps them on the grid. `in_lane`: they stand in a race track's
-    pit lane, which has its own AI line (`lane_line`): that has to pass them, and the racing line's bends don't matter."""
+    where they don't, since a road with no room beside it keeps them on the grid. `in_lane`: which of them stand in a race
+    track's pit lane, which has its own AI line (`lane_line`): that has to pass them, and the racing line's bends don't
+    matter. The rest stand beside the road, as where there's no pit lane."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
-    if in_lane:
+    in_lane = np.broadcast_to(in_lane, len(pits))
+    if in_lane.any():
         rep.check(lane_line is not None, f"{label}: the pit lane has an AI line of its own")
         if lane_line is not None:
-            far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[:, [0, 2]])[0].max())
+            far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[in_lane][:, [0, 2]])[0].max())
             rep.check(far <= PIT_LINE_REACH_M,
                       f"{label}: the pit lane's AI line passes each pit box ({far:.1f} m at the most)")
     i, left = pit_boxes.beside(line, pits[:, [0, 2]])
     clear = float(np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6]).min())  # past the road's edge
     if clear >= PIT_OFF_ROAD_M:
-        if not in_lane:
-            rep.check(bool((np.sign(pit_boxes.bends(line)[i]) == np.sign(left)).all()),
+        if not in_lane.all():
+            rep.check(bool((np.sign(pit_boxes.bends(line)[i]) == np.sign(left))[~in_lane].all()),
                       f"{label}: the AI line bends towards each pit box beside it, so the AI leaves it in practice")
         rep.passed.append(f"{label}: {len(pits)} pit boxes off the road ({clear:.1f} m clear at the least)")
     else:
@@ -871,18 +873,23 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     bend_hint_checks(rep, label, line, road, ai_path.parents[1] / "data" / "ai_hints.ini", circuit=circuit)
     exit_clearance_checks(rep, label, line, ai_path.parents[1] / "data" / "ai_hints.ini")
     for name in sorted(n for n in dummies if re.fullmatch(r"AC_START_\d+", n)):
-        # The AI line's own direction where the car stands: a chord from the line's start would cut across
-        # a hairpin there and fail a spawn that faces exactly the right way.
-        fwd = dummies[name]["matrix"][2, :3]
-        spawn = dummies[name]["matrix"][3, :3]
-        i = int(np.argmin(np.linalg.norm((line.pos - spawn)[:, [0, 2]], axis=1)))
-        k = max(int(round(2.0 / _spacing(line))), 1)  # about 2 m either side: 2 points 1 m apart, 1 point 5 m apart
-        lo, hi = max(i - k, 0), min(i + k, len(line.pos) - 1)
-        if circuit:  # the grid stands behind the start line, where the lap ends
-            lo, hi = i - k, (i + k) % len(line.pos)
-        ai_dir = line.pos[hi] - line.pos[lo]
-        ai_dir /= max(float(np.linalg.norm(ai_dir)), 1e-9)
-        rep.check(float(fwd @ ai_dir) > 0.8, f"{label}: {name} faces the AI line's direction")
+        m = dummies[name]["matrix"]
+        rep.check(facing(line, m[3, :3], m[2, :3], circuit) > FACING_MIN, f"{label}: {name} faces the AI line's direction")
+
+
+FACING_MIN = 0.8  # the cosine of the angle between a grid spot and the AI line beside it, at least
+
+
+def facing(line: ai_line.AiLine, spawn: np.ndarray, forward: np.ndarray, circuit: bool) -> float:
+    """The cosine of the angle between a car's nose and the AI line's own direction where it stands: a chord from the
+    line's start would cut across a hairpin there and fail a spawn that faces exactly the right way."""
+    i = int(np.argmin(np.linalg.norm((line.pos - np.asarray(spawn))[:, [0, 2]], axis=1)))
+    k = max(int(round(2.0 / _spacing(line))), 1)  # about 2 m either side: 2 points 1 m apart, 1 point 5 m apart
+    lo, hi = max(i - k, 0), min(i + k, len(line.pos) - 1)
+    if circuit:  # the grid stands behind the start line, where the lap ends
+        lo, hi = i - k, (i + k) % len(line.pos)
+    way = line.pos[hi] - line.pos[lo]
+    return float(np.asarray(forward) @ way / max(float(np.linalg.norm(way)), 1e-9))
 
 
 def deck_clearance(name: str, signed: dict[str, float] | None, default: float = OVERHEAD_CLEARANCE_M) -> float:

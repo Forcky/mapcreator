@@ -231,6 +231,15 @@ def test_of_two_ways_in_the_one_that_belongs_to_this_part_of_the_lap_is_taken():
     assert np.hypot(*(xy[0] - (40, 0))) < 1 and np.hypot(*(xy[-1] - (360, 0))) < 1
 
 
+def test_a_working_lane_short_of_room_reaches_further_along():
+    """The Nürburgring's 24 hours lap: past its first 55 m the usual stretch lies beside the pit building."""
+    building = way(9, [(170, -24), (420, -24), (420, -40), (170, -40), (170, -24)], None, building="yes")
+    short = pit_lane.plan(venue(ways=[LANE], buildings=[building]), track())
+    whole = pit_lane.plan(venue(ways=[LANE]), track())
+    assert short[0]["work_m"][0] < 60 and whole[0]["work_m"][0] > 90
+    assert 13 < len(of(short, "box")) < len(of(whole, "box")) == pit_lane.BOX_MAX
+
+
 def test_the_drive_line_keeps_by_a_mapped_wall():
     ctx = track()
     facts = {"pit_lane": {"ways": [1]}, "pit_wall": {"xy": [[100, -14], [300, -14]]},
