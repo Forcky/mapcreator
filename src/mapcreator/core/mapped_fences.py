@@ -71,6 +71,7 @@ CHUNK_M = 250.0
 LOD_M, OPEN_LOD_M = 700.0, 350.0
 THICK_M = {TIMBER: 0.06, SHEET: 0.06, BRICK: 0.24, STONE: 0.4, RENDER: 0.2, NOISE: 0.2, HEDGE: 0.9, DRYSTONE: 0.5,
            DRYSTONE_BUFF: 0.5}
+CLEAR_M = 0.05  # a fence's own side stands this clear of the ground it's cut at, and so of a kerb's ramp
 SOLID_M, SOLID_LEAST_M, SOLID_TOP_M = 25.0, 0.6, 1.2
 PREFIX, OPEN_PREFIX, COLLIDER = "FENCING", "FENCING_OPEN", "1WALL_FENCE"
 
@@ -259,8 +260,11 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
     s, centre, heading = np.asarray(c["s"], float), np.asarray(c["xy"], float), np.asarray(c["heading"], float)
     stats = {"mapped": sum(not f.made_up for f in found), "moved_m": 0.0, "on_the_road_m": 0.0}
     out = []
+    clear = {}  # the ground kept clear, for each thickness of fence
     if keep_out is not None:
-        shapely.prepare(keep_out)
+        for thick in {THICK_M.get(f.look, 0.0) for f in found}:
+            clear[thick] = keep_out.buffer(thick / 2 + CLEAR_M)
+            shapely.prepare(clear[thick])
     for f in found:
         line = shapely.segmentize(shapely.simplify(f.line, 0.05), 2.0)
         xy = shapely.get_coordinates(line)
@@ -288,7 +292,7 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
             if not good or b - a < 2:
                 continue
             run = shapely.LineString(xy[a:b])
-            for part in shapely.get_parts(run.difference(keep_out) if keep_out is not None else run):
+            for part in shapely.get_parts(run.difference(clear[THICK_M.get(f.look, 0.0)]) if clear else run):
                 if part.geom_type != "LineString" or part.length < SHORTEST_M:
                     continue
                 q = shapely.get_coordinates(shapely.simplify(part, 0.03))

@@ -50,6 +50,8 @@ class Country:
     look: grass.Look = field(default=grass.EUROPE, hash=False)
     ground_of: dict = field(default_factory=lambda: woods.GROUND_OF, hash=False)  # land cover's class -> the ground's
     bushes: dict = field(default_factory=lambda: woods.BUSHES, hash=False)
+    dry: Callable[[tuple[float, float]], bool] | None = None  # where in a country the three above aren't so, its grass being straw
+    # all summer (`grass.MEDITERRANEAN`)
     outline: shapely.Polygon | None = field(default=None, hash=False)  # its land, where the box holds another country's too
     more: dict = field(default_factory=dict, hash=False)  # anything else of `regions.Region`
 
@@ -241,7 +243,10 @@ def _grass(country: Country, centre_xy, settings: Settings, elevation):
     found = _land_cover(country, centre_xy, settings)
     if found is None:
         return None
-    out = ground_map(found, (OSM_LAND_COVER, worldcover.LAND_COVER), elevation, ground_of=country.ground_of,
-                     rough_from_m=country.rough_from_m, look=country.look)
-    out.bushes = country.bushes
+    look, ground_of, bushes = country.look, country.ground_of, country.bushes
+    if country.dry is not None and country.dry(_middle(country, centre_xy)):
+        look, ground_of, bushes = grass.MEDITERRANEAN, woods.DRY_GROUND_OF, woods.DRY_BUSHES
+    out = ground_map(found, (OSM_LAND_COVER, worldcover.LAND_COVER), elevation, ground_of=ground_of,
+                     rough_from_m=country.rough_from_m, look=look)
+    out.bushes = bushes
     return out

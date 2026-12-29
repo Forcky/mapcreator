@@ -23,8 +23,9 @@ the decimetre:
 **What's drawn** (`build`, the mesh stage): sizes from the Tasmanian Department of State Growth's standard drawings for
 bus stop shelters (SD-087-020 to -032): about 3.5 m by 1.5 m, 75 mm square posts, a roof at 10 degrees, perforated metal
 walls, a grey finish, a slatted bench. Our own model, not a copy of the drawings, and one shape everywhere: which real
-shelters differ isn't mapped. The walls are drawn solid. The sign is our own plain one, a bus over BUS STOP: no
-operator's livery or name. The post and the shelter's walls are solid (`1WALL_BUSSTOP_k`); the open front isn't.
+shelters differ isn't mapped. The walls are drawn solid. The sign is our own plain one, a bus over BUS STOP, or the bus alone
+where they speak another language (`RoadRules.bus_words`): no operator's livery or name. The post and the shelter's walls are
+solid (`1WALL_BUSSTOP_k`); the open front isn't.
 """
 
 from __future__ import annotations
@@ -248,10 +249,12 @@ CELLS = {"galv": (0, 0, 32, 32), "back": (32, 0, 32, 32), "frame": (64, 0, 32, 3
 GREY = (109, 114, 116)  # a mid grey steel finish
 NAVY = (22, 52, 104)
 WHITE = (246, 246, 242)
+WORDS = ("BUS", "STOP")
 
 
-def atlas() -> signals.Atlas:
-    """The stops' one texture, drawn SCALE times larger and reduced: our own faces and finishes."""
+def atlas(words: Sequence[str] = WORDS) -> signals.Atlas:
+    """The stops' one texture, drawn SCALE times larger and reduced: our own faces and finishes. `words`: under the sign's
+    bus, a line each; none where they speak another language, and the bus has the whole sign."""
     big = Image.new("RGB", (ATLAS_PX * SCALE, ATLAS_PX * SCALE), GREY)
     d = ImageDraw.Draw(big)
     cells = {name: ((x + 0.5) / ATLAS_PX, (y + 0.5) / ATLAS_PX, (x + w - 0.5) / ATLAS_PX, (y + h - 0.5) / ATLAS_PX)
@@ -287,10 +290,10 @@ def atlas() -> signals.Atlas:
     x0, y0, x1, y1 = box("blade")
     w, h = x1 - x0, y1 - y0
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=WHITE)
-    d.rectangle([x0 + 0.03 * w, y0 + 0.02 * h, x1 - 0.03 * w, y0 + 0.64 * h], fill=NAVY)
+    d.rectangle([x0 + 0.03 * w, y0 + 0.02 * h, x1 - 0.03 * w, y0 + (0.64 if words else 0.98) * h], fill=NAVY)
 
     def at(px, py):
-        return x0 + px * w, y0 + py * h
+        return x0 + px * w, y0 + (py if words else py + 0.17) * h
 
     d.rounded_rectangle([*at(0.14, 0.16), *at(0.86, 0.46)], radius=0.05 * w, fill=WHITE)
     for k in range(4):
@@ -299,7 +302,7 @@ def atlas() -> signals.Atlas:
         cx, cy = at(px, 0.47)
         r = 0.075 * w
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=WHITE, outline=NAVY, width=2 * SCALE)
-    for text, top in (("BUS", 0.67), ("STOP", 0.83)):
+    for text, top in zip(words, (0.67, 0.83)):
         px0, py0 = at(0.16, top)
         px1, py1 = at(0.84, top + 0.13)
         f = lettering.fit(d, text, px1 - px0, py1 - py0)
@@ -323,15 +326,15 @@ class Built:
 
 def build(planned: dict | None, road: signals._Road, frame: LocalFrame, *, blocked: dict | None = None,
           no_shelter: dict | None = None, posts: Sequence[tuple[float, float]] = (),
-          height: Callable | None = None) -> Built:
+          height: Callable | None = None, words: Sequence[str] = WORDS) -> Built:
     """The stops of `planned` (`plan`) as meshes in AC axes. `blocked`: per side, the stations nothing stands at (the
     mouths); `no_shelter`: per side, those a shelter doesn't besides (a guard rail's); `posts`: what's standing already,
-    (e, n) each; `height(e, n)`: the ground, NaN where there's none."""
+    (e, n) each; `height(e, n)`: the ground, NaN where there's none; `words`: as `atlas`."""
     stats = {"stops": 0, "shelters": 0, "benches": 0, "left_out": {}}
     stops = (planned or {}).get("stops") or []
     if not stops:
         return Built([], None, stats)
-    tex = atlas()
+    tex = atlas(words)
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL))
     records: list = []
     standing = [tuple(map(float, p[:2])) for p in posts]
