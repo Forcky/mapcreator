@@ -199,8 +199,8 @@ collides with, and the level has a script (`core/beamng/loose.py`). At each fram
 traffic too, and lays them down ahead of it with the game's own sound of plastic or metal. They come to lie on the slope of the
 ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent by a post.
 
-Bins, benches, post boxes, phone boxes and picnic tables tip over too, over their edge, so that they lie on the ground and not half in
-it. They take some of the car's speed: a bin 5%, a bench 8%, a phone box 16%. That's what's left when one of 150 kg for each cubic metre
+Bins, benches, post boxes, phone boxes and picnic tables tip over too, over an edge, so that they lie on the ground and not half in
+it. It's the nearest of their own four sides: a phone box hit at its corner came to rest on one, up to 1.5 m high. They take some of the car's speed: a bin 5%, a bench 8%, a phone box 16%. That's what's left when one of 150 kg for each cubic metre
 of its box goes on with a car of 1.5 t. Both weights are our own guesses.
 
 What hangs together is one thing, with what stands within 3 cm of it: a post, its reflector, its board. Anything wider than 2.6 m,
@@ -229,6 +229,9 @@ cars have a plain white plate.
 
 The game's cars have two sizes of plate, 305 x 152 mm and 520 x 110 mm. An Australian one is 372 x 134 mm, so it's laid out again for each.
 A design is the same at both ends of a car: a British one is white at the back too.
+
+With the game's option to skip making plates on (`SkipGenerateLicencePlate`), every car has a white plate that says BEAMNG, whatever
+the level brings †. On the test PC it was on, probably from the lowest picture settings.
 
 ## Joined roads
 
