@@ -2,11 +2,11 @@
 
 [![tests](https://github.com/Forcky/mapcreator/actions/workflows/tests.yml/badge.svg)](https://github.com/Forcky/mapcreator/actions/workflows/tests.yml)
 
-**Pick a real road in Australia or New Zealand and drive it in [Assetto Corsa](https://www.assettocorsa.it/).**
+**Pick a real road in Australia or New Zealand and drive it in [Assetto Corsa](https://www.assettocorsa.it/) or [BeamNG.drive](https://www.beamng.com/).**
 
-Click a start and a finish on the map, and MapCreator builds that stretch of road as a track: its bends, hills and camber, with the signs, fences, trees and buildings beside it. Most builds take a few minutes, and then you install the track and drive. It builds real race tracks and hillclimbs too, and circuits on public roads with counted laps.
+Click a start and a finish on the map, and MapCreator builds that stretch of road as a track for Assetto Corsa or a map for BeamNG.drive: its bends, hills and camber, with the signs, fences, trees and buildings beside it. Most builds take a few minutes, and then you install it and drive. It builds real race tracks and hillclimbs too, and circuits on public roads with counted laps.
 
-It's free, there's no account to make, and it's built only from open data, so you can share the tracks you make.
+It's free, there's no account to make, and it's built only from open data, so you can share what you make. It covers Australia and New Zealand today, and [more countries are coming soon](#countries), Britain first.
 
 **[Build a track](https://app.mapcreator.com.au/)** · [Download a ready-made one](https://app.mapcreator.com.au/tracks.html) · [Help pages](https://mapcreator.com.au/help/) · [Report a problem](https://github.com/Forcky/mapcreator/issues)
 
@@ -18,28 +18,72 @@ It's free, there's no account to make, and it's built only from open data, so yo
 
 ## Where it's at
 
-The site is open to everyone, and new features go out often. Tracks from every state and territory have been driven in the game, with AI cars.
+The site is open to everyone, and new features go out often. Tracks from every state and territory have been driven in Assetto Corsa, with AI cars. Maps for BeamNG.drive are new since the end of December 2026.
 
 Tracks are made by rules, not by hand, and most roads haven't been driven in the game before you build them. So expect some rough edges:
 
+- **Maps for BeamNG.drive** have had far less testing: only a few roads have been driven in that game so far.
 - **AI cars** sometimes leave the road, mostly when one is following another closely.
 - **The detail depends on the data.** Where the only height data is on a 30 m grid, the road comes out smoother than the real one.
 - **What isn't mapped is estimated,** such as farm fences and houses' driveways. Each track's `ATTRIBUTION.txt` says what's an estimate.
 
 [docs/known-issues.md](docs/known-issues.md) lists what we know about. If you find something wrong on a track you've built, use the "Something's wrong on this track" button on its page, or [open an issue](https://github.com/Forcky/mapcreator/issues) and say which road it is.
 
+## Countries
+
+The aim is to cover the whole world, one country at a time. More are coming soon, with Britain next, and we'll tick them off here as they open.
+
+- **✅ Included:** you can pick a road there today.
+- **🛠️ In progress:** we're building and testing it. You can't pick a road there on the site yet.
+- **⬜ Not started:** one we're looking at for later.
+
+| Country | Status | What it covers |
+|---|---|---|
+| Australia | ✅ Included | The whole country. The detail [depends on the state](#how-close-it-is-to-the-real-road). |
+| [New Zealand](docs/new-zealand.md) | ✅ Included | The North Island, the South Island and Stewart Island. |
+| [Britain](docs/britain.md) | 🛠️ In progress, next to open | England, Wales and Scotland, not Northern Ireland. About half of the Highlands has heights on a 30 m grid only, so roads come out smoother there. |
+| [Cyprus](docs/cyprus.md) | 🛠️ In progress | The south of the island, as far as its laser survey goes. |
+| [Switzerland and Liechtenstein](docs/alps.md) | 🛠️ In progress | All of both. |
+| [Austria](docs/alps.md) | 🛠️ In progress | The whole country. |
+| [Slovenia](docs/alps.md) | 🛠️ In progress | The whole country. |
+| [Norway](docs/europe.md) | 🛠️ In progress | The mainland. |
+| [Luxembourg](docs/europe.md) | 🛠️ In progress | The whole country. |
+| [Belgium](docs/europe.md) | 🛠️ In progress | The whole country. |
+| [Germany](docs/europe.md) | 🛠️ In progress | All but a few small gaps. |
+| [France](docs/europe.md) | 🛠️ In progress | The mainland and Corsica. |
+| [Slovakia](docs/europe.md) | 🛠️ In progress | The whole country. |
+| [Portugal](docs/europe.md) | 🛠️ In progress | The 82% of the mainland that has been surveyed. The north-east hasn't been yet. |
+| [Denmark](docs/europe.md) | 🛠️ In progress | All but a strip along the German border. |
+| [Sweden](docs/europe.md) | 🛠️ In progress | The whole country. |
+| [Estonia](docs/europe.md) | 🛠️ In progress | The whole country. |
+| [Poland](docs/europe.md) | 🛠️ In progress | Nearly all of it: heights every metre over 83% of it, and every 5 m over most of the rest. |
+| [United States](docs/usa.md) | 🛠️ In progress | The lower 48 states: heights every metre over 88% of the land, and every 10 m over the rest, which takes in most of Oregon. |
+| Canada | 🛠️ In progress | Only just started. How much of it we can cover is still being worked out. |
+| Netherlands | ⬜ Not started | Has open heights every half metre. |
+| Finland | ⬜ Not started | Has open heights every 2 m. |
+| Spain | ⬜ Not started | Has open heights every 2 m. |
+| Japan | ⬜ Not started | Not settled: its mapping agency would have to approve the use of its heights first. |
+
+What decides whether a country can go on the list is its height data: it has to be open, and fine enough to build a road from. The linked pages say what each country is built from and what's still missing.
+
 ## What you need to drive one
 
-The original Assetto Corsa on PC, with [Custom Shaders Patch](https://acstuff.club/patch/) (CSP). CSP draws the trees, grass, water and night lighting, and the tracks aren't built to work without it. They're tested with CSP 0.2.11. [Content Manager](https://acstuff.club/app/) makes installing easier, but you can also unzip a track into `assettocorsa/content/tracks`. The [install guide](https://mapcreator.com.au/help/install) covers each step.
+**For Assetto Corsa:** the original game on PC, with [Custom Shaders Patch](https://acstuff.club/patch/) (CSP). CSP draws the trees, grass, water and night lighting, and the tracks aren't built to work without it. They're tested with CSP 0.2.11. [Content Manager](https://acstuff.club/app/) makes installing easier, but you can also unzip a track into `assettocorsa/content/tracks`. The [install guide](https://mapcreator.com.au/help/install) covers each step.
+
+**For BeamNG.drive:** the game on PC, and nothing else. The maps are tested with version 0.41. Put the zip in the `mods` folder of the game's user folder as it is, without unpacking it. The [BeamNG.drive guide](https://mapcreator.com.au/help/beamng) covers each step.
 
 ## What it builds
+
+For Assetto Corsa:
 
 - **A road with two ends,** sealed or gravel, from 130 m to 64 km on the hosted site, in either direction or both. It takes up to 24 cars where there's room for them behind the start, against the computer or [online](docs/online.md). It's set up like a rally stage: boards stand at the start and finish, side roads are closed off with barriers, tape and the odd police car, and CSP's Rally Stage mode can run it. Replays have trackside cameras.
 - **A circuit on public roads,** with a start/finish line and counted laps.
 - **Several joined roads,** up to 6 of them and 40 km in one track, to explore: turn from one onto another at their real junctions. Each road is a layout to pick, and the timing and the computer's cars keep to it. [docs/joined-roads.md](docs/joined-roads.md) has the details.
 - **A real race track or hillclimb.** The map page offers more than 80 by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. A bit over a third of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
 
-On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR. New, and still rough at the edges: choose BeamNG.drive as the game and you get the same road as a map for that, with side roads you can turn off into and the game's own traffic ([how it works](docs/beamng.md)).
+For BeamNG.drive you get the same road, or the same race track, as a map to explore. Its side roads are open to turn into, and the game's own traffic uses them and stops at the traffic lights. Each way along the road has a timed run, a race against the computer's cars and, on a longer road, a rally stage with a co-driver. You pick the season it's drawn in. Joined roads are for Assetto Corsa only so far. [docs/beamng.md](docs/beamng.md) has the details.
+
+On the map page you can search for a road, suburb or town, pick from [a map of the twistiest roads](https://app.mapcreator.com.au/#twisty-roads), and copy a link that opens your route for someone else. You can also add spectators, the road's real speed humps, or lighter trees for a lower end PC or VR.
 
 The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.html) as well, rebuilt every week, and puts up a road of the week every Monday.
 
@@ -53,7 +97,7 @@ The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.htm
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, and snow lies on the high country in winter, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, playgrounds, beaches, rivers, lakes and the sea, power lines, railway lines, stations' platforms and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
-An optional app for the game, [MapCreator Roads](app/MapCreatorRoads), shows the road's name, speed limit and distance left as you drive, and warns of fixed speed cameras. On a road with a separate start and finish it also shows your time at places along the way, against your best run in the same car.
+An optional app for Assetto Corsa, [MapCreator Roads](app/MapCreatorRoads), shows the road's name, speed limit and distance left as you drive, and warns of fixed speed cameras. On a road with a separate start and finish it also shows your time at places along the way, against your best run in the same car.
 
 Where no data says exactly where something stands (farm fences, the fences, driveways and letterboxes of houses, street lights, solar panels, bushes, crop rows, the patches and cracks on a sealed road and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
@@ -101,14 +145,14 @@ mapcreator build examples/grasstree_hill.json
 
 This builds Grasstree Hill Road in Tasmania (12.8 km, both directions). The first build downloads the road from the public Overpass server and the elevation and scenery data around it; later builds reuse the downloads in `cache/`. The track is written to `out/grasstree_hill/05_track/`: a `grasstree_hill/` folder and `grasstree_hill.zip`. Install it by unzipping it into `assettocorsa/content/tracks`, or by dragging the zip onto Content Manager.
 
-To build another road, copy a job from `examples/` and change its `track_id` and `waypoints` (longitude and latitude, in driving order). For a circuit with counted laps, put the waypoints round a loop, end with the first one again and add `"circuit": true`. For made-up spectators beside a road with two ends, or a crowd at a race track, add `"spectators": true`. For fewer trees away from the road, for a lower end PC or VR, add `"lighter_trees": true`. `mapcreator <stage> job.json` reruns one stage (`route`, `profile`, `section`, `mesh`, `scenery`, `track`, `validate`). For more than light use, read OSM from a local index rather than public Overpass (below).
+To build another road, copy a job from `examples/` and change its `track_id` and `waypoints` (longitude and latitude, in driving order). For a circuit with counted laps, put the waypoints round a loop, end with the first one again and add `"circuit": true`. For made-up spectators beside a road with two ends, or a crowd at a race track, add `"spectators": true`. For fewer trees away from the road, for a lower end PC or VR, add `"lighter_trees": true`. For a map for BeamNG.drive in place of the track, add `"beamng": true`; the zip is then in `07_beamng/`. `mapcreator <stage> job.json` reruns one stage (`route`, `profile`, `section`, `mesh`, `scenery`, `track`, `validate`). For more than light use, read OSM from a local index rather than public Overpass (below).
 
 ## How it works
 
 1. Pick a stretch of road.
 2. The pipeline snaps it to OpenStreetMap and drapes it over a LiDAR-derived terrain model.
 3. It generates the road, verges, terrain, scenery, timing gates and an AI line, then checks the finished track.
-4. It writes a ready-to-install track: a KN5 model plus the `data/`, `ai/` and `ui/` folders.
+4. It writes a ready-to-install track: a KN5 model plus the `data/`, `ai/` and `ui/` folders. For BeamNG.drive it then makes that track into a map.
 
 Each stage writes its output to disk and can be rerun on its own. See [docs/architecture.md](docs/architecture.md) for the parts, and [docs/data-flows.md](docs/data-flows.md) for what moves between them and what is kept.
 
@@ -142,7 +186,7 @@ Fixes, ideas and fault reports are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) s
 
 ## Not affiliated
 
-This project is not affiliated with or endorsed by Kunos Simulazioni or BeamNG GmbH. Assetto Corsa and BeamNG.drive are trademarks of their owners. Custom tracks work in the original Assetto Corsa on PC only.
+This project is not affiliated with or endorsed by Kunos Simulazioni or BeamNG GmbH. Assetto Corsa and BeamNG.drive are trademarks of their owners. Tracks for Assetto Corsa work in the original game on PC only.
 
 ## Licence
 
