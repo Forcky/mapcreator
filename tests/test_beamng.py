@@ -732,6 +732,10 @@ def test_a_town_past_the_track_s_own_ground_is_yards_and_not_asphalt(level):
     own, there = (np.isfinite(ground.rasterise(grid, beamng_level._corners(some))[0]) for some in ([m for m in scene.meshes if beamng_level._own(m)], [town]))
     assert (land.beside[there & ~own] == k).all() and (land.beside[own] != k).all() and (there & ~own).any()
     assert beamng_level._feels(land.names[k]) == "GRASS"
+    at = np.array([[x0 + 4, y0 + 4], [x0 + 4, y0 + side / 2], [x0 + side - 4, y0 + side / 2]])
+    road = beamng_level._decal_road(made, "road_1_0", at, np.zeros(3), 6.0, "side_road", 1.0)
+    beamng_level._under_side_roads(made, land, [road], grass.TASMANIA)
+    assert len(set(land.names)) == len(land.names)  # where a street is beside a paddock too, there's one layer of short grass
     assert beamng_level._tufts(grass.TASMANIA, beamng_level.YARDS) is None is not beamng_level._tufts(grass.TASMANIA, "terrain")
     for name in (beamng_level.YARDS, "terrain_snow2_mown", "terrain_mown_snow2"):  # beside a side road, and under snow
         assert beamng_level._source(name)[0] == "terrain" and beamng_level._tufts(grass.TASMANIA, name) is None

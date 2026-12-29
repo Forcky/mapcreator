@@ -827,10 +827,11 @@ def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.L
     made = {m.get("internalName"): m for m in level.materials.get("art/terrains", {}).values()}
     for k in np.unique(layers[beside & (layers < len(names))]):
         if _tufts(look, names[k]):
-            now[beside & (layers == k)] = len(names)
-            names.append(names[k] + MOWN)
-            called.append(called[k] + MOWN)
-            level.material("art/terrains", formats.terrain_material_as(made[called[k]], called[-1]))
+            if (bare := names[k] + MOWN) not in names:  # a town's yards are that already
+                names.append(bare)
+                called.append(called[k] + MOWN)
+                level.material("art/terrains", formats.terrain_material_as(made[called[k]], called[-1]))
+            now[beside & (layers == k)] = names.index(bare)
     now = np.where((found < 255) & soft[layers], found, now).astype(np.uint8)
     _put_terrain(level, stored, now, called)
     return now
