@@ -61,7 +61,8 @@ BACK_RUN = 5.0  # the back slope runs this many times its fall
 BACK_REACH_M = 1.9  # and ends within the 2 m verge
 SINK_M = 0.02  # its foot, below the verge
 TUCK_M, TUCK_SINK_M = 0.03, 0.005  # the front reaches this far in under the road's edge, and this far below it
-ROW_M = 1.0  # a row of points at least this often, so the grass beside a tight bend doesn't come up through the strip
+ROW_M = 0.5  # a row of points at least this often, so the grass beside a tight bend doesn't come up through the strip,
+# nor where the verge soon tilts another way, just past a bridge (at 1 m it did at the Nürburgring, by 2 mm)
 BANK_RISE = 0.3  # where the ground climbs more steeply than this (a race track's verge climbs by 0.25), it's a bank, and
 BANK_MIN_M = 0.4  # the strip narrows to stop short of it, to this at the least
 

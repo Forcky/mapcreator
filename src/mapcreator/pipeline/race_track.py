@@ -754,8 +754,10 @@ def tarmac_and_barriers(work: WorkDir, stage: str, road: shapely.Geometry) -> tu
 
 
 def restore(ctx: race.Context, work: WorkDir, stage: str) -> race.Context:
-    """`ctx` with the records and zones the mesh stage's `build` left."""
+    """`ctx` with the records and zones the mesh stage's `build` left, and the sealed ground."""
     doc = work.read_json(stage, RECORDS)
+    ctx.sealed = shapely.union_all([ctx.tarmac, *(shapely.make_valid(shapely.geometry.shape(p["area"]))
+                                                  for p in doc["patches"] if p["key"] in package.SEALED_KEYS)])
     ctx.records = doc["records"]
     ctx.zones = {k: shapely.geometry.shape(z) for k, z in doc["zones"].items()}
     return ctx

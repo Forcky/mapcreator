@@ -173,13 +173,13 @@ def test_a_strip_shows_above_a_verge_that_climbs_at_once_and_narrows_short_of_a_
     assert (rows[8:-8, 3, 1] - rows[8:-8, 1, 1]).max() < rs.BANK_RISE * past(e, n).max() + 2 * r["rise_m"]
 
 
-def test_a_strip_has_a_row_every_metre_however_long_the_road_s_steps():
+def test_a_strip_has_a_row_every_half_metre_however_long_the_road_s_steps():
     ctx = oval()
     (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 20, 60, "R")]), ctx)
-    d = np.array([0.0, 4.0, 4.5])
+    d = np.array([0.0, 2.0, 2.3])
     at, h = rs._finer(d, np.array([10.0, 14.0, 15.0]))
-    assert at.tolist() == [0, 1, 2, 3, 4, 4.5] and h.tolist() == [10, 11, 12, 13, 14, 15]
-    assert len(rs.build([r], ctx).meshes[0].positions) >= 5 * 40
+    assert at.tolist() == [0, 0.5, 1, 1.5, 2, 2.3] and h.tolist() == [10, 11, 12, 13, 14, 15]
+    assert len(rs.build([r], ctx).meshes[0].positions) >= 5 * 80
 
 
 def test_nothing_on_a_strip_is_a_step():

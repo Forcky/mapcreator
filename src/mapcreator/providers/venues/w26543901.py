@@ -17,8 +17,8 @@ FACTS = {
     # OpenStreetMap describes it as the pit building, 303 m by 30 m.
     "pit_buildings": [{"way": 32923562, "kind": "garages", "source": "OpenStreetMap; its use is our reading",
                        "licence": "ODbL 1.0", "estimated": True}],
-    # The Grand Prix circuit's lane.
-    "pit_lane": {"ways": [30815119], **OSM},
+    # The Grand Prix circuit's lane, and the way into it from the Nordschleife.
+    "pit_lane": {"ways": [769107218, 30815119], **OSM},
     # The heights have a hole 3 m deep over the tunnel before the first corner.
     "straight_over": [{"line": [[6.9432373, 50.3326705], [6.9427023, 50.3323663]],
                        "source": "Rhineland-Palatinate's 1 m heights, and OpenStreetMap's tunnel",
