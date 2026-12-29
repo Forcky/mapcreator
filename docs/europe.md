@@ -24,7 +24,7 @@ Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A ro
 
 ## Race tracks
 
-Sixty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. All are built and looked over, and **none has been driven yet.** Laps are as built.
+Sixty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. Le Mans' 24 hours' lap, Dijon and Ring Djursland have been driven in the game (29 Dec 2026), and races of six cars finish on all three. The others are built and looked over. Laps are as built.
 
 | | |
 |---|---|

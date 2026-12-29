@@ -2,6 +2,7 @@
 
 import configparser
 import dataclasses
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -114,6 +115,24 @@ def test_a_tree_hides_what_is_behind_its_trunk_and_behind_its_leaves():
     assert road_cameras._seen(high, cars, FLAT, near) == pytest.approx(1 / 3)  # from up there the leaves are in the way
     assert near.beside(np.array([[11.0, 0.0, 3.0], [14.0, 0.0, 3.0], [14.0, 0.0, 6.0], [14.0, 0.0, 14.0]])).tolist() == [
         True, False, True, False]
+
+
+def test_a_long_view_through_a_wood_is_worked_out_in_parts(monkeypatch):
+    # One camera had the cars of 10 km, past a tunnel in a city with 7,800 trees near: 13 GB at once (Sydney's M4).
+    rng = np.random.default_rng(3)
+    near = road_cameras._Trees(trees(rng.uniform([0.0, -200.0], [4000.0, 200.0], (3000, 2)), size=0.5))
+    cars = np.column_stack([np.linspace(0.0, 4000.0, 300), np.zeros(300), np.full(300, 0.6)])
+    cams = np.column_stack([rng.uniform(0.0, 4000.0, 40), rng.uniform(4.0, 15.0, 40), np.full(40, 4.0)])
+    tracemalloc.start()
+    seen = road_cameras._seen(cams, cars, FLAT, near)
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 400e6  # all at once: over 3 GB
+    assert 0.0 < seen.mean() < 0.5 and len(np.unique(seen)) > 5
+    monkeypatch.setattr(road_cameras, "VIEWS_AT_ONCE", 50_000)
+    few = road_cameras._seen(cams[:9], cars[:70], FLAT, near)
+    monkeypatch.setattr(road_cameras, "VIEWS_AT_ONCE", 10 ** 9)
+    assert np.array_equal(few, road_cameras._seen(cams[:9], cars[:70], FLAT, near))
 
 
 def test_a_crown_is_where_the_leaves_are():

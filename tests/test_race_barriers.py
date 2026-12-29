@@ -9,7 +9,8 @@ import shapely
 from mapcreator.core import race
 from mapcreator.core.layout import RACE_CAR_BACK_M
 from mapcreator.core.race import barriers
-from mapcreator.core.scene import LocalFrame
+from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.pipeline import race_track
 from mapcreator.providers import venues
 
 
@@ -503,3 +504,19 @@ def test_no_wall_stands_on_a_road_that_goes_under_the_track():
     before, after = (lines(barriers.plan(venue(street_walls=STREET), c)) for c in (oval(), oval(crossing=under)))
     assert before.intersects(under) and after.distance(under) > barriers.TARMAC_GAP_M
     assert before.length - after.length < 4 * 12
+
+
+def test_no_fence_stands_on_the_kerb_of_the_track_s_own_bridge():
+    # A bridge's railing, mapped on the kerb between the road's edge and the parapet, 8 m either side of the bridge's end.
+    y = -50.0 - 5.0 - 0.55
+    railing = {"id": 7, "tags": {"barrier": "fence"}, "xy": np.array([(-8.0, y), (8.0, y)])}
+    corners = np.array([(0.0, -56.0), (15.0, -56.0), (15.0, -55.0), (0.0, -55.0)])
+    top = oval().frame.to_ac(*corners.T, np.full(4, 10.0)).astype(np.float32)
+    kerb = Mesh("1ROAD_BK0R", "kerb", top, np.tile(np.float32([0, 1, 0]), (4, 1)), np.zeros((4, 2), np.float32),
+                np.array([[0, 1, 2], [0, 2, 3]]))
+    outline = race_track._crossing([kerb], oval().frame)
+    assert outline.equals(shapely.box(0, -56, 15, -55))
+    v = venue([railing])
+    before, after = ([b for b in barriers.plan(v, c) if b["kind"] == "fence"] for c in (oval(), oval(crossing=outline)))
+    assert lines(before).intersects(outline)
+    assert lines(after).distance(outline) > barriers.TARMAC_GAP_M and lines(after).length > 6.0
