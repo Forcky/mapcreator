@@ -107,6 +107,8 @@ STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
 POLE_OFF_M, POLE_M, POLE_COLOUR = 1.2, 3.4, (150, 154, 156)
 POLE = (((0, 0, 1.5), (0.14, 0.14, 3.2)), ((0, 0, 3.4), (0.42, 0.6, 0.6)))
 ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
+LAYOUT_APART_M = 1.5  # a race track's other layout has left a road when its middle is this far from that road's
+LAYOUT_LEAST_M = 15  # and a shorter way round something is the same road (its places are 1 m apart)
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
 TOWN_KMH = 50.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
@@ -920,6 +922,36 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
     return out
 
 
+def _layout_roads(level: Level, route: Route, ways: list[beamng_track.Way], material: str) -> tuple[list[dict], list[float]]:
+    """The stretches of road that a race track's other layouts have to themselves, as the game's cars know them, and where along
+    the main lap (m) they leave it and join it. One that two layouts share is there once."""
+    lap = shapely.LineString(route.xy).simplify(0.05)
+    known, out, joins = [lap], [], []
+    for way in (w for w in ways if w.road is not None):
+        rows = way.road[:-1]  # a lap ends where it began
+        apart = shapely.distance(shapely.MultiLineString(known), shapely.points(rows[:, :2])) > LAYOUT_APART_M
+        if apart.all():
+            continue
+        first = int(np.flatnonzero(~apart)[0])  # from where it's on a road that's there already, so no stretch runs over the lap's end
+        rows, apart = np.roll(rows, -first, axis=0), np.roll(apart, -first)
+        edge = np.flatnonzero(np.diff(np.concatenate([apart, [False]]).astype(int)))
+        for a, b in edge.reshape(-1, 2):
+            part = rows[np.arange(a, b + 2) % len(rows)]  # with the last place on the road it leaves and the first on the one it joins
+            if len(part) < LAYOUT_LEAST_M:
+                continue
+            xy = part[:, :2].copy()
+            for end in (0, -1):  # it meets that road in its middle, as a side road does
+                p = shapely.Point(xy[end])
+                road = min(known, key=p.distance)
+                xy[end] = shapely.get_coordinates(road.interpolate(road.project(p)))[0]
+                joins += [lap.project(p) * route.s[-1] / lap.length] if road is lap else []
+            i = np.unique(np.linspace(0, len(part) - 1, round(len(part) / 5) + 1).round().astype(int))  # near enough together for a chicane
+            out.append(_decal_road(level, f"route_layout_{len(out) + 1}", xy[i], part[i, 2], np.round(part[i, 3] + part[i, 4], 1), material, 1.0,
+                                   lanes=(1, 0), over_objects=True, priority=1))
+            known.append(shapely.LineString(xy))
+    return out, joins
+
+
 def _named(work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str, shapely.LineString, float]]) -> list[street_names.Street]:
     """The names of the streets, for the game's small map: the route's where it isn't what the level is called, and those of
     `sides` (name, kind, line, width), the nearest to it first."""
@@ -1100,7 +1132,10 @@ def _roads(level: Level, roads: list[OneRoad], settings: Settings, region, land:
                                "width_m": width, "license": "ODbL-1.0"}})
     streets = [_named(r.work, r.c, r.sec, frame, title, [] if k else named) for k, r in enumerate(roads)]
     out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
-    out = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")] + out
+    layouts, at = _layout_roads(level, roads[0].route, roads[0].ways, unseen)
+    joins[0] += at
+    mains = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")]
+    out = mains + [o | {k: mains[0][k] for k in ("lanesLeft", "lanesRight", "oneWay")} for o in layouts] + out
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
     return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets)),
             _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")]))
@@ -1411,22 +1446,28 @@ def _street_lights(level: Level, lamps: list[beamng_track.Lamp]) -> list[dict]:
 
 def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way], picture: bytes) -> int:
     """A race against the computer's cars for each way the road is driven, from the ordinary track's grid. Returns how many. A race
-    track's other layouts have none: the game's cars drive on the roads its small map knows, and that's the main layout alone."""
+    track's other layout has none if it takes part of the main lap the other way: the game's cars know that as a one-way road."""
     made, pictures, when = 0, _pictures(picture), int(time.time())
-    for way in (w for w in ways if len(w.grid) > 1 and w.road is None):
-        back = route.backwards(way)
-        onward, whole = -1 if back else 1, float(route.s[-1])
-        start = float(route.s[route.nearest(way.gates["line" if way.closed else "start"].mean(axis=0))])
-        length = whole if way.closed else abs(float(route.s[route.nearest(way.gates["finish"].mean(axis=0))]) - start)
+    for way in (w for w in ways if len(w.grid) > 1):
+        road = route.of(way)
+        if way.road is not None and _against(road, route):
+            continue
+        back = road.backwards(way)
+        onward, whole = -1 if back else 1, float(road.s[-1])
+        start = float(road.s[road.nearest(way.gates["line" if way.closed else "start"].mean(axis=0))])
+        length = whole if way.closed else abs(float(road.s[road.nearest(way.gates["finish"].mean(axis=0))]) - start)
         stretches = int(np.clip(round(length / races.GATE_EVERY_M), 3, races.MOST_GATES))
-        at = start + onward * length * np.arange(stretches + (not way.closed)) / stretches
-        where = [route.at_station(s) for s in (at % whole if way.closed else at)]
-        gates = [route.gate(f"Gate {k + 1}", i, back, 0.0 if k else timed_runs.BEHIND_M) for k, i in enumerate(where)]
+        along = length * np.arange(stretches + (not way.closed)) / stretches
+        if way.road is not None:  # the computer's cars go the shortest way from gate to gate, so there's one on each stretch of its own
+            along = _on_each(along, [((a - start) % whole, (b - start) % whole) for a, b in _apart(road, route)])
+        at = start + onward * along
+        where = [road.at_station(s) for s in (at % whole if way.closed else at)]
+        gates = [road.gate(f"Gate {k + 1}", i, back, 0.0 if k else timed_runs.BEHIND_M) for k, i in enumerate(where)]
         laps = 0 if not way.closed else 5 if length < 2000 else 3
         words = f"Against up to {min(len(way.grid) - 1, races.MOST_CARS)} computer cars like yours, " + (
             f"over {laps} laps of {length / 1000:.1f} km." if laps else f"{length / 1000:.1f} km from one end to the other.")
-        mark = route.gate("Mark", route.at_station((start + onward * MARK_M) % whole), back)
-        files = races.files(gates, [(route.on_road(at), faces) for at, faces in way.grid], mark, level.name, way.key, f"{way.title or title}: race", words, way.seconds, laps, when)
+        mark = road.gate("Mark", road.at_station((start + onward * MARK_M) % whole), back)
+        files = races.files(gates, [(road.on_road(at), faces) for at, faces in way.grid], mark, level.name, way.key, f"{way.title or title}: race", words, way.seconds, laps, when)
         folder = f"gameplay/missions/{level.name}/{races.KIND}/{way.key}"
         for file, doc in files.items():
             level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
@@ -1434,6 +1475,30 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
             level.beside(f"{folder}/{file}", data)
         made += 1
     return made
+
+
+def _apart(road: Route, main: Route) -> list[tuple[float, float]]:
+    """Where a layout's own road, which runs the way it's driven, isn't the main lap's: from and to, m along it."""
+    apart = shapely.distance(shapely.LineString(main.xy).simplify(0.05), shapely.points(road.xy[:-1])) > LAYOUT_APART_M
+    if apart.all() or not apart.any():
+        return []
+    first = int(np.flatnonzero(~apart)[0])
+    edge = np.flatnonzero(np.diff(np.concatenate([np.roll(apart, -first), [False]]).astype(int))).reshape(-1, 2)
+    return [(float(road.s[(a + first) % len(apart)]), float(road.s[(b + first) % len(apart)])) for a, b in edge if b - a >= LAYOUT_LEAST_M]
+
+
+def _against(road: Route, main: Route) -> bool:
+    """Whether a layout's own road takes a stretch of the main lap the other way."""
+    far, near = cKDTree(main.xy).query(road.xy)
+    return int(((far < LAYOUT_APART_M) & (np.einsum("ij,ij->i", road.ahead, main.ahead[near]) < -0.5)).sum()) >= LAYOUT_LEAST_M
+
+
+def _on_each(along: np.ndarray, stretches: list[tuple[float, float]]) -> np.ndarray:
+    """The gates' places (m after the start), with one more in the middle of each stretch that has none. The start's own has it."""
+    for a, b in stretches:
+        if a < b and not ((along > a) & (along < b)).any():
+            along = np.sort(np.append(along, (a + b) / 2))
+    return along
 
 
 def _on_the_roads(junctions: list[traffic_lights.Junction], roads: list[dict]) -> list[traffic_lights.Junction]:
