@@ -19,9 +19,10 @@ from scipy import ndimage
 from test_circuit import E0, N0, ROUND_THE_BLOCK, SIDE, STREET, block, built, made_up_region, osm, town  # noqa: F401 - `built` is a fixture
 
 from mapcreator import config, regions
-from mapcreator.core import (buildings, canopies, car_parks, damp, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
+from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, signals, signs,
                              snow, sports_grounds, street_lights, textures, treefx, validate)
 from mapcreator.core.beamng import beds, bus_routes, drift_zones, road_app, check, dds, formats, freeroam, from_ac, ground, openings, plants, races, rally, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season, Waypoint
@@ -1226,6 +1227,29 @@ def test_only_the_signs_that_stand_in_an_opening_go():
     assert left.pos == pytest.approx(pos[4:]) and left.tri.tolist() == tri.tolist() and left.uv == pytest.approx(part.uv[4:])
     assert openings.standing_clear(part, shapely.box(5.5, -1, 9, 1)).tri.shape == (4, 3)  # only a top
     assert openings.standing_clear(part, shapely.box(-1, -1, 9, 1)) is None and openings.standing_clear(part, shapely.box(20, 0, 21, 1)) is part
+
+
+def test_the_lines_on_a_side_road_stop_at_the_route_and_go_over_its_own_bridge(tmp_path):
+    level = beamng_level.Level("t", tmp_path / "levels" / "t")
+    route = SimpleNamespace(route=SimpleNamespace(xy=np.array([[-100.0, 0], [100, 0]])), sec={"half_left": np.array([4.0]), "half_right": np.array([4.0])})
+    main, line = {"highway": "secondary", "maxspeed": "100"}, np.array([[0.0, 0], [0, 100], [0, 130], [0, 200]])
+    mapped = beamng_level.Mapped([{"id": 7, "tags": main}], [side_bridges.Way(line, (1, 2, 3, 4), 6.4)], {1})
+    make = lambda k, a, b, m: beamng_level._decal_road(level, f"road_7_{k}", line[a:b + 1], np.full(b + 1 - a, 5.0), 6.4, m, 1.0)  # noqa: E731
+    pieces = [make(0, 0, 1, "t_side_road"), make(1, 1, 2, "t_unseen"), make(2, 2, 3, "t_side_road")]
+    deck = formats.Part("x", np.array([[-4.0, 100, 6], [4, 100, 6], [4, 130, 6], [-4, 130, 6]]), np.zeros((4, 3)), np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]]))
+    bridges = Scene(None, decks.meshes("SIDE_BRIDGE_" + beamng_level.SIDE_BRIDGE.upper(), "x", [decks.Piece(deck.pos, deck.nrm, deck.uv, deck.tri)], LocalFrame(0, 0, 0)), {}, {})
+    lines, (over,) = beamng_level._side_lines(level, [route], pieces, mapped, SimpleNamespace(rules=AUSTRALIA), bridges)
+    at = [np.array(o["nodes"]) for o in lines]
+    assert len(lines) == 6 and {round(n[0, 0], 2) for n in at} == {0, 3.05, -3.05}  # its middle and both edges, on both sides of the bridge
+    assert min(n[:, 1].min() for n in at) == pytest.approx(4 + beamng_level.LINES_OFF_M)  # none in the route's own mouth
+    assert all(o["drivability"] < 0 and o["renderPriority"] < pieces[0]["renderPriority"] for o in lines)
+    assert {o["textureLength"] for o in lines} == {12, 1}
+    parts = formats.read_dae((level.root / "art/shapes/world/side_bridge_lines.dae").read_text(encoding="utf-8")).values()
+    pos = np.concatenate([p.pos for p in parts]) + over["position"]
+    assert pos[:, 2] == pytest.approx(6 + beamng_level.LINE_UP_M, abs=1e-3) and (pos[:, 1].min(), pos[:, 1].max()) == pytest.approx((100, 130))
+    for p in parts:
+        a, b, c_ = p.pos[p.tri].transpose(1, 0, 2)
+        assert (np.cross(b - a, c_ - a)[:, 2] > 0).all()  # seen from above
 
 
 def test_a_town_street_s_usual_limit_is_a_whole_number_on_its_country_s_signs():

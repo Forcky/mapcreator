@@ -34,8 +34,8 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, police_car, railways, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core import crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, formats, freeroam, from_ac, ground, openings, persistent_id, plants, races, rally, road_app, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -102,6 +102,10 @@ BOTH_SIDES = ("fence", "power_cable", "farm")
 SIDE_ROADS = {"motorway": 1.0, "trunk": 1.0, "primary": 1.0, "secondary": 1.0, "tertiary": 0.9, "unclassified": 0.8,
               "residential": 0.8, "living_street": 0.5}
 NODE_EVERY_M = 12.0
+LINES_SEEN_M = [200, 50]  # how far off a side road's lines begin to fade, and over how many metres more, as in the game's own levels
+LINE_CLEAR = 215  # how much of a painted line there is, of 255: the asphalt shows through a little
+LINES_OFF_M = 3.0  # how far from the edge of a route its lines end, where its mouth's own ground is
+LINES_OVER = 2  # a road drawn on the ground lies over those with a greater `renderPriority`, and a side road has 10
 LEAST_LANE_M = 2.7
 MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
@@ -1312,6 +1316,84 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
             _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")]))
 
 
+def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, region, bridges: Scene) -> tuple[list[dict], list[dict]]:
+    """The lines painted on the sealed side roads (`core.beamng.side_lines`): on the ground each is a narrow road of its own that
+    the game's traffic knows nothing of, and those on the roads' own `bridges` are one shape, a little over them. Returns both."""
+    ranks = list(reversed(SIDE_ROADS))
+    known = [side_lines.Road(whole.line, whole.nodes, whole.width, len(ranks) - 1 - ranks.index(way["tags"]["highway"].removesuffix("_link")),
+                             way["tags"].get("name", "")) for way, whole in zip(mapped.drawn, mapped.ways)]
+    arms, of_way = side_lines.meetings(known), {str(way["id"]): k for k, way in enumerate(mapped.drawn)}
+    near = [shapely.LineString(r.route.xy).simplify(0.1) for r in roads]
+    half = [float(np.max(r.sec["half_left"] + r.sec["half_right"])) / 2 for r in roads]
+    rules, out, over = region.rules.centre, [], []
+    top = _road_top(bridges, re.compile(f"SIDE_BRIDGE_{SIDE_BRIDGE.upper()}"))
+    for o in drivable:
+        found = re.fullmatch(r"road_(\d+)_\d+", o["name"])
+        if not found or found[1] not in of_way:
+            continue
+        k = of_way[found[1]]
+        tags, nodes = mapped.drawn[k]["tags"], np.array(o["nodes"])
+        width, gravel, _ = _side_road(tags)
+        if gravel or not (paint := side_lines.across(tags, width, _lanes(tags, width), rules)):
+            continue
+        line, xy = shapely.LineString(nodes[:, :2]), nodes[:, :2]
+        gaps: tuple[list, list, list] = ([], [], [])
+        for i, n in enumerate(known[k].nodes):
+            if n in arms and line.distance(p := shapely.Point(known[k].line[i])) < 0.05:
+                for at in {0.0, line.length} if line.is_ring and p.distance(shapely.Point(xy[0])) < 0.05 else {line.project(p)}:
+                    for gap, far in zip(gaps, side_lines.stops(known, arms[n], k, i)):
+                        gap.append((at - far, at + far))
+        for at, end in ((0.0, xy[0]), (line.length, xy[-1])):  # where it meets a route, it's in the middle of that
+            for route, wide in zip(near, half):
+                if route.distance(shapely.Point(end)) < 0.2:
+                    for gap in gaps:
+                        gap.append((at - wide - LINES_OFF_M, at + wide + LINES_OFF_M))
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+        for aside, how in paint:
+            moved, gap = side_lines.beside(xy, aside), gaps[1 if abs(aside) < width / 2 - 2 * side_lines.EDGE_INSET_M else 0 if aside > 0 else 2]
+            for a, b in side_lines.kept(line.length, gap):
+                if not _on_ground(o):
+                    at = np.linspace(a, b, max(math.ceil(b - a), 1) + 1)
+                    over.append(_strip(np.column_stack([np.interp(at, s, c) for c in (*moved.T, nodes[:, 2])]), at - a, how, top, _line(level, how)))
+                    continue
+                at = np.concatenate([[a], s[(s > a + 1) & (s < b - 1)], [b]])
+                part = np.column_stack([np.interp(at, s, c) for c in (*moved.T, nodes[:, 2])])
+                out.append(_decal_road(level, f"line_{found[1]}_{len(out) + 1}", part[:, :2], part[:, 2], 2 * how.width, _line(level, how), -1.0,
+                                       over_objects=o["overObjects"], priority=LINES_OVER)
+                           | {"textureLength": round(how.mark + how.gap, 2), "distanceFade": LINES_SEEN_M})
+    if not over:
+        return out, []
+    shape, middle = "art/shapes/world/side_bridge_lines.dae", np.mean([p.pos.mean(axis=0) for p in over], axis=0)
+    for p in over:
+        p.pos = p.pos - middle
+    level.put(shape, formats.dae([(1, over)]))
+    return out, [{"class": "TSStatic", "name": "side_bridge_lines", "shapeName": level.path(shape), "position": formats.rounded(middle),
+                  "rotationMatrix": formats.turned(0), "scale": [1, 1, 1], "collisionType": "None", "decalType": "None"}]
+
+
+def _strip(line: np.ndarray, along: np.ndarray, how: side_lines.Paint, top: Callable, paint: str) -> formats.Part:
+    """A painted line over a bridge, whose road is as high as `top` says. `along`: how far along the paint each point is."""
+    sides, n = [side_lines.beside(line[:, :2], d) for d in (how.width, -how.width)], len(line)
+    pos = np.concatenate([np.column_stack([xy, np.where(np.isfinite(z := top(xy)), z, line[:, 2]) + LINE_UP_M]) for xy in sides])
+    a = np.arange(n - 1)
+    return formats.Part(paint, pos, np.tile([0.0, 0.0, 1.0], (2 * n, 1)), np.column_stack([np.tile(along / (how.mark + how.gap), 2), np.repeat([0.0, 1.0], n)]),
+                        np.concatenate([np.column_stack([a, a + n, a + 1]), np.column_stack([a + 1, a + n, a + n + 1])]))
+
+
+def _line(level: Level, how: side_lines.Paint) -> str:
+    """The material of a painted line: a mark and a gap along its picture, whose middle half is painted across."""
+    name = f"side_line_{'yellow' if how.colour else 'white'}_{how.mark:g}_{how.gap:g}".replace(".", "p")
+    if (known := f"{level.name}_{name}") in level.materials.get("art/road", {}):
+        return known
+    colour = _in_the_sun(Image.new("RGB", (16, 16), lane_marks.PAINT_YELLOW if how.colour else lane_marks.PAINT_WHITE))
+    paint = np.zeros((16, 256), np.uint8)
+    paint[4:12, :round(256 * how.mark / (how.mark + how.gap))] = LINE_CLEAR
+    return level.material("art/road", formats.material(
+        known, level.picture(f"side_line_{'yellow' if how.colour else 'white'}", colour, "art/road"),
+        opacity=level.picture(f"{name}_o", Image.fromarray(paint), "art/road", "data"), roughness=0.6, blend=True)
+        | {"translucentZWrite": True, "castShadows": False})
+
+
 # -- where a player starts, and the sky ----------------------------------------------------
 
 class Route:
@@ -1745,10 +1827,10 @@ def _drift_zones(level: Level, roads: list[OneRoad], picture: bytes) -> tuple[li
     return painted, len(found)
 
 
-def _road_top(scene: Scene) -> Callable:
+def _road_top(scene: Scene, called: re.Pattern = ROAD_MESH) -> Callable:
     """How high a track's road is at points in the level's plan, NaN where there's none."""
-    tri = [np.asarray(m.positions, float)[m.triangles] for m in scene.meshes if ROAD_MESH.match(m.name) and len(m.triangles)]
-    cover = validate._Cover(np.concatenate(tri))
+    tri = [np.asarray(m.positions, float)[m.triangles] for m in scene.meshes if called.match(m.name) and len(m.triangles)]
+    cover = validate._Cover(np.concatenate([np.zeros((0, 3, 3)), *tri]))
     return lambda xy: cover.top(np.asarray(xy)[:, :2] * (1, -1))
 
 
@@ -1957,6 +2039,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
+        painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
         opened, away = _openings(scene, drivable, land)
         if away is not None:
             shapely.prepare(away)
@@ -2002,6 +2085,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     trees = _forest(level, roads, land, drivable, lighter)
     cover = _grass(level, scene, first.look, land.names)
+    town = _sounds(level, roads, far, first.look, trees, waters)
     spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
 
     level.objects("terrain", [land.block])
@@ -2010,7 +2094,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
     level.objects("water", waters)
-    level.objects("roads", drivable)
+    level.objects("roads", drivable + painted + on_bridges)
     level.objects("street_lights", _street_lights(level, lamps))
     junctions = [j for r in roads for j in beamng_track.junctions(r.work, r.scene, r.route) if r.holds(j.at[None])[0]]
     level.objects("traffic_lights", _traffic_lights(level, _on_the_roads([replace(j, number=k) for k, j in enumerate(junctions)], drivable)))
@@ -2026,13 +2110,15 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     paint, zones = _drift_zones(level, roads, preview)
     if zones:
         level.objects(drift_zones.FOLDER, paint)
+    if town:
+        level.objects("sounds", town)
     _road_names(level, roads, drivable, mapped, region.rules.mph)
     stops, buses = _bus_routes(level, roads, preview)
     if buses:
         level.objects(bus_routes.GROUP, stops)
     groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
               "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()),
-              *((bus_routes.GROUP,) if buses else ()))
+              *((bus_routes.GROUP,) if buses else ()), *(("sounds",) if town else ()))
     level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
     level.put("main/MissionGroup/items.level.json", formats.lines(
         {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
@@ -2060,6 +2146,16 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     "rally_stages": stages, "races": against, "drift_zones": zones, "bus_routes": buses,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}
+
+
+def _sounds(level: Level, roads: list[OneRoad], far: Scene, look: grass.Look, trees: dict[str, int], waters: list[dict]) -> list[dict]:
+    """The files that name the game's own sounds for this country and its rivers. Returns the boxes over its towns."""
+    if trees:  # the game plays the wind from them
+        strip = shapely.union_all([shapely.buffer(shapely.LineString(r.route.xy).simplify(5), reach.SCENERY_M) for r in roads])
+        level.put(sounds.FOREST, sounds.forest(sounds.country(look.key, trees, strip.area / 1e4)))
+    if heard := sounds.rivers(level.name, waters):
+        level.put(sounds.RIVERS, heard)
+    return sounds.towns(_corners(m for m in far.meshes if m.name.startswith("BUILDING_ROOF")))
 
 
 def _as_one(scenes: list[Scene]) -> Scene:
