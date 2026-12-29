@@ -889,6 +889,21 @@ def test_a_road_is_cut_where_it_meets_the_route_and_not_where_it_goes_over():
     assert cut([], False) == [(44, False, False), (44, False, False)]  # it ought to be, but there's no room
 
 
+def test_the_outside_of_a_bend_between_two_side_roads_is_filled(tmp_path):
+    level_ = beamng_level.Level("x", tmp_path)
+    road = lambda name, *nodes, material="seal": {"name": name, "material": material, "nodes": [[*xy, 0.0, 6.0] for xy in nodes]}  # noqa: E731
+    fill = lambda *roads: beamng_level._corners_filled(level_, list(roads), lambda xy: np.zeros(len(xy)))  # noqa: E731
+    west, north = road("road_1_0", (-50, 0), (0, 0)), road("road_2_0", (0, 40), (0, 0))
+    corner, = fill(west, north)
+    square = shapely.union_all([shapely.LineString(np.array(r["nodes"])[:, :2]).buffer(3, cap_style="flat") for r in (west, north)])
+    outside = shapely.Point(1.9, -1.9)  # nearer than the edge, and on neither
+    assert not square.contains(outside) and shapely.LineString(np.array(corner["nodes"])[:, :2]).buffer(3, cap_style="flat").contains(outside)
+    assert corner["drivability"] < 0 and corner["material"] == "seal"
+    assert not fill(west, road("road_2_0", (0, 0), (50, 1)))  # as good as straight
+    assert not fill(west, road("road_2_0", (0, 0), (50, 0)), north)  # a junction of three has no gap
+    assert not fill(west, road("road_2_0", (0, 40), (0, 0), material="gravel"))
+
+
 def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  # noqa: F811
     work, _ = built
     scene, region = Scene.load(work.root / "04_mesh"), made_up_region(ROUTE.waypoints)
