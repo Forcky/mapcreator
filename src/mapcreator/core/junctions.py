@@ -538,10 +538,11 @@ def find(net, route_xy: np.ndarray, *, leg_m: float = LEG_M, to_lonlat=None) -> 
                                 "name": tags.get("name"), "reason": reason})
                 continue
             turn = abs(_wrap(_heading(u_out) - _heading(u_in)))
-            extra = {}
+            one_way = nw.one_way.get(frozenset((node, nb)))  # whose traffic only leaves the route by it, or only comes in
+            extra = {} if one_way is None else {"flow": "out" if one_way[0] == node else "in"}
             if far is not None and not onto_ring:  # one leading onto a ring the route drives gets no gore
                 along = "ahead" if ahead <= behind else "behind"
-                extra = {"fork": _fork_record(nw, rt, i, node, nb, way, far, record["side"], along)}
+                extra["fork"] = _fork_record(nw, rt, i, node, nb, way, far, record["side"], along)
             found.append({**record, "route_turn_deg": round(turn, 1), **_leg_record(nw, leg, way), **extra})
     found.sort(key=lambda j: (j["at_m"], j["side"], j["angle_deg"]))
     junctions = [{"id": k, **j} for k, j in enumerate(found)]

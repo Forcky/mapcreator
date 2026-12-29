@@ -371,12 +371,13 @@ def block(st: dict, zones: Sequence[dict], left: np.ndarray, right: np.ndarray, 
 
 
 def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zones: Sequence[dict] = (),
-          crossings: Sequence[float] = (), middle_paint: str = MATERIAL) -> Built:
+          crossings: Sequence[float] = (), middle_paint: str = MATERIAL, twin_m: float = 0.0) -> Built:
     """The lines and arrows of `found` (`plan`) on the ribbon `rb`, whose rows are at stations `s`. `blocked`: the
     stations in a side road's, ramp's or roundabout's mouth on either side; `ring`: those of them on a roundabout or
     between a set of signals' lines, which end the lines of a stretch without arrows too (`_bare`); `zones`: the
     parking zones (`core.parking`); `crossings`: the stations of the pedestrian crossings, which an arrow keeps clear
-    of; `middle_paint`: the material of the lines between opposing lanes, MATERIAL or YELLOW."""
+    of; `middle_paint`: the material of the lines between opposing lanes, MATERIAL or YELLOW; `twin_m`: how far either side
+    of there two lines run, for a country with two: unbroken, but for dashes on the inside of a lane both ways turn from."""
     s = np.asarray(s, float)
     stats = {"stretches": 0, "arrows": 0, "lines_m": 0.0, "left_out": 0}
     records: list = []
@@ -420,7 +421,10 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
         for k in range(1, n):
             d0, d1 = lanes[k - 1][0], lanes[k][0]
             if d0 != d1:
-                line(a, b, across(k), middle_line.put)
+                for side, own in ((1.0, d0), (-1.0, d1)) if twin_m else ((0.0, 1),):
+                    beside = _moved(across(k), side * twin_m)
+                    for t0, t1 in [(a, b)] if own else _dashes(a, b):
+                        line(t0, t1, beside, middle_line.put)
                 dividers.append((a, b, across(k)))
                 continue
             solid = (max(a, b - solid_m), b) if d0 > 0 else (a, min(b, a + solid_m)) if d0 < 0 else (a, b)
@@ -458,6 +462,16 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
     if middle_line is not paint:
         meshes += middle_line.meshes(frame, f"{MESH_PREFIX}M0", material=middle_paint)
     return Built(meshes, stats, records, dividers)
+
+
+def _moved(offset, by: float):
+    return lambda ts: offset(ts) + by
+
+
+def _dashes(a: float, b: float) -> list[tuple[float, float]]:
+    """The road texture's own dashes from `a` to `b`."""
+    whole = [(max(j * ROAD_TILE_M, a), min(j * ROAD_TILE_M + DASH_M, b)) for j in range(int(a // ROAD_TILE_M), int(b // ROAD_TILE_M) + 1)]
+    return [(t0, t1) for t0, t1 in whole if t1 - t0 > 0.5]
 
 
 def _arrow(surf: _Surface, outline, tail: float, d: int, centre, put) -> None:

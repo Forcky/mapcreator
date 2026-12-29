@@ -164,7 +164,7 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
 
     x0, y0, x1, y1 = cell("post", 0, 0)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 244, 240))
-    d.rectangle([x0, y0 + 10, x1 - 1, y0 + 40], fill=(20, 20, 20))  # the black band near the top
+    d.rectangle([x0, y0 + 10, x1 - 1, y0 + 40], fill=rules.post_band)  # near the top
     for name, col, colour in (("reflector_red", 1, (200, 24, 24)), ("reflector_white", 6, (250, 250, 250))):
         x0, y0, x1, y1 = cell(name, col, 0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=colour)
@@ -182,6 +182,8 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=rules.chevron[1])
     if rules.post_left[0] == "post_left":
         _marker_posts(d, cell)
+    elif "reflector_yellow" in (rules.post_left[1], rules.post_right[1]):
+        _yellow_reflector(d, cell)
     if "reflector_orange" in (rules.post_left[1], rules.post_right[1]):
         x0, y0, x1, y1 = cell("reflector_orange", 7, 0, 0.25)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(244, 120, 16))
@@ -203,6 +205,10 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
             d.ellipse([x0 + rim, y0 + rim, x1 - 1 - rim, y1 - 1 - rim], fill=(250, 250, 250))
             d.text(((x0 + x1) / 2, (y0 + y1) / 2), str(limit), fill=(15, 15, 15), anchor="mm",
                    font=lettering.fit(d, str(limit), CELL * 0.66, CELL * 0.44))
+            continue
+        if rules.limit_words:
+            _worded_board(d, cell(name, i % COLS, 1 + i // COLS, rules.limit_board_m[0] / rules.limit_board_m[1], 1.0), limit,
+                          rules.limit_words)
             continue
         x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS, 0.6 if area else 0.75, 1.0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250), outline=(20, 20, 20), width=3)
@@ -250,6 +256,17 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
     return Atlas(img, cells)
 
 
+def _worded_board(d: ImageDraw.ImageDraw, box, limit: int, words: tuple[str, ...]) -> None:
+    """A limit's sign with words over the number and no ring, black on white with a black border (America's R2-1)."""
+    x0, y0, x1, y1 = box
+    w, h, cx = x1 - x0, y1 - y0, (x0 + x1) / 2
+    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250))
+    d.rectangle([x0 + 2, y0 + 2, x1 - 3, y1 - 3], outline=(15, 15, 15), width=2)
+    for k, word in enumerate(words):
+        d.text((cx, y0 + h * (0.17 + 0.2 * k)), word, fill=(15, 15, 15), anchor="mm", font=lettering.fit(d, word, w * 0.74, h * 0.15))
+    d.text((cx, y0 + h * 0.69), str(limit), fill=(15, 15, 15), anchor="mm", font=lettering.fit(d, str(limit), w * 0.7, h * 0.4))
+
+
 def _national_disc(img: Image.Image, x0: int, y0: int, x1: int, y1: int) -> None:
     """The sign for the country's own limit: a black stripe from the lower left to the upper right of a white disc."""
     side = x1 - x0
@@ -268,6 +285,10 @@ def _marker_posts(d: ImageDraw.ImageDraw, cell) -> None:
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=white)
         for a, b in zip(strips[::2], strips[1::2]):
             d.rectangle([x0 + a * (x1 - x0), y0 + 10, x0 + b * (x1 - x0) - 1, y0 + 40], fill=red)
+    _yellow_reflector(d, cell)
+
+
+def _yellow_reflector(d: ImageDraw.ImageDraw, cell) -> None:
     x0, y0, x1, y1 = cell("reflector_yellow", 7.75, 0, 0.25)
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 180, 0))
     # Only its middle is drawn from: seen from 25 m the whole of it is two pixels wide, and a mip that small mixes in the
@@ -520,7 +541,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         placements.append((first, "L", float(limits[first]), 1.0))
     if 0 < last < n and back_at[last]:
         placements.append((last, "R", float(back[last]), -1.0))
-    made_up = [(i, side, f"speed_{signed(value, rules)}", facing, SIGN_BOARD) for i, side, value, facing in placements
+    made_up = [(i, side, f"speed_{signed(value, rules)}", facing, rules.limit_board_m) for i, side, value, facing in placements
                if posted_signs.made_up_ok(i, int(facing), s, boards, complete)]
     real = [(b.station, b.side, f"{b.kind}_{b.value}", float(b.facing), b.size) for b in boards]
     for i, side, face, facing, board in made_up + real:

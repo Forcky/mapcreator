@@ -59,7 +59,7 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
-from mapcreator.core import european_signs, signals, signs
+from mapcreator.core import american_signs, european_signs, signals, signs
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
@@ -1078,7 +1078,7 @@ def _crossbuck(b, at, facing, out) -> None:
 
 def _assembly(b, at, facing, control: str, in_use: int, look: str = "") -> None:
     """A crossing's post with what it carries, facing `facing`, the traffic it's for. Europe's has no words on it."""
-    if look:
+    if european_signs.is_one(look):
         in_use = 1
     e, n, h = at
     base = np.array([e, n, h])
@@ -1137,9 +1137,12 @@ def _warning(b, at, facing, active: bool, look: str = "") -> None:
     e, n, h = at
     half = 0.75 / math.sqrt(2)
     shape = np.array([[0.0, -half], [half, 0.0], [0.0, half], [-half, 0.0]])
-    if look:
+    if european_signs.is_one(look):
         half = european_signs.WARNING_M * math.sqrt(3) / 4
         shape = european_signs.warning()
+    elif look:
+        half = american_signs.RAILROAD_M / 2
+        shape = european_signs.disc(2 * half, 2 * half)
     c = np.array([e, n, h + signs.SIGN_BOTTOM_M + half])
     f, r = np.array([*facing, 0.0]), signals._right(facing)
     out = signs.POST_D / 2 + 0.01
@@ -1226,11 +1229,12 @@ def atlas(look: str = "") -> signals.Atlas:
     w = x1 - x0
     d.ellipse([x0 + 0.24 * w, y0 + 0.14 * w, x0 + 0.76 * w, y0 + 0.5 * w], fill=(104, 24, 26))
     # The crossbuck's blades, each word split where they cross.
-    for name, words in (("railway", ("RAIL", "WAY")), ("crossing", ("CROSS", "ING"))):
+    european = european_signs.is_one(look)
+    for name, words in (("railway", ("RAIL", "ROAD" if look else "WAY")), ("crossing", ("CROSS", "ING"))):
         x0, y0, x1, y1 = box(name)
         w, h = x1 - x0, y1 - y0
-        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=RED if look else WHITE)
-        if look:
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=RED if european else WHITE)
+        if european:
             d.rectangle([x0 + 0.2 * h, y0 + 0.2 * h, x1 - 0.2 * h, y1 - 0.2 * h], fill=WHITE)
             continue
         signs._text(d, (x0 + 0.05 * w, y0 + 0.14 * h, x0 + 0.39 * w, y1 - 0.14 * h), words[0], BLACK)
@@ -1261,8 +1265,11 @@ def atlas(look: str = "") -> signals.Atlas:
     for name in ("ahead_signals", "ahead_tracks"):
         x0, y0, x1, y1 = box(name)
         w = x1 - x0
-        if look:
+        if european:
             european_signs.ahead_face(d, (x0, y0, x1, y0 + round(w * math.sqrt(3) / 2)), gates=name == "ahead_signals")
+            continue
+        if look:
+            american_signs.railroad_face(d, (x0, y0, x1, y1))
             continue
         cx, cy, half = (x0 + x1) / 2, (y0 + y1) / 2, w / 2
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=YELLOW)
@@ -1288,7 +1295,7 @@ def atlas(look: str = "") -> signals.Atlas:
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     cells = {name: (x / ATLAS_PX, y / ATLAS_PX, (x + w) / ATLAS_PX, (y + h) / ATLAS_PX)
              for name, (x, y, w, h) in CELLS.items()}
-    if look:  # a triangle's cell is as tall as it is
+    if european:  # a triangle's cell is as tall as it is
         for name in ("ahead_signals", "ahead_tracks"):
             x0, y0, x1, y1 = cells[name]
             cells[name] = (x0, y0, x1, y0 + (y1 - y0) * math.sqrt(3) / 2)

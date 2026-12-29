@@ -16,7 +16,7 @@ there isn't looked at, so an open moor's bends have more unbroken line than they
   wide enough; both unbroken where neither can, or one unbroken line (`LineRules.one_solid`).
 A mountain road whose limit is 100 has bends nobody takes at half of that, so a country can go by the speed driven there
 (`driven`, `LineRules.by_bends`).
-Short stretches join what's beside them, so the line doesn't flicker (`LEAST_M`).
+Short stretches join what's beside them, so the line doesn't flicker (`LineRules.least_m`).
 
 Some countries paint a road too narrow for a line down its middle broken lines along its edges (`usual_roads.BROKEN`).
 """
@@ -42,7 +42,6 @@ NONE, ORDINARY, WARNING, LEFT_SOLID, RIGHT_SOLID, SOLID, LANE = range(7)  # the 
 NAMES = ("", "ordinary", "warning", "left_solid", "right_solid", "solid", "lane")
 EYE_M = 1.05
 BESIDE_M = 2.0
-LEAST_M = 60.0
 # The speed driven (`driven`): estimates. OPEN_ROAD_KMH is where a road has no limit mapped, and the fastest one looked at.
 BEND_MS2, BEND_M, BEND_SMOOTH_M, SLOWEST_KMH, OPEN_ROAD_KMH = 3.5, 40.0, 6.0, 30.0, 100.0
 STEPS = 16  # places looked at between a driver and what they look at
@@ -72,9 +71,9 @@ def sight(s, xy, z, half, far: np.ndarray, *, closed: bool = False) -> tuple[np.
     return out[0], out[1]
 
 
-def _settled(mask: np.ndarray, step: float) -> np.ndarray:
-    """Gaps under LEAST_M filled, then stretches under half of it dropped."""
-    n = max(int(round(LEAST_M / step)), 1)
+def _settled(mask: np.ndarray, step: float, least_m: float = LineRules.least_m) -> np.ndarray:
+    """Gaps under `least_m` filled, then stretches under half of it dropped."""
+    n = max(int(round(least_m / step)), 1)
     pad = np.pad(mask, n, mode="edge")
     pad = binary_closing(pad, np.ones(n, bool))
     return binary_opening(pad, np.ones(max(n // 2, 1), bool))[n:-n]
@@ -104,8 +103,8 @@ def plan(s, xy, z, half, limit_kmh, marked: np.ndarray, major: np.ndarray, rules
         speed = driven(s, xy, np.minimum(speed, OPEN_ROAD_KMH))
     kind = np.where(marked, ORDINARY, NONE).astype(np.int8)
     warn = np.logical_or.reduce([~seen for seen in sight(s, xy, z, half, _by_speed(rules.warn_m, speed))])
-    kind[marked & _settled(warn, step)] = WARNING
-    ahead, back = (_settled(~seen, step) for seen in sight(s, xy, z, half, _by_speed(rules.solid_m, speed)))
+    kind[marked & _settled(warn, step, rules.least_m)] = WARNING
+    ahead, back = (_settled(~seen, step, rules.least_m) for seen in sight(s, xy, z, half, _by_speed(rules.solid_m, speed)))
     room = marked & np.asarray(major, bool) & (2 * np.asarray(half, float) >= rules.solid_from_m - 0.05) & (
         signed >= rules.solid_from_kmh)
     kind[room & ahead] = LEFT_SOLID  # traffic keeps left: the line on their own side
