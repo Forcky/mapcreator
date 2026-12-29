@@ -26,7 +26,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Part | In the level |
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
-| Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
+| Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
 | Fences, wires, bins | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
@@ -41,6 +41,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
+| Guard rails, wire ropes | Drawn as the ordinary track's, and felt as one smooth face from the ground to a little over the beam (`core/beamng/guard_rails.py`), so that a car slides along it. As it's drawn, a bumper went under the beam and caught on the posts, and three cars out of three stopped dead there (Snake Pass) †. A concrete barrier is felt as it's drawn. |
 | Traffic lights' poles, shelters, parked cars | They stop a car, by the ordinary track's own invisible shapes, and so do gates, goal posts and signs too wide or too tall to fall. |
 | Lane arrows, patches, wear | Drawn a hair over the road, and never felt. |
 | Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. The ground under one has the grip of asphalt or gravel, and no grass grows there. |

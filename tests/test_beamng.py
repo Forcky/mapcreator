@@ -23,7 +23,8 @@ from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, openings, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core import roadside as roadside_core
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
@@ -560,7 +561,7 @@ def test_the_ordinary_track_s_posts_stop_a_car_and_its_walls_don_t():
     solid = [f"1WALL_{p}" for p in (signs.MESH_PREFIX, "SIGN_BOARD", "SIGNAL", "BUSSTOP", parking.MESH_PREFIX, gates.PREFIX, "MARSHAL")]
     solid += [sports_grounds.COLLIDER_MESH, playgrounds.COLLIDER_MESH, car_parks.COLLIDER_MESH]
     assert all(f"{name}_000".startswith(beamng_level.POSTS) for name in solid)
-    # A closed side road is open here, a tree has its own trunk, and the rest are felt as they're drawn.
+    # A closed side road is open here, a tree has its own trunk, a guard rail a solid of its own, and the rest are felt as they're drawn.
     for name in ("CLOSURE", "POLICE", "END_START", "BANK", "TRUNK", "RAIL_L", "BRIDGE", "BUILDINGS", "FENCE", "TUNNEL"):
         assert not f"1WALL_{name}_000".startswith(beamng_level.POSTS)
 
@@ -746,6 +747,24 @@ def test_marks_on_the_road_are_drawn_and_never_felt(level):
     assert any(m.name.startswith(beamng_level.MARKS) for m in scene.meshes)
     marks = [o for o in check.objects(root) if o["class"] == "TSStatic" and o["name"].startswith("marks")]
     assert marks and all(o["collisionType"] == "None" for o in marks)
+
+
+def test_a_guard_rail_is_felt_as_one_smooth_face_from_the_ground_up():
+    """Round a bend, on a road that climbs: a closed solid, thicker than the posts that stand out of the beam."""
+    turn = np.linspace(0, 1.2, 25)
+    line, base = np.column_stack([40 * np.sin(turn), 40 * np.cos(turn)]), 3 * turn
+    frame = LocalFrame(0, 0, 0)
+    wall, seen = roadside_core._collider("1WALL_RAIL_L000", line, base, frame), roadside_core._rail_visual("RAIL_L000", line, base, frame)
+    solid = guard_rails.face(beamng_level._part(wall, ""))
+    corner = solid.pos[solid.tri]
+    assert len(np.unique(np.sort(solid.tri[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)) * 2 == 3 * len(solid.tri)  # no gap in it
+    volume = np.einsum("ij,ij->i", corner[:, 0], np.cross(corner[:, 1], corner[:, 2])).sum() / 6  # more than none: it faces outwards
+    assert volume == pytest.approx(shapely.LineString(line).length * 2 * guard_rails.HALF_M * guard_rails.HIGH_M, rel=0.02)
+    posts, rail = from_ac(seen.positions), shapely.LineString(line)
+    assert max(rail.distance(shapely.Point(p)) for p in posts[:, :2]) < guard_rails.HALF_M
+    top = np.interp(np.arctan2(*solid.pos[:, :2].T), turn, base)
+    assert (solid.pos[:, 2] - top).max() == pytest.approx(0.85, abs=0.02) and 0.75 < 0.85  # a little over the beam's top
+    assert (solid.pos[:, 2] - top).min() == pytest.approx(-0.3, abs=0.02)
 
 
 def test_what_s_laid_on_the_ground_is_known_by_its_name():

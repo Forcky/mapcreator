@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, races, rally, road_app, roadside, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -59,6 +59,7 @@ NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGS
             "KS_START_LIGHT")
 # What stops a car at those of them that would: the ordinary track's invisible boxes and posts. `1WALL_SIGN` is signals too.
 POSTS = ("1WALL_SIGN", "1WALL_BUSSTOP", "1WALL_PARKING", "1WALL_GATE", "1WALL_SPORTS", "1WALL_PLAYGROUND", "1WALL_PARKED", "1WALL_MARSHAL")
+GUARD = "1WALL_RAIL"  # and at a guard rail (`core.beamng.guard_rails`)
 # What falls over when a car reaches it, but for the wide and the tall of it (`core.beamng.loose`).
 LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
@@ -75,7 +76,7 @@ UNDER, UNDER_LOOSE, UNDER_SEAL, UNDER_GRAVEL, UNDER_WATER = (
     "under_road", "under_road_gravel", "under_side_road", "under_side_road_gravel", "under_water")
 FEELS = {UNDER: "ASPHALT", UNDER_LOOSE: "GRAVEL", UNDER_SEAL: "ASPHALT", UNDER_GRAVEL: "GRAVEL", UNDER_WATER: "DIRT"}
 MOWN = "_mown"  # in a material's name: the same ground with no grass, as it is beside a side road, whose tufts would reach over it
-YARDS = "terrain" + MOWN  # the ground between a town's houses past the track's own: its streets are the side roads
+YARDS = roadside.YARDS  # the ground between a town's houses past the track's own, mown too: its streets are the side roads
 SOFT_MODELS = ("GRASS", "DIRT", "SAND", "SNOW")  # what such a road is painted over: the rest is paved
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("pit_asphalt", "ASPHALT"), ("paddock_seal", "ASPHALT"), ("paddock_concrete", "CONCRETE"),
@@ -2202,9 +2203,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             lists[combined.FILE] = both.read_bytes()
 
         lamps = [lamp for r in roads for lamp in beamng_track.lamps(r.added)]
-        solid, bare, small, marks, wide, ponds, falls = [], [], [], [], [], [], []
+        solid, bare, small, marks, wide, ponds, falls, rails = [], [], [], [], [], [], [], []
         posts = [p for r in roads for x in (r.scene, r.far, *r.extras) for m in x.meshes
                  if m.name.startswith(POSTS) and len(m.triangles) and (p := left(_part(m, ""), m)) is not None]
+        guards = {m.name: guard_rails.face(_part(m, "")) for r in roads for x in (r.scene, r.far) for m in x.meshes
+                  if m.name.startswith(GUARD) and len(m.triangles)}
         for r, s, its in (*((r, s, its) for r in roads for s, its in r.drawn()), (first, bridges, bridges.meshes), (first, opened, opened.meshes),
                           (first, beside.scene, beside.scene.meshes)):
             for m in its:
@@ -2225,6 +2228,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                     for part, kind in ((off, solid), (on, marks)):
                         if part is not None:
                             kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
+                elif f"1WALL_{m.name}" in guards and m.material == guard_rails.MATERIAL:
+                    rails.append((_lying(level, s, _part(m, ""), s.materials[m.material], m.name), guards[f"1WALL_{m.name}"]))
                 elif not m.name.startswith(LEFT_OUT) and (part := left(_part(m, ""), m)) is not None:
                     of_verge = s is r.scene and m.material == VERGE
                     kind = marks if m.name.startswith(MARKS) else falls if LOOSE.match(m.name) else small if m.name.startswith(NOT_FELT) or any(s is e for e in r.extras) else solid
@@ -2244,6 +2249,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
+                  + _statics(level, "rails", [p for seen, _ in rails for p in seen], felt=False, px=SOLID_PX, posts=[face for _, face in rails])
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
     if fallen:
         level.objects(loose.GROUP, _loose(level, fallen, kinds))

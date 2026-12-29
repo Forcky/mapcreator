@@ -23,7 +23,7 @@ SQUARE_M = 2000.0  # of the ground, that a map is asked for at a time: theLIST t
 EDGE_M = 60.0  # nothing stands nearer to the level's own edge
 # Ground that's only known to have trees over it, and the kinds of ground the track's own trees say how close they stand there by.
 CANOPY, WOODED = "terrain_canopy", ("terrain_canopy", "terrain_forest", "terrain_woodland", "terrain_rough", "terrain_bracken")
-TOWN, OPEN = "terrain_street", "terrain"  # and a town's streets, by its open ground with its gardens
+YARDS, OPEN = "terrain_mown", "terrain"  # and what's between a town's houses, by its open ground with its gardens
 LEAST_HA = 5.0  # on less ground than this the track's trees say nothing
 CANOPY_PER_HA, MOST_PER_HA = 50.0, 120.0
 
@@ -66,7 +66,7 @@ def trees(strip: shapely.Geometry, routes: Sequence[shapely.LineString], blocked
     count = len(names)
     hectares = np.bincount(layers[::step, ::step][seen], minlength=count)[:count] * (step * grid.cell)**2 / 1e4
     stand = np.bincount(of, minlength=count)[:count].astype(float)
-    group = {CANOPY: [k for k, n in enumerate(names) if n in WOODED], TOWN: [k for k, n in enumerate(names) if n == OPEN]}
+    group = {CANOPY: [k for k, n in enumerate(names) if n in WOODED], YARDS: [k for k, n in enumerate(names) if n == OPEN]}
     near = _mask(grid, beside)
     out: dict[str, list] = {k: [] for k in known}
     for k, name in enumerate(names):
