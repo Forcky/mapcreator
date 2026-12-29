@@ -1325,10 +1325,9 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
         f"{level.name}_unseen", level.picture("unseen", Image.new("RGB", (16, 16), (128, 128, 128)), folder),
         opacity=level.picture("unseen_o", clear, folder, "data"), alpha_ref=255, blend=True))
     seal = level.material(folder, formats.material(
-        f"{level.name}_side_road", level.picture("side_road", _drawn("asphalt"), folder), roughness=0.9))
+        f"{level.name}_side_road", level.picture("side_road", _drawn("asphalt"), folder), roughness=0.9) | formats.LAID)
     loose = level.material(folder, formats.material(
-        f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow").transpose(
-            Image.Transpose.ROTATE_90), folder), roughness=0.95))
+        f"{level.name}_side_road_gravel", level.picture("side_road_gravel", _drawn("gravel_road_narrow"), folder), roughness=0.95) | formats.LAID)
     routes, joins, out = [shapely.LineString(r.route.xy) for r in roads], [[] for _ in roads], []
     lonlat = region.to_lonlat()
     box = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
@@ -1465,22 +1464,22 @@ def _strip(line: np.ndarray, along: np.ndarray, how: side_lines.Paint, top: Call
     sides, n = [side_lines.beside(line[:, :2], d) for d in (how.width, -how.width)], len(line)
     pos = np.concatenate([np.column_stack([xy, np.where(np.isfinite(z := top(xy)), z, line[:, 2]) + LINE_UP_M]) for xy in sides])
     a = np.arange(n - 1)
-    return formats.Part(paint, pos, np.tile([0.0, 0.0, 1.0], (2 * n, 1)), np.column_stack([np.tile(along / (how.mark + how.gap), 2), np.repeat([0.0, 1.0], n)]),
+    return formats.Part(paint, pos, np.tile([0.0, 0.0, 1.0], (2 * n, 1)), np.column_stack([np.repeat([0.0, 1.0], n), np.tile(along / (how.mark + how.gap), 2)]),
                         np.concatenate([np.column_stack([a, a + n, a + 1]), np.column_stack([a + 1, a + n, a + n + 1])]))
 
 
 def _line(level: Level, how: side_lines.Paint) -> str:
-    """The material of a painted line: a mark and a gap along its picture, whose middle half is painted across."""
+    """The material of a painted line: a mark and a gap down its picture, whose middle half is painted."""
     name = f"side_line_{'yellow' if how.colour else 'white'}_{how.mark:g}_{how.gap:g}".replace(".", "p")
     if (known := f"{level.name}_{name}") in level.materials.get("art/road", {}):
         return known
     colour = _in_the_sun(Image.new("RGB", (16, 16), lane_marks.PAINT_YELLOW if how.colour else lane_marks.PAINT_WHITE))
-    paint = np.zeros((16, 256), np.uint8)
-    paint[4:12, :round(256 * how.mark / (how.mark + how.gap))] = LINE_CLEAR
+    paint = np.zeros((256, 16), np.uint8)
+    paint[:round(256 * how.mark / (how.mark + how.gap)), 4:12] = LINE_CLEAR
     return level.material("art/road", formats.material(
         known, level.picture(f"side_line_{'yellow' if how.colour else 'white'}", colour, "art/road"),
-        opacity=level.picture(f"{name}_o", Image.fromarray(paint), "art/road", "data"), roughness=0.6, blend=True)
-        | {"translucentZWrite": True, "castShadows": False})
+        opacity=level.picture(f"{name}_o", Image.fromarray(paint), "art/road", "data"), roughness=0.6)
+        | formats.LAID | {"castShadows": False})
 
 
 # -- where a player starts, and the sky ----------------------------------------------------

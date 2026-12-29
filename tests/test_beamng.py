@@ -23,7 +23,7 @@ from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, road_app, seasons, side_bridges, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, loose, openings, plants, races, rally, road_app, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.core.turn_over import track as turn_track_over
@@ -1289,6 +1289,29 @@ def test_the_lines_on_a_side_road_stop_at_the_route_and_go_over_its_own_bridge(t
     for p in parts:
         a, b, c_ = p.pos[p.tri].transpose(1, 0, 2)
         assert (np.cross(b - a, c_ - a)[:, 2] > 0).all()  # seen from above
+        assert {0.0, 1.0} == set(p.uv[:, 0].round(3)) and np.ptp(p.uv[:, 1]) >= 2.5  # its picture goes along it from top to bottom
+
+
+def test_a_road_s_picture_goes_along_it_from_top_to_bottom(tmp_path):
+    """In the game an edge line was dashes of half a metre, and the grass between a gravel road's wheel tracks lay across it."""
+    level = beamng_level.Level("t", tmp_path / "levels" / "t")
+    for mark, gap, share in ((1.0, 0.0, 1.0), (3.0, 9.0, 0.25)):
+        name = beamng_level._line(level, side_lines.Paint(mark, gap)).removeprefix("t_")
+        paint = np.asarray(Image.open(level.root / f"art/road/{name}_o.data.dds").convert("L"))
+        assert paint.shape == (256, 16) and (paint[:round(256 * share), 5:11] > 200).all()
+        assert not paint[:, [0, 1, 14, 15]].any() and not paint[round(256 * share) + 4:].any()
+    assert all(m["translucent"] and m["translucentZWrite"] for m in level.materials["art/road"].values())  # or bumpy asphalt tears it
+
+
+def test_a_gravel_side_road_s_wheel_tracks_go_along_it(level):
+    root = level[0] / "levels/the_block"
+    materials = json.loads((root / "art/road/main.materials.json").read_text(encoding="utf-8"))
+    for kind in ("", "_gravel"):
+        assert formats.LAID.items() <= materials[f"the_block_side_road{kind}"].items()
+    picture = np.asarray(Image.open(root / "art/road/side_road_gravel.color.dds").convert("RGB"), float)
+    assert picture.shape[0] > picture.shape[1]  # as long as the ordinary track's is, down the picture
+    green = picture[..., 1] - picture[..., 0]
+    assert green.mean(axis=0).std() > 3 * green.mean(axis=1).std()  # the grass is a stripe down it
 
 
 def test_a_town_street_s_usual_limit_is_a_whole_number_on_its_country_s_signs():

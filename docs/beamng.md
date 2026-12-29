@@ -381,10 +381,13 @@ how the game's own levels do it.
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
 - **Lines on side roads** (`core/beamng/side_lines.py`). The bigger ones have the lines the road itself would have had, had it been the
   one built: a line down the middle and between lanes, the country's own marks and gaps, and edge lines out of town. They stop where
-  roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted along its middle
+  roads meet, by how the map says they do. On the ground each is a `DecalRoad` 0.2 m wide whose picture is painted down its middle
   half, unknown to the traffic. It has the smaller `renderPriority`: the documentation says that roads are drawn in descending order
-  of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. On a side road's own bridge they're thin
-  shapes just over it.
+  of it, and in the game's own levels most lines have 1 or 2 over asphalt with 5 to 15. In the game a line with 2 lies on asphalt
+  with 10, and one with 20 is gone. On a side road's own bridge they're thin shapes just over it.
+- **A `DecalRoad`'s picture and material.** Its picture goes along the road from its top to its bottom, not from side to side, as the
+  game showed: turned the other way, edge lines were half metre dashes. Its material (`formats.LAID`) is blended, with its depth
+  written, as the game's own roads' are †. Solid asphalt tore the lines on it wherever the ground is bumpy.
 - **Houses and trees further out** (`core/beamng/roadside.py`, `pipeline/beamng_roadside.py`). An ordinary track has them as far as 600 m
   from the road, and most side roads go on past that: 130 of 158 km round Fern Tree. So along the side roads as far as 1.5 km from the
   road there are houses within 60 m of them, from the maps the track has its own from and drawn as those are, and trees within 45 m.
