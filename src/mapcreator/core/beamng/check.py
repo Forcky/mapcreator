@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import billboards, bus_routes, dds, drift_zones, formats, freeroam, races, rally, road_app, sounds, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import billboards, bus_routes, dds, drift_zones, formats, freeroam, loose, races, rally, road_app, sounds, street_names, timed_runs, traffic_lights, water
 
 NOTES = "ATTRIBUTION.txt"
 SPARE_IS_FINE = (NOTES, "centreline.geojson", "side_roads.geojson", "combined_data.geojson", "power.geojson")  # the data's licences ask for these
@@ -150,10 +150,10 @@ def problems(root: Path) -> list[str]:
     found += drift_zones.problems(root, names)
     used |= {p.relative_to(root).as_posix() for p in root.glob(f"{drift_zones.FOLDER}/*/*") if p.name in drift_zones.FILES}
 
-    found += bus_routes.problems(root, everything)
+    found += bus_routes.problems(root, everything) + loose.problems(root, everything)
     if (root / road_app.FILE).exists():
         found += [f"the zip has no {n}" for n in road_app.FILES if not (root.parent.parent / n).is_file()]
-    used |= {road_app.FILE, bus_routes.FILE, bus_routes.TEMPLATE, bus_routes.PICTURE, sounds.FOREST, sounds.RIVERS}
+    used |= {road_app.FILE, bus_routes.FILE, bus_routes.TEMPLATE, bus_routes.PICTURE, sounds.FOREST, sounds.RIVERS, loose.FILE, loose.SCRIPT_FILE}
 
     if (root / NOTES).exists():
         found += [f"{NOTES} tells of {n}, which isn't there" for n in
