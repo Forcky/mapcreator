@@ -36,6 +36,8 @@ from mapcreator.core import decks
 LEAST_GAP_M = 0.7  # a deck nowhere this far over the ground isn't drawn
 REACH_M = 25.0  # how far past a bridge's mapped end its bank is looked for
 BANK_SLOPE, BANK_M = 0.2, 2.0  # ground that climbs more than this over so many metres is still the bank
+# On a motorway anything as steep as this is the bank, however far out: the height data has the bridge taken off and its bank drawn out.
+EVEN_SLOPE, EVEN_REACH_M = 0.07, 50.0
 LIP_M, LIP_COST = 6.0, 0.01  # past that, how far to a gentler end, and how much gentler for each metre further
 STRAIGHT_ON_DEG = 50.0
 STEP_M = 1.0
@@ -46,6 +48,7 @@ BESIDE_M = 0.25  # between a lane's edge and the barrier
 PAST_EDGE_M, LEDGE_M, OVER_BARRIER_M, DROP_M = 0.5, 0.5, 1.5, 1.0  # beside a deck's edge, what's level with it, what a barrier would stand up into, and a fall
 TAPER, STRAIGHT_ON = 12.0, 0.87  # metres along for each metre a deck narrows by, from a wider road that goes on to it: within 30 degrees of its line
 PARTED_M, PARTED_BY_M, UNDER_TAPER_M = 15.0, 0.1, 0.004  # where two that part are compared, and by how much
+LAST_M = 1.0  # two points of a road are no nearer than this where the map ends
 MEET_M, PAST_END_M = 1.0, 8.0  # where two ends are one point, and how far a deck goes on over the road past its own end
 FAR_M = 20.0  # as far as a taper and half a road reach
 IN_LANE_M = 0.3  # a barrier this far into another road's lanes is in the way
@@ -65,6 +68,8 @@ class Way:
     nodes: tuple[int, ...]
     width: float
     bridge: bool = False
+    cut: int | None = None  # the node it has where the map's edge cuts it off
+    even: bool = False  # a motorway, which is never steep
 
 
 @dataclass(eq=False)
@@ -123,6 +128,27 @@ def _rounded(line: np.ndarray, width: float) -> np.ndarray:
             break
         line[1:-1] = (line[:-2] + 2 * line[1:-1] + line[2:]) / 4
     return line
+
+
+def cut_off(way: Way, box: shapely.Polygon, name: int) -> Way | None:
+    """What of a bridge is inside the `box`, where only one end of it is: it goes on over the map's edge, to a node called `name`. On the
+    ground the road dropped off its bank there, and a motorway with such a step in it is closed for miles back."""
+    line, nodes = way.line, way.nodes
+    within = [box.covers(shapely.Point(p)) for p in (line[0], line[-1])]
+    if sum(within) != 1:
+        return None
+    line, nodes = (line, nodes) if within[0] else (line[::-1], nodes[::-1])
+    out = next((k for k, p in enumerate(shapely.points(line)) if not box.covers(p)), len(line))
+    edge = shapely.intersection(shapely.LineString(line[out - 1:out + 1]), box.exterior)
+    if edge.is_empty:
+        return None
+    inside = np.vstack([line[:out], shapely.get_coordinates(edge)[:1]])
+    if math.dist(inside[-1], inside[-2]) < LAST_M:
+        inside, nodes = np.delete(inside, -2, axis=0), nodes[:out - 1]
+    if len(inside) < 2:
+        return None
+    inside, nodes = (inside, (*nodes[:out], name)) if within[0] else (inside[::-1], (name, *nodes[:out][::-1]))
+    return replace(way, line=inside, nodes=nodes, bridge=True, cut=name)
 
 
 def _wide(width: float) -> float:
@@ -294,7 +320,7 @@ def on_the_ground(b: Bridge, way: Way, name: Callable[[], int]) -> list[Way]:
         inside = [k for k in range(1, len(s) - 1) if a < s[k] < z]
         middle = float(shapely.line_locate_point(on, line.interpolate((a + z) / 2)))
         out.append(Way(np.array([first[0], *way.line[inside], last[0]]), (first[1], *(way.nodes[k] for k in inside), last[1]), way.width,
-                       not any(p <= middle <= q for p, q in b.level)))
+                       not any(p <= middle <= q for p, q in b.level), way.cut if way.cut in (first[1], last[1]) else None, way.even))
         first = last
     return out
 
@@ -419,10 +445,13 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             s = _along(path)
             # Not as far as the next junction, which its barriers would close.
             stop = next((s[k] - ways[on].width / 2 - 3 for k in range(1, len(there)) if used[there[k]] > 1 or there[k] in held), s[-1])
-            t = np.arange(0, max(min(stop, REACH_M, s[-1]), 0) + 1e-6, 0.5)
+            most, reach = (EVEN_SLOPE, EVEN_REACH_M) if ways[on].even else (BANK_SLOPE, REACH_M)
+            t = np.arange(0, max(min(stop, reach, s[-1]), 0) + 1e-6, 0.5)
             on_t = np.append(t, t[-1] + np.arange(0.5, BANK_M + 0.1, 0.5))
             z = height(np.column_stack([np.interp(on_t, s, path[:, k]) for k in (0, 1)]))
-            level = np.flatnonzero(z[len(on_t) - len(t):] - z[:len(t)] < BANK_SLOPE * BANK_M)
+            level = np.flatnonzero(z[len(on_t) - len(t):] - z[:len(t)] < most * BANK_M)
+            if ways[on].even:  # past the last of the bank
+                level = level[level > np.max(np.setdiff1d(np.arange(len(t)), level), initial=-1)]
             slope = (z[level[0]] - height(line[[-1 - end]])[0]) / max(_along(line)[-1], 1.0) if len(level) else 0.0
             to = _past_the_lip(z, t, level[0], slope) if len(level) else t[int(z[:len(t)].argmax())]
             ends.append(np.column_stack([np.interp(np.append(s[(s > 0) & (s < to)], to), s, path[:, k]) for k in (0, 1)]) if to else np.zeros((0, 2)))
@@ -432,8 +461,9 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
 
     # Where only bridges meet, there's no bank to go by: each such place is as high as its neighbours along them say, by how near
     # they are.
+    cut = {w.cut for w in ways} - {None}  # and one that goes on over the map's edge is level, from what's known of it
     hung = sorted({nodes[end] for _, nodes, _, _ in found for end in (0, -1) if nodes[end] not in held
-                   and len(ending[nodes[end]]) > 1 and all(ways[i].bridge for i in ending[nodes[end]])})
+                   and (nodes[end] in cut or len(ending[nodes[end]]) > 1) and all(ways[i].bridge for i in ending[nodes[end]])})
     pull, known = np.zeros((len(hung), len(hung))), np.zeros(len(hung))
     tops, grounds = [], []
     for _, nodes, line, _ in found:
@@ -452,6 +482,11 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
                 else:
                     known[k] += near * z[other]
     up = dict(zip(hung, np.linalg.lstsq(pull, known, rcond=None)[0])) if hung else {}
+    fixed, more = np.zeros(len(hung), bool), pull.sum(axis=1) > 1e-9
+    while (more & ~fixed).any():
+        fixed |= more
+        more = (pull[:, fixed] < 0).any(axis=1)
+    up = {n: z for n, z, known_of in zip(up, up.values(), fixed) if known_of}  # nothing says how high the others are but the ground
 
     out = []
     for (chain, nodes, line, onto), z, ground in zip(found, tops, grounds):

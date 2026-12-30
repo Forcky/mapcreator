@@ -1816,8 +1816,10 @@ class Mapped:
                 line, nodes = line[::-1], nodes[::-1]
             drawn.append(way)
             # The route's own bridges are the track's.
-            bridge = tags.get("bridge", "no") != "no" and way["id"] not in routed and box.contains(shapely.LineString(line))
-            ways.append(side_bridges.Way(line, nodes, _side_road(tags)[0], bridge))
+            bridge = tags.get("bridge", "no") != "no" and way["id"] not in routed
+            made = side_bridges.Way(line, nodes, _side_road(tags)[0], bridge and box.contains(shapely.LineString(line)),
+                                    even=tags["highway"] == "motorway")
+            ways.append(bridge and not made.bridge and side_bridges.cut_off(made, box, -way["id"]) or made)
         keep = _nearest_roads([w.line for w in ways], [r.route.xy for r in roads], MOST_KM * 1000)
         if len(keep) < len(ways):
             log.info("side roads furthest from the road that are left out: %d of %d", len(ways) - len(keep), len(ways))

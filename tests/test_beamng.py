@@ -1409,6 +1409,40 @@ def test_bridges_that_meet_over_a_bank_do_too():
     assert len(found) == 3 and np.ptp([float(b.height(np.array([[0.0, 0.0]]))[0]) for b in found]) < 0.01
 
 
+def test_a_bridge_goes_on_over_the_map_s_edge():
+    """Auckland's motorway goes on to the Newmarket Viaduct 90 m before the map ends. On the ground it fell 3 m off the bank there, and
+    9 km of motorway that lead to it had no traffic."""
+    valley = lambda xy: np.interp(xy[:, 0], [0, 5, 12, 60], [0, 0, -9, -12])  # noqa: E731
+    box = shapely.box(-100, -100, 60, 100)
+    road, line = a_way([(-60, 0), (0, 0)], (1, 2), 12), np.array([(0, 0), (40, 0), (200, 0), (400, 0)], float)
+    for way, nodes in ((line, (2, 3, 4, 5)), (line[::-1], (5, 4, 3, 2))):
+        part = side_bridges.cut_off(a_way(way, nodes, 12), box, -7)
+        assert part.bridge and part.cut == -7 and sorted(part.nodes) == [-7, 2, 3]
+        assert dict(zip(part.nodes, part.line[:, 0].tolist())) == {2: 0, 3: 40, -7: 60}
+        b, = side_bridges.find([road, part], valley)
+        assert np.abs(b.top).max() < 0.1 and b.line[:, 0].max() == pytest.approx(60)  # level, as far as the map goes
+    # Two in a row, and one with nothing but the ground to go by.
+    first, second = a_way(line[:2], (2, 3), 12, bridge=True), side_bridges.cut_off(a_way(line[1:], (3, 4, 5), 12), box, -7)
+    b, = side_bridges.find([road, first, second], valley)
+    assert np.abs(b.top).max() < 0.1
+    alone = [dataclasses.replace(second, line=np.array([(60.0, 50), (60, 0)]), nodes=(8, -7)), dataclasses.replace(second, line=np.array([(60.0, 50), (0, 90)]), nodes=(8, -9), cut=-9)]
+    deep = lambda xy: valley(xy) - 40  # noqa: E731
+    found = side_bridges.find(alone, deep)
+    assert found and all(np.abs(b.top[[0, -1]] - deep(b.line[[0, -1]])).max() < 0.1 for b in found)
+    # All of it inside, or none of its ends: it stays as it was.
+    assert side_bridges.cut_off(a_way(line[:2], (2, 3)), box, -7) is None and side_bridges.cut_off(a_way(line[2:], (4, 5)), box, -7) is None
+
+
+def test_a_motorway_s_bridge_begins_where_its_bank_does():
+    """The heights fell from 51 to 46 m over the 40 m before the Newmarket Viaduct's mapped end, no steeper than a street can be."""
+    drawn_out = lambda xy: np.interp(xy[:, 0], [-60, -40, -30, -8, 0, 1, 60, 61, 100], [51, 50.9, 50.2, 46.7, 46, 44, 44, 50, 50])  # noqa: E731
+    road, bridge, on = a_way([(-90, 0), (0, 0)], (1, 2), 12), a_way([(0, 0), (61, 0)], (2, 3), 12, bridge=True), a_way([(61, 0), (90, 0)], (3, 4), 12)
+    b, = side_bridges.find([dataclasses.replace(w, even=True) for w in (road, bridge, on)], drawn_out)
+    assert -42 < b.line[:, 0].min() < -28 and b.top.min() > 49.5
+    b, = side_bridges.find([road, bridge, on], drawn_out)
+    assert b.line[:, 0].min() > -10  # a street that's as steep is a street
+
+
 def test_two_bridges_that_a_road_forks_into_each_begin_on_its_ground():
     """As one, they were a deck from the one's far end to the other's: 5 m over the road that comes to them, by Turbot Street."""
     high = lambda xy: np.interp(xy[:, 0], [0, 10, 11, 49, 50], [2.0, 2.0, -4.0, -4.0, 7.0])  # noqa: E731
