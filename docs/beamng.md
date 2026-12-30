@@ -460,8 +460,9 @@ how the game's own levels do it.
   own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, neither edge by more than 1 m outwards, as the ground is
   level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
-  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's. A street gives way to a power pylon's leg or a pole in the
-  same way (`_standing`): three side roads of 6,100 in four cities had one in a lane.
+  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's. A street gives way to a power pylon's leg, a pole or a
+  platform in the same way (`_standing`): three side roads of 6,100 in four cities had a leg or a pole in a lane, and ten of 4,300 in Melbourne
+  a tram stop's or a station's platform.
 - **Streets beside a step in the ground.** Where a ramp leaves a street at a flat angle and climbs beside it, the map's middle lines are nearer
   to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
   into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
@@ -554,7 +555,7 @@ how the game's own levels do it.
   - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
     limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
     another, and not beside the route or a bridge, which keep their heights.
-  - Beside the route it's level as far as the route's own edge there. The route's widest place was taken all the way along it, and in Sydney,
+  - One that meets the route is level as far as the route's own edge there. The route's widest place was taken all the way along it, and in Sydney,
     where that's 24 m, a bank 1 m high was left across a ramp onto a freeway: nothing got to its northbound side †.
   - A side road that runs down a wall or a bank, as its line or the height data is a few metres out, is a ramp there: no steeper than 20 %, or
     than its ground is over 60 m, with as much cut off the top of the step as is filled in at its foot (`no_steeper`). Streets went down by up to
