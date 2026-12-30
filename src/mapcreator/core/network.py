@@ -168,7 +168,8 @@ def cut(p: Piece, country: Country) -> tuple[Piece, np.ndarray]:
         cells = {(i, j) for a, b in zip(lo, hi) for i in range(a[0], b[0] + 1) for j in range(a[1], b[1] + 1)}
         tiles = [shapely.clip_by_rect(country.mine, i * size, j * size, (i + 1) * size, (j + 1) * size) for i, j in cells]
         tiles = [g for t in tiles for g in shapely.get_parts(t) if shapely.area(g) > 0]
-        at, tri, y, extra = mesh_core.cut_along(xz, p.tri[crossed], tiles, p.pos[:, 1], p.extra)
+        # What the other road has of this triangle, however little, is left to its own ground, which may stop there.
+        at, tri, y, extra = mesh_core.cut_along(xz, p.tri[crossed], tiles, p.pos[:, 1], p.extra, least_m2=EDGE_M ** 2)
         pos = np.column_stack([at[:, 0], y, at[:, 1]])
         pos[:len(p.pos)] = p.pos
         extra[len(p.pos):] = _unit(extra[len(p.pos):])
