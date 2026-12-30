@@ -106,6 +106,11 @@ MOTORWAY_FULL_RADIUS_M = 1000.0
 MOTORWAY_TURN = 0.025 / (110.0 / 3.6)  # camber change per metre
 MOTORWAY_BEND_M = 100.0  # the bend's radius is read over this length
 MOTORWAY_ROUND_M = 20.0  # and where the camber starts or stops changing is rounded over this
+# A circuit that isn't built yet will be levelled, so the slope of the ground it's to lie on isn't its camber. FIA
+# Appendix O (2025), 7.5: 3% at most between the edges of a straight, 10% leaning into a bend, and adverse camber only for
+# special reasons. Old streets that it takes in are left up to the 3% either way in bends too.
+PLANNED_STRAIGHT_CAMBER = 0.03
+PLANNED_BEND_CAMBER = 0.10
 # Any other road's camber changes at most twice as fast as the same manual turns a pavement: 0.025 rad/s at 80 km/h or
 # more, 0.035 at 70 and 0.04 under 60 (11.4.6). Twice, because old hill roads weren't built to it: on the Tasmanian
 # roads above, once takes over 2 points off 30 more of the 541 banked bends, and twice off none. Without it a car
@@ -457,6 +462,15 @@ def leaning_on(s: np.ndarray, e: np.ndarray, over: np.ndarray, closed: bool) -> 
     if over.all() or not over.any():
         return e
     return np.where(over, np.interp(s, s[~over], e[~over], period=s[-1] if closed else None), e)
+
+
+def planned_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray) -> np.ndarray:
+    """The camber `e` (+ = left edge higher) read off the ground a circuit is to be built on, no steeper than the circuit
+    may be (PLANNED_STRAIGHT_CAMBER; into a bend, as far as PLANNED_BEND_CAMBER from ROAD_BEND_RADIUS_M down)."""
+    bend = eased(s, curvature) * ROAD_BEND_RADIUS_M
+    more = PLANNED_BEND_CAMBER - PLANNED_STRAIGHT_CAMBER
+    return np.clip(e, -PLANNED_STRAIGHT_CAMBER - more * np.clip(bend, 0.0, 1.0),
+                   PLANNED_STRAIGHT_CAMBER + more * np.clip(-bend, 0.0, 1.0))
 
 
 def off_ground_factor(s: np.ndarray, mask: np.ndarray, ease_m: float = WIDTH_EASE_M) -> np.ndarray:

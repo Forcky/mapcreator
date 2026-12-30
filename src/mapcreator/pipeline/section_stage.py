@@ -209,6 +209,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    if racing and (place.facts.get("planned") or {}).get("value"):
+        e = wrap.back(sec.planned_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"])))
     speed = None  # where the tilt is kept steady
     if (read_across or not as_it_is) and not steep:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),

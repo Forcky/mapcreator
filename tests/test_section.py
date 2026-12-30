@@ -88,6 +88,17 @@ def test_a_race_track_may_bank_as_steeply_as_the_ground_shows():
     assert float(sec.camber_limit(4.0, sec.RACE_SUPERELEVATION)) == pytest.approx(sec.NARROW_CAMBER)
 
 
+def test_a_circuit_that_is_not_built_yet_does_not_lean_as_the_hillside_it_will_lie_on():
+    s = np.arange(0.0, 600.0)
+    straight, left = np.zeros(600), np.full(600, 1 / 100)
+    for ground in (0.09, -0.09):  # Adelaide's from 2027: a straight across a slope in a park
+        assert np.abs(sec.planned_camber(s, np.full(600, ground), straight)).max() == pytest.approx(0.03)
+    assert sec.planned_camber(s, np.full(600, 0.02), straight) == pytest.approx(0.02), "what a straight may have is kept"
+    assert sec.planned_camber(s, np.full(600, -0.09), left) == pytest.approx(-0.09), "it may be banked into a bend"
+    assert sec.planned_camber(s, np.full(600, -0.15), left) == pytest.approx(-0.10)
+    assert sec.planned_camber(s, np.full(600, 0.09), left) == pytest.approx(0.03), "but not lean out of it"
+
+
 # -- the bank beside the road ---------------------------------------------------------------------------------
 
 def _across(fall, wobble=0.0, n=400):
