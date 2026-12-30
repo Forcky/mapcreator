@@ -33,3 +33,20 @@ def test_the_traffic_keeps_off_a_street_that_a_bridge_is_too_low_over():
 def test_a_wide_street_beside_a_low_deck_has_fewer_lanes():
     beside = _slab("SIDE_BRIDGE_BRIDGE_CONCRETE", (3.7, 20), 0.6)  # its edge is 3.7 m from the middle of a street 9.6 m wide
     assert beamng_level._under_bridges([_road("road_1_0", 0, width=9.6, lanes=(3, 0))], [beside], shapely.Polygon()) == {"road_1_0": (2, 0)}
+
+
+def test_the_traffic_keeps_off_streets_that_lead_only_to_a_closed_one():
+    def street(name, *along, one=True, open_=1.0):
+        return {"name": name, "drivability": open_, "oneWay": one, "nodes": [[*p, 7.0] for p in along]}
+    shut = street("road_9_0", (100, 0, 0), (130, 0, 0), one=False, open_=-1.0)
+    lane, stub = street("road_1_0", (0, 0, 0), (84, 0, 0)), street("road_2_0", (84, 0, 0), (100, 0, 0), one=False)
+    before, back = {"road_9_0", "road_1_0", "road_2_0", "road_3_0"}, street("road_3_0", (84, 0, 0), (0, 4, 0))
+    ahead = beamng_level._ahead_of
+    assert ahead(before, [shut, lane, stub]) == {"road_1_0", "road_2_0"}  # no room to turn round in the 16 m before it
+    assert ahead(before, [shut, lane, stub, back]) == {"road_1_0", "road_2_0"}  # nor on the spot into the lanes that come back
+    assert ahead(before, [shut, lane, stub, street("route", (84, -50, 0), (84, 50, 0))]) == {"road_2_0"}  # there's a way off it here
+    assert ahead(before, [shut, lane, stub, street("route", (84, -50, 6), (84, 50, 6))]) == {"road_1_0", "road_2_0"}  # that one's on a bridge
+    assert ahead(before, [shut, lane, stub, street("road_4_0", (84, 60, 0), (84, 0, 0))]) == {"road_1_0", "road_2_0", "road_4_0"}  # this comes in too
+    assert not ahead(before - {"road_9_0"}, [shut, lane, stub])  # it never had any traffic: the street's own end
+    long = street("road_2_0", (50, 0, 0), (100, 0, 0), one=False)
+    assert not ahead(before, [shut, long]) and not ahead(before, [lane, stub])  # a long street's cars turn round
