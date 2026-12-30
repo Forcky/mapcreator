@@ -1,7 +1,7 @@
 """How far up or down the ground goes for a side road to run on to something laid without a kink.
 
 A side road comes to the route at the ground's own slope, and goes on there over asphalt that's as high as the route's. At a ramp to a
-freeway in Sydney that was 14 % down and then level within half a metre, and each of eight traffic cars bottomed out there.
+freeway in Sydney that was 14 % down and then level within half a metre, and each of eight traffic cars was knocked there.
 
 So the road's surface near such a place is taken as a grid, along it and across it (`_strip`), and bent no sharper than a car's wheels
 follow (`evened`): like a thin plate that's pulled to the heights as they are, and held where something's laid that stays. What's drawn
