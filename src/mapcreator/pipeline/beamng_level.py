@@ -2437,7 +2437,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
-        if shut := _walled(drivable, _corners(m for m in scene.meshes if m.name.startswith(WALLS))):
+        if shut := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
             log.info("side roads that a house stands across: %d", len(shut))
             drivable = [o | {"drivability": -1.0} if o["name"] in shut else o for o in drivable]
 

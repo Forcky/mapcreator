@@ -433,8 +433,10 @@ PICTURES = beamng_pictures.Pictures(None, [], given=Image.new("RGB", (64, 64))) 
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, wall=None, **more):
     with pytest.MonkeyPatch.context() as m:
+        if wall is not None:
+            m.setattr(beamng_level.OneRoad, "read", with_a_wall(beamng_level.OneRoad.read, *wall))
         if fence is not None:
             m.setattr(beamng_level.OneRoad, "drawn", with_a_fence(beamng_level.OneRoad.drawn, fence, out))
         region = made_up_region(ROUTE.waypoints)
@@ -460,6 +462,19 @@ def with_a_fence(drawn, line, folder):
         scene.textures[fences.TEXTURE] = str(folder / "fence.png")
         made = fences.build(fences.Plan([fences.Run(line, "L", np.zeros(len(line)))]), scene.frame, lambda x, y: np.full(np.shape(x), 100.0))
         return [(scene, [*meshes, *made.meshes]), *rest]
+
+    return its
+
+
+def with_a_wall(read, a, b):
+    """What `read` gives, with a house's wall from `a` to `b` among the scenery stage's own, 90 to 120 m over the sea."""
+    def its(work):
+        road = read(work)
+        pos = np.array([road.scene.frame.to_ac(*e, h) for h in (90.0, 120.0) for e in (a, b)], np.float32)
+        road.far.materials["wall_brick_red"] = Material("wall_brick_red", texture="asphalt")
+        road.far.meshes.append(Mesh("BUILDING_WALL_BRICK_RED_1", "wall_brick_red", pos, np.tile(np.float32([0, 0, 1]), (4, 1)), np.zeros((4, 2), np.float32),
+                                    np.array([[0, 1, 2], [1, 3, 2]])))
+        return road
 
     return its
 
@@ -1369,6 +1384,12 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
              road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
     assert beamng_level._walled(roads, wall) == {"road_1_0", "road_2_0"}  # not beside it, nor over it or under it
     assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+
+
+def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
+    on, off = ([o["drivability"] for o in check.objects(out / "levels" / "the_block") if o["class"] == "DecalRoad" and o["name"].startswith("road_")
+                and "corner" not in o["name"]] for out in (level[0], winter[0]))
+    assert min(on) > 0 and set(off) == {-1.0} and len(on) == len(off)
 
 
 def test_no_column_stands_on_a_lower_bridge(monkeypatch):
@@ -2760,7 +2781,8 @@ def winter(built, tmp_path_factory):  # noqa: F811
     out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
     line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
     fence = np.array([(E0 + 60, N0 - 60), (E0 + 60, N0)], float)
-    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence,
+                        wall=((E0 + 200, N0 - 120), (E0 + 220, N0 - 120)))
 
 
 def test_a_paddock_s_fence_is_in_pieces_that_go_down(level, winter):
