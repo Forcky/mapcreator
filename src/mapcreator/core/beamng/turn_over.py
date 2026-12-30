@@ -23,12 +23,12 @@ import numpy as np
 from mapcreator.core.beamng import formats
 
 PLACES = {"position", "pos", "normal", "dir", "nodes", "vertices", "nmls", "rippleDir", "waveDir", "texDirection", "startDir",
-          "playerTransformPos", "hideoutPos"}  # x comes first
-TURNS = {"rot", "playerTransformRot", "hideoutRot"}  # quaternions, the real part last
+          "playerTransformPos", "suspectTransformPos", "hideoutPos", "fleeTriggerPos"}  # x comes first
+TURNS = {"rot", "playerTransformRot", "suspectTransformRot", "hideoutRot", "fleeTriggerRot"}  # quaternions, the real part last
 RIVER_NODE, RIVER_UP = 8, 5  # a river's node has a way up too, from here
 # Lists of numbers that aren't places.
 PLAIN = {"scale", "scl", "size", "color", "baseColor", "underwaterColor", "billboardUVs", "distanceFade", "startEndFade", "sidePadding",
-         "widths", "controllerIds", "rippleTexScale", "playerTransformScl"}
+         "widths", "controllerIds", "rippleTexScale", "playerTransformScl", "suspectTransformScl"}
 AS_THEY_ARE = re.compile(r"^art/(shapes/trees|forest)/|\.materials\.json$|\.terrain\.json$|\.geojson$|signalControllerDefinitions\.json$")
 _NUMBERS = re.compile(r'(<float_array id="g\d+-[pn]-a"[^>]*>)([^<]*)')
 _CORNERS = re.compile(r"(<p>)([^<]*)")

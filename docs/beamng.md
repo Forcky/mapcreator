@@ -40,6 +40,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
 | Number plates | The cars' plates are in the style of the state the road is in, or of New Zealand or Britain (below). |
 | Police chases | On a road of 2 km or more with two ends, each way it's driven: three police cars behind you, and the other end to reach (below). |
+| Runaways | The same the other way round, on a road of 3 km or more: you're the police, and stop a car that makes for the other end (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
 | Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
@@ -156,7 +157,15 @@ the level's roads, side roads too, and may close the road ahead. So a chase need
 times to beat, which are longer than a timed run's. There are stars for getting away, for a silver or a gold time, for little
 damage, and for what the game calls a perfect escape.
 
-The game has a second kind, where the player chases a runaway. It ends only when the runaway's car is wrecked, so we make none.
+### A runaway to stop
+
+`core/beamng/runaway.py` makes the game's other kind, "chase", for each way a road of 3 km or more is driven. The player is the police,
+in one of the game's police cars or their own (with the wheel on the right where cars keep left), and a car 120 m ahead makes for the other end of the road as soon as they move †. They win
+once both have all but stood within 20 m of each other for five seconds. So it has to be blocked, spun round or run off the road. One
+firm push mostly does it: the limit for its damage is the one nearly all of the game's own have, and a push at 30 km/h or a graze
+along a guard rail goes past it †. It gets away at the other end, or 400 m ahead of the player, and slows a little when they fall
+behind. On Great Ocean Road it ran 3.9 km at 58 to 129 km/h without a scrape †. The times to beat are shares of what a fast driver takes to the
+other end, or of 400 s on a long road.
 
 ## Drift zones
 
@@ -370,6 +379,10 @@ how the game's own levels do it.
   and are turned as a race's cars are, but the player's own car is put down by its front, its -y: `playerTransformRot` is the other way
   round †. The end screen compares every goal there is, so each has to be in `missionTypeData`, with a star for it or not †. Without
   a list of vehicles the game takes its own police car †.
+- **Runaways** are under `chase`, with no race: `info.json` has all of it. `suspectTransformRot` is by the car's front, as the player's
+  is. Its goal is the road's point nearest to `hideoutPos`, and with `hideoutFailActive` it has won there. The end screen reads the
+  times, the distances and `minTimeWindow` and `maxTimeWindow` whether there's a star for them or not. The cars on offer are a list in
+  `setupModules.vehicles`, each with its `model`, `config` and `configPath`, and without `prioritizePlayerVehicle` the first is chosen.
 - **Traffic lights** are `signals.json` and, for the pedestrians', whom the game has no lights for, `signalControllerDefinitions.json`
   (`core/beamng/traffic_lights.py`). A place where cars stop is a point on the road and the way they drive there. Of the lights on
   one piece of road a car obeys the first listed †. A car that rolls over the line as it stops goes on through the red once it's
@@ -468,7 +481,11 @@ how the game's own levels do it.
 - **Sound** (`core/beamng/sounds.py`). The game has its sounds in banks that are loaded for every level, and a level only names them, so
   none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
   background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second
-  file has the banks of each river, a pair of points every 11 m at most. Over the built-up part of a town stand boxes (`SFXSpace`) that
+  file has the banks of each river, a pair of points every 11 m at most. The sea's shore is in it too, as a river 15 m wide with the
+  game's sound of waves: where the road is within the 400 m that the game can be heard from, and no more than 100 m from water over 500 m
+  wide, so not far up a dock or a creek. The game plays only the two such lines that are nearest, so a shore is a few long lines,
+  going on past a creek's mouth, and rocks out in the water have none. The waves are a quiet sound: 2 to 3 dB over the rest at the shore, and
+  nothing to measure on a road 35 m off, where a river's is 15 dB over the rest †. Over the built-up part of a town stand boxes (`SFXSpace`) that
   name its distant traffic, the only one of the game's old names for a place that still has a sound to it.
 - **`useSubdivisions` is off on every side road.** With it, or without a word on it, the game takes a road's width for its map from where
   the drawn road's edges meet the ground, looked for from just above the road's middle where `overObjects` is on. Where the ground is
