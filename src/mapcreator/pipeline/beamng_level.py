@@ -1330,8 +1330,8 @@ def _cut_where_met(line: shapely.LineString, met: np.ndarray, beside, clear) -> 
 def _meets_once(piece: shapely.LineString, meets: Sequence[bool], routes: Sequence[shapely.LineString]) -> list[bool]:
     """Whether each end of a piece `meets` one of the routes, with the further end of what's left of a street off it where a route starts
     or stops a few metres along: with both joined to the route's own end, the street was folded, and the game's map of the roads broke."""
-    ends = [shapely.Point(piece.coords[k]) for k in (0, -1)]
     if all(meets) and piece.length < 2 * JOINS_M:
+        ends = [shapely.Point(piece.coords[k]) for k in (0, -1)]
         off = [[route.distance(end) for route in routes] for end in ends]
         k, other = (int(np.argmin(each)) for each in off)
         if k == other and abs(routes[k].project(ends[0]) - routes[k].project(ends[1])) < SAME_PLACE_M:

@@ -1484,6 +1484,7 @@ def test_what_is_left_of_a_street_off_the_end_of_the_route_meets_it_once():
     assert beamng_level._meets_once(street, [False, True], [route]) == [False, True]
     assert beamng_level._meets_once(shapely.LineString([(100, 6), (100, 9), (112, 9), (112, 6)]), [True, True], [route]) == [True, True]
     assert beamng_level._meets_once(shapely.LineString([(-60, 0), (-6, 0)]), [True, True], [route]) == [True, True]
+    assert beamng_level._meets_once(shapely.LineString(), [False, False], [route]) == [False, False]  # nothing of a road that's off the map
 
 
 def test_a_road_folded_over_itself_is_off_the_traffic_s_map():
