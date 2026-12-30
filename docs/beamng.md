@@ -414,8 +414,8 @@ how the game's own levels do it.
 - **Streets between houses** (`core/beamng/narrows.py`). Most streets have no width on the map and get the usual one of their kind. In an
   old village that's often more than there is between the houses: in one in Cornwall the asphalt of 38 of 357 side roads ran into a
   wall, 818 m in all. In a suburb of Hobart it's none, and in the middle of Melbourne 46 of 4,730. So a street without a width of its
-  own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, by up to 1 m, as the ground is level that far,
-  and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
+  own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, neither edge by more than 1 m outwards, as the ground is
+  level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
   (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a

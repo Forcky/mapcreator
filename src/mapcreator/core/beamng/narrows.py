@@ -15,7 +15,7 @@ import numpy as np
 import shapely
 
 CLEAR_M = 0.3  # between a street's edge and a wall
-ASIDE_M = 1.0  # a street moves no further than this: the ground is level under it for as much past its edges
+OUT_M = 1.0  # neither edge moves out further than this: the ground is level for as much past them
 LEAST_M = 2.6  # and gets no narrower
 EVERY_M = 3.0  # how far apart its places are
 MOVES, NARROWS = 1 / 10, 1 / 6  # how fast it does either, in metres a metre
@@ -44,14 +44,12 @@ def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
         for side, how_far in enumerate((left, -left)):
             np.minimum.at(room[side], place[how_far >= 0], how_far[how_far >= 0] - CLEAR_M)
 
-    most, least = room[0] - half, half - room[1]  # as far to its left as it may move, and as it must
-    want = np.where(least <= most, np.clip(0, least, np.maximum(least, most)), 0)
-    both = least > most
-    want[both] = (least[both] + most[both]) / 2
-    want = np.clip(want, -ASIDE_M, ASIDE_M)
+    most = np.minimum(room, half + OUT_M)  # how far from the middle of the map's line either edge may be
+    whole = np.minimum(most.sum(axis=0), 2 * half)
+    want = np.where(whole < LEAST_M, (most[0] - most[1]) / 2, np.clip(0, whole / 2 - most[1], most[0] - whole / 2))  # the least that has room for it
     ends = np.minimum(q, q[-1] - q) * MOVES
     aside = np.clip(-_eased(-np.maximum(want, 0), q, MOVES) + _eased(np.minimum(want, 0), q, MOVES), -ends, ends)
-    wide = _eased(np.clip(np.minimum(room[0] - aside, room[1] + aside), LEAST_M / 2, half), q, NARROWS)
+    wide = _eased(np.clip(np.minimum(most[0] - aside, most[1] + aside), LEAST_M / 2, half), q, NARROWS)
     keep = np.isin(q, s) | (wide < half - 0.01) | (np.abs(aside) > 0.01)
     k = np.clip(np.searchsorted(s, q, side="right") - 1, 0, len(ahead) - 1)
     out = np.column_stack([xy + aside[:, None] * np.column_stack([-ahead[k, 1], ahead[k, 0]]), np.interp(q, s, nodes[:, 2]), 2 * wide])

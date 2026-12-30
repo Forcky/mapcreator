@@ -1428,6 +1428,12 @@ def test_a_side_street_gives_way_to_the_houses():
     assert narrow[by, 3] == pytest.approx(4.3 - 0.6, abs=0.02) and narrow[by, 1] == pytest.approx(99.75, abs=0.01)
     assert through[:, 3].min() == 2.6 and end[0, 3] == pytest.approx(2 * 1.3, abs=0.01)
     assert under.tolist() == roads[3]["nodes"]  # a car goes under it
+    # A wide one with a house's corner by its middle keeps what's on the other side.
+    corner = beamng_level.Walls(np.array(wall((40, 1.3), (50, 1.3), (50, 9)), float))
+    wide, = beamng_level._between_houses([road("road_1_0") | {"nodes": [[float(x), 0.0, 0.0, 10.5] for x in range(0, 121, 12)]}], corner, set())
+    left, right = (np.array(wide["nodes"])[:, 1] + side * np.array(wide["nodes"])[:, 3] / 2 for side in (1, -1))
+    x = np.array(wide["nodes"])[:, 0]
+    assert left[(x > 39) & (x < 51)].max() == pytest.approx(1.0, abs=0.01) and -6.25 <= right.min() and right.max() < -4.4
     # The map's own width stays, and so does a road on a bridge or the route.
     kept = [roads[0], road("road_9_0", material="x_unseen"), road("route_1")]
     assert beamng_level._between_houses(kept, walls, {"road_0_0"}) == kept
