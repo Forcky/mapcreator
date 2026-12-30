@@ -86,6 +86,21 @@ def test_a_coarse_stretch_is_capped_and_pinned_while_fine_stretches_keep_their_h
     assert np.allclose(every_fine.z, pf.smooth_profile(s, road, np.zeros(s.size, bool)).z)
 
 
+def test_a_coarse_stretch_is_as_steep_as_the_heights_of_its_ends_ask():
+    """Neill Road in Queensland climbs 28 m in 157 m of forest that the finer heights have a hole in. Held to 15% there, it lay 6 m under
+    the ground, and rose at 42% at the far end to be as high as the road goes on from there."""
+    s = np.arange(0.0, 900.0, 2.0)
+    road = np.interp(s, [0, 360, 520, 899], [0, 7.2, 35.2, 42.8])  # 17.5% for 160 m
+    coarse = (s > 360) & (s < 520)
+    z = pf.mixed_profile(s, road, np.zeros(s.size, bool), ~coarse).z
+    grade = np.abs(np.diff(z) / 2.0)
+    assert grade.max() < 0.215 and np.abs(z - road).max() < 0.8
+    assert np.abs(np.diff(z, 2) / 4.0).max() * (60 / 3.6) ** 2 / 9.81 < 0.25  # g at 60 km/h
+    flat = np.interp(s, [0, 360, 400, 480, 520, 899], [0, 7.2, 7.2, 23.2, 23.2, 30.8])  # a pinch of 20%, 10% from end to end
+    grade = np.abs(np.diff(pf.mixed_profile(s, flat, np.zeros(s.size, bool), ~coarse).z) / 2.0)
+    assert grade.max() < 0.165  # it's held to the cap
+
+
 def _pinched_climb(length_m: float = 20000.0):
     """A steady 6% climb read off a coarse DEM: every 400 m the line samples the hillside beside the road, a
     10 m bump 60 m long (grades to 58%), as the Great Alpine Road does on Vicmap's 10 m DEM."""

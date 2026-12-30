@@ -427,6 +427,7 @@ def _mended(s, ground, known, z, speed, close, to_g, hold, *, pin_start: bool, p
 
 
 COARSE_MAX_GRADE = 0.15
+ENDS_GRADE = 1.2  # a coarse stretch between two fine ones may be this many times as steep as it is from end to end
 # The capped profile holds the cap right up to a crest or a sag and turns there: 15% up to -15% down within a few
 # metres. Where the cap changed the profile, its corners are rounded across this wavelength (`round_cap`), tapering
 # out over as far again: on the Great Alpine Road no crest or sag then has a vertical radius under 150 m (62 m and
@@ -615,7 +616,8 @@ def mixed_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, fine:
                   harder: np.ndarray | None = None) -> Profile:
     """`smooth_profile` where the DEM is fine. Coarse stretches are smoothed harder and grade-capped, with
     their ends pinned to the fine profile (or left where they are at an end of the road), then one light pass
-    smooths the joins."""
+    smooths the joins. One whose ends lie further apart in height than the cap allows is as steep as they ask: held to
+    the cap, it kept its far end and got there in one leap (Neill Road in Queensland: 6 m under the ground, then 42%)."""
     base = smooth_profile(s, z_raw, fill_mask, harder=harder)
     if fine.all():
         return base
@@ -631,7 +633,8 @@ def mixed_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, fine:
         start = base.z[lo] if a > 0 else seg[0]
         end = base.z[hi] if b < n else seg[-1]
         seg += (start - seg[0]) * (1 - t) + (end - seg[-1]) * t
-        z[lo:hi + 1] = cap_grade(s[lo:hi + 1], seg, max_grade, keep_ends=True)
+        across = abs(end - start) / (s[hi] - s[lo]) if a > 0 and b < n else 0.0
+        z[lo:hi + 1] = cap_grade(s[lo:hi + 1], seg, max(max_grade, ENDS_GRADE * across), keep_ends=True)
     out = smooth_profile(s, z, np.zeros(n, dtype=bool))
     out.z_raw, out.filled = z_raw, base.filled
     return out
