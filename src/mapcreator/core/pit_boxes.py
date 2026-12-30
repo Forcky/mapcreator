@@ -52,8 +52,13 @@ PATH_STEP_M = 0.25
 # too, so the limit is a guess, over a car's length so that a kerb isn't taken for a bank.
 BANK_MAX, BANK_OVER_M = 0.2, 2.5
 # Nor anything solid. At Longford 18 of 26 boxes stood behind a barrier, and 12 of 16 AI cars drove up to it and stayed there
-# (in game, 30 Dec 2026). A car pulls out forwards and across, so the way out widens ahead of it, by this much at the most.
-WAY_AHEAD_M = 8.0
+# (in game, 30 Dec 2026). A car pulls out forwards and turns in to the road: how far along the lap it is by the road's
+# edge, from a box at the edge, more for each metre between them, and at the most; and how far it rolls straight on first.
+# The 26 that got out in game were 3 to 4.8 m along from 2 m off the road, up to 7.5 m from 5 m off it and 12.8 m from 19 m,
+# on a curve up to 0.9 m off the straight way (1.5 m from 19 m off; Longford and Whilton Mill).
+COMES_OUT_M = (5.0, 0.5, 13.0)
+ROLLS_ON_M = 2.0
+ROAD_NEAR_M = 30.0  # of the lap, each way from beside a box: the road its car comes out to
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
 # A race track with too few places by those rules takes some further from the road, and beside its bends too: more than
@@ -176,20 +181,11 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             y = float(fit[2])
             if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
                 return None
-            nose = HALF_LENGTH_M + NOSE_CLEAR_M
-            way_ahead = max(HALF_LENGTH_M + min(off, WAY_AHEAD_M), nose)
-            corners = xy + np.array([[-HALF_LENGTH_M, 0.0], [nose, 0.0], [way_ahead, -off], [-HALF_LENGTH_M, -off]]) \
-                @ np.array([way, out])
-            to_line, edge_at = straight_out(line, at, int(line_points.query(at)[1]))
-            across = shapely.union(shapely.Polygon(plan(corners)), strip(at, to_line, edge_at))
+            across = way_out_of(line, at, int(line_points.query(at)[1]), HALF_WIDTH_M + SEEN_CLEAR_M)
             across = index.query(across, predicate="intersects")
             across = across[solid[across]]
-            if len(across):
-                middle = stands[across][:, :, [0, 2]].mean(axis=1) - at
-                to_road = middle @ (plan(xy - out) - at)
-                under = np.interp(to_road, np.arange(len(way_out)) * PATH_STEP_M, way_out)
-                if ((high[across] > under + STANDS_M[0]) & (low[across] < under + STANDS_M[1])).any():
-                    return None
+            if len(across) and in_the_way(cover, stands[across], y):
+                return None
         return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple], first: Sequence[tuple] = ()) -> list[tuple]:
@@ -242,19 +238,47 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     return found
 
 
-def straight_out(line: AiLine, at: np.ndarray, i: int) -> tuple[np.ndarray, float]:
-    """The way straight from a box at `at` (AC x, z) to the nearest point of the AI line, its `i`th: as a unit vector, and
-    how far the road's edge is along it."""
+def straight_out(line: AiLine, at: np.ndarray, i: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """The way straight from a box at `at` (AC x, z) to the nearest point of the AI line, its `i`th, and the lap's own
+    direction there, as unit vectors, and how far the road's edge is along the first."""
     to = line.pos[i, [0, 2]] - at
     gap = max(float(np.hypot(*to)), 1e-9)
+    way = to / gap
+    left = np.array([way[1], -way[0]])  # facing along `way`, x being east and z south
     ahead = line.pos[(i + 1) % len(line.pos), [0, 2]] - line.pos[i - 1, [0, 2]]
-    on_left = to[1] * ahead[0] - to[0] * ahead[1] > 0  # x is east and z south
-    return to / gap, gap - float(line.extra[i, 5 if on_left else 6])
+    on_left = left @ ahead > 0  # the box, seen from the road
+    return way, left if on_left else -left, gap - float(line.extra[i, 5 if on_left else 6])
 
 
-def strip(at: np.ndarray, way: np.ndarray, far: float, half: float = HALF_WIDTH_M) -> shapely.Geometry:
-    """The ground a car's width to either side of a way out, `far` metres long."""
-    return shapely.LineString([at, at + way * max(far, 0.01)]).buffer(half, cap_style="flat")
+def way_out_of(line: AiLine, at: np.ndarray, i: int, half: float) -> shapely.Geometry:
+    """The ground an AI car may drive over from a box at `at` to the road, in plan (AC x, z): between the way straight
+    across and the way that comes out furthest along (`COMES_OUT_M`), and `half` to either side."""
+    way, ahead, far = straight_out(line, at, i)
+    far = max(far, 0.01)
+    edge = at + way * far
+    least, more, most = COMES_OUT_M
+    area = shapely.Polygon([at, edge, edge + ahead * min(least + more * far, most), at + ahead * ROLLS_ON_M])
+    area = area.buffer(half, quad_segs=2)
+    # Less the road, and what's across it: in a hairpin the car meets the road before then.
+    near = min(int(np.ceil(ROAD_NEAR_M / max(float(line.length[1] - line.length[0]), 0.1))), len(line.pos) // 3)
+    k = np.arange(i - near, i + near + 1) % len(line.pos)
+    middle = line.pos[k][:, [0, 2]]
+    along = line.pos[(k + 1) % len(line.pos)][:, [0, 2]] - line.pos[k - 1][:, [0, 2]]
+    along /= np.maximum(np.hypot(*along.T), 1e-9)[:, None]
+    to_left = np.column_stack([along[:, 1], -along[:, 0]])
+    sides = [middle + to_left * line.extra[k, 5:6], middle - to_left * line.extra[k, 6:7]]
+    pieces = [shapely.Polygon([sides[0][j], sides[0][j + 1], sides[1][j + 1], sides[1][j]]) for j in range(len(k) - 1)]
+    left = shapely.difference(area, shapely.union_all(shapely.make_valid(pieces)))
+    parts = shapely.get_parts(left)
+    return parts[shapely.distance(parts, shapely.Point(at)).argmin()] if len(parts) else area
+
+
+def in_the_way(cover, solid: np.ndarray, y: float) -> bool:
+    """Whether any of the triangles `solid` stands on the ground under it (`cover`'s; `y` where there's none), and not over a
+    car's head or in the ground."""
+    under = cover.top(solid[:, :, [0, 2]].mean(axis=1))
+    under = np.where(np.isfinite(under), under, y)
+    return bool(((solid[:, :, 1].max(axis=1) > under + STANDS_M[0]) & (solid[:, :, 1].min(axis=1) < under + STANDS_M[1])).any())
 
 
 def bank(heights: np.ndarray) -> float:

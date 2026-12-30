@@ -4,6 +4,7 @@ import dataclasses
 
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core import ai_line, pit_boxes, validate
 from mapcreator.core.layout import RaceGrid, RoadModel
@@ -25,7 +26,9 @@ def ring():
     flat, half = np.zeros(n + 1), np.full(n + 1, HALF)
     road = RoadModel.from_arrays(s, xy, flat, a + np.pi / 2, np.full(n + 1, 1 / RADIUS), flat, half, half, flat, flat, False)
     at = FRAME.to_ac(xy[:-1, 0], xy[:-1, 1], flat[:-1])
-    line = ai_line.AiLine(pos=at, length=s[:-1], extra=np.zeros((n, ai_line.EXTRA_FIELDS)))
+    extra = np.zeros((n, ai_line.EXTRA_FIELDS))
+    extra[:, 5:7] = HALF
+    line = ai_line.AiLine(pos=at, length=s[:-1], extra=extra)
     corners = FRAME.to_ac(np.array([-90.0, 90, 90, -90]), np.array([-90.0, -90, 90, 90]), np.zeros(4))
     ground = Mesh("1GRASS_T000", "grass", corners, np.tile([0.0, 1.0, 0.0], (4, 1)), np.zeros((4, 2)),
                   np.array([[0, 1, 2], [0, 2, 3]]))
@@ -67,9 +70,7 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
     def checked(boxes, mesh):
         rep = validate.Report()
         dummies = {b.name: {"matrix": np.vstack([np.eye(4)[:3], [*b.position, 1.0]])} for b in boxes}
-        extra = np.zeros_like(line.extra)
-        extra[:, 5:7] = HALF
-        validate.pit_way_checks(rep, "t", dummies, dataclasses.replace(line, extra=extra),
+        validate.pit_way_checks(rep, "t", dummies, line,
                                 validate._Cover(mesh.positions[mesh.triangles].astype(float)), np.zeros((0, 3, 3)),
                                 np.zeros(len(boxes), dtype=bool))
         return rep.ok
@@ -104,20 +105,19 @@ def test_no_box_is_shut_in_behind_a_barrier(ring):
     def failed(boxes, solid):
         rep = validate.Report()
         dummies = {b.name: {"matrix": np.vstack([np.eye(4)[:3], [*b.position, 1.0]])} for b in boxes}
-        extra = np.zeros_like(line.extra)
-        extra[:, 5:7] = HALF
         data = {"nodes": [{"class": 2, "name": m.name, "vertices": {"pos": m.positions}, "indices": m.triangles.ravel()}
                           for m in solid]}
         at = np.array([b.position for b in boxes])
-        validate.pit_way_checks(rep, "t", dummies, dataclasses.replace(line, extra=extra),
+        validate.pit_way_checks(rep, "t", dummies, line,
                                 validate._Cover(ground.positions[ground.triangles].astype(float)),
                                 validate._solid_near(data, at), np.zeros(len(boxes), dtype=bool))
         return rep.failed
 
-    wide = dataclasses.replace(line, extra=line.extra + np.eye(ai_line.EXTRA_FIELDS)[5] * 3.0 + np.eye(ai_line.EXTRA_FIELDS)[6])
-    for at, edge in ((np.array([RADIUS - 9.0, 0.0]), 6.0), (np.array([RADIUS + 9.0, 0.0]), 8.0)):  # inside: on its left
-        way, far = pit_boxes.straight_out(wide, at, 0)
-        assert far == pytest.approx(edge) and way == pytest.approx([np.sign(RADIUS - at[0]), 0.0])
+    wide = dataclasses.replace(line, extra=line.extra - np.eye(ai_line.EXTRA_FIELDS)[5])  # a metre less on its left
+    for at, edge in ((RADIUS - 9.0, 6.0), (RADIUS + 9.0, 5.0)):  # the lap goes north there, and its left is inside it
+        way, ahead, far = pit_boxes.straight_out(wide, np.array([at, 0.0]), 0)
+        assert far == pytest.approx(edge)
+        assert way == pytest.approx([np.sign(RADIUS - at), 0.0]) and ahead == pytest.approx([0.0, -1.0], abs=0.01)
     barrier = rail("1WALL_BARRIER_L000")
     before = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
     assert shut_in(before) and failed(before, []) == [] and f"{len(shut_in(before))} of {len(before)}" in failed(before, [barrier])[0]
@@ -127,6 +127,20 @@ def test_no_box_is_shut_in_behind_a_barrier(ring):
     for other in (rail("ROPE"), rail("1WALL_DECK", 4.0, 5.0)):
         there = pit_boxes.place(race, FRAME, [ground, other], line, 0.0, 26)
         assert shut_in(there) and failed(there, [other]) == []
+
+
+def test_a_car_pulls_out_of_its_box_at_a_slant(ring):
+    """AI cars at Longford and Whilton Mill came out to the road up to 13 m along from their boxes (in game, 30 Dec 2026)."""
+    _, line, _ = ring
+    out = pit_boxes.way_out_of(line, np.array([RADIUS - HALF - 6.0, 0.0]), 0, 1.0)
+
+    def on_it(ahead, across):
+        """A place so far along the lap from the box and towards the road from it: x is east and z south."""
+        return out.contains(shapely.Point(RADIUS - HALF - 6.0 + across, -ahead))
+
+    assert on_it(0.0, 0.0) and on_it(2.5, 0.0) and on_it(0.0, 5.0) and on_it(4.0, 3.0) and on_it(6.5, 4.5)
+    assert not on_it(0.0, -1.5) and not on_it(6.0, 0.0) and not on_it(-3.0, 3.0)  # away from the road, too soon, behind
+    assert not on_it(0.0, 7.0)  # the road itself, and what's across it
 
 
 def test_a_race_track_has_a_grid_spot_for_every_box_and_a_box_for_every_spot():

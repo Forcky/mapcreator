@@ -717,7 +717,7 @@ PIT_LINE_REACH_M = 15.0  # a pit lane's box is at most this from the AI's line t
 
 
 PIT_WAY_M = 30.0  # what's read round the pit boxes: they're at most 20 m from the road's edge
-PIT_WAY_HALF_M = 0.9  # half a car's width, straight across to the road; the boxes are placed with more room (`pit_boxes`)
+PIT_WAY_HALF_M = 0.9  # half a car's width; the boxes are placed with more room (`pit_boxes`)
 PIT_BANK_MAX = pit_boxes.BANK_MAX + 0.03  # the way out is read here from the AI line, there from the road's middle
 
 
@@ -747,7 +747,7 @@ def pit_way_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine,
     index = shapely.STRtree(outlines)
     worst, where, shut = 0.0, 0.0, []
     for name, at, k in zip(names, pits[:, [0, 2]], i, strict=True):
-        way, far = pit_boxes.straight_out(line, at, int(k))
+        way, _, far = pit_boxes.straight_out(line, at, int(k))
         steps = np.arange(0.0, max(far, 0.0) + 0.5, pit_boxes.PATH_STEP_M)
         heights = cover.top(at + steps[:, None] * way)
         slope = pit_boxes.bank(heights)
@@ -755,12 +755,8 @@ def pit_way_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine,
             worst, where = slope, float(line.length[k])
         if far <= 0.0 or not np.isfinite(heights).any():
             continue
-        hit = index.query(pit_boxes.strip(at, way, far, PIT_WAY_HALF_M), predicate="intersects")
-        under = np.interp((solid[hit][:, :, [0, 2]].mean(axis=1) - at) @ way, steps[np.isfinite(heights)],
-                          heights[np.isfinite(heights)])
-        y = solid[hit][:, :, 1]
-        low, high = pit_boxes.STANDS_M
-        if ((y.max(axis=1) > under + low) & (y.min(axis=1) < under + high)).any():
+        hit = index.query(pit_boxes.way_out_of(line, at, int(k), PIT_WAY_HALF_M), predicate="intersects")
+        if len(hit) and pit_boxes.in_the_way(cover, solid[hit], float(np.nanmedian(heights))):
             shut.append(f"{name} at {line.length[k]:.0f} m")
     rep.check(worst <= PIT_BANK_MAX, f"{label}: no bank between a pit box and the road (a slope of {worst * 100:.0f}% at the most"
               + (f", {where:.0f} m along)" if worst else ")"))
