@@ -36,6 +36,8 @@ from mapcreator.core import decks
 LEAST_GAP_M = 0.7  # a deck nowhere this far over the ground isn't drawn
 REACH_M = 25.0  # how far past a bridge's mapped end its bank is looked for
 BANK_SLOPE, BANK_M = 0.2, 2.0  # ground that climbs more than this over so many metres is still the bank
+# On a motorway anything as steep as this is the bank, however far out: the height data has the bridge taken off and its bank drawn out.
+EVEN_SLOPE, EVEN_REACH_M = 0.07, 50.0
 LIP_M, LIP_COST = 6.0, 0.01  # past that, how far to a gentler end, and how much gentler for each metre further
 STRAIGHT_ON_DEG = 50.0
 STEP_M = 1.0
@@ -44,12 +46,18 @@ LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
 PAST_EDGE_M, LEDGE_M, OVER_BARRIER_M, DROP_M = 0.5, 0.5, 1.5, 1.0  # beside a deck's edge, what's level with it, what a barrier would stand up into, and a fall
+ON_M = 5.0  # a deck that the map's edge cuts off goes on this far past the end of its road, with room for a car to stop
+BANK_OUT_M, BANK_DOWN_M = 3.0, 2.0  # and so is a bank that's this far down, this much further out
 TAPER, STRAIGHT_ON = 12.0, 0.87  # metres along for each metre a deck narrows by, from a wider road that goes on to it: within 30 degrees of its line
 PARTED_M, PARTED_BY_M, UNDER_TAPER_M = 15.0, 0.1, 0.004  # where two that part are compared, and by how much
+BETWEEN_M = 15.0  # two decks with no more of a road on the ground between them than this meet
+LAST_M = 1.0  # two points of a road are no nearer than this where the map ends
 MEET_M, PAST_END_M = 1.0, 8.0  # where two ends are one point, and how far a deck goes on over the road past its own end
+LAP_M, LAPPED_M = 0.05, 1.5  # two that meet at an angle go on under each other by this more than the gap at their edges, and by this at most
 FAR_M = 20.0  # as far as a taper and half a road reach
 IN_LANE_M = 0.3  # a barrier this far into another road's lanes is in the way
 OFF_LANES_M = 0.75  # and this far from the lanes of a road that comes onto it, a barrier ends: a car hit one that ended at their edge
+LEAST_BARRIER_M = 2.0  # a barrier shorter than this, with nothing at either end of it, is only in the way
 DEPTH_M = 0.8  # an estimate, as the spans are
 CLEAR_M = (4.6, 3.8, 3.0)  # the room under a deck lifted over a road: for any truck, for most, or else for a car
 SHORT_M = 15.0  # less of a bridge than this isn't one, between two places where it's on the ground
@@ -65,6 +73,8 @@ class Way:
     nodes: tuple[int, ...]
     width: float
     bridge: bool = False
+    cut: int | None = None  # the node it has where the map's edge cuts it off
+    even: bool = False  # a motorway, which is never steep
 
 
 @dataclass(eq=False)
@@ -78,6 +88,7 @@ class Bridge:
     open_to: shapely.Geometry  # the other roads and decks that it meets, in plan: no barrier stands on one
     floor: np.ndarray  # as low as it can be: the ground, or clear of the water
     level: list[tuple[float, float]] = field(default_factory=list)  # from where to where along it it's level with a road that it crosses
+    last: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))  # where the map's edge cuts it off
     s: np.ndarray = field(init=False)
 
     def __post_init__(self):
@@ -123,6 +134,27 @@ def _rounded(line: np.ndarray, width: float) -> np.ndarray:
             break
         line[1:-1] = (line[:-2] + 2 * line[1:-1] + line[2:]) / 4
     return line
+
+
+def cut_off(way: Way, box: shapely.Polygon, name: int) -> Way | None:
+    """What of a bridge is inside the `box`, where only one end of it is: it goes on over the map's edge, to a node called `name`. On the
+    ground the road dropped off its bank there, and a motorway with such a step in it is closed for miles back."""
+    line, nodes = way.line, way.nodes
+    within = [box.covers(shapely.Point(p)) for p in (line[0], line[-1])]
+    if sum(within) != 1:
+        return None
+    line, nodes = (line, nodes) if within[0] else (line[::-1], nodes[::-1])
+    out = next((k for k, p in enumerate(shapely.points(line)) if not box.covers(p)), len(line))
+    edge = shapely.intersection(shapely.LineString(line[out - 1:out + 1]), box.exterior)
+    if edge.is_empty:
+        return None
+    inside = np.vstack([line[:out], shapely.get_coordinates(edge)[:1]])
+    if math.dist(inside[-1], inside[-2]) < LAST_M:
+        inside, nodes = np.delete(inside, -2, axis=0), nodes[:out - 1]
+    if len(inside) < 2:
+        return None
+    inside, nodes = (inside, (*nodes[:out], name)) if within[0] else (inside[::-1], (name, *nodes[:out][::-1]))
+    return replace(way, line=inside, nodes=nodes, bridge=True, cut=name)
 
 
 def _wide(width: float) -> float:
@@ -294,7 +326,7 @@ def on_the_ground(b: Bridge, way: Way, name: Callable[[], int]) -> list[Way]:
         inside = [k for k in range(1, len(s) - 1) if a < s[k] < z]
         middle = float(shapely.line_locate_point(on, line.interpolate((a + z) / 2)))
         out.append(Way(np.array([first[0], *way.line[inside], last[0]]), (first[1], *(way.nodes[k] for k in inside), last[1]), way.width,
-                       not any(p <= middle <= q for p, q in b.level)))
+                       not any(p <= middle <= q for p, q in b.level), way.cut if way.cut in (first[1], last[1]) else None, way.even))
         first = last
     return out
 
@@ -387,6 +419,29 @@ def _past_the_lip(z: np.ndarray, t: np.ndarray, first: int, slope: float) -> flo
     return float(t[first + int((bend + LIP_COST * 0.5 * np.arange(len(bend))).argmin())])
 
 
+def _up_to_the_next(past: dict[tuple[int, int], tuple[int, np.ndarray, float]], ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray],
+                    joined: set[int]) -> None:
+    """Has two decks that go on over the same road, towards each other, meet where no more than `BETWEEN_M` of it is left: at the highest
+    place there. The ground between was off both of them, and cars took a step of 16 cm up on to the second one (North Quay in Brisbane).
+    Not over a junction, at one of the nodes that are `joined`."""
+    by_road: dict[int, list[tuple[int, int]]] = {}
+    for key, (on, _, _) in past.items():
+        by_road.setdefault(on, []).append(key)
+    for on, keys in by_road.items():
+        if len(keys) != 2 or np.array_equal(past[keys[0]][1][0], past[keys[1]][1][0]):
+            continue
+        (_, path, one), (_, _, other) = (past[key] for key in keys)
+        s = _along(path)
+        low, high = sorted((one, s[-1] - other))
+        there = ways[on].nodes if np.array_equal(ways[on].line[0], path[0]) else ways[on].nodes[::-1]
+        if high - low > BETWEEN_M or any(low < at < high and n in joined for n, at in zip(there, s)):
+            continue
+        q = np.linspace(low, high, max(int(high - low), 1) + 1)
+        z = height(np.column_stack([np.interp(q, s, path[:, k]) for k in (0, 1)]))
+        meet = float(q[(z - np.interp(q, q[[0, -1]], z[[0, -1]])).argmax()])
+        past[keys[0]], past[keys[1]] = (on, path, meet), (on, path[::-1], s[-1] - meet)
+
+
 def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: dict[int, tuple[float, float]] | None = None,
          least: Callable[[np.ndarray], np.ndarray] | None = None) -> list[Bridge]:
     """The decks that the bridges among `ways` need over ground of this `height`. `held`: the height and half the width of the road
@@ -396,8 +451,9 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
     for i, w in enumerate(ways):
         for n in {w.nodes[0], w.nodes[-1]}:
             ending.setdefault(n, []).append(i)
-    found, on_chain = [], _chains(ways, ending)
-    for chain in on_chain:
+    chains: list[tuple[list[int], np.ndarray, tuple[int, ...]]] = []
+    past: dict[tuple[int, int], tuple[int, np.ndarray, float]] = {}  # by chain and end: the road it goes on over, from there, and how far
+    for chain in _chains(ways, ending):
         line, nodes = ways[chain[0]].line, ways[chain[0]].nodes
         if len(chain) > 1 and nodes[-1] not in (ways[chain[1]].nodes[0], ways[chain[1]].nodes[-1]):
             line, nodes = line[::-1], nodes[::-1]
@@ -405,7 +461,7 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             more = _outward(ways[i], nodes[-1])
             line = np.vstack([line, more[1:]])
             nodes = nodes + (ways[i].nodes[1:] if ways[i].nodes[0] == nodes[-1] else ways[i].nodes[::-1][1:])
-        ends, onto = [], []
+        chains.append((chain, line, nodes))
         for end in (0, -1):
             node, back = nodes[end], _heading(line if end == 0 else line[::-1])
             others = [i for i in ending[node] if i not in chain]
@@ -413,27 +469,38 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             on = min(others, key=lambda i: float(_heading(along[i]) @ back), default=None)
             # Another deck that starts there is as high there as this one: it goes no further. On over that, it was half a metre off it.
             if node in held or on is None or ways[on].bridge or not _straight_on(_heading(along[on]), back):
-                ends.append(np.zeros((0, 2)))
                 continue
             path, there = along[on], ways[on].nodes if ways[on].nodes[0] == node else ways[on].nodes[::-1]
             s = _along(path)
             # Not as far as the next junction, which its barriers would close.
             stop = next((s[k] - ways[on].width / 2 - 3 for k in range(1, len(there)) if used[there[k]] > 1 or there[k] in held), s[-1])
-            t = np.arange(0, max(min(stop, REACH_M, s[-1]), 0) + 1e-6, 0.5)
+            most, reach = (EVEN_SLOPE, EVEN_REACH_M) if ways[on].even else (BANK_SLOPE, REACH_M)
+            t = np.arange(0, max(min(stop, reach, s[-1]), 0) + 1e-6, 0.5)
             on_t = np.append(t, t[-1] + np.arange(0.5, BANK_M + 0.1, 0.5))
             z = height(np.column_stack([np.interp(on_t, s, path[:, k]) for k in (0, 1)]))
-            level = np.flatnonzero(z[len(on_t) - len(t):] - z[:len(t)] < BANK_SLOPE * BANK_M)
+            level = np.flatnonzero(z[len(on_t) - len(t):] - z[:len(t)] < most * BANK_M)
+            if ways[on].even:  # past the last of the bank
+                level = level[level > np.max(np.setdiff1d(np.arange(len(t)), level), initial=-1)]
             slope = (z[level[0]] - height(line[[-1 - end]])[0]) / max(_along(line)[-1], 1.0) if len(level) else 0.0
             to = _past_the_lip(z, t, level[0], slope) if len(level) else t[int(z[:len(t)].argmax())]
-            ends.append(np.column_stack([np.interp(np.append(s[(s > 0) & (s < to)], to), s, path[:, k]) for k in (0, 1)]) if to else np.zeros((0, 2)))
+            past[len(chains) - 1, end] = on, path, float(to)
+    _up_to_the_next(past, ways, height, {n for n, uses in used.items() if uses > 1} | held.keys())
+    found = []
+    for k, (chain, line, nodes) in enumerate(chains):
+        ends, onto = [], []
+        for end in (0, -1):
+            on, path, to = past.get((k, end), (-1, line, 0.0))
+            s = _along(path)
+            ends.append(np.column_stack([np.interp(np.append(s[(s > 0) & (s < to)], to), s, path[:, j]) for j in (0, 1)]) if to else np.zeros((0, 2)))
             onto += [on] * bool(to)
         whole = np.vstack([ends[0][::-1], line, ends[1]])
         found.append((chain, nodes, _rounded(whole, _wide(max(ways[i].width for i in chain))), onto))
 
     # Where only bridges meet, there's no bank to go by: each such place is as high as its neighbours along them say, by how near
     # they are.
+    cut = {w.cut for w in ways} - {None}  # and one that goes on over the map's edge is level, from what's known of it
     hung = sorted({nodes[end] for _, nodes, _, _ in found for end in (0, -1) if nodes[end] not in held
-                   and len(ending[nodes[end]]) > 1 and all(ways[i].bridge for i in ending[nodes[end]])})
+                   and (nodes[end] in cut or len(ending[nodes[end]]) > 1) and all(ways[i].bridge for i in ending[nodes[end]])})
     pull, known = np.zeros((len(hung), len(hung))), np.zeros(len(hung))
     tops, grounds = [], []
     for _, nodes, line, _ in found:
@@ -452,6 +519,11 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
                 else:
                     known[k] += near * z[other]
     up = dict(zip(hung, np.linalg.lstsq(pull, known, rcond=None)[0])) if hung else {}
+    fixed, more = np.zeros(len(hung), bool), pull.sum(axis=1) > 1e-9
+    while (more & ~fixed).any():
+        fixed |= more
+        more = (pull[:, fixed] < 0).any(axis=1)
+    up = {n: z for n, z, known_of in zip(up, up.values(), fixed) if known_of}  # nothing says how high the others are but the ground
 
     out = []
     for (chain, nodes, line, onto), z, ground in zip(found, tops, grounds):
@@ -467,7 +539,8 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
                if i not in chain and i not in onto and {nodes[0], nodes[-1]} & set(w.nodes)]
         met += [shapely.buffer(shapely.Point(line[end]), held[nodes[end]][1]) for end in (0, -1) if nodes[end] in held]
         lift = LIFT_M * np.clip(np.minimum(s, s[-1] - s) / 2, 0, 1)
-        out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met), z))
+        last = np.array([line[end] for end in (0, -1) if nodes[end] in cut]).reshape(-1, 2)
+        out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met), z, last=last))
     return out
 
 
@@ -577,14 +650,29 @@ def opened(bridges: Sequence[Bridge], wider: Sequence[np.ndarray]) -> list[Bridg
     return out
 
 
+def laps(bridges: Sequence[Bridge]) -> list[tuple[float, float]]:
+    """How far each bridge goes on past its two ends, under the next one that starts there. Each is as square at its end as a box, so where
+    they meet at an angle there's a gap between them on the outer side, a wheel wide at 3 degrees."""
+    ends = np.array([b.line[end] for b in bridges for end in (0, -1)]).reshape(-1, 2)
+    ways = np.array([_heading(b.line if end == 0 else b.line[::-1], STEP_M) for b in bridges for end in (0, -1)]).reshape(-1, 2)
+    tree, out = shapely.STRtree(shapely.points(ends)), np.zeros(len(ends))
+    for i, b in enumerate(b for b in bridges for _ in range(2)):
+        near = tree.query(shapely.Point(ends[i]), "dwithin", MEET_M)
+        turn = [math.degrees(math.acos(np.clip(-ways[i] @ ways[k], -1, 1))) for k in near if k // 2 != i // 2]
+        if turn := [t for t in turn if t < STRAIGHT_ON_DEG]:
+            out[i] = min(b.width / 2 * math.tan(math.radians(max(turn))) + LAP_M, LAPPED_M)
+    return [(float(a), float(z)) for a, z in out.reshape(-1, 2)]
+
+
 def falls(b: Bridge, side: float, asphalt: Asphalt, ground: Callable[[np.ndarray], np.ndarray], more: np.ndarray) -> np.ndarray:
     """Where a car would fall off one side of a bridge if it had no barrier there. A road that it meets has none across it, but two that
     part at a flat angle, or pass at different heights, had none for 10 m and more where there's nothing beside them. `more`: how much
     wider than its road it is on that side."""
     wide = _wide(b.width)
-    edge, out = (decks.offset(b.line, side * (off + more[:, None]))
-                 for off in ((wide - decks.style.PARAPET_W) / 2, wide / 2 + PAST_EDGE_M))
-    return ~asphalt.at(edge, b.top, -LEDGE_M, OVER_BARRIER_M) & ~asphalt.at(out, b.top, -LEDGE_M, LEDGE_M) & (b.top - ground(out) > DROP_M)
+    edge, out, further = (decks.offset(b.line, side * (off + more[:, None]))
+                          for off in ((wide - decks.style.PARAPET_W) / 2, wide / 2 + PAST_EDGE_M, wide / 2 + PAST_EDGE_M + BANK_OUT_M))
+    down = (b.top - ground(out) > DROP_M) | (b.top - ground(further) > BANK_DOWN_M) & ~asphalt.at(further, b.top, -LEDGE_M, LEDGE_M)
+    return ~asphalt.at(edge, b.top, -LEDGE_M, OVER_BARRIER_M) & ~asphalt.at(out, b.top, -LEDGE_M, LEDGE_M) & down
 
 
 def _runs(on: np.ndarray) -> list[tuple[int, int]]:
@@ -593,11 +681,26 @@ def _runs(on: np.ndarray) -> list[tuple[int, int]]:
     return [(k, end) for k, end in np.flatnonzero(on[1:] != on[:-1]).reshape(-1, 2).tolist() if end - k > 1]
 
 
+def _gone_on(b: Bridge, more: np.ndarray) -> tuple[Bridge, np.ndarray, list[int]]:
+    """A bridge a little further on past each end where the map's edge cuts it off in the air, and which ends those are."""
+    shut = [end for end in (0, -1) if b.gap[end] >= LEAST_GAP_M and any(math.dist(b.line[end], p) < 0.1 for p in b.last)]
+    for end in shut:
+        at, by = (0, 1) if end == 0 else (len(b.line), -2)
+        out = b.line[end] - b.line[by]
+        b = replace(b, line=np.insert(b.line, at, b.line[end] + ON_M * out / math.hypot(*out), axis=0),
+                    **{k: np.insert(getattr(b, k), at, getattr(b, k)[end]) for k in ("top", "gap", "floor")})
+        more = np.insert(more, at, more[end], axis=0)
+    return b, more, shut
+
+
 def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], np.ndarray]] | None = None,
-           more: np.ndarray | None = None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
+           more: np.ndarray | None = None, lap: tuple[float, float] = (0.0, 0.0)) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
     """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads and lower bridges, in plan. A barrier stands
     off the roads that it meets, out of any other's lanes at its height, and wherever else a car would fall off that side: `around` is
-    every road there is and the ground. `more`: how much wider it is than its road (`tapers`)."""
+    every road there is and the ground. So does one across its end, where the map's edge cuts it off in the air. `more`: how much wider
+    it is than its road (`tapers`). `lap`: how far it goes on past each end (`laps`)."""
+    more = np.zeros((len(b.line), 2)) if more is None else more
+    b, more, shut = _gone_on(b, more)
     wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
     over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
@@ -605,13 +708,15 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
     seal = [replace(box, tri=box.tri[box.nrm[box.tri[:, 0], 2] > 0.9])]
     low = b.top - UNDER_M
     concrete, steel = [decks.deck(b.line, low, wide, DEPTH_M)], []
-    for side, by in zip((1.0, -1.0), np.zeros((2, len(b.line))) if more is None else more.T):
+    for side, by in zip((1.0, -1.0), more.T):
         line = decks.offset(b.line, side * by[:, None])
         edge = decks.offset(b.line, side * ((wide - decks.style.PARAPET_W) / 2 + by[:, None]))
         free = ~shapely.intersects(b.open_to, shapely.points(edge))
         if around is not None:
             free = free & ~around[0].at(edge, b.top, -LEDGE_M, LEDGE_M, -IN_LANE_M) | falls(b, side, *around, by)
         for k, end in _runs(free):
+            if 0 < k and end < len(free) and b.s[end - 1] - b.s[k] < LEAST_BARRIER_M:
+                continue
             some, rail = decks.barrier(line[k:end], low[k:end], wide, (side,))
             concrete, steel = concrete + some, steel + rail
         for k, end in _runs(by > 0):  # what's past its own width, a little under it where the two overlap
@@ -622,6 +727,20 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
             concrete.append(decks.sweep(line[k:end], low[k:end] - UNDER_TAPER_M, ((out - across, -DEPTH_M), (out, -DEPTH_M), (out, 0.0), (out - across, 0.0))))
     n = max(int(b.s[-1] / PIER_EVERY_M), 1)
     t, _ = decks.frames(b.line)
+    for end in shut:
+        way = -1 if end == 0 else 1  # its left as one goes out
+        by = (wide / 2 + more[end])[::way] * (1, -1)
+        some, rail = decks.barrier(b.line[end] + np.outer(by, way * np.array([-t[end, 1], t[end, 0]])), np.repeat(low[end], 2), 0.0, (1.0,))
+        concrete, steel = concrete + some, steel + rail
+    for end, by, on in ((0, 1, lap[0]), (-1, -2, lap[1])):
+        if on and end not in shut:
+            out = (b.line[end] - b.line[by]) / math.dist(b.line[end], b.line[by])
+            z = b.top[end] - UNDER_TAPER_M + np.array([0, on]) * (b.top[end] - b.top[by]) / math.dist(b.line[end], b.line[by])
+            left, right = (more[end] + w)[:: -1 if end == 0 else 1]
+            box = decks.sweep([b.line[end], b.line[end] + on * out], z, ((-right, -SEAL_M), (left, -SEAL_M), (left, 0.0), (-right, 0.0)), caps=False, uv_m=4.0)
+            seal.append(replace(box, tri=box.tri[box.nrm[box.tri[:, 0], 2] > 0.9]))
+            left, right = left - w + wide / 2, right - w + wide / 2
+            concrete.append(decks.sweep([b.line[end], b.line[end] + on * out], z - UNDER_M, ((-right, -DEPTH_M), (left, -DEPTH_M), (left, 0.0), (-right, 0.0))))
     for at in np.arange(1, n) * b.s[-1] / n:
         k = int(np.abs(b.s - at).argmin())
         for side in (-0.25, 0.25):

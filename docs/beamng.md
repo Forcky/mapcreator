@@ -94,8 +94,10 @@ level's own files are there twice, as they are and in the zip: a build server ma
 4.1 GB with them.
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
-their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
-otherwise a bank that rises straight from the verge comes up through it in a jagged line. Measured on Grasstree Hill Road at
+their edge, then 15 cm, then 30 cm. Past the edge it's the track's own ground, lowered by
+just what it takes to stay under the verge (`ground.sunk`). Where only the height data has any, the first post outside is never higher than
+the verge would be there, carried on that far; otherwise a bank that rises straight from the verge comes up through it in a jagged line.
+Beside the track's own ground that left hollows: 40 cm inside a corner of Queen Street in Auckland, and a wheel fell in †. Measured on Grasstree Hill Road at
 480,000 points, the ground comes through the road nowhere, and through the verges at one point in 10,000. In the game, the first
 thing a wheel meets is within 7 mm of the road's height.
 
@@ -458,7 +460,8 @@ how the game's own levels do it.
   own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, neither edge by more than 1 m outwards, as the ground is
   level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
-  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
+  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's. A street gives way to a power pylon's leg or a pole in the
+  same way (`_standing`): three side roads of 6,100 in four cities had one in a lane.
 - **Streets beside a step in the ground.** Where a ramp leaves a street at a flat angle and climbs beside it, the map's middle lines are nearer
   to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
   into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
@@ -486,7 +489,8 @@ how the game's own levels do it.
   - Where there's no length for a ramp, or a lift would leave less than 2.5 m over the next road, the bridge is level with the road it
     crosses, with no barrier there: cars go over it, where they wedged under a deck 1.7 m up (Turbot Street) †. So is it with a road that
     shares a node with it. There it's a road on the ground like any other, which is made level across under both (`on_the_ground`): as a
-    deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. A road whose
+    deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. Not where a
+    deck needs that stretch to climb over the route: 500 m of Sydney's elevated freeway had no deck at all, and a building across it. A road whose
     bridge isn't found lies on the ground whatever its `layer`, so another's bridge goes over it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
   - Where a road leaves it at a flat angle at its end, as motorway ramps fork, it stays on the ground until its lanes are clear of that
     road's (`_beside`). A deck that rose from the fork on had its side in the other road's lane, and two cars of four ran into it †.
@@ -495,19 +499,34 @@ how the game's own levels do it.
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
     bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
-  - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the route's
-    start, and cars hit those †. Both are open there now (`_across`). A side road's bridge that runs into the edge of the next one, half
-    a metre higher, is off the traffic's map (`_into_a_bridge`).
+  - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the
+    route's start, and cars hit those †. Both are open there now (`_across`). So is one that comes half a metre or more into such a road's
+    lanes from the side, where four cars scraped along it, and the route's kerb is cut away on a link's deck. A side road's bridge that
+    runs into the edge of the next one, half a metre higher, is off the traffic's map (`_into_a_bridge`).
+  - One that goes on over the map's edge is a deck as far as the map goes, level from what's known of it (`cut_off`). Its deck goes on 5 m
+    past the road's end there, with a barrier across it, as there's a drop under it. It lay on the ground there: Auckland's motorway fell
+    3 m off the bank before the Newmarket Viaduct, 90 m from the edge, and all that lead to it was off the traffic's map.
+  - A motorway's bridge begins at the top of its bank, up to 50 m before the map has it. The height data takes the bridge off and draws
+    the bank out: there it was no steeper than a street can be, and the deck began 5 m too low.
+  - Two that go on over the same road, towards each other, meet where no more than 15 m of it is left. The ground between was off both
+    decks, and cars took a step of 16 cm up on to the second (after North Quay in Brisbane †).
   - Where only bridges meet, each ends at that point, as high as the others. One used to go on over the next as far as the bank under
     both, and was up to a metre too low where they meet (Auckland). The two halves of a road that part on the route's bridge aren't taken
     for a ramp and its road, which had left one of them without traffic.
   - A footbridge that clears the route by the usual height can hang a metre over a higher deck beside it, where three cars were
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
-    as the room there, or left out under 2.2 m.
-  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
-    Wherever else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the
-    other for a while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In
-    that map 700 m of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now.
+    as the room there, or left out under 2.2 m. One with more than half of its ground under decks is under them however high it's drawn,
+    and one with a fifth of it if it stands no more than 10 m above them: four beside Sydney's elevated freeway came up through it
+    and closed 1.4 km to traffic.
+  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge. Wherever
+    else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the other for a
+    while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In that map 700 m
+    of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now. One stands over a steep bank as well, 2 m down 3 m
+    further out: a car had only 0.8 m to fall at first, and then all of it (Newton Road). A barrier ends at the footway of the route's own bridge: a
+    metre further on, the game's driver hit its end each time it turned there †. One shorter than 2 m with nothing at either end is left out.
+  - Two decks that meet at an angle go on under each other as far as there's a gap at their outer edge (`side_bridges.laps`): 25 cm at one place on
+    Newton Road, with 13 m under it. A ramp's end on the route's lanes lies under them as the rest of it does. It's in the middle of the
+    route, which is up to 10 cm higher than what a ramp's width reaches to each side, and lay across the lane as a ridge.
   - A deck that a wider road goes on to starts as wide as that road, and narrows over 12 m for each metre (`side_bridges.tapers`). Where
     three lanes part into a deck of two and a ramp of one, all three meet at one point on the map, so the barrier of the two stood in the third's
     way: 2 cars of 8 were wrecked on it †. No barrier stands in another road's lanes at its own height.
@@ -553,7 +572,9 @@ how the game's own levels do it.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
-  at its rim as whatever is round it. Where the road leaves at a flat angle that goes on for as long as the footpath is under its
+  at its rim as whatever is drawn round it. The track's own ground goes down on to the terrain at its edge, and with its height before
+  that, cars took a step of up to 17 cm at the end of an opening (past North Quay in Brisbane) †.
+  Where the road leaves at a flat angle that goes on for as long as the footpath is under its
   edge: a footpath doesn't show a `DecalRoad`, and its corners looked like dark wedges in the asphalt (McRobies Road, Tasmania) †.
   A hem 12 cm wide goes on from its rim just under what's round it. Without one there was a slit a few centimetres wide at the
   road's edge, up to 0.3 m deep, at about one opening in two.
@@ -601,7 +622,9 @@ how the game's own levels do it.
   one side road in a gully of 838 round Fern Tree left the map with 1 place where it should have had 8,800, and no traffic, no
   computer drivers and no way to anywhere †. Without it the game goes by the points and the width we give. The route keeps it: its
   own road is flat under it, and the curve through its points is the way the computer's cars take. `overObjects` is on only where a
-  side road runs over a bridge or the track's own ground (`_over_a_mesh`).
+  side road runs over a bridge or the track's own ground (`_over_a_mesh`), or where a bridge's deck goes on over its end
+  (`_over_a_deck`): without it the game takes the road to be as high as the terrain there, and set its cars down inside the deck, up to
+  4.7 m under its road †.
 - **Beside the route.** A side road's last 6 m go straight on to the route's middle, the way it was heading, and no more than 30 m along it.
   Square across, a ramp that came in alongside turned by 80 degrees there: 43 of 107 in Brisbane, by over 30.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or

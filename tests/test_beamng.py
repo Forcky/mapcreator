@@ -157,9 +157,23 @@ def test_the_ground_stays_under_the_road_and_meets_what_s_beside_it():
     assert np.allclose(under[60, np.abs(x[60]) == 5], ground.UNDER_M[0], atol=1e-4)
     assert np.allclose(under[60, np.abs(x[60]) <= 3], ground.UNDER_M[2], atol=1e-4)
     assert np.allclose((z - data)[60, (np.abs(x[60]) > 6) & (np.abs(x[60]) < 40)], 1, atol=1e-4)  # the track's own ground
-    # That's a bank half a metre over the road: next to it, it starts level with the road, and never comes up through it.
-    assert np.allclose(z[60, np.abs(x[60]) == 6], (10.5 + 0.05 * x[60])[np.abs(x[60]) == 6], atol=1e-4)
+    # That's a bank half a metre over the road. It never comes up through it, and is lowered no more than that takes.
+    road = np.array([[[-5.0, -100, 10.25], [5, -100, 10.75], [5, 100, 10.75]], [[-5, -100, 10.25], [5, 100, 10.75], [-5, 100, 10.25]]])
+    under_it = ground.sunk(grid, z, road, np.full(2, 0.02), np.zeros((256, 256), bool))
+    assert (under_it[:, np.abs(x[0]) <= 5] < laid[:, np.abs(x[0]) <= 5]).all() and np.allclose(under_it[60, np.abs(x[60]) == 6], z[60, np.abs(x[60]) == 6], atol=0.01)
+    # Where only the height data has it, it starts level with the road.
+    bank = ground.heights(grid, data + 1, np.full_like(data, np.nan), laid, np.full_like(data, np.nan))
+    assert np.allclose(bank[60, np.abs(x[60]) == 6], (10.5 + 0.05 * x[60])[np.abs(x[60]) == 6], atol=1e-4)
     assert np.allclose((z - data)[60, np.abs(x[60]) > 100], 0, atol=1e-4)  # the height data's
+
+
+def test_there_s_no_hollow_beside_a_road_that_falls_towards_its_edge():
+    """Inside a corner of Queen Street in Auckland the ground was carried on down from the slope of a kerb, and a wheel fell 40 cm."""
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    x, _ = grid.points()
+    level_, none = np.full((64, 64), 10.0, np.float32), np.full((64, 64), np.nan)
+    laid = np.where(x < 0, 10 - 0.4 * (x + 4), np.nan)  # it comes down to 8.8 m at its edge
+    assert (ground.heights(grid, level_, level_, laid, none)[:, x[0] >= 0] == 10).all()
 
 
 def test_a_pond_has_a_bed_and_a_gap_in_the_data_is_filled():
@@ -1409,6 +1423,79 @@ def test_bridges_that_meet_over_a_bank_do_too():
     assert len(found) == 3 and np.ptp([float(b.height(np.array([[0.0, 0.0]]))[0]) for b in found]) < 0.01
 
 
+def test_a_bridge_goes_on_over_the_map_s_edge():
+    """Auckland's motorway goes on to the Newmarket Viaduct 90 m before the map ends. On the ground it fell 3 m off the bank there, and
+    9 km of motorway that lead to it had no traffic."""
+    valley = lambda xy: np.interp(xy[:, 0], [0, 5, 12, 60], [0, 0, -9, -12])  # noqa: E731
+    box = shapely.box(-100, -100, 60, 100)
+    road, line = a_way([(-60, 0), (0, 0)], (1, 2), 12), np.array([(0, 0), (40, 0), (200, 0), (400, 0)], float)
+    for way, nodes in ((line, (2, 3, 4, 5)), (line[::-1], (5, 4, 3, 2))):
+        part = side_bridges.cut_off(a_way(way, nodes, 12), box, -7)
+        assert part.bridge and part.cut == -7 and sorted(part.nodes) == [-7, 2, 3]
+        assert dict(zip(part.nodes, part.line[:, 0].tolist())) == {2: 0, 3: 40, -7: 60}
+        b, = side_bridges.find([road, part], valley)
+        assert np.abs(b.top).max() < 0.1 and b.line[:, 0].max() == pytest.approx(60)  # level, as far as the map goes
+        # It ends 12 m up, so there's a barrier across it, from one side of it to the other, and room for a car to stop at the road's end.
+        for more in (None, np.tile([0.0, 2.0], (len(b.line), 1))):
+            _, concrete, _ = side_bridges.pieces(b, more=more)
+            across = [c.pos for c in concrete if np.ptp(c.pos[:, 0]) < 1 and np.ptp(c.pos[:, 1]) > 10]
+            assert len(across) == 1 and 63.8 < across[0][:, 0].min() and across[0][:, 0].max() < 65.01 and across[0][:, 2].max() > 0.7
+            sides = sorted(np.abs([across[0][:, 1].min(), across[0][:, 1].max()]) - np.abs(across[0][:, 1]).min())
+            assert sides[1] - sides[0] == pytest.approx(0 if more is None else 2, abs=0.05)
+    # Two in a row, and one with nothing but the ground to go by.
+    first, second = a_way(line[:2], (2, 3), 12, bridge=True), side_bridges.cut_off(a_way(line[1:], (3, 4, 5), 12), box, -7)
+    b, = side_bridges.find([road, first, second], valley)
+    assert np.abs(b.top).max() < 0.1
+    alone = [dataclasses.replace(second, line=np.array([(60.0, 50), (60, 0)]), nodes=(8, -7)), dataclasses.replace(second, line=np.array([(60.0, 50), (0, 90)]), nodes=(8, -9), cut=-9)]
+    deep = lambda xy: valley(xy) - 40  # noqa: E731
+    found = side_bridges.find(alone, deep)
+    assert found and all(np.abs(b.top[[0, -1]] - deep(b.line[[0, -1]])).max() < 0.1 for b in found)
+    # All of it inside, or none of its ends: it stays as it was.
+    assert side_bridges.cut_off(a_way(line[:2], (2, 3)), box, -7) is None and side_bridges.cut_off(a_way(line[2:], (4, 5)), box, -7) is None
+
+
+def test_a_motorway_s_bridge_begins_where_its_bank_does():
+    """The heights fell from 51 to 46 m over the 40 m before the Newmarket Viaduct's mapped end, no steeper than a street can be."""
+    drawn_out = lambda xy: np.interp(xy[:, 0], [-60, -40, -30, -8, 0, 1, 60, 61, 100], [51, 50.9, 50.2, 46.7, 46, 44, 44, 50, 50])  # noqa: E731
+    road, bridge, on = a_way([(-90, 0), (0, 0)], (1, 2), 12), a_way([(0, 0), (61, 0)], (2, 3), 12, bridge=True), a_way([(61, 0), (90, 0)], (3, 4), 12)
+    b, = side_bridges.find([dataclasses.replace(w, even=True) for w in (road, bridge, on)], drawn_out)
+    assert -42 < b.line[:, 0].min() < -28 and b.top.min() > 49.5
+    b, = side_bridges.find([road, bridge, on], drawn_out)
+    assert b.line[:, 0].min() > -10  # a street that's as steep is a street
+
+
+def test_two_bridges_with_a_little_ground_between_them_meet():
+    """The way on from North Quay in Brisbane goes from one bridge to the next over 58 m of road, whose banks took all but 10 m of it."""
+    two = lambda xy: np.interp(xy[:, 0], [-41, -40, -4, 14, 16, 40, 60, 61], [9, 0, 0, 6, 5.6, 0, 0, 3])  # noqa: E731
+    ways = [a_way([(-60, 0), (-40.5, 0)], (1, 2)), a_way([(-40.5, 0), (0, 0)], (2, 3), bridge=True), a_way([(0, 0), (30, 0)], (3, 4)),
+            a_way([(60.5, 0), (30, 0)], (5, 4), bridge=True), a_way([(60.5, 0), (80, 0)], (5, 6))]
+    one, other = sorted(side_bridges.find(ways, two), key=lambda b: b.line[:, 0].min())
+    ends = one.line[one.line[:, 0].argmax()], other.line[other.line[:, 0].argmin()]
+    assert ends[0] == pytest.approx(ends[1]) and 13 <= ends[0][0] <= 16  # on the top of the bank
+    assert np.ptp([float(b.height(ends[0][None])[0]) for b in (one, other)]) < 0.01 and set(one.onto) & set(other.onto) == {2}
+    # Not over a street that meets the road there.
+    apart = side_bridges.find([*ways[:2], a_way([(0, 0), (15, 0), (30, 0)], (3, 9, 4)), *ways[3:], a_way([(15, 0), (15, 50)], (9, 10))], two)
+    assert np.diff(sorted(x for b in apart for x in (b.line[:, 0].min(), b.line[:, 0].max()))[1:3])[0] > 5
+
+
+def test_a_road_that_goes_on_to_a_bridge_before_its_own_end_is_on_the_bridge():
+    """A motorway's bridge begins at the top of its bank, 40 m before the map's. The ground under those 40 m is no step in the road."""
+    drawn_out = lambda xy: np.interp(xy[:, 0], [-60, -40, -30, -8, 0, 1, 60, 61, 100], [51, 50.9, 50.2, 46.7, 46, 44, 44, 50, 50])  # noqa: E731
+    ways = [dataclasses.replace(w, even=True) for w in (a_way([(-90, 0), (0, 0)], (1, 2), 12), a_way([(0, 0), (61, 0)], (2, 3), 10, bridge=True))]
+    deck, = side_bridges.find(ways, drawn_out)
+    bank = lambda xy: drawn_out(xy) - 3 * (np.abs(xy[:, 1]) > 4) * (xy[:, 0] > -30)  # noqa: E731
+    x = np.arange(-90, 1, 5.0)
+    nodes = np.column_stack([x, 0 * x, np.where(np.isfinite(up := deck.height(np.column_stack([x, 0 * x]))), up, drawn_out(np.column_stack([x, 0 * x]))), 0 * x + 12])
+    road = {"name": "road_1_0", "material": "x_side_road", "nodes": nodes.tolist(), "drivability": 1.0, "lanesLeft": 0, "lanesRight": 3, "position": nodes[0, :3].tolist()}
+    assert beamng_level._stepped([road], [bank]) == {"road_1_0"} and not beamng_level._stepped([road], [drawn_out], [deck])
+    none = beamng_level.Walls(np.zeros((0, 3, 3)))
+    narrow, wide = (min(n[3] for n in beamng_level._between_houses([road], none, set(), bank, decks)[0]["nodes"]) for decks in ((), [deck]))
+    assert narrow < 7.9 < wide  # nearly as wide as the bridge
+    # A street under it has the ground, not the deck.
+    under = np.array([(-20.0, -40, 48, 6), (-20, 0, 48, 6), (-20, 40, 48, 6)])
+    assert beamng_level._with_decks(under, [deck], bank) is bank
+
+
 def test_two_bridges_that_a_road_forks_into_each_begin_on_its_ground():
     """As one, they were a deck from the one's far end to the other's: 5 m over the road that comes to them, by Turbot Street."""
     high = lambda xy: np.interp(xy[:, 0], [0, 10, 11, 49, 50], [2.0, 2.0, -4.0, -4.0, 7.0])  # noqa: E731
@@ -1470,6 +1557,33 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
     assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
 
 
+def test_a_viaduct_keeps_the_start_it_climbs_over_the_route_from(monkeypatch):
+    """Sydney's Western Distributor was a road on the ground for 40 m where a street goes across, and from there it was too steep to clear the
+    route: 500 m of it had no deck, and a building stood across it."""
+    ways = [a_way([(0, 0), (200, 0)], (1, 2), bridge=True), a_way([(0, 50), (200, 50)], (3, 4), bridge=True)]
+    drawn = [{"id": k, "tags": {"highway": "motorway", "bridge": "yes", "layer": "1"}} for k in (70, 80)]
+    mapped, seen = beamng_level.Mapped(drawn, ways, set()), []
+
+    def bridges(self, *args):
+        """Each is level with a street for its first 14 m. The first has room over the route only if it's whole."""
+        out, self.no_room = [], set()
+        for i, (way, one) in enumerate(zip(self.drawn, self.ways)):
+            line, high = np.column_stack([np.linspace(*one.line[[0, -1], 0], 50), np.full(50, one.line[0, 1])]), np.full(50, 9.0)
+            if not one.bridge:
+                continue
+            if way["id"] == 70 and np.ptp(line[:, 0]) < 199:
+                self.no_room.add(i)
+                continue
+            out.append(side_bridges.Bridge(line, high, 8.0, high, [i], [], shapely.Point(), high, level=[(0, 14)] if np.ptp(line[:, 0]) > 199 else []))
+        seen.append(len(self.ways))
+        return out
+
+    monkeypatch.setattr(beamng_level.Mapped, "bridges", bridges)
+    mapped.beds(ground.Grid(-300.0, -300.0, 10.0, 60), np.zeros((60, 60)), [])
+    assert seen == [2, 4, 2, 3] and not mapped.no_room and mapped.whole == {70}
+    assert [(way["id"], w.bridge, round(float(np.ptp(w.line[:, 0])))) for way, w in zip(mapped.drawn, mapped.ways)] == [(70, True, 200), (80, False, 14), (80, True, 186)]
+
+
 def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
     def road(name: str, x: float, z: float, drivability: float = 1.0, width: float = 6.0, lanes=(1, 1)) -> dict:
@@ -1484,6 +1598,21 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
             road("road_4_0", 10.5, 0, 1, 9.6, (3, 0)), road("road_5_0", 14.5, 0, 1, 12, (2, 2)), road("road_6_0", 11.2, 0, 1, 4, (1, 0)),
             road("road_7_0", 14.3, 0, 1, 9.6, (1, 1))]
     assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
+
+
+def test_a_side_road_goes_round_a_pylon_s_leg_and_not_round_its_wires():
+    """One stood 0.8 m and more into the lane of three side roads in Auckland and Edinburgh."""
+    def post(name, y):
+        pos = np.array([[20, 0, -y], [20.4, 0, -y], [20.4, 6, -y]], np.float32)
+        return Mesh(name, "m", pos, np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    standing = beamng_level._standing([post("POWER_TOWERS_0", 1.5), post("POWER_WIRES_0", 0.0), post("1WALL_POWER", 0.0), post("POWER_POLES_0", 101.5)])
+    roads = [{"name": f"road_{k}_0", "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
+              "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 60, 7)]} for k, y in enumerate((0.0, 100.0, 200.0))]
+    leg, pole, clear = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, standing, set(), lambda xy: np.zeros(len(xy))))
+    for made, y in ((leg, 1.5), (pole, 101.5)):
+        at = np.abs(made[:, 0] - 20.2).argmin()
+        assert made[at, 1] + made[at, 3] / 2 < y and made[at, 3] > 2.6
+    assert (clear[:, 1] == 200).all()
 
 
 def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
@@ -1681,6 +1810,26 @@ def test_a_street_is_narrower_beside_a_bank_that_only_the_track_s_own_ground_has
     assert (y + wide / 2)[np.abs(x) < 9].max() < 2.4 and wide.min() > 4.6
     land.over = {}
     assert beamng_level._between_houses([road], none, set(), beamng_level._seen_ground(land, [bank])) == [road]
+
+
+def test_an_opening_is_as_high_at_its_rim_as_the_ground_that_is_drawn_there():
+    """The track's own ground is down on the terrain at its edge. Past North Quay in Brisbane two openings lay on it as it was before that, and
+    cars took a step of up to 17 cm at the end of each."""
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    flat = np.zeros((64, 64), np.float32)
+
+    def sheet(name: str, x0: float, x1: float, *across) -> Mesh:  # from x0 to x1, with these places across it and their heights
+        pos = np.array([[x, up, -y] for y, up in across for x in (x0, x1)], float)
+        tri = np.array([t for k in range(0, len(pos) - 2, 2) for t in ((k, k + 1, k + 2), (k + 1, k + 3, k + 2))])
+        return Mesh(name, "m", pos, np.tile([0, 1.0, 0], (len(pos), 1)), np.zeros((len(pos), 2)), tri)
+    own = sheet("1GRASS_T0", -21, 20, (1, 0.2), (5, 0.2), (12, 0.2))
+    scene = Scene(None, [sheet("1ROAD_000", -30, -24, (-20, 0), (20, 0)), sheet("KERB_0", -24, -21, (-20, 0.15), (20, 0.15)), own], {})
+    land = SimpleNamespace(grid=grid, z=flat, top=flat, over={own.name: np.ones(4, bool)}, ends=np.unique(ground.corners(beamng_level.from_ac(own.positions)[:2])))
+    road = {"name": "road_1_0", "material": "l_side_road", "drivability": 1.0, "nodes": [[x, 0, 0, 6] for x in (-27, 0, 20)]}
+    opened, _ = beamng_level._openings(scene, [road], land)
+    x, y, z = np.concatenate(beamng_level._corners(opened.meshes)).T
+    on = (x > -20.5) & (y > 1.2)  # up its slope, from the terrain at y = 1 to 0.2 m at y = 5
+    assert on.any() and (z - 0.2 * (y - 1) / 4)[on].max() < 0.04
 
 
 def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
@@ -1886,6 +2035,14 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     lying.append(mapped.beds(grid, z, [road]))
     at = np.array([210 + E0 - scene.frame.e0, N0 - scene.frame.n0 - 100])
     assert [np.hypot(*(b.xy - at).T).min() < 2 for b in lying] == [False, True] and not mapped.ways[-2].bridge
+
+
+def test_the_end_of_a_road_under_a_deck_is_where_the_deck_is():
+    """At Auckland's motorway the game set its cars down inside the bridge, up to 4.7 m under its road, and they were wrecked at once."""
+    line, z = np.column_stack([np.arange(41.0), np.zeros(41)]), np.full(41, 10.0)
+    deck = side_bridges.Bridge(line, z, 8.0, z, [0], [1], shapely.Point(), 0 * z)
+    nodes, over = np.array([[30.0, 0], [60, 0], [90, 0]]), beamng_level._over_a_deck
+    assert over([deck], nodes, np.array([6.0, 10, 10])) and not over([deck], nodes, np.array([9.9, 0, 0])) and not over([], nodes, np.zeros(3))
 
 
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
