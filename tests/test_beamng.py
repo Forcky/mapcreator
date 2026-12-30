@@ -2002,6 +2002,14 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     assert [np.hypot(*(b.xy - at).T).min() < 2 for b in lying] == [False, True] and not mapped.ways[-2].bridge
 
 
+def test_the_end_of_a_road_under_a_deck_is_where_the_deck_is():
+    """At Auckland's motorway the game set its cars down inside the bridge, up to 4.7 m under its road, and they were wrecked at once."""
+    line, z = np.column_stack([np.arange(41.0), np.zeros(41)]), np.full(41, 10.0)
+    deck = side_bridges.Bridge(line, z, 8.0, z, [0], [1], shapely.Point(), 0 * z)
+    nodes, over = np.array([[30.0, 0], [60, 0], [90, 0]]), beamng_level._over_a_deck
+    assert over([deck], nodes, np.array([6.0, 10, 10])) and not over([deck], nodes, np.array([9.9, 0, 0])) and not over([], nodes, np.zeros(3))
+
+
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
     """A road 8 m wide along x, with a kerb and a footpath 15 cm up along it to y = 7, and ground that climbs past them."""
     road = shapely.box(-60, -4, 60, 4)

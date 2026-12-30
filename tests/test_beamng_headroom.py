@@ -78,6 +78,7 @@ def test_a_ramp_off_the_route_s_bridge_goes_through_its_barrier_and_lies_under_i
     (ramp,), through, _ = headroom.level_with([_ramp()], [route], lambda b: [])
     assert through.contains(shapely.Point(40, 5.2)) and not through.contains(shapely.Point(40, -5.2))
     assert ramp.top[20] == pytest.approx(10 - 0.03 * 4.99 - headroom.OVER_SEAL_M, abs=0.05)
+    assert ramp.top[0] < 10 - 0.03 * 1.9  # its end too, which came up through the lane beside the middle
 
 
 def test_the_other_half_of_a_road_beside_the_route_s_bridge_is_no_ramp_of_it():

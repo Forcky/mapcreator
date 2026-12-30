@@ -171,7 +171,7 @@ def level_with(found: Sequence[Bridge], routes: Sequence[Road], crossed: Callabl
                 on |= run
                 low = other.under(b, its) if low is None else low
                 z[run] = low[run] - OVER_SEAL_M
-                z[end] = b.top[end]
+                z[end] = min(b.top[end], low[end] - OVER_SEAL_M)  # as wide as a ramp is, the road's middle is over its sides
                 beside.append((other, run))
         if on.any():
             def clear(top: np.ndarray, was: Bridge = b) -> bool:
