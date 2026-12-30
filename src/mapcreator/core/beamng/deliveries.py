@@ -47,23 +47,29 @@ class Rig:
     turns_m: float = 0.0  # the tightest bend in the middle of the road that it gets round, the steepest climb it can start on, and the
     climbs: float = 1.0  # narrowest road it has room on (estimates)
     needs_m: float = 0.0
+    swings: tuple[float, float] = (0.0, 0.0)  # or it swings out round a tighter one: the radius of the road's outer edge it takes, and how
+    # wide a path it sweeps. For a lorry of 16.5 m the circles of 12.5 and 5.3 m that the EU has every one turn within, and a metre to spare
 
 
-GOODS = (Rig("a box trailer full of goods", "us_semi", "t83_sleeper", "dryvan", "48ft_19200kg", (-0.84, 9.39, 0.27), 0.8, 19.8, 8, 2.2, 25, 25, 0.07, 6.5),
-         Rig("a container", "percheron", "xl450_4x2_fifthwheel_M", "eu_trailers", "flatbed3a_container", (-0.71, 3.83, 0.20), 0.75, 16.5, 18, 2.8, 25, 16, 0.12, 5.5),
+GOODS = (Rig("a box trailer full of goods", "us_semi", "t83_sleeper", "dryvan", "48ft_19200kg", (-0.84, 9.39, 0.27), 0.8, 19.8, 8, 2.2, 25, 25, 0.07, 6.5, (20, 11)),
+         Rig("a container", "percheron", "xl450_4x2_fifthwheel_M", "eu_trailers", "flatbed3a_container", (-0.71, 3.83, 0.20), 0.75, 16.5, 18, 2.8, 25, 16, 0.12, 5.5, (13.5, 8.2)),
          Rig("a small trailer", "legran", "se_v6_towing_A", "tsfb", "unloaded", (0.0, 6.30, 0.14), 0.25, 9.7, 40, 4.0, 28))
-FUEL = Rig("a tanker full of fuel", "us_semi", "t83_longhaul", "tanker", "petroleum_3", (-0.20, 7.96, 0.47), 0.75, 20.0, 6.5, 1.8, 25, 25, 0.06, 6.5)
+FUEL = Rig("a tanker full of fuel", "us_semi", "t83_longhaul", "tanker", "petroleum_3", (-0.20, 7.96, 0.47), 0.75, 20.0, 6.5, 1.8, 25, 25, 0.06, 6.5, (20, 11))
 STEEP_OVER_M = 100.0
 
 
 def rig_for(s: np.ndarray, xy: np.ndarray, z: np.ndarray, wide: np.ndarray, fuel: bool) -> Rig | None:
     """The heaviest rig that gets along a road as it's driven, `wide` from edge to edge: the tanker or none, if `fuel` is wanted."""
     at = np.linspace(s[0], s[-1], max(int((s[-1] - s[0]) / EVERY_M), 2) + 1)
-    tightest = float(radii(s, xy, at).min())
+    bends, broad = radii(s, xy, at), np.interp(at, s, wide)
     over = min(STEEP_OVER_M, s[-1] - s[0])
     steepest = float((np.interp(at + over, s, z) - np.interp(at, s, z)).max() / over)
     narrowest = float(np.percentile(wide, 2))  # but for a single bridge
-    return next((r for r in ((FUEL,) if fuel else GOODS) if tightest >= r.turns_m and steepest <= r.climbs and narrowest >= r.needs_m), None)
+
+    def gets_round(r: Rig) -> bool:
+        return bool(((bends >= r.turns_m) | (bends + broad / 2 >= r.swings[0]) & (broad >= r.swings[1])).all())
+
+    return next((r for r in ((FUEL,) if fuel else GOODS) if steepest <= r.climbs and narrowest >= r.needs_m and gets_round(r)), None)
 
 
 def seconds(s: np.ndarray, xy: np.ndarray, z: np.ndarray, rig: Rig) -> float:

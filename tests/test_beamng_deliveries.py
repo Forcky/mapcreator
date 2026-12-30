@@ -84,6 +84,7 @@ def test_the_load_is_one_that_gets_along_the_road():
     assert (rig(), rig(radius=18), rig(radius=8)) == (semi, lorry, car)
     assert (rig(climb=0.1), rig(climb=0.2), rig(climb=-0.2)) == (lorry, car, semi)
     assert (rig(wide=6), rig(wide=4)) == (lorry, car)
+    assert (rig(radius=8, wide=12), rig(radius=14, wide=14)) == (lorry, semi)  # it swings out where the road is wide
     assert rig(fuel=True) == deliveries.FUEL and rig(radius=8, fuel=True) is None
 
 

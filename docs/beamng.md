@@ -182,7 +182,8 @@ fuel for the furthest one instead.
 
 - The vehicles are the game's own, by name alone. The heaviest that gets along is picked, by the road's tightest bend, its steepest
   climb over 100 m and its width: a lorry of 34 t (bends of 25 m, 7 %, 6.5 m wide), one of 14 t with a container (16 m, 12 %, 5.5 m), or
-  a car with a small trailer. These limits, and the times to beat, are estimates.
+  a car with a small trailer. A lorry swings out round a tighter corner where the road is wide enough. These limits, and the times to
+  beat, are estimates.
 - It's there once every piece of the load is within 8 m of its place, or right across a wide road. There's no need to stop.
 - How long a driver takes is worked out from the rig's power and weight, the climbs and the bends (`seconds`). Gold is 1.15 times that,
   silver 1.4 and bronze 1.8, and there's no limit.
