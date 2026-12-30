@@ -268,7 +268,7 @@ def test_ground_laid_over_the_terrain_goes_down_under_it_only_where_it_ends():
     tri = np.array([t for i in (0, 1, 3, 4) for t in ([i, i + 1, i + 4], [i, i + 4, i + 3])])
     part = formats.Part("m", pos, np.tile([0.0, 0, 1], (9, 1)), pos[:, :2], tri)
     use = pos[tri].mean(axis=1)[:, 1] < 0  # its southern half
-    laid = ground.dipped(grid, z, part, use, ground.corners(pos[tri[~use]]))
+    laid = ground.dipped(grid, z, part, use, np.unique(ground.corners(pos[tri[~use]])))
     assert len(laid.tri) == 4
     end = laid.pos[:, 1] == 0
     assert np.allclose(laid.pos[end, 2], -0.05 - ground.EDGE_UNDER_M) and (laid.pos[~end, 2] == 0).all()
@@ -2187,6 +2187,18 @@ def test_a_long_road_has_more_places_to_start_before_the_roads_that_join_it(tmp_
     assert all(at[1] > 1 and d[0] == 1 for *_, at, d in more)  # in its lane, facing the way the road goes
     long.pits = True
     assert not beamng_level._starts_on_the_way(long, mapped)
+
+
+def test_the_fullest_rectangle_is_found_among_all_there_are():
+    rng = np.random.default_rng(1)
+    for _ in range(40):
+        rows, cols = rng.integers(1, 8, 2)
+        mask, value = rng.random((rows, cols)) < 0.75, rng.integers(0, 4, (rows, cols))
+        every = [int(value[a:b, c:d].sum()) for a in range(rows) for b in range(a + 1, rows + 1)
+                 for c in range(cols) for d in range(c + 1, cols + 1) if mask[a:b, c:d].all()]
+        most, a, b, c, d = water._fullest(mask, value)
+        assert most == max(every, default=0)
+        assert not most or mask[a:b, c:d].all() and value[a:b, c:d].sum() == most
 
 
 def test_a_narrow_road_s_cars_start_clear_of_its_edges():
