@@ -2610,7 +2610,20 @@ def test_the_far_ground_s_lakes_are_water_too():
     assert (water_[(off < 495) & ~own & ~road] == 5).all() and len({lakes[60, 100], lakes[80, 100]} - {0}) == 2
     # At another level altogether it's another lake, and the sea's own water has what's as high as that.
     assert ground.far_lakes(grid, data, seen - 20, np.isfinite(seen), far, own)[0][70, 100] == pytest.approx(8)
-    assert ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, sea=7.5)[2].max() == 1
+    water_, _, lakes = ground.far_lakes(grid, data, seen, np.isfinite(seen), far, own, sea=7.5)
+    assert lakes.max() == 1 and np.isfinite(water_[there := (off < 495) & ~own]).all() and (water_[there] == 7.5).all()
+
+
+def test_the_sea_s_bed_does_not_stand_out_of_it():
+    """Round Leschenault Drive (WA) the bed that was filled in where the survey saw water made sandbanks 600 m out."""
+    grid = ground.Grid(0.0, 0.0, 10.0, 160)
+    x, y = grid.points()
+    far, own = x > 400, np.zeros(x.shape, bool)
+    data = np.where(far, np.where(np.hypot(x - 900, y - 800) < 150, 0.9, -1.0), 5.0).astype(np.float32)
+    data[:, 100:] = np.where(y[:, 100:] > 1400, 9.0, data[:, 100:])  # a river's mouth, and the river up a hill
+    water_, _, lakes = ground.far_lakes(grid, data, np.full_like(data, np.nan), own, far, own, sea=0.0)
+    assert (water_[far & (y < 1390)] == 0).all() and np.isnan(water_[~far]).all() and lakes.max() == 0
+    assert np.isnan(water_[(x > 1000) & (y > 1400)]).all()  # which stays as high as it is
 
 
 def test_a_reservoir_s_bay_is_filled_up_to_the_lake():

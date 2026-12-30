@@ -246,8 +246,9 @@ def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray
     from the track's, and one that falls so little that nobody sees it is level: the Swan in Perth, the Brisbane River. But where
     the track's water is the lower one, that's filled up to the lake instead, unless there's a road on what would be under it
     (`road_on`): the survey near the road found Great Lake 8 m down, and its bays were ponds in pits beside it. `own`: where
-    the track's own ground is, which stays as it is. What's as high as the `sea` is part of that already. `dry`: where a road is,
-    which the land cover is too coarse to show on a causeway: it's land, and as high as the shore."""
+    the track's own ground is, which stays as it is. What's as high as the `sea` is part of that: a survey that sees no water has its
+    bed filled in, here and there over its surface. `dry`: where a road is, which the land cover is too coarse to show on a causeway:
+    it's land, and as high as the shore."""
     names, _ = ndimage.label(far & ~np.isfinite(water) & ~own & (True if dry is None else ~dry), np.ones((3, 3)))
     was, lakes, number = water, np.zeros(water.shape, np.int32), 0
     water, out = water.copy(), data.copy()
@@ -256,10 +257,16 @@ def far_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray
         where = tuple(slice(max(s.start - room, 0), s.stop + room) for s in (rows, cols))
         here, height = names[where] == k, data[where]
         low, top, high = np.percentile(height[here], (10, 50, 90))
-        if here.sum() * grid.cell**2 < LAKE_M2 or high - low > RIVER_FALL_M or sea is not None and abs(top - sea) <= LAKE_LEVEL_M:
-            continue  # a pond nobody sees from the road, a river, or the sea
-        # The land cover's shore is a little out, and may be up its bank. Well inside, what stands up is a bridge.
-        here &= (height <= top + LAKE_LEVEL_M) | ndimage.binary_erosion(here, iterations=max(1, round(INSIDE_M / grid.cell)))
+        of_sea = sea is not None and abs(top - sea) <= LAKE_LEVEL_M
+        if here.sum() * grid.cell**2 < LAKE_M2 or high - low > RIVER_FALL_M and not of_sea:
+            continue  # a pond nobody sees from the road, or a river
+        # The land cover's shore is a little out, and may be up its bank. Well inside, what stands up is a bridge, but for a river's way
+        # up from the sea.
+        inside = ndimage.binary_erosion(here, iterations=max(1, round(INSIDE_M / grid.cell)))
+        here &= (height <= (sea if of_sea else top) + LAKE_LEVEL_M) | inside & (not of_sea or height <= sea + RIVER_FALL_M)
+        if of_sea:
+            water[where][here] = sea
+            continue
         beside = ndimage.binary_dilation(here, iterations=LAKE_GAP) & np.isfinite(was[where])
         track_s = beside & level[where]
         if not track_s.any() and beside.sum() * grid.cell / LAKE_GAP >= RIVER_JOIN_M:
