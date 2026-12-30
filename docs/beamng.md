@@ -25,7 +25,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 
 | Part | In the level |
 |---|---|
-| Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
+| Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data, from the source that the road's own heights come from, even where a coast or a survey's edge crosses the map; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
@@ -558,7 +558,8 @@ how the game's own levels do it.
   higher than the water: ending at the shore they left strips of dry bed behind a straight edge of water, up to 200 m wide.
 - **Low land by the water:** the rest of a lake is found in the height data, as flat ground at the water's height. Within the track's own
   ground that goes no more than 15 m from its water (`ground.whole_lakes`), or a wood at Inskip Point that's as low as the sea beside
-  it has the sea's bed for its ground, and its tracks aren't drawn.
+  it has the sea's bed for its ground, and its tracks aren't drawn. Further out the sea is where the land cover has it: a survey sees
+  no water, and the bed that's filled in there stood out of the sea as sandbanks round Bunbury (WA).
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
   Burbury, a reservoir. Where the near one is lower, its bays are filled up to the lake (`ground._filled`), over all the lower land
   round them: the near survey found Great Lake 8 m down, and its bays were ponds in pits. Not where a road would come under water,

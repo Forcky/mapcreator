@@ -464,12 +464,16 @@ def _corners(meshes) -> np.ndarray:
     return np.concatenate(tri) if tri else np.zeros((0, 3, 3))
 
 
-def _height_data(dem, frame, grid: ground.Grid) -> np.ndarray:
+def _height_data(dem, road: np.ndarray, frame, grid: ground.Grid) -> np.ndarray:
     """The height data at every post (level z). Data coarser than the posts is read twice in each of its own cells, and is straight
-    between."""
+    between. `road`: the route in the region's coordinates. A country's heights come from the source that covers its road: chosen for
+    each line across the map, the last one's stood for the whole of it, which off a coast was the coarsest there is."""
     across = np.arange(grid.x0, grid.x0 + grid.side + 1, 250.0) + frame.e0
+    dem.load_corridor(road, 300.0)
+    more = getattr(dem, "reach", dem.load_corridor)
     for y in np.arange(grid.y0, grid.y0 + grid.side + 1, 500.0) + frame.n0:
-        dem.load_corridor(np.column_stack([across, np.full(len(across), y)]), 300.0)
+        more(np.column_stack([across, np.full(len(across), y)]), 300.0)
+    dem.load_corridor(road, 300.0)  # what a source goes by its line for, such as how far it lies from its place, is the road's again
     skip = max(int(getattr(dem, "resolution_m", 0.0) / 2 / grid.cell), 1)
     read = ground.Grid(grid.x0, grid.y0, grid.cell * skip, (grid.size - 1) // skip + 2) if skip > 1 else grid
     z, sample = np.empty((read.size, read.size), np.float32), getattr(dem, "sample_map", dem.sample)
@@ -673,7 +677,7 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
     return out, done
 
 
-def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, side_of: Callable[[np.ndarray, np.ndarray], beds.Beds] | None = None,
+def _terrain(level: Level, grid: ground.Grid, dem, road: np.ndarray, scene: Scene, far: Scene, side_of: Callable[[np.ndarray, np.ndarray], beds.Beds] | None = None,
              on_land: Callable[[float], shapely.Geometry] | None = None) -> Land:
     """The terrain block, its files and materials. `dem` is read for a level with a height every metre: past the track's own
     ground a coarser one has the far ground's heights. It's levelled across under the side roads: `side_of` has those that
@@ -728,7 +732,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
 
     if grid.cell == 1:
         try:
-            data = _height_data(dem, scene.frame, grid)
+            data = _height_data(dem, road, scene.frame, grid)
         except Exception as e:  # noqa: BLE001 - land past the track's own, which the far ground has too, more coarsely
             log.warning("no height data past the track's own ground (%s: %s); the far ground's instead", type(e).__name__, e)
             data = ground.joined(built, beyond(), grid.cell)
@@ -2585,7 +2589,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.across = (grid.size - 1) * grid.cell
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
         mapped = Mapped.read(roads, settings, region, grid)
-        land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far, lambda z, over: mapped.beds(grid, z, roads, over), mapped.on_land)
+        land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, first.c["xy"], scene, far, lambda z, over: mapped.beds(grid, z, roads, over), mapped.on_land)
         memory.give_back()
         waters, as_water = _waters(scene, land, mapped.on_land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
