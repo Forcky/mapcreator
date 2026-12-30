@@ -938,10 +938,11 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
     race = json.loads((missions / "timeTrial/a_link/race.race.json").read_text())
     line = next(np.array(p["pos"]) for p in race["pathnodes"] if p["name"] == "Start and finish")
     assert np.hypot(*(line[:2] - ways[2].gates["line"].mean(axis=0)[:2])) < 2
-    ways[2].road[400:420, :2] += 30 * np.sin(np.arange(20) / 19 * np.pi)[:, None]  # a link
+    mid = int(np.hypot(*(ways[2].road[:, :2] - [0.0, 150.0]).T).argmin())  # on the block's north side
+    ways[2].road[mid - 10:mid + 10, :2] += 30 * np.sin(np.arange(20) / 19 * np.pi)[:, None]  # a link
     gates = beamng_level._gates(route, ways[2])
     assert sorted(g.name for g in gates) == ["Its own road", "Split 1", "Split 2", "Start and finish"] and gates[0].name == "Start and finish"
-    assert np.hypot(*(next(g for g in gates if g.name == "Its own road").at[:2] - ways[2].road[410, :2])) < 3
+    assert np.hypot(*(next(g for g in gates if g.name == "Its own road").at[:2] - ways[2].road[mid, :2])) < 3
 
 
 def test_a_race_track_s_other_layout_has_a_race_on_a_road_of_its_own(tmp_path):

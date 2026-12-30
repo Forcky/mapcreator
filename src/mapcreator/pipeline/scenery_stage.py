@@ -733,7 +733,7 @@ def _clear_of_spawns(xy: np.ndarray, radius: np.ndarray, job: Job, c, sec) -> np
 
 def _spawn_xy(job: Job, c, sec) -> np.ndarray:
     """Every spawn of every layout (`layout.spawn_xy`), as (east, north) in the region's CRS."""
-    from mapcreator.core.layout import RoadModel, layouts_for, spawn_xy
+    from mapcreator.core.layout import GATE_FROM_END_M, RoadModel, layouts_for, spawn_xy
 
     n = len(c["s"])
     zero = np.zeros(n)
@@ -742,6 +742,9 @@ def _spawn_xy(job: Job, c, sec) -> np.ndarray:
         road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], c["curvature"], zero, sec["half_left"],
                                      sec["half_right"], zero, zero, lay.reverse)
         spots.append(spawn_xy(road))
+        if road.closed and road.start_m != GATE_FROM_END_M:  # a race track keeps its line there, bend or not
+            road.start_m = GATE_FROM_END_M
+            spots.append(spawn_xy(road))
     return np.vstack(spots)
 
 
