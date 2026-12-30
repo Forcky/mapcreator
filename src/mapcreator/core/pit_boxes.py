@@ -16,6 +16,8 @@ that it bent the other way, swapped which of 8 cars left and which stayed (in ga
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import shapely
 from scipy.spatial import cKDTree
@@ -45,8 +47,16 @@ MORE_ROLLS = 2
 ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope aside
 RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
 PATH_STEP_M = 0.25
+# And no bank on that way, up or down. At Marlborough's kart track three of ten AI cars never got over one that climbs 30 to
+# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). They managed 8% (Whilton Mill); the limit between is an estimate,
+# over a car's length so that a kerb isn't taken for a bank.
+BANK_MAX, BANK_OVER_M = 0.2, 2.5
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
+# A race track with too few places by those rules takes some further from the road, and beside its bends too: more than
+# half of a kart track's lap is tighter than BEND_RADIUS_M. A box is on the side the AI line bends to, so inside a bend, and
+# these are at least 5 m from every part of the lap (an estimate).
+FAR_OFFSETS_M = (5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0)
 BENDS_MIN = 5e-5  # the AI line's turn beside a box, at least, in radians from point to point: more than rounding
 SOLID_CLEAR_M = 3.2  # from the box's middle to a collider (validation asks 3 m)
 SEEN_CLEAR_M = 0.3  # from the car's sides to anything drawn that stands on the ground
@@ -58,7 +68,8 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
           want: int) -> list[Dummy]:
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
     line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to,
-    facing the layout's direction. `meshes`: every mesh of the built track."""
+    facing the layout's direction. A race track short of places looks further from the road and beside its bends
+    (`FAR_OFFSETS_M`). `meshes`: every mesh of the built track."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -99,28 +110,33 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     bend = np.abs(road.curvature[:-1]) > 1.0 / BEND_RADIUS_M
     k = int(BEND_NEAR_M / step)
     bend = np.convolve(np.concatenate([bend[-k:], bend, bend[:k]]), np.ones(2 * k + 1), mode="valid") > 0
-    line_points, turns = cKDTree(line.pos[:, [0, 2]]), bends(line)
+    line_xz = line.pos[:, [0, 2]]
+    line_way = np.roll(line_xz, -1, axis=0) - np.roll(line_xz, 1, axis=0)
+    line_points, turns = cKDTree(line_xz), bends(line)
     along, across = (a.ravel() for a in np.meshgrid(np.linspace(-HALF_LENGTH_M, HALF_LENGTH_M, 5),
                                                     np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
     level = np.column_stack([along, across, np.ones(len(along))])
 
-    def stand(p: dict, side: float) -> list[tuple]:
-        """The offsets where a box beside the road at `p` is clear of the road and on the side the AI line bends to: each
-        with its middle and the ground's height under the car and on the way to the road. The heights are asked for all at
+    def stand(p: dict, side: float, offsets: tuple[float, ...]) -> list[tuple]:
+        """The `offsets` where a box beside the road at `p` is clear of the road, by the least of them, and on the side the
+        AI line bends to: each with its middle and the ground's height under the car and on the way to the road. The heights are asked for all at
         once: one place at a time took most of a hilly circuit's track stage (Dec 2026)."""
         way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
         out = side * np.array([-way[1], way[0]])
         edge = p["half_left"] if side > 0 else p["half_right"]
         found, asked = [], []
-        for off in OFFSETS_M:
+        for off in offsets:
             xy = np.array([p["e"], p["n"]]) + out * (edge + off)
             # Clear of the road everywhere, not only beside this place: the inside of a corner reaches its other leg.
-            i = centre.query_ball_point(xy, float(half.max()) + min(OFFSETS_M))
-            if len(i) and (np.hypot(*(middle_xy[i] - xy).T) < half[i] + min(OFFSETS_M) - 0.05).any():
+            i = centre.query_ball_point(xy, float(half.max()) + min(offsets))
+            if len(i) and (np.hypot(*(middle_xy[i] - xy).T) < half[i] + min(offsets) - 0.05).any():
                 continue
             i = line_points.query(plan(xy))[1]
             towards = side * turns[[i - 1, i, (i + 1) % len(turns)]]  # and either side, should the game take the next one
             if towards[1] < BENDS_MIN or towards.min() <= 0:
+                continue
+            away = plan(xy) - line_xz[i]  # `beside`: inside a hairpin its other leg may be the nearer, on the other side
+            if side * (away[0] * line_way[i, 1] - away[1] * line_way[i, 0]) <= 0:
                 continue
             feet = xy + along[:, None] * way + across[:, None] * out
             path = xy - np.arange(0.0, off + 0.5, PATH_STEP_M)[:, None] * out
@@ -143,7 +159,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         h, way_out = h[:len(level)], h[len(level):]
         fit = np.linalg.lstsq(level, h, rcond=None)[0]
         if np.abs(fit[:2]).max() > SLOPE_MAX or np.abs(level @ fit - h).max() > ROUGH_MAX_M \
-                or np.abs(np.diff(way_out)).max() > RISE_MAX_M:
+                or np.abs(np.diff(way_out)).max() > RISE_MAX_M or bank(way_out) > BANK_MAX:
             return None
         at = plan(xy)
         if len(stands):
@@ -159,9 +175,9 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                 return None
         return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
-    def spread(boxes: list[tuple]) -> list[tuple]:
-        """The first `want` of the boxes, flattest first, that keep apart and out of each other's way out; on a street
-        circuit, past GRID_MAX only level ones (`MORE_ROLLS`)."""
+    def spread(boxes: list[tuple], first: Sequence[tuple] = ()) -> list[tuple]:
+        """`first`, and the first of the boxes, flattest first, that keep apart and out of each other's way out, up to
+        `want` in all; on a street circuit, past GRID_MAX only level ones (`MORE_ROLLS`)."""
 
         def clash(a: tuple, b: tuple) -> bool:
             if np.hypot(*(a[1] - b[1])) < APART_M:
@@ -170,7 +186,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             front, rear = (a, b) if ahead > 0 else (b, a)
             return a[5] * b[5] > 0 and abs(ahead) < WAY_OUT_M and abs(front[5]) < abs(rear[5]) - WAY_OUT_IN_M
 
-        out: list[tuple] = []
+        out = list(first)
         for box in sorted(boxes, key=lambda b: b[0]):  # a stable sort: the nearest first among equals
             if len(out) >= GRID_MAX and box[0] >= MORE_ROLLS and road.race_grid is None:
                 break
@@ -178,28 +194,42 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                 out.append(box)
         return out
 
-    boxes: list[tuple] = []
-    for d in start_m + places:
-        if bend[int(round((d % road.length) / step)) % n]:
-            continue
-        p, before = road.at(float(d)), len(boxes)
-        for side in (1.0, -1.0):
-            best = None
-            for off, xy, h in stand(p, side):
-                box = fits(float(d), p, side, off, xy, h)
-                if box is not None and (best is None or box[0] < best[0]):
-                    best = box
-                if best is not None and best[0] == 0:
-                    break
-            if best is not None:
-                boxes.append(best)
-        if any(b[0] == 0 for b in boxes[before:]) and len(spread([b for b in boxes if b[0] == 0])) >= want:
-            break
+    def search(offsets: tuple[float, ...], by_bends: bool, first: Sequence[tuple] = ()) -> list[tuple]:
+        """`first` and as many more boxes as there's room for at these `offsets`, up to `want`."""
+        boxes: list[tuple] = []
+        for d in start_m + places:
+            if not by_bends and bend[int(round((d % road.length) / step)) % n]:
+                continue
+            p, before = road.at(float(d)), len(boxes)
+            for side in (1.0, -1.0):
+                best = None
+                for off, xy, h in stand(p, side, offsets):
+                    box = fits(float(d), p, side, off, xy, h)
+                    if box is not None and (best is None or box[0] < best[0]):
+                        best = box
+                    if best is not None and best[0] == 0:
+                        break
+                if best is not None:
+                    boxes.append(best)
+            if any(b[0] == 0 for b in boxes[before:]) and len(spread([b for b in boxes if b[0] == 0], first)) >= want:
+                break
+        return spread(boxes, first)
+
+    chosen = search(OFFSETS_M, False)
+    if len(chosen) < want and road.race_grid is not None:
+        chosen = search(FAR_OFFSETS_M, True, chosen)
     found = []
-    for k, (_, at, y, p, _, _) in enumerate(spread(boxes)):
+    for k, (_, at, y, p, _, _) in enumerate(chosen):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
     return found
+
+
+def bank(heights: np.ndarray) -> float:
+    """The steepest slope over a car's length on the way out of a box, up or down: `heights` are the ground's every
+    PATH_STEP_M. A way shorter than that is taken whole."""
+    k = min(round(BANK_OVER_M / PATH_STEP_M), len(heights) - 1)
+    return float(np.fmax.reduce(np.abs(heights[k:] - heights[:-k])) / (k * PATH_STEP_M)) if k > 0 else 0.0
 
 
 def beside(line: AiLine, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

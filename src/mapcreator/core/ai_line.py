@@ -45,6 +45,9 @@ END_INSET_M = 1.5
 MU = 1.05
 G = 9.81
 V_MAX = 36.0  # m/s, about 130 km/h
+# A road banked into its bend by more than this (rise per metre) is a speedway's: a public road's is 0.1 at the most, and
+# a circuit's is held to 0.18.
+BANKED_FROM = 0.2
 BRAKE = 8.0  # m/s^2: the straight-line braking the speed profiles plan with on a level road
 EXTRA_FIELDS = 18
 # Between the points written to fast_lane.ai. AC measures its spline from the points in float32, and the
@@ -856,8 +859,14 @@ class _Traced:
     def margin_speeds(self) -> np.ndarray:
         """The speeds the cars may reach, every PROFILE_M, for the edge margins (#52): the same profile, but up to
         MARGIN_TOP_KMH instead of V_MAX. AC's AI works out its own speeds and doesn't stop at V_MAX (in game it ran
-        up to 220 km/h against our 130); above MARGIN_TOP_KMH the margin no longer grows."""
-        return speed_profile(self.arc_p, self.curv_p, self.grade_p, v_max=racing_line.MARGIN_TOP_KMH / 3.6)
+        up to 220 km/h against our 130); above MARGIN_TOP_KMH the margin no longer grows. On a speedway's banking a car
+        holds a bend far faster than the file's speed, which knows nothing of the bank: Bristol's 25 degrees are driven at
+        145 km/h, against 105 in the file, and one car in six ran over the top edge (in game, 30 Dec 2026)."""
+        road = self.road
+        rise = np.interp(self.d_p, road.d, (road.slope_right - road.slope_left) / 2)  # to the left (`road_banking`)
+        into = -np.sign(self.curv_p) * rise
+        held = np.where(into > BANKED_FROM, (MU + into) / np.maximum(1.0 - MU * into, 0.1) / MU, 1.0)
+        return speed_profile(self.arc_p, self.curv_p / held, self.grade_p, v_max=racing_line.MARGIN_TOP_KMH / 3.6)
 
     def at(self, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Points on the line at stations `d` (east/north about the road's first point), and their offsets from

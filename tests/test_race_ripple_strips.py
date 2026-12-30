@@ -173,13 +173,13 @@ def test_a_strip_shows_above_a_verge_that_climbs_at_once_and_narrows_short_of_a_
     assert (rows[8:-8, 3, 1] - rows[8:-8, 1, 1]).max() < rs.BANK_RISE * past(e, n).max() + 2 * r["rise_m"]
 
 
-def test_a_strip_has_a_row_every_metre_however_long_the_road_s_steps():
+def test_a_strip_has_a_row_every_half_metre_however_long_the_road_s_steps():
     ctx = oval()
     (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 20, 60, "R")]), ctx)
-    d = np.array([0.0, 4.0, 4.5])
+    d = np.array([0.0, 2.0, 2.3])
     at, h = rs._finer(d, np.array([10.0, 14.0, 15.0]))
-    assert at.tolist() == [0, 1, 2, 3, 4, 4.5] and h.tolist() == [10, 11, 12, 13, 14, 15]
-    assert len(rs.build([r], ctx).meshes[0].positions) >= 5 * 40
+    assert at.tolist() == [0, 0.5, 1, 1.5, 2, 2.3] and h.tolist() == [10, 11, 12, 13, 14, 15]
+    assert len(rs.build([r], ctx).meshes[0].positions) >= 5 * 80
 
 
 def test_nothing_on_a_strip_is_a_step():
@@ -297,3 +297,31 @@ def test_a_corner_known_to_have_none_doesn_t_strip_another_layout_of_its_own():
     v = t.venue(t.way(7, t.BUMP), no_ripple_strips=[{"xy": (t.E0 + 20, t.N0 + 280)}])
     ctx.patches = layouts.patches(v, ctx)
     assert [r["place"] for r in rs.plan(v, ctx) if r.get("layout")].count("inside") >= 1
+
+
+def test_beside_a_verge_that_climbs_a_strip_takes_longer_to_rise():
+    along = np.arange(0.0, 30.0, 0.5)
+    flat = rs._taper(along, np.full(60, 0.05), 2.0)
+    assert flat[4] == 1.0 and flat[2] == pytest.approx(0.5)
+    climbs = rs._taper(along, np.full(60, 0.18), 2.0)
+    assert (np.diff(climbs) * 0.18 <= rs.CLIMB * 0.5 + 1e-9).all() and climbs[-1] == 1.0
+    assert rs._taper(along[:9], np.full(9, 0.18), 2.0)[4] == 1.0  # a short one is full by its middle
+
+
+def test_a_row_on_the_seam_between_two_pieces_of_ground_goes_by_those_beside_it():
+    """Cadwell Park's and the Nordschleife's had a notch of 5 to 10 cm, one row long, where the ground answered nothing."""
+    ctx = oval()
+    (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 160, 200, "R")]), ctx)
+    verge, line = ctx.ground, shapely.LineString(ctx.xy)
+    climbs = lambda e, n: verge(e, n) + 0.1 * np.clip(shapely.distance(line, shapely.points(e, n)) - HALF, 0, None)
+    ctx.ground = climbs
+    whole = rs.build([r], ctx).meshes[0].positions
+
+    def seam(e, n):
+        h = np.array(climbs(e, n), dtype=float)
+        if h.size > 20:
+            h[20] = np.nan
+        return h
+
+    ctx.ground = seam
+    assert rs.build([r], ctx).meshes[0].positions == pytest.approx(whole, abs=0.003)

@@ -48,6 +48,7 @@ BIKES = re.compile(r"\b(motor ?cycles?|motor ?bikes?|bikes?)\b", re.IGNORECASE)
 GAP_M = 1.0  # two ways' ends this near each other meet
 MEETS_M = 5.0  # and a lane's end this near the circuit is on it: smoothing moves the circuit a metre or so off OSM's nodes
 ANOTHERS_M = 60.0  # a lane with neither end this near the circuit is another one's: a kart track lies beside many a circuit
+AS_LONG = 1.6  # the lap beside a lane is as long as the lane, to within this many times (estimate)
 PIECES_MAX = 8  # in one way through the pits
 
 FAST_M = 4.5  # the fast lane, entry and exit: FIM's Standards for Circuits 2024 give a fast lane 3.5 to 5 m
@@ -58,6 +59,7 @@ WORK_MIN_M = 2.4  # a working lane narrower than this takes no car
 WORK_RADIUS_M = 60.0  # no boxes where the lane bends tighter than this: a parked car would stand across the way
 WORK_REACH_M = 25.0  # as far out from the fast lane as a working lane is looked for
 RULE_FROM, RULE_TO = 0.3, 0.8  # the working lane's stretch of the whole lane, with nothing mapped (estimate)
+SHORT_END_M = 20.0  # but to this far from each end of a lane cut short (`_off_bridges`), whose cars come on to it from the track beside it
 LIMIT_OUT_M = 10.0  # from the working lane's ends to the speed limit lines (estimate)
 LIMIT_LINE_M = 0.3  # the limit lines' width, an estimate: in game a line 0.1 m wide breaks up from 20 m away
 LIMIT_KMH = 40  # Motorsport Australia Circuit Race Standing Regulations 2025, 5.10.1
@@ -66,6 +68,9 @@ SMOOTH_M = 8.0  # the lane's heights are the ground's along it, smoothed this mu
 NOTCH_M, NOTCH_DEEP_M = 30.0, 0.6  # a dip no longer than this and at least this deep is a way under the lane, not the lane
 CROSS_M = 20.0  # to the height of another layout's road that crosses it. Rockingham's infield road, made smooth where it
 # climbs to the oval, lies 0.6 m under the way into the pits, which met it with a step.
+GAP_DEEP_M = 2.0  # a dip this deep over a road that crosses the lane is a bridge the lane hasn't got (estimate)
+GAP_NEAR_M, GAP_EDGE_M = 1.0, 0.3  # a road this near is under the dip, which begins where it's this deep
+GAP_CLEAR_M = 15.0  # the lane stops this far short of such a dip: past the ends of the rails at the lap's own bridge
 BLEND_M = 8.0  # and meet the track's edge height over this distance from it
 
 BOX_MAX = 26
@@ -81,6 +86,7 @@ BOX_OUT_M = 0.6  # from the parked car's side to the working lane's outer edge, 
 
 WALL_BESIDE_M = 60.0  # a mapped wall this long beside the lane, and this near it, may be the pit wall
 WALL_REACH_M = 9.0
+WALL_END_M = 25.0  # no nearer than this to either end of the lane, where cars come over from the track (`ON_LANE_M` and a bit)
 WALL_M = 1.0  # high (FIM 2024, 8.2: 1 m over the platform); its real height isn't known
 WALL_THICK_M = 0.25
 WALL_SINK_M = 0.3
@@ -91,6 +97,10 @@ ON_LANE_M = 15.0  # and is on the drive line this far down it; the same before t
 REJOIN_M = 70.0  # back on the racing line this far past the exit: both tracks' rules keep a car to its side for ~75 m
 WIDE_M = 1.5  # further off the racing line than the lane's own end by this, the way to or from it is redrawn (estimate)
 AI_SMOOTH_M = 5.0
+SEAL_IN_M = 1.4  # its middle stays this far inside the tarmac: half a wide car (1 m) and a little to drift
+SEAL_REACH_M = 6.0  # where there's tarmac that wide no further off than this: a lane may leave the road over grass
+SEAL_EASE_M = 6.0  # it eases over to it, this smoothly
+SEAL_TRIES, SEAL_PUSH, SEAL_NEAR_M = 40, 2.0, 0.05  # rounds at most, how hard one may push, and near enough
 DECK_M = 60.0  # a bridge over the lane is no wider than this along it (estimate)
 OFF_LAP_M = 15.0  # an end of the lane this far off a layout's lap isn't on it: the AI goes round by the main lap's road
 OFF_LAP_KMH = 120.0  # at this at most (estimate): the racing line has no speeds there
@@ -207,14 +217,23 @@ def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None)
         line = Line(xy)
         i = np.linspace(0, len(line.t) - 1, 15).astype(int)
         at, _ = route.locate(*line.xy[i].T)
-        if (route.way[np.clip(at.astype(int), 0, len(route.t) - 1)] * line.way[i]).sum() < 0:
-            xy = xy[::-1]
+        against = (route.way[np.clip(at.astype(int), 0, len(route.t) - 1)] * line.way[i]).sum() < 0
+        # The nearest of the circuit may be a part that runs the other way: Monaco's pits lie between the start straight
+        # and the harbour's edge. So where only one way round the lap is about as long as the lane, it's that way.
         (a, b), off = route.locate(*xy[[0, -1]].T)
+        if np.abs(off).max() <= MEETS_M:
+            on, back = (abs(math.log(max(d % route.length, 1.0) / line.length)) < math.log(AS_LONG) for d in (b - a, a - b))
+            against = back if on != back else against
+        else:
+            on = back = True
+        if against:
+            xy, a, b = xy[::-1], b, a
         if np.abs(off).min() > ANOTHERS_M:
             continue
         ends = int((np.abs(off) <= MEETS_M).sum())
         beside = start_m is not None and (start_m - a) % route.length <= (b - a) % route.length
-        score = (ends, beside, -sum(p[1] for p in path), round(line.length, 1), xy.tolist())
+        # The Nürburgring's 24 hours lap has two ways in, and one of them leaves before the Nordschleife.
+        score = (ends, beside, on or back, -sum(p[1] for p in path), round(line.length, 1), xy.tolist())
         if best is None or score > best[0]:
             best = (score, xy, len(path))
     whole = {(min(a, b), max(a, b)) for a, b, *_ in pieces}
@@ -272,11 +291,31 @@ def _paved(venue: Venue, line: shapely.LineString) -> shapely.Geometry:
 
 
 def lane(venue: Venue, ctx: Context) -> Lane | None:
-    """The venue's pit lane, or None where none is mapped from one end to the other."""
+    """The venue's pit lane, or None where none is mapped from one end to the other. A working lane of our own estimate
+    runs nearly the whole length of the lane where its usual stretch hasn't room for BOX_MAX cars and that has more: the
+    game takes no more cars than there are boxes."""
+    found = _lane(venue, ctx)
+    if found is None or "working_lane" not in found.estimated:
+        return found
+    room = len(boxes(found, _free(found, venue)))
+    longer = _lane(venue, ctx, short=True) if room < BOX_MAX else None
+    return longer if longer is not None and len(boxes(longer, _free(longer, venue))) > room else found
+
+
+def _free(found: Lane, venue: Venue) -> shapely.Geometry:
+    """The lane's ground without the buildings on it."""
+    return found.outline.difference(shapely.unary_union(
+        [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]))
+
+
+def _lane(venue: Venue, ctx: Context, short: bool = False) -> Lane | None:
+    """The lane; `short` of room, its estimated working lane reaches to SHORT_END_M from each end."""
     chain = through(_ways(venue), ctx.xy, ctx.start_m)
     if chain is None:
         return None
-    drive, estimated = Line(chain), []
+    whole, estimated = Line(chain), []
+    drive = _off_bridges(whole, ctx)
+    short = short or drive.length < whole.length  # what's left has the track beside it from end to end
     route = Line(ctx.xy)
     middle = np.linspace(0.3, 0.7, 9) * drive.length
     nearest = shapely.get_coordinates(shapely.line_interpolate_point(
@@ -296,6 +335,12 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
         shift = gaussian_filter1d(np.where(by_wall, target, 0.0), SMOOTH_M, mode="nearest")
         ends = np.clip(np.minimum(drive.t, drive.length - drive.t) / ON_LANE_M, 0.0, 1.0)
         drive = Line(drive.xy + drive.left * (shift * ends)[:, None])
+        line = Line(wall)
+        at = drive.locate(*line.xy.T)[0]
+        clear = (at >= WALL_END_M) & (at <= drive.length - WALL_END_M)
+        if not clear.all() and clear.any():  # Sebring's, as mapped, stands across the way in and the way out
+            a, b = max(_runs(clear), key=lambda r: r[1] - r[0])
+            wall = line.xy[a:b + 1]
     parts = [drive.geom.buffer(FAST_M / 2, cap_style="flat")]
     apron = _paved(venue, drive.geom)
     if not apron.is_empty:
@@ -306,6 +351,8 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
         parts.append(shapely.make_valid(shapely.Polygon(np.vstack([w.xy, o_xy[::-1]]))))
     if len(parts) == 1:
         a, b = RULE_FROM * drive.length, RULE_TO * drive.length
+        if short:
+            a, b = min(a, SHORT_END_M), max(b, drive.length - SHORT_END_M)
         strip = drive.part(a, b).buffer(side * (LANE_M - FAST_M / 2), single_sided=True)
         parts.append(strip)
         estimated.append("working_lane")
@@ -331,6 +378,28 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
         limits = max(work[0] - LIMIT_OUT_M, 0.0), min(work[1] + LIMIT_OUT_M, drive.length)
         estimated.append("limits")
     return Lane(drive, side, outline, None if apron.is_empty else apron, work, limits, wall, estimated, wall_way)
+
+
+def _off_bridges(drive: Line, ctx: Context) -> Line:
+    """The longest stretch of the lane with no road deep under it. The ground can't be cut into a lane there, as the road
+    below has its own, and only the route is built a bridge: the Nordschleife's cars drove off both ends of the lane it
+    shares two bridges with, 5 m down. Cars turn on to what's left of it, and off it, from the track beside it."""
+    if ctx.crossing is None or not ctx.crossing.intersects(drive.geom):
+        return drive
+    h = np.asarray(ctx.ground(*drive.xy.T), dtype=float)
+    good = np.isfinite(h)
+    if good.sum() < 3:
+        return drive
+    low = _notches(drive.t, np.interp(drive.t, drive.t[good], h[good]))
+    over = shapely.dwithin(ctx.crossing, shapely.points(drive.xy), GAP_NEAR_M)
+    clear = np.ones(len(low), dtype=bool)
+    for a, b in _runs(low > GAP_EDGE_M):
+        if low[a:b + 1].max() >= GAP_DEEP_M and over[a:b + 1].any():
+            clear[(drive.t >= drive.t[a] - GAP_CLEAR_M) & (drive.t <= drive.t[b] + GAP_CLEAR_M)] = False
+    if clear.all() or not clear.any():
+        return drive
+    a, b = max(_runs(clear), key=lambda r: r[1] - r[0])
+    return Line(drive.xy[a:b + 1])
 
 
 def _mapped_wall(venue: Venue, drive: Line, side: float, route: Line) -> tuple[np.ndarray | None, int | None]:
@@ -371,12 +440,8 @@ def _work_width(drive: Line, side: float, ground: shapely.Geometry) -> np.ndarra
 
 # -- the ground --------------------------------------------------------------------------------------------------------
 
-def _over_notches(t: np.ndarray, h: np.ndarray) -> np.ndarray:
-    """The heights `h` along a lane, carried straight over any notch NOTCH_DEEP_M deep that rises again within NOTCH_M.
-    Heights measured from the air see into the mouth of a tunnel: Hampton Downs' pit lane crosses one, whose 3.4 m
-    notch left its first two pit boxes on a 12% slope. A pit lane has no such dip of its own."""
-    if len(t) < 3:
-        return h
+def _notches(t: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """How far the heights along a line dip under what's on either side, in dips no longer than NOTCH_M."""
     step = float(np.median(np.diff(t)))
     n = 2 * int(round(NOTCH_M / 2 / step)) + 1
 
@@ -384,7 +449,16 @@ def _over_notches(t: np.ndarray, h: np.ndarray) -> np.ndarray:
         return minimum_filter1d(maximum_filter1d(a, n, mode="nearest"), n, mode="nearest")
 
     trend = gaussian_filter1d(filled(h), NOTCH_M / step, mode="nearest")  # so a notch in a slope has level shoulders
-    low, out = filled(h - trend) - (h - trend), h.copy()
+    return filled(h - trend) - (h - trend)
+
+
+def _over_notches(t: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """The heights `h` along a lane, carried straight over any notch NOTCH_DEEP_M deep that rises again within NOTCH_M.
+    Heights measured from the air see into the mouth of a tunnel: Hampton Downs' pit lane crosses one, whose 3.4 m
+    notch left its first two pit boxes on a 12% slope. A pit lane has no such dip of its own."""
+    if len(t) < 3:
+        return h
+    low, out = _notches(t, h), h.copy()
     for a, b in _runs(low > 0.05):
         if low[a:b + 1].max() >= NOTCH_DEEP_M:
             a, b = max(a - 1, 0), min(b + 1, len(h) - 1)
@@ -495,8 +569,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     found = lane(venue, ctx)
     if found is None:
         return []
-    built = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
-    free = found.outline.difference(shapely.unary_union(built))
+    free = _free(found, venue)
     drive, side = found.drive, found.side
 
     def rounded(xy):
@@ -684,6 +757,33 @@ def _round(ring: Line, end: np.ndarray, ctx: Context, leaving: bool, race, bridg
     return Line(np.vstack([lap, bridge(lap, main), main]))
 
 
+def _on_seal(xy: np.ndarray, free: np.ndarray, sealed: shapely.Geometry | None) -> np.ndarray:
+    """A line's points moved, by no more than SEAL_REACH_M and as smoothly as SEAL_EASE_M, until each is SEAL_IN_M inside
+    the tarmac, but for those that aren't `free` to (0 to 1 each). The curve between the racing line and the lane knows
+    nothing of the road's edge: Spa's cut across the grass inside the chicane before its pits."""
+    if sealed is None:
+        return xy
+    inside = sealed.intersection(shapely.LineString(xy).buffer(3 * SEAL_REACH_M)).buffer(-SEAL_IN_M)
+    if inside.is_empty:
+        return xy
+    shapely.prepare(inside)
+    at = xy
+    for _ in range(SEAL_TRIES):
+        points = shapely.points(at)
+        far = shapely.distance(inside, points)
+        near = (far > 0.0) & (np.hypot(*(at - xy).T) + far <= SEAL_REACH_M)
+        if (far[near] * free[near, 0]).max(initial=0.0) < SEAL_NEAR_M:
+            break
+        to = shapely.get_coordinates(shapely.shortest_line(points[near], inside))[1::2]
+        move = np.zeros_like(at)
+        move[near] = to - at[near]
+        # Spread out, a short move is a small one: made up for, so each round does about as much as is wanted.
+        eased = gaussian_filter1d(move, SEAL_EASE_M, axis=0, mode="nearest")
+        most = np.hypot(*eased.T).max()
+        at = at + eased * free * min(np.hypot(*move.T).max() / max(most, 1e-9), SEAL_PUSH)
+    return at
+
+
 def _overhead(t: np.ndarray, h: np.ndarray) -> np.ndarray:
     """Where the top of the ground along a line steps up by OVERHEAD_M and back down within DECK_M: a bridge over it."""
     out = np.zeros(len(h), dtype=bool)
@@ -745,7 +845,7 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
     # Smoothed, but for its ends, which lie on the racing line.
     smooth = gaussian_filter1d(raw.xy, AI_SMOOTH_M, axis=0, mode="nearest")
     hold = np.clip((np.minimum(raw.t, raw.length - raw.t) - 20.0) / 20.0, 0.0, 1.0)[:, None]
-    fine = Line(raw.xy * (1 - hold) + smooth * hold)
+    fine = Line(_on_seal(raw.xy * (1 - hold) + smooth * hold, hold, ctx.sealed))
 
     heading = np.unwrap(np.arctan2(fine.way[:, 1], fine.way[:, 0]))
     curvature = gaussian_filter1d(np.gradient(heading, fine.t), 2.0)
