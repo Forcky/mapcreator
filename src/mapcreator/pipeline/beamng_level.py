@@ -687,7 +687,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
 
     def with_lakes(data: np.ndarray, ponds: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         """The track's ponds with the whole of their lakes, the heights round those, and which of the far ground's each post is in."""
-        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off)
+        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off, np.isfinite(built))
         there = np.isfinite(ground.rasterise(grid, far_water)[0]) if len(far_water) else np.zeros(ponds.shape, bool)
         there &= ~np.isfinite(ponds) & ~np.isfinite(built)
         if not there.any():

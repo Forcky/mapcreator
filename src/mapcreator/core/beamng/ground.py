@@ -26,6 +26,7 @@ HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past it
 DRY_M, SUNK_M = 0.3, 3.0  # a side road lies this far over the water it's mapped in, but for one so far under it: an old road that a lake drowned
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
 LAKE_FLAT, LAKE_OFF_M, LAKE_GAP = 0.01, 0.3, 4  # a lake in the height data: its slope, how far off the track's level, and posts between
+LAKE_OWN_M = 15.0  # the most of it that the track's own ground may have missed, beside the track's water
 # A lake of the far ground: the least there is, how level its heights are, and how far off the track's level where the two are one.
 FILL_UP_M, FILL_M = 25.0, 500.0  # a reservoir's bay that was surveyed low is filled up by so much at most, and out from its water by so far
 LAKE_M2, LAKE_LEVEL_M, LAKE_OFF_AT_MOST_M = 10_000.0, 1.5, 8.0
@@ -202,17 +203,22 @@ def dug(grid: Grid, z: np.ndarray, water: np.ndarray, wet: np.ndarray) -> np.nda
     return np.where(wet, np.minimum(z, np.nan_to_num(water) - deep), z)
 
 
-def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray, off_m: np.ndarray | float = LAKE_OFF_M) -> np.ndarray:
+def whole_lakes(grid: Grid, data: np.ndarray, water: np.ndarray, level: np.ndarray, off_m: np.ndarray | float = LAKE_OFF_M,
+                own: np.ndarray | None = None) -> np.ndarray:
     """`water` with the level ones (`level`) carried on over the rest of their lake, or of the sea. The track's water ends some way
-    from the road; past that the height data has the lake's own surface, which is flat and no more than `off_m` higher or lower."""
+    from the road; past that the height data has the lake's own surface, which is flat and no more than `off_m` higher or lower.
+    `own`: where the track's own ground is, which is dry further than LAKE_OWN_M from the track's water: at Inskip Point a wood no
+    higher than the sea beside it was the sea's bed."""
     on = np.isfinite(water) & level
     if not on.any():
         return water
     near = ndimage.binary_dilation(on, iterations=LAKE_GAP) & ~np.isfinite(water)
-    at = ndimage.distance_transform_edt(~on, return_distances=False, return_indices=True)
+    far, at = ndimage.distance_transform_edt(~on, return_indices=True)
     top, off_m = np.nan_to_num(water)[tuple(at)], np.broadcast_to(off_m, water.shape)[tuple(at)]
     dy, dx = np.gradient(data, grid.cell)
     flat = ndimage.uniform_filter(np.hypot(dx, dy), 5) < LAKE_FLAT
+    if own is not None:
+        flat &= ~own | (far * grid.cell <= LAKE_OWN_M)
     lake = flat & ~np.isfinite(water) & (np.abs(data - top) <= off_m)
     names, _ = ndimage.label(lake | near)
     joins = np.zeros(names.max() + 1, bool)

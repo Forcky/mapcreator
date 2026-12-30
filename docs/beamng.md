@@ -530,6 +530,9 @@ how the game's own levels do it.
   wider lake is several side by side, in pieces up to 50 m long. No ribbon goes over a road that's lower than its water, in a
   cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes, which go on under its shore wherever the land is
   higher than the water: ending at the shore they left strips of dry bed behind a straight edge of water, up to 200 m wide.
+- **Low land by the water:** the rest of a lake is found in the height data, as flat ground at the water's height. Within the track's own
+  ground that goes no more than 15 m from its water (`ground.whole_lakes`), or a wood at Inskip Point that's as low as the sea beside
+  it has the sea's bed for its ground, and its tracks aren't drawn.
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
   Burbury, a reservoir. Where the near one is lower, its bays are filled up to the lake (`ground._filled`), over all the lower land
   round them: the near survey found Great Lake 8 m down, and its bays were ponds in pits. Not where a road would come under water,
