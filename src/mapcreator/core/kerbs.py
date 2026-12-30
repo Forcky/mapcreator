@@ -231,6 +231,7 @@ WIDTH_EASE_M = 30.0
 # the cross-sections cross over one another there and the paving folds into steps. Evened over BEND_EASE_M.
 BEND_SHARE = 0.8  # as the ground's beyond it (`mesh.FOLD_FRACTION`)
 BEND_EASE_M = 12.0
+FOLDED_WITHIN_M = 80.0  # where they cross all the same (`folded`), they're no further apart than this along one corner (estimate)
 BEND_FLARE = 1 / 6  # and on its way in to a bend the kerb nears the road by no more than this, metre for metre (estimate)
 BEND_BULGE_M = 24.0  # and a stretch beside one that's wider for less than this isn't drawn wider (estimate)
 # -- junctions and driveways ---------------------------------------------------------------------------------------
@@ -432,6 +433,21 @@ def bend_reach(heading: np.ndarray, step: float) -> dict[str, np.ndarray]:
         # The least within the window, then its mean: smooth, and never more than the bend allows.
         out[side] = uniform_filter1d(minimum_filter1d(np.minimum(reach, 2 * COUNCIL_REACH_M), size, mode="nearest"),
                                      size, mode="nearest")
+    return out
+
+
+def folded(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, reach: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Per side, the stations whose cross-section crosses another's within its `reach` (from the centreline to a footpath's back
+    edge): inside a corner tighter than the road itself is wide there, where the route turns at a junction. `bend_reach` can't
+    keep the kerb out of it, as the road is as wide as mapped."""
+    s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
+    out = {}
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        to = xy + sign * np.column_stack([-np.sin(heading), np.cos(heading)]) * np.asarray(reach[side], float)[:, None]
+        rows = shapely.linestrings(np.stack([xy, to], axis=1))
+        i, j = shapely.STRtree(rows).query(rows, predicate="intersects")
+        out[side] = np.zeros(len(s), bool)
+        out[side][i[(i != j) & (np.abs(s[i] - s[j]) < FOLDED_WITHIN_M)]] = True  # and not where the route comes by again
     return out
 
 
@@ -1012,6 +1028,10 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
             tags_say = (spoken & ~ours) | (((mat != None) | np.isfinite(near)) & ~np.isfinite(laid))  # noqa: E711
             path_by[side] = np.where(kerbed & ~strip[side], ours * PATH_COUNCIL + tags_say * PATH_TAGS, 0).astype(np.uint8)
         path[side], paved[side], concrete[side] = width, np.where(kerbed, pv, 0.0), conc & kerbed
+
+    # No kerb where it would fold over itself: one leg's footpath lay over the other's channel (Queen Street in Auckland).
+    folds = folded(s, xy, heading, {side: half + KC_WIDTH_M + path[side] for side, half in (("L", new_l), ("R", new_r))})
+    k = {side: np.minimum(k[side], ramp_in(~folds[side], s, KERB_TAPER_M)) if (folds[side] & kerbed).any() else k[side] for side in "LR"}
 
     kerbed_m = float(kerbed.sum() * step)
     summary = {
