@@ -251,3 +251,25 @@ def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:
     spots = {f"AC_START_{k}" for k in range(len(boxes))}
     return [d for d in dummies if not d.name.startswith("AC_PIT_")
             and (not d.name.startswith("AC_START_") or d.name in spots)] + boxes
+
+
+LEAD_M = 150.0  # of the racing line in `line_past`, before the first box and past the last
+PAST_KMH = 40.0  # an AI car's speed along the boxes, so it can turn off to its own
+
+
+def line_past(line: AiLine, boxes: Sequence[Dummy]) -> AiLine:
+    """An AI line to the pits (`ai/pit_lane.ai`) for a circuit whose boxes stand beside the road: its own racing line from
+    LEAD_M before the first box to LEAD_M past the last, at PAST_KMH along them. The boxes run as far round the lap as
+    they do: the line leaves out the longest stretch without one."""
+    n, lap = len(line.pos), line.lap
+    at = np.sort(line.length[cKDTree(line.pos[:, [0, 2]]).query([[b.position[0], b.position[2]] for b in boxes])[1]])
+    gaps = np.diff(np.append(at, at[0] + lap))
+    k = int(np.argmax(gaps))
+    first, run = at[(k + 1) % len(at)], lap - gaps[k]
+    lead = min(LEAD_M, gaps[k] / 2 - 10.0)
+    i = (int(np.searchsorted(line.length, (first - lead) % lap)) + np.arange(int((run + 2 * lead) / lap * n))) % n
+    extra = line.extra[i].copy()
+    length = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line.pos[i], axis=0), axis=1))])
+    slow = (length > lead - 30.0) & (length < lead + run + 10.0)
+    extra[slow, 0] = np.minimum(extra[slow, 0], PAST_KMH / 3.6)
+    return AiLine(pos=line.pos[i], length=length, extra=extra)

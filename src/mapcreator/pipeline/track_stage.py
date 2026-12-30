@@ -614,6 +614,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         lane_lines = race_track.ai_lines(extra.ai_lines, extra.dummies, dummies) if extra is not None else {}
+        if job.circuit and off_road and "pit_lane.ai" not in lane_lines:
+            boxes = [d for d in dummies if d.name.startswith("AC_PIT_")]
+            lane_lines["pit_lane.ai"] = pit_boxes.line_past(line, boxes)
         for name, other in lane_lines.items():
             ai_line.write(layout_dir / "ai" / name, other)
         tight = ""

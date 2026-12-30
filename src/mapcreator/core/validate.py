@@ -714,6 +714,7 @@ def _in_pit_lane(data: dict, dummies: dict) -> np.ndarray:
 
 
 PIT_LINE_REACH_M = 15.0  # a pit lane's box is at most this from the AI's line through the lane
+PAST_REACH_M = 30.0  # and one beside the road from the line past it
 
 
 def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, in_lane: np.ndarray | bool = False,
@@ -724,7 +725,12 @@ def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, 
     pit lane. The lane has its own AI line (`lane_line`) only where they all stand in it, and it has to pass them."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
     in_lane = np.broadcast_to(in_lane, len(pits))
-    if lane_line is not None:
+    if lane_line is not None and not in_lane.all():  # the lap's own line past the boxes (`pit_boxes.line_past`)
+        off = float(cKDTree(line.pos[:, [0, 2]]).query(lane_line.pos[:, [0, 2]])[0].max())
+        far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[:, [0, 2]])[0].max())
+        rep.check(off < 0.1 and far <= PAST_REACH_M,
+                  f"{label}: the AI's line to the pits follows the lap past each pit box ({far:.1f} m at the most)")
+    elif lane_line is not None:
         rep.check(in_lane.all(), f"{label}: every pit box stands in the pit lane, where AI cars look for theirs")
         far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[:, [0, 2]])[0].max())
         rep.check(far <= PIT_LINE_REACH_M,
