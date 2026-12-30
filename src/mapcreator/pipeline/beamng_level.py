@@ -196,6 +196,7 @@ CLIMBS_M = 0.4  # a car on a bridge gets over the edge of the next one's deck th
 IN_THE_WAY_M, ACROSS_M = 0.8, 12.0  # a barrier this near the middle of a side road stands across it, and is in its lanes for as long as this before and after
 INTO_LANES_M = 0.5  # and one that comes this far into them from the side takes the paint off whoever's in that lane
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
+UNDER_M = 1.5  # a side road's bed goes on this far under a bridge that goes on over it
 ON_DECK_M = 0.2  # a side road whose deck is this far over the ground is on the deck
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
 MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
@@ -2152,7 +2153,8 @@ class Mapped:
         under: dict[int, list] = defaultdict(list)
         for b in found:
             for i in b.onto:
-                under[i].append(shapely.buffer(shapely.LineString(b.line), 1.0, cap_style="flat"))
+                if len(line := b.line[(b.s > UNDER_M) & (b.s < b.s[-1] - UNDER_M)]) > 1:  # its last bit has: the ground at its end is level across
+                    under[i].append(shapely.buffer(shapely.LineString(line), 1.0, cap_style="flat"))
         lines = []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
             line, region = shapely.LineString(whole.line), apart if self.of_route.isdisjoint(whole.nodes) else meets

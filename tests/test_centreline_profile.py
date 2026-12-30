@@ -86,6 +86,21 @@ def test_a_coarse_stretch_is_capped_and_pinned_while_fine_stretches_keep_their_h
     assert np.allclose(every_fine.z, pf.smooth_profile(s, road, np.zeros(s.size, bool)).z)
 
 
+def test_a_coarse_stretch_is_as_steep_as_the_heights_of_its_ends_ask():
+    """Neill Road in Queensland climbs 28 m in 157 m of forest that the finer heights have a hole in. Held to 15% there, it lay 6 m under
+    the ground, and rose at 42% at the far end to be as high as the road goes on from there."""
+    s = np.arange(0.0, 900.0, 2.0)
+    road = np.interp(s, [0, 360, 520, 899], [0, 7.2, 35.2, 42.8])  # 17.5% for 160 m
+    coarse = (s > 360) & (s < 520)
+    z = pf.mixed_profile(s, road, np.zeros(s.size, bool), ~coarse).z
+    grade = np.abs(np.diff(z) / 2.0)
+    assert grade.max() < 0.215 and np.abs(z - road).max() < 0.8
+    assert np.abs(np.diff(z, 2) / 4.0).max() * (60 / 3.6) ** 2 / 9.81 < 0.25  # g at 60 km/h
+    flat = np.interp(s, [0, 360, 400, 480, 520, 899], [0, 7.2, 7.2, 23.2, 23.2, 30.8])  # a pinch of 20%, 10% from end to end
+    grade = np.abs(np.diff(pf.mixed_profile(s, flat, np.zeros(s.size, bool), ~coarse).z) / 2.0)
+    assert grade.max() < 0.165  # it's held to the cap
+
+
 def _pinched_climb(length_m: float = 20000.0):
     """A steady 6% climb read off a coarse DEM: every 400 m the line samples the hillside beside the road, a
     10 m bump 60 m long (grades to 58%), as the Great Alpine Road does on Vicmap's 10 m DEM."""
@@ -188,6 +203,33 @@ def test_profile_smoothing_removes_dem_speckle_but_keeps_hills():
     p = pf.smooth_profile(s, hill + rng.normal(0, 0.05, s.size), np.zeros(s.size, bool))
     assert np.sqrt(np.mean((p.z - hill) ** 2)) < 0.03
     assert np.gradient(p.z, s).max() == pytest.approx(30 * 2 * np.pi / 1000, rel=0.05)
+
+
+def test_a_road_along_a_bank_on_coarse_cells_is_smoothed_harder_the_steeper_the_bank():
+    s = np.arange(0, 3000.0)
+    fall = np.select([s < 1000, s < 2000], [0.0, -0.05], 0.2)  # flat ground, down to the right, up to the left
+    xy, heading = np.column_stack([s, np.zeros(s.size)]), np.zeros(s.size)
+    seen = []
+
+    def sample(x, y):
+        seen.append(y)
+        return np.interp(x, s, fall) * y
+
+    harder = pf.along_a_bank(s, xy, heading, sample, np.full(s.size, 7.0), np.full(s.size, 1.5))
+    assert [harder[i] for i in (500, 1500, 2500)] == pytest.approx([1.25, 1.625, 3.0])
+    assert np.abs(np.diff(harder)).max() < 0.15  # it changes little by little
+    assert (np.min(seen), np.max(seen)) == (-1.5, 4.5)  # read on the strip the heights are from, within the road's edges
+    # Bumps of 10 cm every 60 m go where the bank is steep, and a hill stays.
+    hill, bumps, none = 20 * np.sin(2 * np.pi * s / 1500), 0.1 * np.sin(2 * np.pi * s / 60), np.zeros(s.size, bool)
+    left = [np.abs(pf.smooth_profile(s, hill + bumps, none, harder=h).z - hill) for h in (None, harder)]
+    assert [round(float(off[a:a + 600].max()), 2) for off in left for a in (200, 2200)] == [0.08, 0.08, 0.07, 0.01]
+
+
+def test_ground_that_is_not_known_is_no_bank():
+    s = np.arange(0, 100.0)
+    harder = pf.along_a_bank(s, np.column_stack([s, np.zeros(100)]), np.zeros(100), lambda x, y: np.full(np.shape(x), np.nan),
+                             np.full(100, 7.0), np.zeros(100))
+    assert (harder == pf.BANK_HARDER[0]).all()
 
 
 def test_a_30_m_models_wander_does_not_become_pitches():
