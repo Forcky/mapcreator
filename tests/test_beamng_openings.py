@@ -120,8 +120,8 @@ def test_the_ground_is_level_across_a_bridge_s_end(place):
     road = np.column_stack([np.full(5, -10.5), np.linspace(-3, 3, 5)])
     assert land.grid.height(land.z, road).min() < -1
     assert beamng_level._filled_at_ends(level, land, [deck]) == (land.z > was + 0.005).sum() > 4
-    assert land.grid.height(land.z, road).min() > -0.25
-    far = np.abs(x + 10) > 2.5
+    assert land.grid.height(land.z, road).min() > -0.1
+    far = np.abs(x + 11) > 3.5
     assert np.array_equal(land.z[far & (x < 20)], was[far & (x < 20)]) and np.array_equal(land.z[np.abs(y) > 5.5], was[np.abs(y) > 5.5])
 
 

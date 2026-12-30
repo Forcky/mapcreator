@@ -526,7 +526,7 @@ how the game's own levels do it.
   - Where the map ends one on the level by the road below, short of its bank, it goes on up to the top of that. And the road that it goes on over
     has no bed of its own there: that was made an even slope of up to 20 % down the bank, the bank was gone, and the deck ended where the map has it,
     up to 5 m further down. Dominion Road and Remuera Road in Auckland dipped like that before their bridges.
-  - The ground is level across at a bridge's end, as the road there, for 1.5 m to either side of it (`_filled_at_ends`). A bank's edge isn't square to
+  - The ground is level across at a bridge's end, as the road there, for 3 m before it (`_filled_at_ends`). A bank's edge isn't square to
     the road, and beside one end in Auckland was a hole 0.6 m deep.
   - Two that go on over the same road, towards each other, meet where no more than 15 m of it is left. The ground between was off both
     decks, and cars took a step of 16 cm up on to the second (after North Quay in Brisbane †).
