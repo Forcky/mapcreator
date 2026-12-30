@@ -261,6 +261,10 @@ MEND_MOTORWAY_G = 0.25
 # at MEND_KMH, and the hollow is there on both sides of the road too. On 145 race tracks with fine heights (Dec 2026)
 # nothing else real pulls over MEND_G, and what isn't road pulls 1.3 g and more: a bridge kept as ground, two tunnels' holes.
 MEND_RACE_G = 1.0
+# One that isn't built yet will be levelled for the cars that race on it: it's held to a motorway's limit, at up to this
+# speed. FIA Appendix O (2025), 7.4: "Changes in gradient [...] must be made using vertical radii adequate for the
+# performance of the cars." It gives no figures: these are our estimate.
+MEND_PLANNED_KMH = 200.0
 MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed; less on a motorway, in proportion
 MEND_GRADE = 0.10  # and how steep it may be, unless the road either side is steeper
 MEND_REACH_M = 200.0  # how far either side of the bad place the road may change
@@ -681,6 +685,8 @@ STRIP_SHIFT_COST = 0.15  # for each metre it moves across between cross-sections
 STRIP_SKIP_COST = 0.5  # for each cross-section it's not found at
 STRIP_GAP = 30  # cross-sections it may be missing at in a row...
 STRIP_END_GAP = 4  # ...and at either end
+STRIP_AIR_M = 3.0  # where it's missing it's no higher over the ground in reach than this, and no deeper under it: not on a
+# bridge or in a tunnel. A road in Victoria's hills went on for 130 m from one side of a valley to the other, 8 m in the air
 
 
 def strip_half(width) -> np.ndarray:
@@ -754,6 +760,7 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     left = np.column_stack([-np.sin(heading[idx]), np.cos(heading[idx])])
     pts = xy[idx, None, :] + left[:, None, :] * offsets[None, :, None]
     h = np.asarray(sample(pts[..., 0].ravel(), pts[..., 1].ravel()), dtype=float).reshape(len(idx), len(offsets))
+    ground = np.column_stack([np.fmin.reduce(h, axis=1), np.fmax.reduce(h, axis=1)]) + [-STRIP_AIR_M, STRIP_AIR_M]
     half = np.full(len(idx), int(STRIP_HALF_M)) if width is None else strip_half(np.asarray(width)[idx])
     fall = np.full(len(idx), np.nan)
     for hw in np.unique(half):
@@ -784,7 +791,8 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
         # The line itself comes first among each cross-section's strips.
         own = [[0.0, z_raw[idx[j]], FALL_COST * fall[j] ** 2] for j in sel]
         rows, picked = _road_path([np.vstack([[o] if np.isfinite(o).all() else np.zeros((0, 3)),
-                                              _strips(offsets, h[j], int(half[j]))]) for o, j in zip(own, sel)], ends)
+                                              _strips(offsets, h[j], int(half[j]))]) for o, j in zip(own, sel)], ends,
+                                  np.where(bridge[idx[sel], None] | roofed[idx[sel], None], [-np.inf, np.inf], ground[sel]))
         beside = picked[:, 0] != 0.0
         # The way's heights, from the road's own at one end to those at the other.
         at = way_s = s[idx[sel[rows]]]
@@ -840,11 +848,12 @@ def _strips(offsets: np.ndarray, h: np.ndarray, half: int) -> np.ndarray:
     return np.column_stack([at, mean, price])[ok]
 
 
-def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+def _road_path(strips: list[np.ndarray], ends: tuple[float, float], ground: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The way along the stretch from the height at one end to that at the other (NaN: the route's own end, where any
     height will do) through one strip of each cross-section (`strips`: offset, height and price, rows (m, 3)) that
-    costs the least: its strips' prices, its climbing and falling, and its moves across. Returns the cross-sections
-    it's on and its strips there, (k, 3)."""
+    costs the least: its strips' prices, its climbing and falling, and its moves across. Where it's missing at some, it
+    goes straight on past them, between the lowest and the highest that a road can lie there (`ground`, rows (2)).
+    Returns the cross-sections it's on and its strips there, (k, 3)."""
     n = len(strips)
     cost = [np.full(len(c), np.inf) for c in strips]
     back: list[list] = [[None] * len(c) for c in strips]
@@ -859,6 +868,10 @@ def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.
             climb = np.abs(c[:, None, 1] - strips[i][None, :, 1])
             step = (cost[i] + climb + STEEP_COST * np.maximum(climb - STEEP_GRADE * OFF_ROAD_STEP_M * (j - i), 0.0)
                     + STRIP_SHIFT_COST * np.abs(c[:, None, 0] - strips[i][None, :, 0]) + STRIP_SKIP_COST * (j - i - 1))
+            if i < j - 1:  # the heights here that a straight way from each strip there can come to
+                part = (np.arange(i + 1, j) - i) / (j - i)
+                low, high = ((ground[i + 1:j, side] - strips[i][:, None, 1]) / part + strips[i][:, None, 1] for side in (0, 1))
+                step[(c[:, None, 1] < np.fmax.reduce(low, axis=1)) | (c[:, None, 1] > np.fmin.reduce(high, axis=1))] = np.inf
             k = step.argmin(axis=1)
             best = step[np.arange(len(c)), k]
             for m in np.flatnonzero(best < cost[j]):

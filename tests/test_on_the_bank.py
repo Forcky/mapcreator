@@ -7,9 +7,9 @@ import pytest
 
 from mapcreator import config
 from mapcreator.core import on_the_bank
-from mapcreator.core.profile import RoadStrip
+from mapcreator.core.profile import RoadStrip, vertical_g
 from mapcreator.job import Job
-from mapcreator.pipeline import profile_stage, race_track, section_stage
+from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm.graph import Route
@@ -91,6 +91,42 @@ def test_a_speedway_leans_as_the_heights_have_it_and_stands_at_their_height(tmp_
     assert np.allclose(np.abs(s["superelevation"][on]), leans, atol=0.02)
     if facts:
         assert np.allclose(p["z"][on], 30.0 + 0.6 * 8.0, atol=0.05)  # the bank's own height, not its foot's
+
+
+@pytest.mark.parametrize("facts, leans", [({}, 0.04), ({"planned": {"value": True}}, 0.03)])
+def test_a_track_that_is_not_built_yet_leans_no_more_on_a_straight_than_it_may(tmp_path, monkeypatch, facts, leans):
+    for stage in (profile_stage, section_stage):
+        monkeypatch.setattr(stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts=facts))
+    monkeypatch.setattr(profile_stage.race_track, "raised_since", lambda place, xy: np.zeros(len(xy), bool))
+    job, work = Job(track_id="t", waypoints=HOBART), WorkDir(tmp_path / "work")
+    _route(work)
+    profile_stage.run(job, config.load(), work)
+    section_stage.run(job, config.load(), work)
+    s = np.load(work.root / section_stage.STAGE / "section.npz")
+    assert np.allclose(np.abs(s["superelevation"][600:950]), leans, atol=0.002)
+
+
+def test_a_track_that_is_not_built_yet_has_no_ramp_that_throws_a_car(tmp_path, monkeypatch):
+    class Park(_Dem):
+        def sample(self, x, y):  # up a bank, 2 m in 30 m, as Adelaide's from 2027 goes
+            return 30.0 + 2.0 * np.clip((np.asarray(x, float) - 485.0) / 30.0, 0.0, 1.0) + 0.0 * np.asarray(y, float)
+
+    monkeypatch.setattr(_Region, "elevation", lambda self, settings: Park())
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(profile_stage.race_track, "raised_since", lambda place, xy: np.zeros(len(xy), bool))
+    pulls = {}
+    for planned in (False, True):
+        monkeypatch.setattr(profile_stage.race_track, "venue",
+                            lambda work, facts={"planned": {"value": planned}}: types.SimpleNamespace(facts=facts))
+        work = WorkDir(tmp_path / str(planned))
+        _route(work)
+        work.write_json(route_stage.STAGE, "runs.json", [{"from_m": 0.0, "to_m": 1000.0, "way_id": 1, "tags": {"highway": "raceway"}}])
+        profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
+        c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+        pulls[planned] = np.abs(vertical_g(c["s"], c["z"], np.full(len(c["s"]), 150 / 3.6))).max()
+        assert np.abs(c["z"] - Park().sample(c["s"], 0.0))[(c["s"] < 300) | (c["s"] > 700)].max() < 0.05  # and no change elsewhere
+    assert pulls[False] > 0.5 and pulls[True] < 0.2
 
 
 def test_a_line_s_own_strip_is_its_own_heights():

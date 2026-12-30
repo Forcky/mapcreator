@@ -2046,6 +2046,19 @@ def test_the_end_of_a_road_under_a_deck_is_where_the_deck_is():
     assert over([deck], nodes, np.array([6.0, 10, 10])) and not over([deck], nodes, np.array([9.9, 0, 0])) and not over([], nodes, np.zeros(3))
 
 
+def test_the_ground_is_level_under_a_ramp_as_far_as_the_route_is_wide_there():
+    """Sydney's freeway is 24 m wide at one place. Where it was 9, the ground a ramp came along lay as the heights had it: a bank a metre high
+    across it, and no car got to the freeway."""
+    s = np.arange(0.0, 400.0)
+    half = np.where(s < 20, 12.0, 4.5)
+    route = beamng_level.Route({"s": s, "xy": np.column_stack([s, 0 * s]), "z": 0 * s, "bridge": s < 0, "tunnel": s < 0}, {"half_left": half, "half_right": half},
+                               LocalFrame(0, 0, 0))
+    ramp = side_bridges.Way(np.array([[100.0, 30], [250, 0]]), (1, 2), 4.0, False)
+    mapped = beamng_level.Mapped([{"id": 1, "tags": {"highway": "motorway_link"}}], [ramp], {2})
+    lying = mapped.beds(ground.Grid(-50.0, -250.0, 1.0, 501), np.zeros((501, 501)), [SimpleNamespace(route=route, sec=route.sec)])
+    assert lying.xy[:, 1].min() == pytest.approx(4.5 + beamng_level.TRACK_OFF_M, abs=0.1)
+
+
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
     """A road 8 m wide along x, with a kerb and a footpath 15 cm up along it to y = 7, and ground that climbs past them."""
     road = shapely.box(-60, -4, 60, 4)

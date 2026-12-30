@@ -88,6 +88,17 @@ def test_a_race_track_may_bank_as_steeply_as_the_ground_shows():
     assert float(sec.camber_limit(4.0, sec.RACE_SUPERELEVATION)) == pytest.approx(sec.NARROW_CAMBER)
 
 
+def test_a_circuit_that_is_not_built_yet_does_not_lean_as_the_hillside_it_will_lie_on():
+    s = np.arange(0.0, 600.0)
+    straight, left = np.zeros(600), np.full(600, 1 / 100)
+    for ground in (0.09, -0.09):  # Adelaide's from 2027: a straight across a slope in a park
+        assert np.abs(sec.planned_camber(s, np.full(600, ground), straight)).max() == pytest.approx(0.03)
+    assert sec.planned_camber(s, np.full(600, 0.02), straight) == pytest.approx(0.02), "what a straight may have is kept"
+    assert sec.planned_camber(s, np.full(600, -0.09), left) == pytest.approx(-0.09), "it may be banked into a bend"
+    assert sec.planned_camber(s, np.full(600, -0.15), left) == pytest.approx(-0.10)
+    assert sec.planned_camber(s, np.full(600, 0.09), left) == pytest.approx(0.03), "but not lean out of it"
+
+
 # -- the bank beside the road ---------------------------------------------------------------------------------
 
 def _across(fall, wobble=0.0, n=400):
@@ -117,6 +128,22 @@ def test_a_steep_reading_is_the_road_s_only_where_it_leans_into_a_bend(fall, wob
     s = np.arange(400.0)
     unread = sec.not_the_road(s, *_across(fall, wobble), np.full(400, curvature))
     assert np.all(unread == (not read))
+
+
+@pytest.mark.parametrize("radius, reads, taken", [
+    (-100.0, 0.06, 0.06), (100.0, -0.06, -0.06),  # into the bend: a camber a road may well have there
+    (-100.0, 0.12, 0.068), (-400.0, 0.12, 0.045), (1e9, 0.06, 0.03), (1e9, -0.06, -0.03),  # more than any has
+    (-100.0, -0.02, 0.0), (100.0, 0.09, 0.0),  # out of it: the bank beside the road, however little it leans
+    (1e9, 0.025, 0.025), (-1000.0, -0.025, -0.019),  # hardly a bend: a crossfall either way
+])
+def test_coarse_heights_tell_only_so_much_of_a_road_s_camber(radius, reads, taken):
+    s, e, curvature = np.arange(400.0), np.full(400, reads), np.full(400, 1.0 / radius)
+    road = [sec.coarse_camber(s, e, curvature, np.full(400, w), raceway=False) for w in (4.0, 14.0)]
+    assert np.allclose(road, taken, atol=0.001)
+    # A race track of its own is wide enough to be seen, unless it's as narrow as a lane.
+    for width, share in ((10.0, 0.0), (7.0, 0.5), (5.0, 1.0)):
+        track = sec.coarse_camber(s, e, curvature, np.full(400, width), raceway=True)
+        assert np.allclose(track, reads + share * (taken - reads), atol=0.001)
 
 
 def test_the_readings_next_to_a_bank_are_left_out_too():

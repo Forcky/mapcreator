@@ -2,7 +2,9 @@
 
 "Digital Elevation Model (DEM) of Australia derived from LiDAR 5 Metre Grid" covers about 245,000 km²: the
 populated coastal zone, the Murray-Darling floodplains, and towns large and small (236 surveys, 2001-2015).
-It's read through GA's WCS service in small tiles (GDA94 lon/lat), cached on disk like the other rasters.
+It's read through GA's WCS service in small tiles of the service's own cells (GDA94 lon/lat), cached on disk like
+the other rasters. The service gives the nearest cell's height, so on any other grid some cells come twice, some not
+at all, and each height lies up to half a cell from its place.
 Where there's no LiDAR the service answers 0.0 rather than no-data, so an exact 0.0 counts as no data.
 Its ground lies a few metres from its true place, by a steady amount in each state: heights are read that much to
 the side (`shift_at`).
@@ -45,8 +47,11 @@ ATTRIBUTION = Attribution(
 )
 WCS_URL = "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/WCSServer"
 CRS = 4283  # GDA94 lon/lat, the service's own
-RES_DEG = 0.00005  # about 5 m
-TILE_DEG = 0.02  # 400 x 400 cells a request
+# The service's own cells, as its DescribeCoverage gives them (30 Dec 2026): how wide and how high in degrees, about 5 m
+# by 5.7 m, and the north-western corner of the first (it gives that one's centre).
+CELL_DEG = (5.5063478185957097e-05, 5.16012325277870332e-05)
+CORNER = (114.098579728147413 - CELL_DEG[0] / 2, -9.86610996464120404 + CELL_DEG[1] / 2)
+TILE_CELLS = 400  # a request's width and height
 # How far the service's ground lies from its true place, east and north in metres, by state. GA merged the surveys
 # "into a single dataset for each State", and each of those sits off by its own steady amount. NSW's was measured
 # against NSW's 5 m DEM (which lies within 0.1 m of its 1 m LiDAR) in 17 places from Deniliquin to Lismore: 3.2 to 5.7
@@ -77,7 +82,7 @@ def wcs_fetch(bbox: tuple[float, float, float, float], size: int, *, user_agent:
     import rasterio
 
     params = {"service": "WCS", "version": "1.0.0", "request": "GetCoverage", "coverage": "1",
-              "crs": f"EPSG:{CRS}", "bbox": ",".join(f"{v:.6f}" for v in bbox),
+              "crs": f"EPSG:{CRS}", "bbox": ",".join(f"{v:.10f}" for v in bbox),
               "width": str(size), "height": str(size), "format": "GeoTIFF"}
     r = httpx.get(WCS_URL, params=params, timeout=60, headers={"User-Agent": user_agent})
     r.raise_for_status()
@@ -93,11 +98,15 @@ def wcs_fetch(bbox: tuple[float, float, float, float], size: int, *, user_agent:
 
 
 class Ga5mDem(TiledDem):
-    """GA's 5 m DEM in 0.02 degree tiles, sampled in a region's projected CRS, put back where its ground is."""
+    """GA's 5 m DEM in tiles of 400 x 400 of its own cells, sampled in a region's projected CRS, put back where its
+    ground is. `fetch` is asked for a box in degrees; everything else here counts in cells."""
 
     def __init__(self, cache_dir: Path, region_epsg: int, *, fetch: Fetcher | None = None):
-        super().__init__(cache_dir, region_epsg, name="ga_dem_5m", crs=CRS, cell=RES_DEG, tile=TILE_DEG,
-                         fetch=fetch or wcs_fetch, resolution_m=5.0, attribution=ATTRIBUTION)
+        ask = fetch or wcs_fetch
+        super().__init__(cache_dir, region_epsg, name="ga_dem_5m", crs=CRS, cell=1.0, tile=float(TILE_CELLS),
+                         fetch=lambda box, size: ask(_degrees(box), size), resolution_m=5.0, attribution=ATTRIBUTION)
+        self.cache = cache_dir / "ga_dem_5m" / "own_cells"  # beside the tiles of another grid, from before 30 Dec 2026
+        self.to_src = _ToCells(self.to_src)
         self._to_lonlat = Transformer.from_crs(region_epsg, LONLAT_CRS, always_xy=True)
         self.shift = (0.0, 0.0)
 
@@ -109,6 +118,22 @@ class Ga5mDem(TiledDem):
     def sample(self, x, y) -> np.ndarray:
         east, north = self.shift
         return super().sample(np.asarray(x, dtype=float) + east, np.asarray(y, dtype=float) + north)
+
+
+class _ToCells:
+    """A region's coordinates in the service's cells: east, and north, from the corner of the first."""
+
+    def __init__(self, to_lonlat: Transformer):
+        self.to_lonlat = to_lonlat
+
+    def transform(self, x, y) -> tuple[np.ndarray, np.ndarray]:
+        lon, lat = self.to_lonlat.transform(x, y)
+        return (np.asarray(lon) - CORNER[0]) / CELL_DEG[0], (np.asarray(lat) - CORNER[1]) / CELL_DEG[1]
+
+
+def _degrees(box: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """A box in the service's cells as (west, south, east, north) in degrees."""
+    return tuple(CORNER[i % 2] + v * CELL_DEG[i % 2] for i, v in enumerate(box))
 
 
 def shift_at(lon, lat) -> tuple[float, float]:

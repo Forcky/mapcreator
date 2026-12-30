@@ -448,6 +448,12 @@ def venue(work: WorkDir) -> race.Venue | None:
     return race.Venue.from_json(work.read_json(ROUTE_STAGE, VENUE)) if path.exists() else None
 
 
+def on_public_roads(place: race.Venue) -> bool:
+    """Whether the lap is on public roads (`venues.ROAD_CIRCUITS`), whose ways the route stage has made raceways. A circuit
+    that's still to be built is listed with those, but isn't one."""
+    return place.raceway in venues.ROAD_CIRCUITS and "planned" not in place.facts
+
+
 def on_streets(work: WorkDir) -> bool:
     """Whether the route is a street circuit between walls of its own (the `street_walls` fact)."""
     place = venue(work)
@@ -487,6 +493,11 @@ def levels(route: osm_graph.Route) -> np.ndarray | None:
     if way is None or "over_itself" not in venues.load(way):
         return None
     return np.array([crossings.level(w["tags"]) for w in route.ways])[np.asarray(route.seg_way, dtype=int)]
+
+
+def planned(place) -> bool:
+    """Whether the track isn't built yet, so its road will be levelled and today's ground isn't it."""
+    return place is not None and bool((place.facts.get("planned") or {}).get("value"))
 
 
 def raised_since(place: race.Venue | None, xy: np.ndarray, keys: Sequence[str] = STRAIGHT_ON) -> np.ndarray:
