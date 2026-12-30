@@ -51,8 +51,8 @@ class Rig:
 
 GOODS = (Rig("a box trailer full of goods", "us_semi", "t83_sleeper", "dryvan", "48ft_19200kg", (-0.84, 9.39, 0.27), 0.8, 19.8, 8, 2.2, 25, 25, 0.07, 6.5),
          Rig("a container", "percheron", "xl450_4x2_fifthwheel_M", "eu_trailers", "flatbed3a_container", (-0.71, 3.83, 0.20), 0.75, 16.5, 18, 2.8, 25, 16, 0.12, 5.5),
-         Rig("a small trailer", "legran", "se_v6_towing_A", "tsfb", "unloaded", (-0.08, 6.28, 0.23), 0.25, 9.6, 40, 4.0, 28))
-FUEL = Rig("a tanker full of fuel", "us_semi", "t83_longhaul", "tanker", "petroleum_3", (-0.20, 7.16, 0.45), 0.8, 19.0, 6.5, 1.8, 25, 25, 0.06, 6.5)
+         Rig("a small trailer", "legran", "se_v6_towing_A", "tsfb", "unloaded", (0.0, 6.30, 0.14), 0.25, 9.7, 40, 4.0, 28))
+FUEL = Rig("a tanker full of fuel", "us_semi", "t83_longhaul", "tanker", "petroleum_3", (-0.20, 7.96, 0.47), 0.75, 20.0, 6.5, 1.8, 25, 25, 0.06, 6.5)
 STEEP_OVER_M = 100.0
 
 

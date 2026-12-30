@@ -2303,9 +2303,8 @@ def _speed_cameras(level: Level, roads: list[OneRoad]) -> list[dict]:
          "scale": [1, 1, 1], "collisionType": "Visible Mesh Final", "decalType": "None"} for k, (foot, ahead) in enumerate(seen.values())]
 
 
-def _petrol_stations(level: Level, scenes: list[Scene]) -> list[dict]:
+def _petrol_stations(level: Level, pumps: list[tuple[np.ndarray, np.ndarray]]) -> list[dict]:
     """Every petrol pump the track has, as one that fills a car."""
-    pumps = beamng_track.pumps(scenes)
     if not pumps:
         return []
     near = cKDTree([at[:2] for at, _ in pumps]).query_pairs(ONE_STATION_M, output_type="ndarray")
@@ -2977,7 +2976,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     junctions = [j for r in roads for j in beamng_track.junctions(r.work, r.scene, r.route) if r.holds(j.at[None])[0]]
     level.objects("traffic_lights", _traffic_lights(level, _on_the_roads([replace(j, number=k) for k, j in enumerate(junctions)], drivable)))
     level.objects("speed_cameras", _speed_cameras(level, roads))
-    level.objects("petrol_stations", _petrol_stations(level, [s for r in roads for s in (r.scene, r.far)]))
+    pumps = beamng_track.pumps([s for r in roads for s in (r.scene, r.far)])
+    level.objects("petrol_stations", _petrol_stations(level, pumps))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
     level.objects("PlayerDropPoints", [
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
@@ -3004,7 +3004,6 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     for folder, made in level.materials.items():
         level.put(f"{folder}/main.materials.json", formats.materials_json(made.values()))
 
-    pumps = beamng_track.pumps([s for r in roads for s in (r.scene, r.far)])
     runs, stages, against, chases, runaways, loads = (
         sum(f(level, r.route, r.title, [replace(way, key=way.key + r.key) for way in r.ways], pictures) for r in roads)
         for f in (_timed_runs, _rally_stages, _races, _chases, _runaways, partial(_deliveries, pumps=pumps)))

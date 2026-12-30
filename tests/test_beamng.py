@@ -2153,7 +2153,7 @@ def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
         drawer.pumps(poly, 9.0, 1)
     mesh = groups[canopies.MATERIAL].mesh("CANOPY_0", canopies.MATERIAL)
     level = beamng_level.Level("town", tmp_path / "levels" / "town")
-    made = beamng_level._petrol_stations(level, [Scene(frame, [mesh])])
+    made = beamng_level._petrol_stations(level, beamng_track.pumps([Scene(frame, [mesh])]))
     listed = json.loads((level.root / freeroam.STATIONS_FILE).read_text())["gasStations"]
     islands = [canopies.islands(p) for p in (turned, shapely.box(200, 0, 212, 7))]
     assert sorted(len(s["pumps"]) for s in listed) == sorted(map(len, islands)) and freeroam.problems(level.root, made) == []
@@ -2165,7 +2165,7 @@ def test_petrol_pumps_fill_a_car_that_stops_beside_them(tmp_path):
         assert box["scale"][0] == box["scale"][1] > 2  # and as far along it, whichever way the game turns it
     made.pop()
     assert freeroam.problems(level.root, made) != []
-    assert beamng_level._petrol_stations(level, [Scene(frame, [])]) == []
+    assert beamng_level._petrol_stations(level, beamng_track.pumps([Scene(frame, [])])) == []
 
 
 def test_the_game_parks_its_cars_in_the_empty_bays(tmp_path):
