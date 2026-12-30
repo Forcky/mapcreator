@@ -1,5 +1,6 @@
 """How a side road goes on to its opening, and the ground at one (`core/beamng/openings.py`, `pipeline.beamng_level._openings`)."""
 
+import dataclasses
 from types import SimpleNamespace
 
 import numpy as np
@@ -108,6 +109,28 @@ def test_the_ground_goes_down_less_where_a_car_comes_on_to_a_bridge(place):
     whole = beamng_level.UNDER_ROAD_M
     assert z[1:-1].min() == pytest.approx(whole * beamng_level.AT_END, abs=0.002) and z[8:-8] == pytest.approx(whole, abs=0.002)
     assert np.abs(np.diff(z[1:-1])).max() < 0.02  # in a metre
+
+
+def test_the_ground_is_level_across_a_bridge_s_end(place):
+    """Dominion Road's bridge in Auckland ended askew to its bank: at its right side the ground was 0.6 m further down than its end."""
+    level, land = place
+    x, y = (a.reshape(land.z.shape) for a in land.grid.points(slice(None)))
+    land.z[:] = np.where((x + 0.6 * y < -10) | (x > 24), 0.0, -1.2)  # to the bank's edge, which runs across at an angle
+    was = land.z.copy()
+    deck = side_bridges.Bridge(np.array([[-10.0, 0], [0, 0], [25, 0]]), np.zeros(3), 7.0, np.zeros(3), [0], [], shapely.Polygon(), np.zeros(3))
+    road = np.column_stack([np.full(5, -10.5), np.linspace(-3, 3, 5)])
+    assert land.grid.height(land.z, road).min() < -1
+    way = lambda *line: side_bridges.Way(np.array(line, float), (), 3.0, False)  # noqa: E731
+    ways, lower = [way((-60, 0), (-9, 0)), way((-10, 0), (25, 0))], way((-30, 4.5), (30, 4.5))
+    # Another road goes by beside it, further down, and stays there.
+    beamng_level._filled_at_ends(level, land, [dataclasses.replace(deck, ways=[1], onto=[0])], [*ways, lower])
+    beside = np.abs(y - 4.5) < 1.6
+    assert np.array_equal(land.z[beside], was[beside]) and (land.z > was + 0.5).any()
+    land.z[:] = was
+    assert beamng_level._filled_at_ends(level, land, [deck], ways) == (land.z > was + 0.005).sum() > 4
+    assert land.grid.height(land.z, road).min() > -0.1
+    far = np.abs(x + 11) > 3.5
+    assert np.array_equal(land.z[far & (x < 20)], was[far & (x < 20)]) and np.array_equal(land.z[np.abs(y) > 5.5], was[np.abs(y) > 5.5])
 
 
 def test_the_ground_is_under_an_opening_and_the_road_s_places_are_on_it(place):

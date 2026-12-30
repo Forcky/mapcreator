@@ -196,6 +196,8 @@ CLIMBS_M = 0.4  # a car on a bridge gets over the edge of the next one's deck th
 IN_THE_WAY_M, ACROSS_M = 0.8, 12.0  # a barrier this near the middle of a side road stands across it, and is in its lanes for as long as this before and after
 INTO_LANES_M = 0.5  # and one that comes this far into them from the side takes the paint off whoever's in that lane
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
+AT_ENDS_M, FILLED_M = 3.0, 1.5  # the ground is level across this near a side road's bridge's end, if that takes no more than so much on top of it
+BESIDE_ENDS_M = 15.0  # half as wide as any other road beside it is
 ON_DECK_M = 0.2  # a side road whose deck is this far over the ground is on the deck
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
 MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
@@ -1004,6 +1006,40 @@ def _raised(level: Level, land: Land, higher: np.ndarray, scenes: Iterable[Scene
         _moved(level, land, row, column, land.z[row, column] + higher[row, column])
 
 
+def _filled_at_ends(level: Level, land: Land, decks: Iterable[side_bridges.Bridge], ways: Sequence[side_bridges.Way]) -> int:
+    """The terrain level across the ends of the `decks`, as the road there: how many of its posts had to go up. A bank's edge isn't square
+    to the road, so at one side of a bridge's end there was a hole up to 0.6 m deep between it and the ground. Not on another of the
+    `ways`, which goes by further down."""
+    grid, up = land.grid, land.z.copy()
+    lines = [shapely.LineString(w.line) for w in ways]
+    tree = shapely.STRtree(lines)
+    for b in decks:
+        for end, by in ((0, 1), (-1, -2)):
+            out = (b.line[end] - b.line[by]) / max(np.hypot(*(b.line[end] - b.line[by])), 1e-9)
+            half = b.width / 2 + side_bridges.BESIDE_M
+            (left, low), (right, high) = (np.round((b.line[end] - (grid.x0, grid.y0) + s * (half + AT_ENDS_M)) / grid.cell).astype(int).clip(0, grid.size - 1) for s in (-1, 1))
+            row, column = (a.ravel() for a in np.mgrid[low:high + 1, left:right + 1])
+            from_end = np.column_stack([column, row]) * grid.cell + (grid.x0, grid.y0) - b.line[end]
+            on, off = from_end @ out, np.abs(from_end @ (-out[1], out[0]))
+            # As flat across as the deck at its end, and from there on as much lower at its sides as the ground under a road may be.
+            level_with = np.where(on > 0, grid.height(land.z, b.line[end] + np.maximum(on, 0)[:, None] * out), b.top[end])
+            level_with = level_with - beds.CAMBER * off * np.clip(on / AT_ENDS_M, 0, 1)
+            here = (-FILLED_M <= on) & (on <= AT_ENDS_M) & (off <= half) & (level_with - land.z[row, column] < FILLED_M)
+            row, column, level_with = row[here], column[here], level_with[here]
+            place = shapely.Point(b.line[end])
+            others = [w for w in tree.query(place, "dwithin", half + AT_ENDS_M + BESIDE_ENDS_M)
+                      if w not in b.ways and w not in b.onto and lines[w].distance(place) > beds.JOINED_M]
+            posts = shapely.points(np.column_stack([column, row]) * grid.cell + (grid.x0, grid.y0))
+            off_them = np.all([shapely.distance(lines[w], posts) > ways[w].width / 2 + grid.cell for w in others] or [np.ones(len(row), bool)], axis=0)
+            row, column = row[off_them], column[off_them]
+            up[row, column] = np.maximum(up[row, column], level_with[off_them])
+    row, column = np.nonzero(up > land.z + 0.01)
+    if len(row):
+        _moved(level, land, row, column, up[row, column])
+        land.top[row, column] = np.maximum(land.top[row, column], land.z[row, column])
+    return len(row)
+
+
 def _dug_out(level: Level, land: Land, meshes: Iterable[Mesh], where: shapely.Geometry | None = None, ends: shapely.Geometry | None = None) -> int:
     """The terrain out of the way of the `meshes` of side road that lie on it or in it, `where` they do: how many of its posts had
     to go down. Not one that's as much higher as a bridge would be. By their `ends`, where a car comes on to them, it goes down less."""
@@ -1627,15 +1663,28 @@ def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: 
     """The `floor` under a road with these `nodes`, which tells how high it is at points, with those of the `decks` that begin on that
     road before its own end. Beside one the ground can be metres further down."""
     line = shapely.LineString(nodes[:, :2])
-    mine = [b for b in decks if shapely.distance(line, shapely.LineString(b.line)) < 1 and
-            (np.abs(b.height(nodes[:, :2]) - nodes[:, 2]) < side_bridges.MEETS_M).sum() > 1]
+    near = [b for b in decks if shapely.distance(line, shapely.LineString(b.line)) < 1]
+    # By points a metre apart, as a deck that goes on over a road by a few metres has only the last of its nodes on it.
+    s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+    on = np.unique(np.concatenate([s, np.arange(0, s[-1], 1.0)])) if near else s
+    on = np.column_stack([np.interp(on, s, nodes[:, k]) for k in range(3)])
+    mine = [b for b in near if (np.abs(b.height(on) - on[:, 2]) < side_bridges.MEETS_M).any()]
     if not mine:
         return floor
 
+    def deck(b: side_bridges.Bridge, xy: np.ndarray, off_m: float) -> np.ndarray:
+        """How high it is, NaN beside it and past its ends."""
+        whole = shapely.LineString(b.line)
+        along = shapely.line_locate_point(whole, shapely.points(xy[:, :2]))
+        return np.where((along > 0) & (along < whole.length), b.height(xy, off_m), np.nan)
+
     def at(xy: np.ndarray) -> np.ndarray:
-        z = floor(xy)
+        z, to = floor(xy), shapely.line_locate_point(line, shapely.points(xy[:, :2]))
+        own, middle = np.interp(to, s, nodes[:, 2]), shapely.get_coordinates(shapely.line_interpolate_point(line, to))
+        # A ramp ends on the route's own bridge, high over the ground: it's as high as itself there.
+        z = np.where((own - floor(middle) > beds.DECK_M) & np.all([np.isnan(deck(b, middle, 1.0)) for b in mine], axis=0), own, z)
         for b in mine:
-            up = b.height(xy, b.width / 2 + side_bridges.BESIDE_M)
+            up = deck(b, xy, b.width / 2 + side_bridges.BESIDE_M)
             z = np.where(np.isfinite(up), up, z)
         return z
     return at
@@ -2128,9 +2177,16 @@ class Mapped:
             apart = shapely.difference(apart, shapely.buffer(shapely.LineString(r.route.xy).simplify(0.1), half + TRACK_OFF_M))
             meets = shapely.difference(meets, r.route.lanes(r.route.xy[0], np.inf, TRACK_OFF_M))
         shapely.prepare([apart, meets])
+        # Nor has a road a bed where a bridge goes on over it, down the bank: levelled, that was a road 20 % steep, and no bank to end the bridge at.
+        under: dict[int, list] = defaultdict(list)
+        for b in found:
+            for i in b.onto:
+                under[i].append(shapely.buffer(shapely.LineString(b.line), 1.0, cap_style="flat"))
         lines = []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
             line, region = shapely.LineString(whole.line), apart if self.of_route.isdisjoint(whole.nodes) else meets
+            if i in under:
+                line = shapely.difference(line, shapely.union_all(under[i]))
             if (i in down or way["tags"].get("bridge", "no") == "no") and region.intersects(line):
                 parts = [line] if region.contains(line) else shapely.get_parts(shapely.intersection(line, region))
                 lines += [(shapely.get_coordinates(part), whole.width) for part in parts if part.geom_type == "LineString"]
@@ -3235,6 +3291,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                 _raised(level, land, higher.of(grid), [scene, far])
             dug = _dug_out(level, land, opened.meshes, away)
             drivable = _over_openings(drivable, opened, away, higher.up if higher is not None else lambda xy: np.zeros(len(xy)))
+        if filled := _filled_at_ends(level, land, mapped.decks, mapped.ways):
+            log.info("ground beside the ends of side roads' bridges: %d places filled", filled)
         dug += _dug_out(level, land, [m for m in bridges.meshes if m.name.startswith(f"SIDE_BRIDGE_{SIDE_BRIDGE.upper()}")],
                         ends=side_bridges.across_ends(mapped.decks))
         if dug:

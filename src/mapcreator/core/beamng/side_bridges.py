@@ -495,8 +495,8 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             on_t = np.append(t, t[-1] + np.arange(0.5, BANK_M + 0.1, 0.5))
             z = height(np.column_stack([np.interp(on_t, s, path[:, k]) for k in (0, 1)]))
             level = np.flatnonzero(z[len(on_t) - len(t):] - z[:len(t)] < most * BANK_M)
-            if ways[on].even:  # past the last of the bank
-                level = level[level > np.max(np.setdiff1d(np.arange(len(t)), level), initial=-1)]
+            # Past the last of the bank: the map's bridge can end short of it, on the level by the road below.
+            level = level[level > np.max(np.setdiff1d(np.arange(len(t)), level), initial=-1)]
             slope = (z[level[0]] - height(line[[-1 - end]])[0]) / max(_along(line)[-1], 1.0) if len(level) else 0.0
             to = _past_the_lip(z, t, level[0], slope) if len(level) else t[int(z[:len(t)].argmax())]
             past[len(chains) - 1, end] = on, path, float(to)
