@@ -19,6 +19,11 @@ FACTS = {
     # our guess.
     "start_line": {"line": [[138.6474312, -35.52469], [138.6474478, -35.524761]],
                    "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
+    # From 200 km/h down to two bends of about 45 m radius on a road 8 m wide, where two cars side by side don't fit: 5 of
+    # 10 such cars left it about 11,300 m round, and none of 10 at this pace, which costs a car alone 0.6 to 0.9 s (in game,
+    # 31 Dec 2026).
+    "ai_paces": [{"line": [[138.6341887, -35.5220355], [138.6346568, -35.5191743]], "pace": 0.85,
+                  "source": "our own races against the game's AI", "licence": "none needed: our own", "estimated": True}],
 }
 
 # Plain junctions, as they were, in place of today's roundabouts.
