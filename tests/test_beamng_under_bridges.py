@@ -49,6 +49,13 @@ def test_a_barrier_is_open_where_a_link_goes_through_it():
     assert away.contains(shapely.box(-2.5, -0.4, 2.5, 0.4)) and away.area < 6 * 3 and not away.intersects(shapely.box(30, -50, 50, 50))
     flat = beamng_level._across([link], [_parapet("RAIL_001", (-4, -20), (4, 20))], no)  # it's in both lanes for longer
     assert flat.contains(shapely.box(-1.9, -9, 1.9, 9)) and flat.area < 6 * 30
+    # The end of one that comes 1 m into the lane of the road beside it, as at Upper Queen Street: 4 cars scraped along it. And two places.
+    wide = _road("road_3_0", 0, "x_unseen", 7.0)
+    into, clear = _parapet("BRIDGE_3", (3.7, -30), (3.7, -5), (2.4, 5)), _parapet("BRIDGE_4", (3.3, 20), (3.3, 40))
+    side = beamng_level._across([wide], [into, clear], no)
+    assert side.contains(shapely.box(2.3, 0, 3.4, 5)) and not side.intersects(shapely.box(-9, 18, 9, 45)) and not side.intersects(shapely.box(-9, -45, 9, -20))
+    two = beamng_level._across([link], [_parapet("RAIL_1", (-9, -40), (9, -40)), _parapet("RAIL_2", (-9, 40), (9, 40))], no)
+    assert len(shapely.get_parts(two)) == 2 and two.area < 2 * 6 * 3
     for road, some, through in (([link], [_parapet("BRIDGE_3", (-30, 0), (30, 0), foot=3, top=4)], no), ([link], [across], shapely.box(-31, -1, 31, 1)),
                                 ([link | {"drivability": -1.0}], [across], no), ([_road("route_1", 0)], [across], no), ([link], [], no), ([], [across], no)):
         assert beamng_level._across(road, some, through).is_empty

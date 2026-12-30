@@ -189,6 +189,7 @@ MOST_KM = 3000.0  # of side roads: a long road through a city has several times 
 LEAVES_M, BARRIER_OFF_M = 60.0, 0.5  # so far from where a side road's bridge leaves it, the route's lanes stay clear of its barriers, by this much
 CLIMBS_M = 0.4  # a car on a bridge gets over the edge of the next one's deck that's this much higher
 IN_THE_WAY_M, ACROSS_M = 0.8, 12.0  # a barrier this near the middle of a side road stands across it, and is in its lanes for as long as this before and after
+INTO_LANES_M = 0.5  # and one that comes this far into them from the side takes the paint off whoever's in that lane
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
 MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
@@ -1617,20 +1618,36 @@ def _walled(roads: list[dict], walls: Walls, car_m: float = BONNET_M) -> dict[st
 
 def _across(roads: list[dict], meshes: Iterable[Mesh], through: shapely.Geometry) -> shapely.Geometry:
     """In plan, the lanes of the side `roads` that the traffic has, where one of the track's barriers, the `meshes`, stands across the
-    middle of them: at a link between the two halves of a road, which leaves the route's bridge at its side, or a street beside the
-    route's start. The ordinary track has nobody drive there. What of them is `through` a way has been cut open for a ramp."""
+    middle of them or comes into them from the side: at a link between the two halves of a road, which leaves the route's bridge at its side,
+    or a street beside the route's start. The ordinary track has nobody drive there. What of them is `through` a way has been cut open for a
+    ramp."""
     tri = np.concatenate([np.zeros((0, 3, 3)), _corners(meshes)])
     barriers, out = Walls(tri[~shapely.contains_xy(through, *tri[:, :, :2].mean(axis=1).T)]), []
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0:
             nodes = np.array(o["nodes"])
-            if not len(across := barriers.on(nodes, IN_THE_WAY_M)):
-                continue
             line, half = shapely.LineString(nodes[:, :2]), float(nodes[:, 3].max()) / 2 + side_bridges.OFF_LANES_M
-            middle, near = (shapely.line_locate_point(line, shapely.points(barriers.ends[some])) for some in (across, barriers.on(nodes, half)))
-            near = near[(near > middle.min() - ACROSS_M) & (near < middle.max() + ACROSS_M)]  # one at a flat angle is in its lanes for longer
-            out.append(shapely.buffer(shapely.ops.substring(line, max(near.min() - 0.5, 0), near.max() + 0.5), half, cap_style="flat"))
+            if not len(near := barriers.on(nodes, half)):
+                continue
+            at = np.sort(shapely.line_locate_point(line, shapely.points(barriers.ends[near])), axis=1)
+            s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+            lanes = np.interp(at.mean(axis=1), s, nodes[:, 3]) / 2 - INTO_LANES_M
+            inside = shapely.distance(line, barriers.edges[near]) < np.maximum(lanes, IN_THE_WAY_M)
+            for a, b in _joined_up(at[inside] + (-ACROSS_M, ACROSS_M)):  # one at a flat angle is in its lanes for longer
+                mine = at[(at[:, 1] > a) & (at[:, 0] < b)]
+                out.append(shapely.buffer(shapely.ops.substring(line, max(mine.min() - 0.5, 0), mine.max() + 0.5), half, cap_style="flat"))
     return shapely.union_all(out)
+
+
+def _joined_up(spans: np.ndarray) -> list[tuple[float, float]]:
+    """The stretches from here to there, each two that overlap as one."""
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(map(tuple, spans.tolist())):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
 
 
 def _into_a_bridge(roads: list[dict], meshes: Iterable[Mesh], lanes: dict[str, np.ndarray]) -> dict[str, None]:
@@ -3061,7 +3078,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             """What's left of something where a side road has an opening through it."""
             if away is not None and m.name.startswith(STANDS) and not ROUTE_BRIDGE.match(m.name):
                 return openings.standing_clear(part, away)
-            for way, theirs in ((mapped.through, ROUTE_BRIDGE.match(m.name) or _laid(m) and not _driven(m)), (across, BARRIERS.match(m.name))):
+            for way, theirs in ((mapped.through, ROUTE_BRIDGE.match(m.name) or _laid(m) and not _driven(m)), (across, BARRIERS.match(m.name)),
+                                (off_side, _laid(m) and not _driven(m))):
                 if theirs and part is not None and not way.is_empty:
                     part = openings.standing_clear(part, way) if m.name.startswith(STANDS) else ground.parted(part, way, openings.FINE_M)[0]
             cut = part is not None and away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
@@ -3071,6 +3089,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         shapely.prepare(across := _across(drivable, [m for m in scene.meshes if m.renderable and BARRIERS.match(m.name)], mapped.through))
         if not across.is_empty:
             log.info("barriers open for side roads: %d", len(shapely.get_parts(across)))
+        # The route's kerb lay on across the deck of a link that leaves its bridge there.
+        shapely.prepare(off_side := shapely.intersection(across, shapely.union_all([
+            shapely.buffer(shapely.LineString(b.line), b.width / 2 + side_bridges.BESIDE_M, cap_style="flat") for b in mapped.decks])))
         low = _under_bridges(drivable, [*scene.meshes, *far.meshes, *bridges.meshes], mapped.through)
         for walled, what in ((_walled(drivable, walls), "a house"), (low, "a low bridge or its side"),
                              (_into_a_bridge(drivable, bridges.meshes, mapped.lanes), "the next bridge")):

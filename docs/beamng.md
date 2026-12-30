@@ -495,12 +495,13 @@ how the game's own levels do it.
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
     bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
-  - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the route's
-    start, and cars hit those †. Both are open there now (`_across`). A side road's bridge that runs into the edge of the next one, half
-    a metre higher, is off the traffic's map (`_into_a_bridge`).
-  - One that goes on over the map's edge is a deck as far as the map goes, level from what's known of it (`cut_off`). A barrier stands
-    across its end there. It lay on the ground there: Auckland's motorway fell 3 m off the bank before the Newmarket Viaduct, 90 m from
-    the edge, and all that lead to it was off the traffic's map.
+  - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the
+    route's start, and cars hit those †. Both are open there now (`_across`). So is one that comes half a metre or more into such a road's
+    lanes from the side, where four cars scraped along it, and the route's kerb is cut away on a link's deck. A side road's bridge that
+    runs into the edge of the next one, half a metre higher, is off the traffic's map (`_into_a_bridge`).
+  - One that goes on over the map's edge is a deck as far as the map goes, level from what's known of it (`cut_off`). Its deck goes on 5 m
+    past the road's end there, with a barrier across it, as there's a drop under it. It lay on the ground there: Auckland's motorway fell
+    3 m off the bank before the Newmarket Viaduct, 90 m from the edge, and all that lead to it was off the traffic's map.
   - A motorway's bridge begins at the top of its bank, up to 50 m before the map has it. The height data takes the bridge off and draws
     the bank out: there it was no steeper than a street can be, and the deck began 5 m too low.
   - Two that go on over the same road, towards each other, meet where no more than 15 m of it is left. The ground between was off both
@@ -511,10 +512,11 @@ how the game's own levels do it.
   - A footbridge that clears the route by the usual height can hang a metre over a higher deck beside it, where three cars were
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
     as the room there, or left out under 2.2 m.
-  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
-    Wherever else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the
-    other for a while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In
-    that map 700 m of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now.
+  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge. Wherever
+    else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the other for a
+    while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In that map 700 m
+    of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now. One stands over a steep bank as well, 2 m down 3 m
+    further out: a car had only 0.8 m to fall at first, and then all of it (Newton Road).
   - A deck that a wider road goes on to starts as wide as that road, and narrows over 12 m for each metre (`side_bridges.tapers`). Where
     three lanes part into a deck of two and a ramp of one, all three meet at one point on the map, so the barrier of the two stood in the third's
     way: 2 cars of 8 were wrecked on it †. No barrier stands in another road's lanes at its own height.

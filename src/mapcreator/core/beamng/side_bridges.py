@@ -46,6 +46,8 @@ LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
 PAST_EDGE_M, LEDGE_M, OVER_BARRIER_M, DROP_M = 0.5, 0.5, 1.5, 1.0  # beside a deck's edge, what's level with it, what a barrier would stand up into, and a fall
+ON_M = 5.0  # a deck that the map's edge cuts off goes on this far past the end of its road, with room for a car to stop
+BANK_OUT_M, BANK_DOWN_M = 3.0, 2.0  # and so is a bank that's this far down, this much further out
 TAPER, STRAIGHT_ON = 12.0, 0.87  # metres along for each metre a deck narrows by, from a wider road that goes on to it: within 30 degrees of its line
 PARTED_M, PARTED_BY_M, UNDER_TAPER_M = 15.0, 0.1, 0.004  # where two that part are compared, and by how much
 BETWEEN_M = 15.0  # two decks with no more of a road on the ground between them than this meet
@@ -651,9 +653,10 @@ def falls(b: Bridge, side: float, asphalt: Asphalt, ground: Callable[[np.ndarray
     part at a flat angle, or pass at different heights, had none for 10 m and more where there's nothing beside them. `more`: how much
     wider than its road it is on that side."""
     wide = _wide(b.width)
-    edge, out = (decks.offset(b.line, side * (off + more[:, None]))
-                 for off in ((wide - decks.style.PARAPET_W) / 2, wide / 2 + PAST_EDGE_M))
-    return ~asphalt.at(edge, b.top, -LEDGE_M, OVER_BARRIER_M) & ~asphalt.at(out, b.top, -LEDGE_M, LEDGE_M) & (b.top - ground(out) > DROP_M)
+    edge, out, further = (decks.offset(b.line, side * (off + more[:, None]))
+                          for off in ((wide - decks.style.PARAPET_W) / 2, wide / 2 + PAST_EDGE_M, wide / 2 + PAST_EDGE_M + BANK_OUT_M))
+    down = (b.top - ground(out) > DROP_M) | (b.top - ground(further) > BANK_DOWN_M) & ~asphalt.at(further, b.top, -LEDGE_M, LEDGE_M)
+    return ~asphalt.at(edge, b.top, -LEDGE_M, OVER_BARRIER_M) & ~asphalt.at(out, b.top, -LEDGE_M, LEDGE_M) & down
 
 
 def _runs(on: np.ndarray) -> list[tuple[int, int]]:
@@ -662,12 +665,26 @@ def _runs(on: np.ndarray) -> list[tuple[int, int]]:
     return [(k, end) for k, end in np.flatnonzero(on[1:] != on[:-1]).reshape(-1, 2).tolist() if end - k > 1]
 
 
+def _gone_on(b: Bridge, more: np.ndarray) -> tuple[Bridge, np.ndarray, list[int]]:
+    """A bridge a little further on past each end where the map's edge cuts it off in the air, and which ends those are."""
+    shut = [end for end in (0, -1) if b.gap[end] >= LEAST_GAP_M and any(math.dist(b.line[end], p) < 0.1 for p in b.last)]
+    for end in shut:
+        at, by = (0, 1) if end == 0 else (len(b.line), -2)
+        out = b.line[end] - b.line[by]
+        b = replace(b, line=np.insert(b.line, at, b.line[end] + ON_M * out / math.hypot(*out), axis=0),
+                    **{k: np.insert(getattr(b, k), at, getattr(b, k)[end]) for k in ("top", "gap", "floor")})
+        more = np.insert(more, at, more[end], axis=0)
+    return b, more, shut
+
+
 def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], np.ndarray]] | None = None,
            more: np.ndarray | None = None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
     """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads and lower bridges, in plan. A barrier stands
     off the roads that it meets, out of any other's lanes at its height, and wherever else a car would fall off that side: `around` is
     every road there is and the ground. So does one across its end, where the map's edge cuts it off in the air. `more`: how much wider
     it is than its road (`tapers`)."""
+    more = np.zeros((len(b.line), 2)) if more is None else more
+    b, more, shut = _gone_on(b, more)
     wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
     over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
@@ -675,7 +692,7 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
     seal = [replace(box, tri=box.tri[box.nrm[box.tri[:, 0], 2] > 0.9])]
     low = b.top - UNDER_M
     concrete, steel = [decks.deck(b.line, low, wide, DEPTH_M)], []
-    for side, by in zip((1.0, -1.0), np.zeros((2, len(b.line))) if more is None else more.T):
+    for side, by in zip((1.0, -1.0), more.T):
         line = decks.offset(b.line, side * by[:, None])
         edge = decks.offset(b.line, side * ((wide - decks.style.PARAPET_W) / 2 + by[:, None]))
         free = ~shapely.intersects(b.open_to, shapely.points(edge))
@@ -692,12 +709,11 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
             concrete.append(decks.sweep(line[k:end], low[k:end] - UNDER_TAPER_M, ((out - across, -DEPTH_M), (out, -DEPTH_M), (out, 0.0), (out - across, 0.0))))
     n = max(int(b.s[-1] / PIER_EVERY_M), 1)
     t, _ = decks.frames(b.line)
-    for end, way in ((0, -1.0), (-1, 1.0)):
-        if b.gap[end] >= LEAST_GAP_M and any(math.dist(b.line[end], p) < 0.1 for p in b.last):
-            left = way * np.array([-t[end, 1], t[end, 0]])
-            by = (wide / 2 + (np.zeros(2) if more is None else more[end]))[::int(way)]
-            some, rail = decks.barrier(b.line[end] + np.outer([by[0], -by[1]], left), np.repeat(low[end], 2), 0.0, (1.0,))
-            concrete, steel = concrete + some, steel + rail
+    for end in shut:
+        way = -1 if end == 0 else 1  # its left as one goes out
+        by = (wide / 2 + more[end])[::way] * (1, -1)
+        some, rail = decks.barrier(b.line[end] + np.outer(by, way * np.array([-t[end, 1], t[end, 0]])), np.repeat(low[end], 2), 0.0, (1.0,))
+        concrete, steel = concrete + some, steel + rail
     for at in np.arange(1, n) * b.s[-1] / n:
         k = int(np.abs(b.s - at).argmin())
         for side in (-0.25, 0.25):

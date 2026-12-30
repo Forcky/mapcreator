@@ -59,6 +59,15 @@ def test_a_deck_s_edge_that_is_no_higher_than_the_ground_stays_as_open_as_it_was
     assert (np.abs(_rails([b])[0][:, 0] - 40) < 2.5).any() and not (np.abs(_rails([b], ground=9.5)[0][:, 0] - 40) < 2.5).any()
 
 
+def test_a_deck_s_edge_over_a_steep_bank_has_a_barrier():
+    """Where Newton Road in Auckland leaves its bridge there's 0.8 m to the ground, and then a bank down to the motorway."""
+    b = _deck((0, 0), (60, 0), 6.0, [([(40, -20), (40, 20)], 6.0)])
+    asphalt = side_bridges.Asphalt([side_bridges.tapered(b, np.zeros((61, 2)))])
+    for down, has in ((0.5, True), (0.1, False)):
+        rail = np.concatenate([p.pos for p in side_bridges.pieces(b, None, (asphalt, lambda xy: 9.2 - down * np.maximum(np.abs(xy[:, 1]) - 3.75, 0)))[2]])  # noqa: B023
+        assert (np.abs(rail[:, 0] - 40) < 2.5).any() == has
+
+
 def test_a_deck_narrows_from_the_width_of_the_road_that_goes_on_to_it():
     """At Coronation Drive in Brisbane three lanes part into a deck of two and a ramp of one. The deck's barrier started in the third lane."""
     road, deck, ramp = ([(-100, 0), (0, 0)], 10.5), ([(0, 0), (120, 8)], 7.0), ([(0, 0), (120, -10)], 4.0)
