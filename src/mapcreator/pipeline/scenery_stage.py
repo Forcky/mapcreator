@@ -54,7 +54,7 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mapped_trees as mapped_core
-from mapcreator.core import parked_cars, police_car
+from mapcreator.core import over_streets, parked_cars, police_car
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import railways, roof_panels
 from mapcreator.core import streets as streets_core
@@ -163,6 +163,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
             streets += [g for kind in mesh_stage.beside_paths(
                 region, settings, c, sec, section_stage.house_drives(work)).values() for g in kind]
+            if through := over_streets.mark(records, mesh_stage.mapped_streets(region, settings, bbox)):
+                log.info("buildings with a street through them: %d", through)
         if race_track.on_streets(work):
             records = buildings_core.cut_back(records, building_clear)
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
@@ -181,7 +183,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     keep_buildings = None
     if (mouths or rings or crossing or ramps) and footprints:
         side_roads = side_roads_zone(scenery.BUILDING_CLEAR_M)
-        keep_buildings = ~shapely.intersects(side_roads, footprints)
+        keep_buildings = ~shapely.intersects(side_roads, over_streets.on_the_ground(records))
         cleared["buildings"] = int((~keep_buildings).sum())
 
     # A race track's own buildings, pit lane and traps (`core.race`), which the mesh stage has built by now

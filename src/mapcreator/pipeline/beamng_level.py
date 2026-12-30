@@ -1809,7 +1809,7 @@ class Mapped:
         for way in data["elements"]:
             tags = way.get("tags", {})
             nodes = tuple(n for n in way.get("nodes", ()) if n in at)
-            if way["type"] != "way" or len(nodes) < 2 or tags.get("tunnel", "no") != "no" or tags.get("highway", "").removesuffix("_link") not in SIDE_ROADS:
+            if way["type"] != "way" or len(nodes) < 2 or tags.get("tunnel", "no") not in ("no", "building_passage") or tags.get("highway", "").removesuffix("_link") not in SIDE_ROADS:
                 continue
             line = np.column_stack(to_xy.transform(*np.array([at[n] for n in nodes]).T)) - (frame.e0, frame.n0)
             if tags.get("oneway") == "-1":  # against the way it's drawn

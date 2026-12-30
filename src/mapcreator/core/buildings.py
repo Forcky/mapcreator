@@ -45,7 +45,7 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
-from mapcreator.core import canopies, garage_doors, houses, roof_panels
+from mapcreator.core import canopies, garage_doors, houses, over_streets, roof_panels
 from mapcreator.core.in_parts import in_parts
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
@@ -107,6 +107,11 @@ class Building:
     fuel: bool = False  # a petrol station's canopy (`canopies.mark_fuel`)
     source: str = ""  # where the outline or its heights came from, if not the region's one source (`buildings_credits`)
     homes: int = 1  # how many houses side by side it is (`houses.rows`)
+    # How far off the ground it starts, from the source: a footbridge between two offices. And which of its ground is open,
+    # where a street goes through it (`over_streets.mark`).
+    over_m: float | None = None
+    over: shapely.Geometry | None = None
+    room_m: float = over_streets.ROOM_M  # how high the way through is
 
 
 class Footprints(list):
@@ -156,6 +161,11 @@ def _take_osm(b: Building, tags: dict) -> None:
         b.height, b.osm = height, True
     if roof is not None:
         b.roof, b.osm = roof, True
+    lowest = _number(tags.get("min_height")) if "ft" not in str(tags.get("min_height", "")) else None
+    if lowest is None and (level := _number(tags.get("building:min_level"))):
+        lowest = level * STOREY_M["commercial"]
+    if lowest is not None and OVER_LEAST_M <= lowest <= 60.0 and lowest < (b.height or np.inf):
+        b.over_m, b.osm = lowest, True
 
 
 def join_osm(buildings: list[Building], osm: list[tuple[shapely.Polygon, dict]]) -> int:
@@ -202,7 +212,7 @@ CUT_LEAST_M2 = 30.0
 
 def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely.Geometry,
            reach: float) -> list[Building]:
-    """The buildings to draw: within `reach` of the centreline, clear of the road, of a plausible size. Each takes
+    """The buildings to draw: within `reach` of the centreline, clear of the road or over it, of a plausible size. Each takes
     its block's `coverage`, counted over every footprint given (those beyond the reach too)."""
     line = shapely.LineString(centre_xy)
     shapely.prepare([line, road_clear])
@@ -210,12 +220,13 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
     area = shapely.area(everything)
     own = np.flatnonzero((area >= MIN_AREA_M2) & (area <= MAX_AREA_M2))
     own = own[shapely.dwithin(line, everything[own], reach)]
-    own = own[~shapely.intersects(road_clear, everything[own])]
+    own = own[~shapely.intersects(road_clear, over_streets.on_the_ground([buildings[k] for k in own.tolist()]))]
     simple = shapely.orient_polygons(shapely.simplify(everything[own], SIMPLIFY_M), exterior_cw=False)
     ok = ~shapely.is_empty(simple) & (shapely.get_type_id(simple) == shapely.GeometryType.POLYGON)
     own, simple = own[ok], simple[ok]
     coverage = _coverage(everything, area, own, shapely.centroid(simple))
-    return [replace(buildings[k], poly=p, coverage=c) for k, p, c in zip(own.tolist(), simple, coverage.tolist())]
+    return [replace(b := buildings[k], poly=p, coverage=c, over=b.over and over_streets.within(b.over, b.poly, p))
+            for k, p, c in zip(own.tolist(), simple, coverage.tolist())]
 
 
 def cut_back(buildings: list[Building], road_clear: shapely.Geometry) -> list[Building]:
@@ -551,6 +562,7 @@ DRAWS = 6
 MEASURED_FLAT = np.radians(5.0)  # a measured roof this flat is drawn flat
 MEASURED_PITCH = (np.radians(6.0), np.radians(35.0))  # past these the top is a tree or a chimney, or the eaves a blur
 MIN_WALL_M = 2.2
+OVER_LEAST_M = 2.4  # nothing hangs lower over the ground than this
 MAX_STOREY_M = 3.3  # a house's storey; more wall than its storeys take is the stumps under it
 MAX_RAISED_M = 2.6
 
@@ -729,7 +741,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     collider = _Builder()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
               "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {},
-              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0, "garage_doors": 0,
+              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0, "garage_doors": 0, "over_streets": 0,
               "solar_houses": 0, "solar_arrays": 0}
 
     def ac(e, n, h):
@@ -767,7 +779,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
         cell = (int(np.floor((e - frame.e0) / CHUNK_M)), int(np.floor((n - frame.n0) / CHUNK_M)))
 
         def group(kind: str, material: str) -> _Builder:
-            key = (kind, ("roof_" if kind == "roof" else "wall_" if kind == "wall" else "") + material, cell)
+            key = (kind, ("roof_" if kind == "roof" else "wall_" if kind in ("wall", "over") else "") + material, cell)
             if key not in groups:
                 groups[key] = _Builder()
             return groups[key]
@@ -802,11 +814,17 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             if np.isfinite(middle):
                 fit_eave(p, b, b.eave - (floor - middle))
         counts["max_storeys"] = max(counts["max_storeys"], p.storeys)
-        eave = floor + p.eave_m
-        counts["garage_doors"] += _walls(ring, base, floor + p.raised, eave, p, group, ac, ac_dir, along, shown,
+        eave, down, beside = floor + p.eave_m, list(_edges(ring)), []
+        if b.over is not None:
+            (down, up), beside = over_streets.parted(ring, b.over), over_streets.sides(b.poly, b.over)
+            under = _underside(b, heights)
+            eave = max(eave, under + STOREY_M["unknown"])
+            _over_street(b, up, beside, base, under, eave, p, group, ac, ac_dir)
+            counts["over_streets"] += 1
+        counts["garage_doors"] += _walls(down, base, floor + p.raised, eave, p, group, ac, ac_dir, along, shown,
                                          (doors or {}).get(k))
         if near is None or near[k]:
-            _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
+            _collider(down + beside, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
         roof, slopes = group("roof", p.roof_material), None
         if p.roof == "flat":
             _flat_or_none(roof, b.poly, eave, ac, counts)
@@ -838,7 +856,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     out = []
     if collider.count:
         out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False, last=True))  # solid: cars stop at buildings
-    names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT", "canopy": "BUILDING_OPEN",
+    names = {"wall": "BUILDING_WALL", "over": "BUILDING_OVER", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT", "canopy": "BUILDING_OPEN",
              "light": "BUILDING_LIGHT", "solar": "BUILDING_SOLAR"}
     for (kind, material, cell), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
         if g.count:
@@ -959,14 +977,14 @@ def _ground_along(e0, n0, e1, n1, along, shown) -> tuple[np.ndarray, np.ndarray]
     return t[on], shown[on]
 
 
-def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown, doors: dict | None = None) -> int:
-    """Outward-facing walls (the exterior ring is counter-clockwise): the part below the floor, the street storey, then
+def _walls(walls: list, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown, doors: dict | None = None) -> int:
+    """Outward-facing `walls` (`_edges`; the exterior ring is counter-clockwise): the part below the floor, the street storey, then
     the upper storeys one texture row each. Below the floor are as many storeys as the slope leaves room for (`_below`,
     from the ground as shown at the points `along` the walls), then the base: plain brick, or a shop's or an
     office's low one, and a shed's or a factory's, the texture's plinth band. `doors`: the garage doors, by the corner their
     wall starts at. Returns how many of them it drew."""
     street, drawn = floor + p.ground_m, 0
-    for e0, n0, e1, n1, length in _edges(ring):
+    for e0, n0, e1, n1, length in walls:
         out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
         runs = [(e0, n0, e1, n1, length)]
         door = doors.get((float(e0), float(n0))) if doors and p.street_wall in HOUSE_LOOKS + SHED_WALLS else None
@@ -986,6 +1004,30 @@ def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown, do
             group("wall", upper).quad(ac(e0, n0, street), ac(e1, n1, street), ac(e1, n1, eave), ac(e0, n0, eave), out_n,
                                       [(0.0, rows), (wide, rows), (wide, 0.0), (0.0, 0.0)])
     return drawn
+
+
+def _underside(b: Building, heights) -> float:
+    """How high the underside of a building over a street is: with room for a truck over the highest ground there, or as the map has it."""
+    at = shapely.get_coordinates(shapely.segmentize(b.over, GROUND_STEP_M))
+    ground = heights(at[:, 0], at[:, 1])[1]
+    if b.over_m is not None:
+        return float(np.nanmin(ground)) + b.over_m
+    return float(np.nanmax(ground)) + b.room_m
+
+
+def _over_street(b: Building, up: list, beside: list, base: float, under: float, eave: float, p: Plan, group, ac, ac_dir) -> None:
+    """What of a building is over a street: its walls `up` from the `under`side, the walls `beside` the way through, and the ceiling."""
+    look, bay, tall = _under(p.street_wall if p.street_wall in houses.WALLS else p.wall, p.base)
+    for walls, low, high, kind in ((up, under, eave, "over"), (beside, base, under, "wall")):
+        for e0, n0, e1, n1, length in walls:
+            name, wide = _face(p.wall, length) if kind == "over" else (look, length / bay)
+            rows = (high - low) / (p.storey_m if kind == "over" else tall)
+            group(kind, name).quad(ac(e0, n0, low), ac(e1, n1, low), ac(e1, n1, high), ac(e0, n0, high),
+                                     ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0), [(0.0, rows), (wide, rows), (wide, 0.0), (0.0, 0.0)])
+    for part in shapely.get_parts(b.over):
+        if part.geom_type == "Polygon":
+            ceiling = _corners(shapely.constrained_delaunay_triangles(part))
+            _level(group("soffit", "soffit"), ceiling, under, -1.0, (ceiling - np.floor(b.poly.bounds[:2])) / 4, ac)
 
 
 def _door_heights(door, length: float, at: np.ndarray, high: np.ndarray, top: float) -> tuple[float, float]:
@@ -1071,8 +1113,8 @@ def _parapet(ring, eave, top, p: Plan, group, ac, ac_dir) -> None:
                                         [(0, 0), (length / 4, 0), (length / 4, 0.25), (0, 0.25)])
 
 
-def _collider(ring, base, top, b: _Builder, ac, ac_dir) -> None:
-    for e0, n0, e1, n1, length in _edges(ring):
+def _collider(walls, base, top, b: _Builder, ac, ac_dir) -> None:
+    for e0, n0, e1, n1, length in walls:
         out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
         b.quad(ac(e0, n0, base), ac(e1, n1, base), ac(e1, n1, top), ac(e0, n0, top), out_n,
                [(0, 1), (1, 1), (1, 0), (0, 0)])
