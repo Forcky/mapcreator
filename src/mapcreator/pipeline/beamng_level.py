@@ -172,6 +172,9 @@ LEAVES_M, BARRIER_OFF_M = 60.0, 0.5  # so far from where a side road's bridge le
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
+# The groups of a level's objects, in the order in which the game gets them.
+GROUPS = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras", "petrol_stations",
+          "vegetation", "PlayerDropPoints", drift_zones.FOLDER, bus_routes.GROUP, "sounds", loose.GROUP)
 
 
 @dataclass
@@ -183,6 +186,7 @@ class Level:
     others: set[str] = field(default_factory=set)  # what goes in the zip beside the level, by its whole path there
     materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
     named: set[str] = field(default_factory=set)  # its objects
+    groups: set[str] = field(default_factory=set)  # and the groups they're in
     pictures: dict[str, str] = field(default_factory=dict)
     look: seasons.Look = seasons.Look(seasons.Season.SUMMER)
     mirrored: bool = False  # it's made in a mirror, and each file of it turned over (`core.beamng.turn_over`)
@@ -231,17 +235,25 @@ class Level:
         return made["name"]
 
     def objects(self, group: str, items: list[dict]) -> None:
-        """One group of the level's objects, `group` as "level_objects/water". A name that's taken gets a number: the game wants
+        """One group of the level's objects, such as "water". A name that's taken gets a number: the game wants
         each once, and a clash nobody foresaw shouldn't cost a visitor their map."""
-        parent = group.rsplit("/", 1)[-1]
         for o in items:
             if (name := o["name"]) in self.named:
                 o["name"] = next(n for k in itertools.count(2) if (n := f"{name}_no_{k}") not in self.named)
                 log.warning("two objects are called %s: one in %s is now %s", name, group, o["name"])
             self.named.add(o["name"])
             o.setdefault("persistentId", persistent_id(self.name, group, o["name"]))
-            o["__parent"] = parent
+            o["__parent"] = group
         self.put(f"main/MissionGroup/{group}/items.level.json", formats.lines(items))
+        self.groups.add(group)
+
+    def list_groups(self) -> None:
+        """The two files by which the game finds the groups there are. It knows nothing of one that isn't listed: a road with fences and
+        no post or sign had none of its fences, and such a map wasn't built at all."""
+        self.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(self.name)}]))
+        self.put("main/MissionGroup/items.level.json", formats.lines(
+            {"class": "SimGroup", "name": g, "persistentId": persistent_id(self.name, g), "__parent": "MissionGroup"}
+            for g in sorted(self.groups, key=lambda g: (GROUPS.index(g) if g in GROUPS else len(GROUPS), g))))
 
 
 def _first(table: tuple, name: str, otherwise):
@@ -2646,12 +2658,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     stops, buses = _bus_routes(level, roads, pictures)
     if buses:
         level.objects(bus_routes.GROUP, stops)
-    groups = ("terrain", "sky_and_sun", "built", "far", "water", "roads", "street_lights", "traffic_lights", "speed_cameras",
-              "petrol_stations", "vegetation", "PlayerDropPoints", *((drift_zones.FOLDER,) if zones else ()),
-              *((bus_routes.GROUP,) if buses else ()), *(("sounds",) if town else ()), *((loose.GROUP,) if fallen else ()))
-    level.put("main/items.level.json", formats.lines([{"class": "SimGroup", "name": "MissionGroup", "persistentId": persistent_id(name)}]))
-    level.put("main/MissionGroup/items.level.json", formats.lines(
-        {"class": "SimGroup", "name": g, "persistentId": persistent_id(name, g), "__parent": "MissionGroup"} for g in groups))
+    level.list_groups()
     for folder, made in level.materials.items():
         level.put(f"{folder}/main.materials.json", formats.materials_json(made.values()))
 
