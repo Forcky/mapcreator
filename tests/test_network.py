@@ -345,6 +345,17 @@ def test_ground_is_cut_along_the_line_and_the_two_halves_make_the_whole(lands):
     assert sum(got) == pytest.approx(400 * 400, rel=1e-6) and min(got) > 10000
 
 
+def test_a_corner_a_few_millimetres_over_the_line_is_the_other_roads():
+    # Two streets of Adelaide's (30 Dec 2026): the ground of one ended 7 mm over the line and the other's began at it. The
+    # corner was left on the triangle it belonged to, which was the first road's, and the hole failed the whole build.
+    pos = np.array([[0.008, 1.0, 0.0], [-10.0, 1.0, -10.0], [-10.0, 1.0, 10.0]])
+    corner = net.Piece("1GRASS_T000", "m", pos, np.tile([0, 1.0, 0, 0, 0, 1, 0, 0], (3, 1)), np.array([[0, 1, 2]]))
+    line = shapely.LineString([(0, -50), (0, 50)])
+    for land, area in ((shapely.box(-50, -50, 0, 50), 100.08), (shapely.box(0, -50, 50, 50), 0.008 ** 2)):
+        p, mine = net.cut(corner, net.Country(land, line, []))
+        assert mine.any() and shapely.area(shapely.polygons(p.xz[p.tri[mine]])).sum() == pytest.approx(area, rel=1e-3)
+
+
 def test_a_later_roads_ground_meets_the_earlier_ones_and_stays_put_at_its_own_road(lands):
     line = net.border(lands[1], [lands[0]])
     country = net.Country(lands[1], line, [[0, 25]])
