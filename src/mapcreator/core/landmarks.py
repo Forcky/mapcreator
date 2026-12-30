@@ -37,15 +37,16 @@ from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 TURBINE, MAST, WATER_TOWER, TANK, SILO = "wind_turbine", "mast", "water_tower", "tank", "silo"
 LIGHTHOUSE, WINDPUMP, WINDMILL, CHIMNEY = "lighthouse", "windpump", "windmill", "chimney"
-FIRE_TOWER, HEADFRAME, COOLING_TOWER = "fire_tower", "headframe", "cooling_tower"
+FIRE_TOWER, HEADFRAME, COOLING_TOWER, CITY_TOWER = "fire_tower", "headframe", "cooling_tower", "city_tower"
 KINDS = (TURBINE, MAST, WATER_TOWER, TANK, SILO, LIGHTHOUSE, WINDPUMP, WINDMILL, CHIMNEY, FIRE_TOWER, HEADFRAME,
-         COOLING_TOWER)
+         COOLING_TOWER, CITY_TOWER)
 
 # The kinds drawn past the track's own ground, and how far from the centreline at most. One is drawn as far off as
 # VIEW_PER_M times its height, where it's still about a degree and a half tall. The rest are drawn only on that ground.
 VIEW_M = {TURBINE: 6000.0, MAST: 3000.0, CHIMNEY: 3000.0, COOLING_TOWER: 5000.0, LIGHTHOUSE: 3000.0, SILO: 2000.0,
-          WATER_TOWER: 2000.0}
+          WATER_TOWER: 2000.0, CITY_TOWER: 12000.0}
 VIEW_PER_M = 40.0
+CITY_VIEW_PER_M = 90.0  # a city's own tower stands out on its skyline: the one on kunanyi / Mount Wellington, 130 m, 7 km from Hobart's streets
 # A wind turbine with this many buildings this near is one on a city roof, never a wind farm's (`out_of_town`).
 TOWN_BUILDINGS, TOWN_M = 15, 250.0
 MAX_FAR = 200  # past the track's own ground, the nearest this many
@@ -65,12 +66,12 @@ TIP_SPEED_MS = 75.0  # a large turbine's blade tips at work, about: 16 rpm at 90
 MAX_RPM = 120.0  # a small turbine really spins faster, which at the game's frame rate only flickers
 WINDPUMP_RPM = 30.0
 
-WHITE, STEEL, CONCRETE, BRICK, DARK = "lm_white", "lm_steel", "lm_concrete", "lm_brick", "lm_dark"
+WHITE, STEEL, CONCRETE, BRICK, DARK, GOLD = "lm_white", "lm_steel", "lm_concrete", "lm_brick", "lm_dark", "lm_gold"
 METAL, TIMBER, CABLE = power.METAL, power.TIMBER, power.CABLE
 _MATTE = {"ksAmbient": 0.38, "ksDiffuse": 0.5, "ksSpecular": 0.03, "ksSpecularEXP": 12.0}
 PROPERTIES = {WHITE: {"ksAmbient": 0.4, "ksDiffuse": 0.55, "ksSpecular": 0.08, "ksSpecularEXP": 25.0},
               STEEL: {"ksAmbient": 0.38, "ksDiffuse": 0.5, "ksSpecular": 0.25, "ksSpecularEXP": 30.0},
-              CONCRETE: _MATTE, BRICK: _MATTE,
+              CONCRETE: _MATTE, BRICK: _MATTE, GOLD: {"ksAmbient": 0.38, "ksDiffuse": 0.5, "ksSpecular": 0.25, "ksSpecularEXP": 30.0},
               DARK: {"ksAmbient": 0.35, "ksDiffuse": 0.4, "ksSpecular": 0.3, "ksSpecularEXP": 50.0}}
 
 ATTRIBUTION_NOTE = ("The silos, tanks, towers, wind turbines and other landmarks stand where they're mapped. Where no "
@@ -86,13 +87,16 @@ class Landmark:
     diameter: float | None = None  # its body's width
     hub: float | None = None  # a turbine's
     rotor: float | None = None  # a turbine's or windpump's rotor's diameter
-    style: str = ""  # a mast's "lattice", "guyed" or "pole"; a silo's or tank's "steel" or "concrete"
+    style: str = ""  # a mast's "lattice", "guyed" or "pole"; a silo's or tank's "steel" or "concrete"; a city tower's drum "gold"
+    drums: tuple[tuple[float, float, float | None], ...] = ()  # a city tower's rooms round its shaft: from this height to that, so wide
+    shaft: float | None = None  # and how high its concrete goes: a mast stands on that
     name: str = ""
     ref: str = ""  # the source's id
     source: str = ""  # which provider: its attribution's key
     also: set[str] = field(default_factory=set)  # the others that gave it a size (`merged`)
     footprint: shapely.Polygon | None = None
     estimated: set[str] = field(default_factory=set)
+    published: set[str] = field(default_factory=set)  # sizes from what's written about it, not from the source
 
     def __post_init__(self) -> None:
         self.xy = np.asarray(self.xy, dtype=float).reshape(2)
@@ -136,7 +140,7 @@ def from_footprint(lm: Landmark, poly: shapely.Polygon) -> list[Landmark]:
 
 SAME_M = {TURBINE: 60.0, MAST: 60.0, SILO: 12.0, TANK: 12.0}  # two sources' landmarks this near are one
 SAME_OTHER_M = 40.0
-_LIKE = {TANK: WATER_TOWER, WINDMILL: WINDPUMP, FIRE_TOWER: MAST}  # kinds the sources mix up
+_LIKE = {TANK: WATER_TOWER, WINDMILL: WINDPUMP, FIRE_TOWER: MAST, CITY_TOWER: MAST}  # kinds the sources mix up
 
 
 def merged(first: list[Landmark], second: list[Landmark]) -> list[Landmark]:
@@ -152,7 +156,11 @@ def merged(first: list[Landmark], second: list[Landmark]) -> list[Landmark]:
         if not near:
             extra.append(b)
             continue
-        a = out[min(near)[1]]
+        i = min(near)[1]
+        a = out[i]
+        if b.kind == CITY_TOWER != a.kind:  # the first has it as a mast
+            out[i] = b
+            continue
         for key in ("height", "diameter", "hub", "rotor", "style"):
             if not getattr(a, key) and getattr(b, key):
                 setattr(a, key, getattr(b, key))
@@ -164,15 +172,18 @@ def merged(first: list[Landmark], second: list[Landmark]) -> list[Landmark]:
 # ----- typical sizes -------------------------------------------------------------
 
 DIAMETER_M = {MAST: 1.5, WATER_TOWER: 9.0, TANK: 7.0, SILO: 5.0, LIGHTHOUSE: 6.0, WINDPUMP: 2.0, WINDMILL: 7.0,
-              CHIMNEY: 3.0, FIRE_TOWER: 4.0, HEADFRAME: 6.0, COOLING_TOWER: 70.0}
+              CHIMNEY: 3.0, FIRE_TOWER: 4.0, HEADFRAME: 6.0, COOLING_TOWER: 70.0, CITY_TOWER: 7.0}
 HEIGHT_M = {MAST: 40.0, WATER_TOWER: 25.0, LIGHTHOUSE: 15.0, WINDPUMP: 9.0, WINDMILL: 15.0, CHIMNEY: 30.0,
-            FIRE_TOWER: 18.0, HEADFRAME: 18.0, COOLING_TOWER: 110.0}
+            FIRE_TOWER: 18.0, HEADFRAME: 18.0, COOLING_TOWER: 110.0, CITY_TOWER: 190.0}
 ROTOR_M = 100.0
 MONOPOLE_M = 30.0
 CELL_M = 1.35  # silos whose centres are within this many diameters stand side by side: a bank of them
 # In a bank of three or more, cells this wide are taken for a railway's concrete elevator, not farm silos.
 CONCRETE_CELL_M = (7.5, 12.5)
 CONCRETE_SILO_M = 30.0
+# A city tower: Auckland's Sky Tower is 328 m high on a shaft of 12 m, its rooms begin at 55% of that and its roof is at 72%.
+SLENDER, DRUM_FROM, DRUM_TO, DRUM_WIDE = 27.0, 0.55, 0.65, 2.5
+CONCRETE_TO, NO_DRUM_TO = 0.72, 0.9
 
 
 def complete(found: Sequence[Landmark]) -> list[Landmark]:
@@ -217,6 +228,11 @@ def complete(found: Sequence[Landmark]) -> list[Landmark]:
             guess(a, "style", "guyed" if (a.height or 0) > 90 else "lattice")
             guess(a, "height", MONOPOLE_M if a.style == "pole" else HEIGHT_M[MAST])
             guess(a, "diameter", DIAMETER_M[MAST])
+        elif a.kind == CITY_TOWER:
+            guess(a, "height", HEIGHT_M[CITY_TOWER])
+            guess(a, "diameter", max(a.height / SLENDER, 4.0))
+            guess(a, "shaft", (CONCRETE_TO if a.drums else NO_DRUM_TO) * a.height)
+            a.drums = tuple((lo, hi, wide or DRUM_WIDE * a.diameter) for lo, hi, wide in a.drums)
         elif a.kind != SILO:
             guess(a, "diameter", DIAMETER_M[a.kind] if a.kind != CHIMNEY or not a.height else a.height / 12.0)
             guess(a, "height", HEIGHT_M[a.kind])
@@ -229,7 +245,7 @@ def complete(found: Sequence[Landmark]) -> list[Landmark]:
 
 def view_m(a: Landmark) -> float:
     """How far from the road it's drawn, past the track's own ground; 0 for a kind that isn't."""
-    return min(VIEW_M.get(a.kind, 0.0), VIEW_PER_M * a.height)
+    return min(VIEW_M.get(a.kind, 0.0), (CITY_VIEW_PER_M if a.kind == CITY_TOWER else VIEW_PER_M) * a.height)
 
 
 def out_of_town(found: Sequence[Landmark], buildings: np.ndarray, town: Callable | None = None) -> list[Landmark]:
@@ -691,6 +707,19 @@ def _build(a: Landmark, at: np.ndarray, parts: _Parts, rotors: list[_Rotor], *, 
         waist = 0.58 + 0.42 * ((0.75 - t) / 0.75) ** 2
         parts.turned(CONCRETE, at, [(r, foot), *zip(r * waist, h * t)], 24 if far else 36, 8.0)
         parts.turned(DARK, at, [(r * waist[-1], h), (0.0, h - 2.0)], 24)
+    elif a.kind == CITY_TOWER:
+        sides, wall = 16 if far else 28, GOLD if a.style == "gold" else CONCRETE
+        parts.turned(CONCRETE, at, [(r, foot), (r, a.shaft), (0.0, a.shaft)], sides)
+        for lo, hi, wide in a.drums:  # it widens to its windows and draws in over them
+            out, deep = wide / 2, hi - lo
+            parts.turned(wall, at, [(r, lo), (out, lo + 0.35 * deep)], sides)
+            parts.turned(DARK, at, [(out, lo + 0.35 * deep), (out, lo + 0.75 * deep)], sides)
+            parts.turned(wall, at, [(out, lo + 0.75 * deep), (0.8 * out, hi), (0.0, hi)], sides)
+        base = max([a.shaft, *(hi for _, hi, _ in a.drums)])
+        if h > base + 1.0:
+            foot_r = min(0.3 * r, 0.06 * (h - base) + 0.3)
+            parts.turned(METAL, at, [(foot_r, base), (0.55 * foot_r, (base + h) / 2), (0.55 * foot_r, (base + h) / 2), (0.15, h), (0.0, h)],
+                         6 if far else 10)
     else:
         raise ValueError(f"no model for a {a.kind}")
 
@@ -741,6 +770,7 @@ def build(p: Plan, ground: Callable, far_ground: Callable | None, frame: LocalFr
                             **({"hub_m": round(a.hub, 1), "rotor_m": round(a.rotor, 1)} if a.kind == TURBINE else {}),
                             **({"style": a.style} if a.style else {}), **({"name": a.name} if a.name else {}),
                             "source": a.source, "ref": a.ref, "estimated": sorted(a.estimated),
+                            **({"published": sorted(a.published)} if a.published else {}),
                             "far": far, ("from_road_m" if far else "from_edge_m"): round(dist, 1),
                             "collider": collides})
     for tag, group in (("LANDMARK_", parts), ("LANDMARK_FAR_", far_parts)):
@@ -789,7 +819,7 @@ def summary(p: Plan, built: Built) -> dict:
 # ----- textures and the script ------------------------------------------------------
 
 COLOURS = {WHITE: (222, 223, 220), STEEL: (168, 173, 176), CONCRETE: (176, 172, 162), BRICK: (141, 84, 66),
-           DARK: (52, 56, 60)}
+           DARK: (52, 56, 60), GOLD: (186, 146, 62)}
 
 
 def texture(material: str) -> Image.Image:
