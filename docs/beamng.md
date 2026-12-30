@@ -460,7 +460,8 @@ how the game's own levels do it.
   own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, neither edge by more than 1 m outwards, as the ground is
   level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
-  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
+  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's. A street gives way to a power pylon's leg or a pole in the
+  same way (`_standing`): three side roads of 6,100 in four cities had one in a lane.
 - **Streets beside a step in the ground.** Where a ramp leaves a street at a flat angle and climbs beside it, the map's middle lines are nearer
   to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
   into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
@@ -521,7 +522,11 @@ how the game's own levels do it.
     else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the other for a
     while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In that map 700 m
     of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now. One stands over a steep bank as well, 2 m down 3 m
-    further out: a car had only 0.8 m to fall at first, and then all of it (Newton Road).
+    further out: a car had only 0.8 m to fall at first, and then all of it (Newton Road). A barrier ends at the footway of the route's own bridge: a
+    metre further on, the game's driver hit its end each time it turned there †. One shorter than 2 m with nothing at either end is left out.
+  - Two decks that meet at an angle go on under each other as far as there's a gap at their outer edge (`side_bridges.laps`): 25 cm at one place on
+    Newton Road, with 13 m under it. A ramp's end on the route's lanes lies under them as the rest of it does. It's in the middle of the
+    route, which is up to 10 cm higher than what a ramp's width reaches to each side, and lay across the lane as a ridge.
   - A deck that a wider road goes on to starts as wide as that road, and narrows over 12 m for each metre (`side_bridges.tapers`). Where
     three lanes part into a deck of two and a ramp of one, all three meet at one point on the map, so the barrier of the two stood in the third's
     way: 2 cars of 8 were wrecked on it †. No barrier stands in another road's lanes at its own height.
@@ -615,7 +620,9 @@ how the game's own levels do it.
   one side road in a gully of 838 round Fern Tree left the map with 1 place where it should have had 8,800, and no traffic, no
   computer drivers and no way to anywhere †. Without it the game goes by the points and the width we give. The route keeps it: its
   own road is flat under it, and the curve through its points is the way the computer's cars take. `overObjects` is on only where a
-  side road runs over a bridge or the track's own ground (`_over_a_mesh`).
+  side road runs over a bridge or the track's own ground (`_over_a_mesh`), or where a bridge's deck goes on over its end
+  (`_over_a_deck`): without it the game takes the road to be as high as the terrain there, and set its cars down inside the deck, up to
+  4.7 m under its road †.
 - **Beside the route.** A side road's last 6 m go straight on to the route's middle, the way it was heading, and no more than 30 m along it.
   Square across, a ramp that came in alongside turned by 80 degrees there: 43 of 107 in Brisbane, by over 30.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or

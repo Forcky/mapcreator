@@ -74,6 +74,7 @@ WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and betw
 GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
+PYLONS = "POWER_TOWERS", "POWER_POLES"  # what holds the power lines up: the track keeps them off its side roads for the first 100 m only
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
@@ -191,6 +192,7 @@ CLIMBS_M = 0.4  # a car on a bridge gets over the edge of the next one's deck th
 IN_THE_WAY_M, ACROSS_M = 0.8, 12.0  # a barrier this near the middle of a side road stands across it, and is in its lanes for as long as this before and after
 INTO_LANES_M = 0.5  # and one that comes this far into them from the side takes the paint off whoever's in that lane
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
+ON_DECK_M = 0.2  # a side road whose deck is this far over the ground is on the deck
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
 MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
@@ -1257,6 +1259,12 @@ def _over_a_mesh(land: Land, nodes: np.ndarray, width: float) -> bool:
     return bool(land.covered[at[:, 1], at[:, 0]].any())
 
 
+def _over_a_deck(decks_: Iterable[side_bridges.Bridge], nodes: np.ndarray, ground: np.ndarray) -> bool:
+    """Whether the end of a side road on the ground has a bridge's deck over it, which goes on that far past the bridge's own end. The game
+    puts its cars down as high as it takes the road to be: on the `ground` under its points, inside the deck, without `overObjects`."""
+    return any((np.nan_to_num(b.height(nodes) - ground) > ON_DECK_M).any() for b in decks_)
+
+
 def _limit(tags: dict, mph: bool) -> float:
     """A side road's speed limit in km/h: what's mapped, or a town street's usual one."""
     town = TOWN_MPH * usual_roads.MILE_KM if mph else TOWN_KMH
@@ -1438,19 +1446,21 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
     return out
 
 
-def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray], ground_z: Callable[[np.ndarray], np.ndarray]) -> Scene:
+def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray], ground_z: Callable[[np.ndarray], np.ndarray],
+                  routes: Sequence[headroom.Road] = ()) -> Scene:
     """What the side roads' bridges are made of. `roads`: every other road, with its width: no column stands on one, nor on a lower
-    bridge."""
+    bridge. `routes`: the routes' own bridges, whose footways a car can drive on too."""
     wider = side_bridges.tapers(bridges, roads)
-    asphalt = side_bridges.Asphalt([*((n[:, :2], n[:, 2], n[:, 3]) for n in roads), *map(side_bridges.tapered, bridges, wider)])
+    asphalt = side_bridges.Asphalt([*((n[:, :2], n[:, 2], n[:, 3]) for n in roads), *map(side_bridges.tapered, bridges, wider),
+                                    *((d.line, d.top, 2 * (d.lanes(d.line) + crossing_roads.KERB_M)) for d in routes)])
     below = np.array([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads], object)
     tree = shapely.STRtree(below)
     decks_ = [shapely.buffer(shapely.LineString(b.line), b.width / 2) for b in bridges]
     made: dict[str, list] = {SIDE_BRIDGE: [], crossing_roads.CONCRETE: [], crossing_roads.RAIL_MATERIAL: []}
-    for b, mine, more, own in zip(side_bridges.opened(bridges, wider), decks_, wider, bridges):
+    for b, mine, more, lap, own in zip(side_bridges.opened(bridges, wider), decks_, wider, side_bridges.laps(bridges), bridges):
         lower = [theirs for o, theirs in zip(bridges, decks_) if o is not own and theirs.intersects(mine) and side_bridges.higher(b, o)]
         near = below[tree.query(mine, "dwithin", 2 * side_bridges.PIER_OFF_M)]
-        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]), (asphalt, ground_z), more)):
+        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]), (asphalt, ground_z), more, lap)):
             made[kind] += some
     look = {SIDE_BRIDGE: "asphalt", crossing_roads.CONCRETE: crossing_roads.CONCRETE_TEXTURE, crossing_roads.RAIL_MATERIAL: "steel"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
@@ -1525,6 +1535,11 @@ class Walls:
         s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
         z = np.interp(shapely.line_locate_point(line, shapely.centroid(self.edges[hit])), s, nodes[:, 2])
         return hit[(self.low[hit] < z + car_m) & (self.high[hit] > z + sill_m)]
+
+
+def _standing(meshes: Iterable[Mesh]) -> Walls:
+    """What stands in a side road's way: the walls of the houses, and the legs of the pylons and poles that carry power."""
+    return Walls(_corners(m for m in meshes if m.name.startswith((WALLS, *PYLONS))))
 
 
 def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: Callable[[np.ndarray], np.ndarray]) -> Callable[[np.ndarray], np.ndarray]:
@@ -2174,7 +2189,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
             if tags.get("width"):
                 known.add(f"road_{way.get('key', way['id'])}_{i}")
             out.append(_decal_road(level, f"road_{way.get('key', way['id'])}_{i}", nodes, z, width, unseen if on_bridge else loose if gravel else seal, used,
-                                   lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width),
+                                   lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width) or _over_a_deck(carried.get(w, ()), nodes, grid.height(land.top, nodes)),
                                    priority=LOOSE_OVER if gravel else SEAL_OVER))
             glon, glat = lonlat.transform(nodes[:, 0] + frame.e0, nodes[:, 1] + frame.n0)
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
@@ -2190,7 +2205,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
     return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets[1:], streets[0])),
             _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")],
-                          lambda xy: grid.height(land.top, xy)))
+                          lambda xy: grid.height(land.top, xy), [d for r in roads for d in _decks_of(r)]))
 
 
 def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, region, bridges: Scene) -> tuple[list[dict], list[dict]]:
@@ -3071,10 +3086,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         memory.give_back()
         waters, as_water = _waters(scene, land, mapped.on_land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
-        walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
+        walls = _standing([*scene.meshes, *far.meshes])
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title, walls)
         if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy), [d for r in roads for d in _decks_of(r)]):
-            walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
+            walls = _standing([*scene.meshes, *far.meshes])
         shapely.prepare(mapped.through)
         if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
             log.info("houses whose walls hung over the ground: %d", feet)

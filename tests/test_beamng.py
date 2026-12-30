@@ -1600,6 +1600,21 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
 
 
+def test_a_side_road_goes_round_a_pylon_s_leg_and_not_round_its_wires():
+    """One stood 0.8 m and more into the lane of three side roads in Auckland and Edinburgh."""
+    def post(name, y):
+        pos = np.array([[20, 0, -y], [20.4, 0, -y], [20.4, 6, -y]], np.float32)
+        return Mesh(name, "m", pos, np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    standing = beamng_level._standing([post("POWER_TOWERS_0", 1.5), post("POWER_WIRES_0", 0.0), post("1WALL_POWER", 0.0), post("POWER_POLES_0", 101.5)])
+    roads = [{"name": f"road_{k}_0", "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
+              "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 60, 7)]} for k, y in enumerate((0.0, 100.0, 200.0))]
+    leg, pole, clear = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, standing, set(), lambda xy: np.zeros(len(xy))))
+    for made, y in ((leg, 1.5), (pole, 101.5)):
+        at = np.abs(made[:, 0] - 20.2).argmin()
+        assert made[at, 1] + made[at, 3] / 2 < y and made[at, 3] > 2.6
+    assert (clear[:, 1] == 200).all()
+
+
 def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
     """Without them a road in London had a thousand gaps round it, and the traffic no way on."""
     way = a_way([(0, 0), (4, 0)], (1, 2))
@@ -2000,6 +2015,14 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     lying.append(mapped.beds(grid, z, [road]))
     at = np.array([210 + E0 - scene.frame.e0, N0 - scene.frame.n0 - 100])
     assert [np.hypot(*(b.xy - at).T).min() < 2 for b in lying] == [False, True] and not mapped.ways[-2].bridge
+
+
+def test_the_end_of_a_road_under_a_deck_is_where_the_deck_is():
+    """At Auckland's motorway the game set its cars down inside the bridge, up to 4.7 m under its road, and they were wrecked at once."""
+    line, z = np.column_stack([np.arange(41.0), np.zeros(41)]), np.full(41, 10.0)
+    deck = side_bridges.Bridge(line, z, 8.0, z, [0], [1], shapely.Point(), 0 * z)
+    nodes, over = np.array([[30.0, 0], [60, 0], [90, 0]]), beamng_level._over_a_deck
+    assert over([deck], nodes, np.array([6.0, 10, 10])) and not over([deck], nodes, np.array([9.9, 0, 0])) and not over([], nodes, np.zeros(3))
 
 
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
