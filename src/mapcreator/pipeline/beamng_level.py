@@ -1748,6 +1748,22 @@ def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], grou
     return bool(low)
 
 
+def _down_the_wall(m: Mesh, down: np.ndarray) -> None:
+    """The picture on a wall whose lower corners are about to go `down` goes on down it, and isn't stretched. The plain band at the foot of
+    a storey's picture is stretched, as there's another storey past it."""
+    if not down.any():
+        return
+    edge = np.asarray(m.triangles)[:, [[0, 1], [1, 2], [2, 0], [1, 0], [2, 1], [0, 2]]].reshape(-1, 2)
+    pos, uv = np.asarray(m.positions, float), np.array(m.uvs)
+    low, high = edge[(down[edge[:, 0]] != 0) & (down[edge[:, 1]] == 0)].T
+    up = pos[high] - pos[low]
+    plain = np.isclose(uv[low, 1], buildings.PLINTH_V[1]) & np.isclose(uv[high, 1], buildings.PLINTH_V[0])
+    k = (np.abs(up[:, [0, 2]]).max(axis=1) < 0.001) & (up[:, 1] > 0.01) & ~plain  # straight up the wall
+    low, high, up = low[k], high[k], up[k]
+    uv[low, 1] += (uv[high, 1] - uv[low, 1]) / up[:, 1] * down[low]
+    m.uvs = uv
+
+
 def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarray]) -> int:
     """Lowers the foot of each house's walls into the ground where it hung over it. It's as low as the height data is round the house, and
     what's seen there can lie lower: ground that's drawn with wider gaps between its points, or a river's bed. Returns how many."""
@@ -1779,6 +1795,7 @@ def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarr
     down = np.zeros(len(whole))
     down[at] = np.where(hangs, low - buildings.SINK_M - foot, 0)[house[at]]
     for m, k, z in zip(walls, first, first[1:]):
+        _down_the_wall(m, down[k:z])
         _lift(m, down[k:z])
     return int(np.unique(house[at][hangs[house[at]]]).size)
 
