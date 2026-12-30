@@ -2387,6 +2387,25 @@ def test_a_lake_is_whole_past_where_the_track_s_water_ends():
     assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
 
 
+def test_a_fords_water_is_dark_enough_for_the_shade(tmp_path):
+    """The game gives what's see-through no shadow: in a wood a ford was as white as snow."""
+    level = beamng_level.Level("wood", tmp_path / "levels" / "wood")
+    (water_s,) = gates.water_materials().values()
+    beamng_level._mesh_material(level, Scene(None, [], {water_s.name: water_s}), water_s)
+    drawn = opened((level.root / "art/textures/ford_water.color.dds").read_bytes()).convert("RGB")
+    sent = [((np.asarray(im.convert("RGB"), float) / 255) ** 2.2).mean() for im in (drawn, textures.ford_water())]
+    assert 0.2 < sent[0] / sent[1] < 0.3
+
+
+def test_flat_land_as_low_as_the_water_isnt_its_bed_where_the_track_has_its_own_ground():
+    """At Inskip Point a wood no higher than the sea beside it was drawn as the sea's bed."""
+    x, y = GRID.points()
+    data, seen = np.full_like(x, 5.0, dtype=np.float32), np.where(x < 40, 5.1, np.nan)
+    before = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen)))
+    now = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen), own=x < 90))
+    assert before[60, 75] and now[60, 45] and not now[60, 75]  # an arm of a lake that the track's water misses is a few metres wide
+
+
 def test_the_far_ground_s_lakes_are_water_too():
     """Lake Burbury was water as far as the ordinary track's goes, and from there to its far shore a paddock."""
     grid = ground.Grid(0.0, 0.0, 10.0, 160)

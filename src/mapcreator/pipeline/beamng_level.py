@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
+from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
 from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
@@ -104,6 +104,8 @@ VERGE_LIKE_GROUND, GROUND_SHADE = 0.75, 0.93
 GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough", "terrain_forest", "terrain_bracken")
 ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
              ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
+# As much of the light as a ford's water sends back here. The game gives what's see-through no shadow, and in a wood it was as white as snow.
+FORD_LIGHT = 0.25
 SHINY = 0.3  # under this roughness what's see-through shines however clear it is, as water does
 BOTH_SIDES = ("fence", "power_cable", "farm")
 
@@ -279,6 +281,8 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", sn
         return level.material("art/shapes/world", formats.material(
             name, level.picture(f"{mat.texture}{_snowy(snowy)}", seasons.snowed(im, mat.name, snowy)),
             ground=_ground_model(mat.name, snowy)))
+    if mat.name == gates.WATER_MATERIAL:
+        im = Image.merge("RGBA", [b.point([round(v * FORD_LIGHT ** (1 / 2.2)) for v in range(256)]) for b in im.split()[:3]] + [im.getchannel("A")])
     cut = mat.kind != "opaque"
     colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, _in_the_sun(im)), "")
     return level.material("art/shapes/world", formats.material(
@@ -689,7 +693,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
 
     def with_lakes(data: np.ndarray, ponds: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         """The track's ponds with the whole of their lakes, the heights round those, and which of the far ground's each post is in."""
-        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off)
+        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off, np.isfinite(built))
         there = np.isfinite(ground.rasterise(grid, far_water)[0]) if len(far_water) else np.zeros(ponds.shape, bool)
         there &= ~np.isfinite(ponds) & ~np.isfinite(built)
         if not there.any():
