@@ -53,7 +53,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
 | Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
-| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through one stays dry. No grass grows on its bed. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through any water stays dry: it lies 0.3 m over it at least, and so does its bridge. Only a ford is wet, and an old road that a lake drowned more than 3 m deep. No grass grows on its bed. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
@@ -374,6 +374,17 @@ how the game's own levels do it.
     face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
   - It ends past the lip of its bank, or a car hits the ground's edge as a step.
   - The route's own bridges are the track's, and get no second deck.
+  - Over water it's drawn however low it is, and lies at least 0.3 m above it: ramps along Brisbane's river dipped into it.
+  - The heights are the ground's, with neither a viaduct nor a motorway's ramps in them: of a hundred places in Brisbane where such a
+    bridge crosses another road, 61 had no room for a car. So a deck is lifted 4.6 m clear of the roads that the map has under it, or 3.8
+    or 3 m where there's no more room, with a ramp no steeper than 1 in 6 (`over_roads`).
+  - Where there's no length for a ramp, or a lift would leave less than 2.5 m over the next road, the bridge is level with the road it
+    crosses, with no barrier there: cars go over it, where they wedged under a deck 1.7 m up (Turbot Street) †. So is it with a road that
+    shares a node with it. There it's a road on the ground like any other, which is made level across under both (`on_the_ground`): as a
+    deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. A road whose
+    bridge isn't found lies on the ground whatever its `layer`, so another's bridge goes over it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
+  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
+  - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
