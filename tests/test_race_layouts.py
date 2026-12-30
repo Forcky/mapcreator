@@ -179,6 +179,7 @@ def test_both_layouts_have_the_same_grid_and_both_ways_their_gates():
     assert ahead.closed and back.closed and ahead.length == back.length
     assert ahead.at(30.0)["half_left"] == back.at(back.length - 30.0)["half_right"]
     main = layouts.model(ctx)
+    ahead.start_m = main.start_m = ctx.start_m  # the real line, as `race_track.drives` sets it
     for d, off in grid(ahead):
         assert (ahead.at(d)["e"], ahead.at(d)["n"]) == pytest.approx((main.at(d)["e"], main.at(d)["n"]), abs=1e-6)
     assert len(gate_distances(ahead, [])) == 3
