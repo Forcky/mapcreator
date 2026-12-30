@@ -1745,6 +1745,26 @@ def test_a_side_street_keeps_clear_of_a_step_in_the_ground():
     assert (both["lanesLeft"], both["lanesRight"]) == (1, 0) and 2.6 <= np.array(both["nodes"])[:, 3].min() < 4.6  # one lane between two
 
 
+def test_a_wide_road_is_narrow_by_the_time_it_goes_on_beside_a_platform():
+    """In Hoddle Street a road of four lanes became one of two 3 m before a tram stop: a car in its outer lane hit the platform's end at 47 km/h."""
+    def road(name, line, half, each):
+        return {"name": name, "material": "x_side_road", "drivability": 1.0, "lanesLeft": each, "lanesRight": each, "position": [*line[0], 0], "nodes": [[*p, 0.0, 2 * half] for p in line]}
+    pos = np.array([[103, 0, 3.3], [130, 0, 3.3], [130, 0.6, 3.3]], np.float32)  # 3.3 m to one side
+    walls = beamng_level._standing([Mesh("PLATFORM_CONCRETE", "m", pos, np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))])
+    wide, narrow = [(x, 0) for x in range(0, 101, 10)], [(100, 0), (140, 0), (200, 0)]
+    for on in (narrow, narrow[::-1]):
+        for line in (wide, wide[::-1]):
+            one, other = beamng_level._narrow_before([road("road_1_0", line, 6.8, 2), road("road_2_0", on, 3.0, 1)], walls, set())
+            made = np.array(one["nodes"] if line is wide else one["nodes"][::-1])
+            assert made[-1, :2].tolist() == [100, 0] and made[-1, 3] * 3 / 8 + 1.15 < 3.3 + 0.31 and other["nodes"] == road("", on, 3.0, 1)["nodes"]
+            assert (made[made[:, 0] < 70, 3] == 13.6).all() and (np.diff(made[:, 3]) <= 0).all() and (np.diff(made[:, 0]) > 6.8).all()
+            assert one["position"] == one["nodes"][0][:3]
+    same = [road("road_1_0", wide, 6.8, 2), road("road_2_0", narrow, 3.0, 1)]
+    assert beamng_level._narrow_before(same, walls, {"road_1_0"}) == same  # the map knows how wide it is
+    away = [road("road_1_0", wide, 6.8, 2), road("road_2_0", [(100, 0), (100, 40)], 3.0, 1)]
+    assert beamng_level._narrow_before(away, walls, set()) == away  # round a corner
+
+
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
     """At Parkland Crescent four cars stood still for as long as they were watched, on 17 m of street with no way out."""
     def road(name: str, line: list, z: float = 0.0, drivability: float = 1.0) -> dict:

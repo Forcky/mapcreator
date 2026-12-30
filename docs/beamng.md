@@ -470,6 +470,8 @@ how the game's own levels do it.
   A bank that only the track's own ground has, between two posts of the terrain, counts as well (`_seen_ground`): its corner stood
   in the left lane at the end of North Quay, and four cars of ten hit it †. The game makes one point of two that are nearer to each other
   than half the road's width, with the mean of their widths, so a narrow place has its points further apart than that.
+  Where a road of more lanes goes on as a narrower one, what stands just past the joint counts too (`narrows.before`): in Hoddle Street in
+  Melbourne four lanes became two 3 m before a tram stop, and cars in the outer lane hit the platform's end at 47 km/h †.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road. A line that goes under a
   side road's bridge is as high as its road where the height data has the bridge in it: it stood up to 0.9 m through both carriageways
