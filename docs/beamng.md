@@ -409,6 +409,14 @@ how the game's own levels do it.
   game's cars don't go round it: one was wrecked against such a house in Brisbane. A wide one-way street has fewer lanes for them then,
   as the game spreads its lanes evenly over the width (2 streets there), and one without room for a car in its lane is left out as
   well (8).
+- **Streets under bridges.** A bridge's height and a street's come from the same height data, which can have the bridge in it or the
+  cutting left out, so a few streets run into a deck's side, one of its columns or an underside lower than a car. They're left out of the
+  traffic's map, or have fewer lanes there, in the same way (`_under_bridges`): 11 pieces in the middle of Brisbane, 0.8 km of 822, and
+  3 in London.
+- **Streets that lead only to a closed one.** The game's cars don't look ahead: they drove down Coronation Drive to a piece that's shut
+  and stood there in a heap, eight out of eight. So a one-way street with no other way on is off the traffic's map too, and so is a
+  piece of a two-way one under 40 m, with no room to turn round in, back to the last junction with another way (`_ahead_of`): 2.3 km
+  in Brisbane, 1.3 in London.
 - **Streets with a step in them.** A bank or a wall that the height data has in a street's way is a step in it, and so was the end of
   a freeway in Brisbane that was drawn on the ground under its own deck: three cars drove on under the deck there and were wrecked on the
   river's bank. The game's cars drive on over the edge. So a side road is left out of the traffic's map where it rises over 36 % and more
