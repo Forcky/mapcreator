@@ -268,7 +268,7 @@ def test_ground_laid_over_the_terrain_goes_down_under_it_only_where_it_ends():
     tri = np.array([t for i in (0, 1, 3, 4) for t in ([i, i + 1, i + 4], [i, i + 4, i + 3])])
     part = formats.Part("m", pos, np.tile([0.0, 0, 1], (9, 1)), pos[:, :2], tri)
     use = pos[tri].mean(axis=1)[:, 1] < 0  # its southern half
-    laid = ground.dipped(grid, z, part, use, ground.corners(pos[tri[~use]]))
+    laid = ground.dipped(grid, z, part, use, np.unique(ground.corners(pos[tri[~use]])))
     assert len(laid.tri) == 4
     end = laid.pos[:, 1] == 0
     assert np.allclose(laid.pos[end, 2], -0.05 - ground.EDGE_UNDER_M) and (laid.pos[~end, 2] == 0).all()
