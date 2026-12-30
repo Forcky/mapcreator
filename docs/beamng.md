@@ -476,6 +476,9 @@ how the game's own levels do it.
     Wherever else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the
     other for a while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In
     that map 700 m of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now.
+  - A deck that a wider road goes on to starts as wide as that road, and narrows over 12 m for each metre (`side_bridges.tapers`). Where
+    three lanes part into a deck of two and a ramp of one, all three meet at one point on the map, so the barrier of the two stood in the third's
+    way: 2 cars of 8 were wrecked on it †. No barrier stands in another road's lanes at its own height.
   - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
