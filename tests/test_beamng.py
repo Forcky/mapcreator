@@ -1395,6 +1395,18 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
 
 
+def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
+    """At Parkland Crescent four cars stood still for as long as they were watched, on 17 m of street with no way out."""
+    def road(name: str, line: list, z: float = 0.0, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[*xy, z, 6.0] for xy in line]}
+    roads = [road("road_1_0", [(0, 0), (300, 0)]), road("road_2_0", [(100, 40), (100, 2.5)]),  # ends in the other's lane
+             road("road_3_0", [(200, 40), (200, 60)]), road("road_4_0", [(200, 60), (230, 60)]),  # 50 m of two
+             road("road_5_0", [(50, -40), (50, 0), (50, 40)], 5.0), road("road_6_0", [(500, 0), (700.5, 0)]),  # a bridge over it, and a long one
+             road("route_0", [(0, 500), (120, 500)]), road("road_7_0", [(60, 540), (60, 500)]), road("road_8_0", [(0, 900), (20, 900)], 0, -1.0)]
+    assert beamng_level._cut_off(roads) == {"road_3_0", "road_4_0", "road_5_0"}
+    assert not beamng_level._cut_off([]) and not beamng_level._cut_off(roads[-1:])
+
+
 def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
     on, off = ([o["drivability"] for o in check.objects(out / "levels" / "the_block") if o["class"] == "DecalRoad" and o["name"].startswith("road_")
                 and "corner" not in o["name"]] for out in (level[0], winter[0]))
