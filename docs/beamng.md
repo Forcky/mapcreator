@@ -506,6 +506,9 @@ how the game's own levels do it.
     than its ground is over 60 m, with as much cut off the top of the step as is filled in at its foot (`no_steeper`). Streets went down by up to
     86 % in the middle of Brisbane, and a car hit the barrier at the foot of one †. A street up a hill keeps its slope: Baldwin Street in
     Dunedin climbs 35 %. What the road comes to at either end stays where it is.
+  - Two that run side by side with one's lanes in the other's are as high as each other there, as where a ramp leaves a street: their middle
+    lines are nearer to each other on the map than both are wide, on 23 of 826 km in the middle of Brisbane. The ground's own slope left one
+    over 0.3 m above the other on 990 m of it, and 30 m are left. One that's 2 m higher has a wall between, and stays (`_abreast`).
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
   - It's worked out at a place every metre along each road, or every 2 m or 4 m where the terrain's posts are 4 m or further apart.

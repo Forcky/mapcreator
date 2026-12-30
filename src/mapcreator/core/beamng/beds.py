@@ -43,6 +43,10 @@ JOINED_M = 0.75  # two roads meet where the end of one is this near the other
 WAVE_M = 40.0  # humps and dips along a road that are shorter than this are smoothed away, as the route's own are (`core.profile`)
 STRAIGHT = -0.5  # a way on that turns less than 60 degrees (the cosine between two ways out of a joint)
 HELD = 1e4  # and how much more a place that stays as it is weighs than another
+TOGETHER = 5.0  # and how much two roads' lanes being as high as each other weighs, where they lie in each other's way
+IN_WAY_M, WHOLLY_M = 0.5, 2.0  # by over this much, and all of that weight from here
+LEVEL_M = 1.0, 2.0  # as long as neither is further over the other than this, and none from the second
+ABREAST_M, NEAREST, ALIKE = 8.0, 24, 0.9  # looked for this near, among so many places, and where they run about the same way (the cosine)
 FIXED = 5.0  # what weighs more than this is somewhere that the road can't leave
 STEEP = 0.2  # a road climbs no more than this, unless its own ground does so
 STEEP_OVER_M = 60.0  # over this much of it: a street up a hill does, but not one down a wall or a bank that lies in its way
@@ -143,6 +147,25 @@ class Beds:
         count, node = connected_components(sparse.coo_matrix((np.ones(other.sum()), (i[other], j[other])), (n, n)), directed=False)
         return count, node, ends, i[other]
 
+    @cached_property
+    def _abreast(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Places of two roads that run side by side with one's lanes in the other's, as where a ramp leaves a street at a flat angle: which
+        two, and how much it weighs that they're as high as each other."""
+        found = [(np.zeros(0, int), np.zeros(0, int), np.zeros(0))]
+        widest = 2 * float(self.half.max(initial=0))
+        for a in range(0, len(self.xy), 100_000):
+            here = np.arange(a, min(a + 100_000, len(self.xy)))
+            off, i = self._places.query(self.xy[here], k=NEAREST, distance_upper_bound=min(widest, ABREAST_M), workers=cpus.count())
+            row, column = np.nonzero(np.isfinite(off))
+            j, i, off = here[row], i[row, column], off[row, column]
+            by = self.half[i] + self.half[j] - off
+            on = (i > j) & (self.road[i] != self.road[j]) & (by > IN_WAY_M)
+            i, j, by = i[on], j[on], by[on]
+            on = np.abs(np.einsum("ij,ij->i", self.along[i], self.along[j])) > ALIKE
+            on &= np.abs(np.einsum("ij,ij->i", self.xy[i] - self.xy[j], self.along[j])) < 0.75 * self.every
+            found.append((i[on], j[on], TOGETHER * np.clip((by[on] - IN_WAY_M) / (WHOLLY_M - IN_WAY_M), 0, 1)))
+        return tuple(np.concatenate(k) for k in zip(*found))
+
     def no_steeper(self, fixed: np.ndarray) -> np.ndarray:
         """The middles' heights with no road over `STEEP`, or than its ground is over a longer way: half way between the highest
         that would go down to them all and the lowest that would go up to them all, so that a step is cut at its top and filled at its
@@ -197,7 +220,8 @@ class Beds:
 
     def smooth(self, weight: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
         """What takes the short humps and dips out of the middles' heights: the line that stays near them and bends least (Whittaker's),
-        over the whole network, so that it goes on where one road ends on another. `weight`: how much each counts."""
+        over the whole network, so that it goes on where one road ends on another, and is as high as a road that it runs in the lanes of. `weight`:
+        how much each counts."""
         known = np.isfinite(self.z)
         count, node, ends, met_at = self._joints
         # How much the line bends at each: from one place to the next but one, and from a road's end on into the straightest way.
@@ -220,7 +244,11 @@ class Beds:
                                   (np.tile(rows, 3), np.concatenate([a, b, c]).astype(int))), (len(rows), count)).tocsr()
         weight = np.where(known, weight, 1e-6)
         total = np.bincount(node, weight, count)
-        solve = splu((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc())
+        i, j, pull = self._abreast
+        pull = pull * np.nan_to_num(np.interp(np.abs(self.z[i] - self.z[j]), LEVEL_M, (1, 0)))  # one that's much higher has a wall between
+        i, j = node[i], node[j]
+        both = sparse.coo_matrix((np.concatenate([pull, pull, -pull, -pull]), (np.concatenate([i, j, i, j]), np.concatenate([i, j, j, i]))), (count, count))
+        solve = splu((sparse.diags(total) + both + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc())
         return lambda z: np.where(known, solve.solve(np.bincount(node, weight * np.where(known, z, 0), count))[node], np.nan)
 
     def _run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
