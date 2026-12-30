@@ -1468,6 +1468,17 @@ def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
     assert not beamng_level._cut_off([]) and not beamng_level._cut_off(roads[-1:])
 
 
+def test_a_side_road_with_a_step_in_it_is_off_the_traffic_s_map():
+    """In Brisbane three cars left a street that ends at a deck 4 m over it, and were wrecked under it on the river's bank."""
+    def road(name: str, z: list, every: float = 10.0, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[0.0, every * k, up, 6.0] for k, up in enumerate(z)]}
+    roads = [road("road_1_0", [6.2, 6.3, 6.4, 10.7]), road("road_2_0", [10.7, 6.4, 6.4]),  # up to a deck, from either end
+             road("road_3_0", [0, 3.4, 6.9, 10.3]), road("road_4_0", [0, 0.9, 1.0], 2.0),  # as steep as a real one gets, and up a kerb
+             road("route_1", [0, 5, 10]), road("road_5_0", [0, 5], drivability=-1.0)]
+    assert beamng_level._stepped(roads) == {"road_1_0", "road_2_0"}
+    assert not beamng_level._stepped([])
+
+
 def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
     on, off = ([o["drivability"] for o in check.objects(out / "levels" / "the_block") if o["class"] == "DecalRoad" and o["name"].startswith("road_")
                 and "corner" not in o["name"]] for out in (level[0], winter[0]))
