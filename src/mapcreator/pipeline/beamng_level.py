@@ -83,6 +83,7 @@ STUB_M, TURN_DEG = 40.0, 150.0
 # No street is steeper than this over its steepest ten metres (Baldwin Street in Dunedin comes to 35 %): one that rises so much more, and
 # this far between two of its points, goes up a wall, or from the ground to a deck.
 STEEPEST, STEP_M = 0.36, 1.0
+KERB_M = 0.5  # no car gets up, or down, as much as this in one metre
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -166,6 +167,7 @@ HOUSE_OFF_M = 1.0  # past a side road's edge, before a house further out than th
 TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first trunk
 BESIDE_LAID_M = 5.0  # the track's own ground goes this far from anything laid where a side road runs
 TOUCHES_M = 0.1  # and a point of it this near something laid is part of that
+EASED = 0.08  # how steeply it comes down to the terrain, past what the land itself does
 TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that it crosses
 RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 MEETS_M = 10.0  # a junction on the map is at most this far along a side road from where that comes up to the route
@@ -796,6 +798,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, road: np.ndarray, scene: Scen
         ends = np.unique(ground.corners(np.concatenate([_corners([m])[~mine[m.name]] for m in own if m.name in mine])))
         z = ground.sunk(grid, z, np.concatenate([laid_on, own_on]),
                         np.repeat([ground.UNDER_M[1], ground.CLEAR_M], [len(laid_on), len(own_on)]), holes)
+        _eased(grid, z, [m for m in own if m.name in mine], ends, laid_on)
     firm: dict[bool, list] = {True: [], False: [m for m in scene.meshes if m.name.startswith("RAILWAY")]}
     for m in over:
         if m.material not in SOFT:
@@ -851,6 +854,25 @@ def _lift(m: Mesh, up: np.ndarray) -> None:
     """Each corner of the mesh `up` by so much."""
     if up.any():
         m.positions = m.positions + np.column_stack([np.zeros(len(up)), up, np.zeros(len(up))]).astype(m.positions.dtype)
+
+
+def _eased(grid: ground.Grid, z: np.ndarray, own: Sequence[Mesh], ends: np.ndarray, laid: np.ndarray) -> None:
+    """The track's `own` ground comes down to the terrain towards where it `ends` (`ground.corners`): the terrain has to be lowered
+    under it, by 20 or 30 cm at a bank, and its last corner stood that far over it, a step across a side road. No faster than `EASED`
+    from anything `laid`, which it meets."""
+    if not len(ends) or not len(laid):
+        return
+    last, beside = cKDTree(np.column_stack([ends.real, ends.imag])), beds.Laid(laid)
+    most = float(np.max(ground.UNDER_M)) / EASED
+    for m in own:
+        at = from_ac(m.positions)
+        off = last.query(at[:, :2], distance_upper_bound=most, workers=cpus.count())[0]
+        some = np.flatnonzero((off > 0.01) & (off < most) & grid.inside(at))  # the last ones themselves go down under it
+        up = np.zeros(len(at))
+        over = at[some, 2] - grid.height(z, at[some]) - EASED * off[some]
+        clear = np.maximum(beside.nearest(at[some, :2], most)[0] - TOUCHES_M, 0)
+        up[some] = -np.clip(over, 0, EASED * clear)
+        _lift(m, up)
 
 
 def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarray, scenes: list[Scene], own: Sequence[Mesh] = (),
@@ -1550,16 +1572,49 @@ def _folded(roads: list[dict]) -> set[str]:
     return out
 
 
-def _stepped(roads: list[dict]) -> set[str]:
+def _stepped(roads: list[dict], floors: Sequence[Callable[[np.ndarray], np.ndarray]] = ()) -> set[str]:
     """The names of the side `roads` that jump up or down somewhere, as no real one does: at a bank or a wall that the heights have in
-    its way, or where the ground ends and a deck goes on. The game's cars don't see it, and drive over the edge."""
+    its way, or where the ground ends and a deck goes on. Or what's under a wheel there does, by every one of the `floors`, which tell
+    how high it is at points. The game's cars don't see it, and drive over the edge."""
     out = set()
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0:
             along, up = np.hypot(*np.diff(nodes := np.array(o["nodes"]), axis=0).T[:2]), np.abs(np.diff(nodes[:, 2]))
-            if ((up > STEP_M) & (up > STEEPEST * along)).any():
+            if ((up > STEP_M) & (up > STEEPEST * along)).any() or floors and _on_ground(o) and all(_over_a_step(nodes, f) for f in floors):
                 out.add(o["name"])
     return out
+
+
+def _over_a_step(nodes: np.ndarray, floor: Callable[[np.ndarray], np.ndarray]) -> bool:
+    """Whether the `floor` rises or falls by over `KERB_M` within a metre along a road, where a wheel goes: up to half a metre from its
+    sides."""
+    line = shapely.LineString(nodes[:, :2])
+    s = np.arange(0.0, line.length, 0.5)
+    if len(s) < 3:
+        return False
+    at = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+    way = np.gradient(at, axis=0)
+    way /= np.maximum(np.hypot(*way.T), 1e-9)[:, None]
+    half = np.interp(s, np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T))), nodes[:, 3])[:, None] / 2 - 0.5
+    up = floor(np.concatenate([at + np.column_stack([-way[:, 1], way[:, 0]]) * half * side for side in np.linspace(-1, 1, 5)])).reshape(5, -1)
+    return bool((np.abs(up[:, 2:] - up[:, :-2]) > KERB_M).any())
+
+
+def _floor(land: Land, meshes: Sequence[Mesh], away: shapely.Geometry | None) -> Callable[[np.ndarray], np.ndarray]:
+    """How high a wheel stands at points in the level's plan: on the terrain, or on what's laid over it. Only a road is where the
+    openings for the side roads cut the rest `away`."""
+    def at(xy: np.ndarray) -> np.ndarray:
+        z, low, high = land.grid.height(land.z, xy), xy.min(axis=0), xy.max(axis=0)
+        cut = shapely.contains_xy(away, *xy.T) if away is not None else np.zeros(len(xy), bool)
+        for m in meshes:
+            if len(m.triangles) and (_laid(m) or m.name in land.over):
+                tri = _corners([m])[land.over.get(m.name, slice(None))]
+                tri = tri[((tri[:, :, :2].max(axis=1) > low) & (tri[:, :, :2].min(axis=1) < high)).all(axis=1)]
+                if len(tri):
+                    top = validate._Cover(tri[:, :, [0, 2, 1]]).top(xy)
+                    z = np.where((np.abs(top - z) < STANDS_M) & (~cut | _driven(m)), np.fmax(z, top), z)
+        return z
+    return at
 
 
 def _ahead_of(before: set[str], roads: list[dict]) -> set[str]:
@@ -2916,7 +2971,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             log.info("side roads that %s stands in: %d, of which %d keep their traffic", what, len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
-        for which, told in ((_folded, "side roads that fold back over themselves"), (_stepped, "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
+        for which, told in ((_folded, "side roads that fold back over themselves"),
+                            (partial(_stepped, floors=(partial(grid.height, land.z), _floor(land, [*scene.meshes, *opened.meshes], away))), "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
                             (_cut_off, "roads that lead to no other")):
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))
