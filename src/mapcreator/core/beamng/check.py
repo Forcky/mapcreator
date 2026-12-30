@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from mapcreator.core.beamng import billboards, bus_routes, dds, drift_zones, escape, formats, freeroam, loose, races, rally, road_app, runaway, sounds, street_names, timed_runs, traffic_lights, water
+from mapcreator.core.beamng import billboards, bus_routes, dds, deliveries, drift_zones, escape, formats, freeroam, loose, races, rally, road_app, runaway, sounds, street_names, timed_runs, traffic_lights, water
 
 NOTES = "ATTRIBUTION.txt"
 SPARE_IS_FINE = (NOTES, "centreline.geojson", "side_roads.geojson", "combined_data.geojson", "power.geojson")  # the data's licences ask for these
@@ -151,6 +151,7 @@ def problems(root: Path) -> list[str]:
     found += rally.problems(missions, root.name)
     ways = [o["nodes"] for o in everything if o["class"] == "DecalRoad"]
     found += races.problems(missions, root.name, ways) + escape.problems(missions, root.name, ways) + runaway.problems(missions, root.name, ways)
+    found += deliveries.problems(missions, root.name, ways)
 
     found += drift_zones.problems(root, names)
     used |= {p.relative_to(root).as_posix() for p in root.glob(f"{drift_zones.FOLDER}/*/*") if p.name in drift_zones.FILES}

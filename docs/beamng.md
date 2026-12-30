@@ -173,6 +173,24 @@ along a guard rail goes past it †. It gets away at the other end, or 400 m ahe
 behind. On Great Ocean Road it ran 3.9 km at 58 to 129 km/h without a scrape †. The times to beat are shares of what a fast driver takes to the
 other end, or of 400 s on a long road.
 
+## Deliveries
+
+`core/beamng/deliveries.py` makes one of the game's own "delivery" missions for each way a road of 2 km or more is driven, but for a
+race track's laps. A truck and its trailer stand coupled near one end, on the first stretch that's straight and even for their whole
+length, and the load has to reach the other end. Where there's a petrol station by the road, 2 km or more along it, it's a tanker of
+fuel for the furthest one instead.
+
+- The vehicles are the game's own, by name alone. The heaviest that gets along is picked, by the road's tightest bend, its steepest
+  climb over 100 m and its width: a lorry of 34 t (bends of 25 m, 7 %, 6.5 m wide), one with two containers (16 m, 10 %, 5.5 m), or
+  a car with a small trailer. A lorry swings out round a tighter corner where the road is wide enough. These limits, and the times to
+  beat, are estimates.
+- It's there once every piece of the load has been near its place for a second †: within 8 m, or more where it's fast enough to go past
+  in less, up to 20 m. There's no need to stop. A one-way stretch may be 2.6 m narrower.
+- How long a driver takes is worked out from the rig's power and weight, the climbs and the bends (`seconds`). Gold is 1.15 times that,
+  silver 1.4 and bronze 1.8, and there's no limit.
+- `vehicles.prefab.json` beside the mission's `info.json` lists the two, one JSON object a line. A vehicle's own axes run to its left,
+  back and up. A trailer stands where the game has it once it's coupled, read for each pair, or the two wouldn't meet †.
+
 ## Drift zones
 
 `core/beamng/drift_zones.py` picks up to four stretches of a road, each at most 350 m, that turn 200 degrees or more in bends tighter
