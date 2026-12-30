@@ -1600,6 +1600,21 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
 
 
+def test_a_side_road_goes_round_a_pylon_s_leg_and_not_round_its_wires():
+    """One stood 0.8 m and more into the lane of three side roads in Auckland and Edinburgh."""
+    def post(name, y):
+        pos = np.array([[20, 0, -y], [20.4, 0, -y], [20.4, 6, -y]], np.float32)
+        return Mesh(name, "m", pos, np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    standing = beamng_level._standing([post("POWER_TOWERS_0", 1.5), post("POWER_WIRES_0", 0.0), post("1WALL_POWER", 0.0), post("POWER_POLES_0", 101.5)])
+    roads = [{"name": f"road_{k}_0", "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
+              "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 60, 7)]} for k, y in enumerate((0.0, 100.0, 200.0))]
+    leg, pole, clear = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, standing, set(), lambda xy: np.zeros(len(xy))))
+    for made, y in ((leg, 1.5), (pole, 101.5)):
+        at = np.abs(made[:, 0] - 20.2).argmin()
+        assert made[at, 1] + made[at, 3] / 2 < y and made[at, 3] > 2.6
+    assert (clear[:, 1] == 200).all()
+
+
 def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
     """Without them a road in London had a thousand gaps round it, and the traffic no way on."""
     way = a_way([(0, 0), (4, 0)], (1, 2))

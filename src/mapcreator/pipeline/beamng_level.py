@@ -74,6 +74,7 @@ WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and betw
 GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
+PYLONS = "POWER_TOWERS", "POWER_POLES"  # what holds the power lines up: the track keeps them off its side roads for the first 100 m only
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
@@ -1534,6 +1535,11 @@ class Walls:
         s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
         z = np.interp(shapely.line_locate_point(line, shapely.centroid(self.edges[hit])), s, nodes[:, 2])
         return hit[(self.low[hit] < z + car_m) & (self.high[hit] > z + sill_m)]
+
+
+def _standing(meshes: Iterable[Mesh]) -> Walls:
+    """What stands in a side road's way: the walls of the houses, and the legs of the pylons and poles that carry power."""
+    return Walls(_corners(m for m in meshes if m.name.startswith((WALLS, *PYLONS))))
 
 
 def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: Callable[[np.ndarray], np.ndarray]) -> Callable[[np.ndarray], np.ndarray]:
@@ -3080,10 +3086,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         memory.give_back()
         waters, as_water = _waters(scene, land, mapped.on_land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
-        walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
+        walls = _standing([*scene.meshes, *far.meshes])
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title, walls)
         if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy), [d for r in roads for d in _decks_of(r)]):
-            walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
+            walls = _standing([*scene.meshes, *far.meshes])
         shapely.prepare(mapped.through)
         if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
             log.info("houses whose walls hung over the ground: %d", feet)
