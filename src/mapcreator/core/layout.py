@@ -35,6 +35,7 @@ end of its line, in both layouts (in game, 4 Nov).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -44,6 +45,18 @@ from mapcreator.core import circuit, kerbs
 from mapcreator.core.scene import Dummy, LocalFrame
 
 GATE_FROM_END_M = 50.0  # the start gate, from the layout's start; also the shortest run-off
+# A circuit's start line stands there too, but not within LAP_START_CLEAR_M of a bend this tight: a visitor's loop had it in
+# the middle of an 18 m corner, one way round (30 Dec 2026). Nor where a car has to brake for a bend after it: AC's AI
+# doesn't look past the end of its line, which is the start line, and on that loop all six cars came to it at 181 km/h and
+# ran off 25 m on. So a quick car needn't brake there, nor for LAP_START_FREE_M more: one that gains LAP_CAR_GAINS as far as
+# LAP_CAR_KMH (those six gained about 3), brakes at LAP_CAR_BRAKES and turns at LAP_CAR_TURNS (a little under what AI cars do).
+LAP_START_BEND_M = 30.0
+LAP_START_CLEAR_M = 10.0
+LAP_START_GRID_M = 40.0  # and the first eight of the grid behind it are clear of one too, where there's such a place
+LAP_START_FULL_GRID_M, LAP_START_MOVES_M = 110.0, 300.0  # and all CARS_MAX of it, if that place isn't further off than this
+LAP_START_FREE_M = 20.0
+LAP_CAR_KMH, LAP_CAR_GAINS, LAP_CAR_BRAKES, LAP_CAR_TURNS = 200.0, 3.5, 7.0, 9.81  # m/s^2 but for the first
+LAP_BEND_OVER_M = 20.0  # a bend's radius is averaged over this: the AI's line cuts across a shorter one
 MIN_LENGTH_M = 2 * GATE_FROM_END_M + 20  # the shortest layout with room for its start and finish gates
 RUNOFF_M = 250.0  # road left after the finish gate, to brake and stop on
 RUNOFF_SHARE = 0.15  # at most this share of a short route
@@ -235,6 +248,8 @@ class RoadModel:
             runoff = min(queue + RUNOFF_AFTER_BOARD_M, QUEUE_RUNOFF_SHARE * road.length)
             if queue and runoff > road.length - road.finish:
                 road.finish_m = road.length - runoff
+        else:
+            road.start_m = lap_start(road)
         return road
 
     def unrolled(self, start: float, before_m: float, after_m: float) -> tuple["RoadModel", float]:
@@ -302,6 +317,47 @@ class RoadModel:
 def finish_distance(length: float) -> float:
     """Where the finish gate goes on a layout of `length` metres: before a run-off of real road."""
     return length - max(GATE_FROM_END_M, min(RUNOFF_M, RUNOFF_SHARE * length))
+
+
+def lap_start(road: RoadModel) -> float:
+    """Where a circuit with no start line of its own has it: GATE_FROM_END_M on from the seam, or the nearest place to
+    that, either way, that is clear of a tight bend, with the front of its grid, and where no car has to brake
+    (LAP_START_FREE_M). The seam itself is on a straight (`circuit.seam`)."""
+    n = max(int(road.length), 1)  # a place a metre, near enough
+    step = road.length / n
+    bend = np.interp((np.arange(n) + 0.5) * step, road.d, road.curvature)
+
+    def around(a: np.ndarray, back_m: float, on_m: float, how) -> np.ndarray:
+        """`how` (np.maximum or np.add) over each place's stretch from `back_m` before it to `on_m` after it."""
+        out = a
+        for k in range(1, math.ceil(back_m / step) + 1):
+            out = how(out, np.roll(a, k))
+        for k in range(1, math.ceil(on_m / step) + 1):
+            out = how(out, np.roll(a, -k))
+        return out
+
+    half = LAP_BEND_OVER_M / 2
+    mean = np.abs(around(bend, half, half, np.add)) / (2 * math.ceil(half / step) + 1)
+    top = np.minimum(LAP_CAR_TURNS / np.maximum(mean, 1e-6), (LAP_CAR_KMH / 3.6) ** 2)  # speeds are squared throughout
+    comes = _carried(top, 2 * LAP_CAR_GAINS * step)  # how fast a car can be, by what it has come through
+    may = _carried(top[::-1], 2 * LAP_CAR_BRAKES * step)[::-1]  # and how fast it may be, for what lies ahead
+    free = around(np.maximum(comes - may, 0.0), 0.0, LAP_START_FREE_M, np.maximum) <= 0.0
+    full, eight, clear = (around(np.abs(bend), back, LAP_START_CLEAR_M, np.maximum) <= 1.0 / LAP_START_BEND_M
+                          for back in (LAP_START_FULL_GRID_M, LAP_START_GRID_M, LAP_START_CLEAR_M))
+    at = np.arange(n) * step
+    away = np.abs((at - GATE_FROM_END_M + road.length / 2) % road.length - road.length / 2)
+    for good in (free & full & (away <= LAP_START_MOVES_M), free & eight, free & clear, clear):
+        if good.any():
+            best = np.argmin(np.where(good, away, np.inf))
+            return GATE_FROM_END_M if away[best] < step else float(at[best])
+    return GATE_FROM_END_M
+
+
+def _carried(top: np.ndarray, gain: float) -> np.ndarray:
+    """Round a lap, the most each place can have where no place has more than its `top`, nor `gain` more than the last."""
+    n = len(top)
+    k = np.arange(2 * n)
+    return (np.minimum.accumulate(np.tile(top, 2) - gain * k) + gain * k)[n:]
 
 
 def start_place(road: RoadModel) -> float:
