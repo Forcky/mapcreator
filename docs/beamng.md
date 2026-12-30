@@ -409,10 +409,11 @@ how the game's own levels do it.
   game's cars don't go round it: one was wrecked against such a house in Brisbane. A wide one-way street has fewer lanes for them then,
   as the game spreads its lanes evenly over the width (2 streets there), and one without room for a car in its lane is left out as
   well (8).
-- **Streets with a step in them.** A street whose bridge the map doesn't tell of runs on the ground as far as the deck it meets, 4 m up in
-  one place in Brisbane: three cars drove on under the deck there and were wrecked on the river's bank. A bank or a wall that the height
-  data has in a street's way is such a step too. So a side road is left out of the traffic's map where it rises over 36 % and more than
-  1 m between two of its points (`_stepped`): the steepest street there is, Baldwin Street in Dunedin, comes to 35 %. It's 6 of Brisbane's.
+- **Streets with a step in them.** A bank or a wall that the height data has in a street's way is a step in it, and so was the end of
+  a freeway in Brisbane that was drawn on the ground under its own deck: three cars drove on under the deck there and were wrecked on the
+  river's bank. The game's cars drive on over the edge. So a side road is left out of the traffic's map where it rises over 36 % and more
+  than 1 m between two of its points (`_stepped`): the steepest street there is, Baldwin Street in Dunedin, comes to 35 %. It's 6 of
+  Brisbane's.
 - **Roads that lead nowhere.** What all that cuts off from the other roads goes with it, as does a piece that the map's edge cuts off, if
   it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m of Brisbane's Parkland Crescent. It's 50
   roads there.
