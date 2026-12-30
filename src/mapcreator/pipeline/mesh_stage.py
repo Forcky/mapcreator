@@ -1007,7 +1007,9 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
 
 def level_railways(dem, work: WorkDir, c, sec, region, settings: Settings):
     """`dem` with its ground level under the railways near the route (`core.rail_ground`) and their platforms
-    (`core.platforms`), for this stage and the scenery's."""
+    (`core.platforms`), and dug out where the route passes under its own bridge, for this stage and the scenery's."""
+    if race_track.venue(work) is not None:
+        dem = bridges_core.UnderOwnDecks.of(dem, c, np.maximum(sec["half_left"], sec["half_right"]))
     doc = route_stage.rail_lines(work)
     half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
     level = rail_ground.level(dem, doc, c["xy"], half, TERRAIN_CORRIDOR_M)

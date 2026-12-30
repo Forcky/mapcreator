@@ -1062,7 +1062,7 @@ def _corridor(centre_xy: np.ndarray, corridor_m: float):
     """Everything within `corridor_m` of the centreline. A wide buffer of a winding line can come back from GEOS (seen
     in 3.14.1) with a false hole of a few square metres well inside it, which would leave a hole in the ground: those
     are filled. A hole that a loop encloses out of the corridor's reach is kept."""
-    line = shapely.LineString(centre_xy)
+    line = shapely.LineString(circuit.unringed(centre_xy))
     corridor = line.buffer(corridor_m, quad_segs=16)
     out = []
     for part in shapely.get_parts(corridor):
