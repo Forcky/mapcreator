@@ -534,15 +534,32 @@ def rounded_block(before, radius=18.0, side=160.0):
             for reverse in (False, True)]
 
 
-def test_a_loop_s_start_line_stands_on_the_straight_before_a_corner_not_in_it():
+def test_a_loop_s_start_line_stands_on_a_straight_not_in_a_corner():
     """50 m on from the seam was the middle of an 18 m corner, the other way round (a visitor's loop, 30 Dec 2026)."""
     on, back = rounded_block(before=35.0)
     assert on.start_m == layouts.GATE_FROM_END_M  # 125 m of straight ahead
-    assert 20.0 <= back.start_m <= 35.0 - layouts.LAP_START_CLEAR_M + 1.0
+    past = 35.0 + np.pi / 2 * 18.0  # the corner's end, that way round
+    assert back.start_m == pytest.approx(past + layouts.LAP_START_GRID_M, abs=3.0)  # 160 m of straight, 90 to brake in
+    assert abs(np.interp(back.start_m - layouts.LAP_START_GRID_M + 2.0, back.d, back.curvature)) < 1 / 30
     assert [d for d, _ in layouts.grid(back)][:2] == [back.start_m - 8.0, back.start_m - 16.0]
     on, _ = rounded_block(before=35.0, radius=40.0)
     assert on.start_m == layouts.GATE_FROM_END_M  # a gentler bend is left alone
     assert layouts.lap_start(rounded_block(before=0.0, radius=18.0, side=5.0)[0]) == layouts.GATE_FROM_END_M  # all bends
+
+
+def test_no_car_has_to_brake_across_a_loop_s_start_line():
+    """AC's AI doesn't look past its line's end: before the corner, all six cars came to it at 181 km/h and ran off."""
+    corner = np.pi / 2 * 18.0
+    for before in (540.0, 595.0):  # 60 and 5 m short of a corner, after a long straight
+        on, _ = rounded_block(before=before, side=600.0)
+        assert on.start_m == pytest.approx(600.0 - before + corner + layouts.LAP_START_FULL_GRID_M, abs=3.0)  # after it
+        assert len(layouts.grid(on)) == layouts.CARS_MAX
+    on, _ = rounded_block(before=450.0, side=600.0)  # 150 m short: a quick car brakes from 200 m
+    assert on.start_m == pytest.approx(on.length - 70.0, abs=6.0)
+    assert rounded_block(before=100.0, side=600.0)[0].start_m == layouts.GATE_FROM_END_M  # 450 m to brake in
+    # with no room for the grid's front on any straight, the line at least is out of the corners
+    on, _ = rounded_block(before=10.0, side=45.0)
+    assert np.abs(np.interp([on.start_m - 8.0, on.start_m, on.start_m + 8.0], on.d, on.curvature)).max() < 1 / 30
 
 
 @pytest.mark.parametrize("reverse", [0, 1])
