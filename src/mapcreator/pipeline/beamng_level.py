@@ -76,6 +76,9 @@ BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridg
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
+# A street that ends where another is closed: a two-way one no longer than this has no room to turn round in, and no car turns by more
+# than so many degrees to go on.
+STUB_M, TURN_DEG = 40.0, 150.0
 # No street is steeper than this over its steepest ten metres (Baldwin Street in Dunedin comes to 35 %): one that rises so much more, and
 # this far between two of its points, goes up a wall, or from the ground to a deck.
 STEEPEST, STEP_M = 0.36, 1.0
@@ -1501,6 +1504,48 @@ def _stepped(roads: list[dict]) -> set[str]:
     return out
 
 
+def _ahead_of(before: set[str], roads: list[dict]) -> set[str]:
+    """The names of the traffic's `roads` that lead only to one that's closed, of those it had `before`: a one-way street with no other
+    way on, or a short piece of a two-way one. The game's cars drive to its end and stand there, and the next ones behind them. So it goes
+    back from street to street, as far as a junction with another way."""
+    lines, half = [shapely.LineString([n[:3] for n in o["nodes"]]) for o in roads], [max(n[3] for n in o["nodes"]) / 2 for o in roads]
+    tree, out = shapely.STRtree(lines), set()
+    opened = {k for k, o in enumerate(roads) if o["drivability"] > 0}
+    closed = {k for k, o in enumerate(roads) if o["name"] in before} - opened
+
+    def heading(k: int, s: float, way: int) -> np.ndarray:
+        a, b = (np.array(lines[k].interpolate(min(max(t, 0.0), lines[k].length)).coords[0][:2]) for t in (s, s + 5.0 * way))
+        return (b - a) / max(np.hypot(*(b - a)), 1e-9)
+
+    def trapped(k: int, end: int) -> bool:
+        """If the way on from a road's end (1), or from its start for who drives it the other way (-1), is closed, and there's no other."""
+        at = lines[k].length if end > 0 else 0.0
+        point, going, shut = lines[k].interpolate(at), -heading(k, at, -end), False
+        for j in tree.query(point, "dwithin", max(half)).tolist():
+            if j == k or j not in opened | closed or lines[j].distance(point) > half[j]:
+                continue
+            s, length = lines[j].project(point), lines[j].length
+            if abs(lines[j].interpolate(s).z - point.z) > JOINED_M:
+                continue
+            near = min(1.0, length / 4)
+            ways = [1] * (s < length - near) + [-1] * (s > near and not roads[j].get("oneWay"))
+            if j in closed:
+                shut = True
+            elif any(going @ heading(j, s, way) > np.cos(np.radians(TURN_DEG)) for way in ways):
+                return False
+        return shut
+
+    dead = closed
+    while look := {j for k in dead for j in tree.query(lines[k], "dwithin", max(half)).tolist()}:
+        dead = set()
+        for k in look & opened:
+            one = roads[k].get("oneWay")
+            if roads[k]["name"].startswith("road_") and (one or lines[k].length < STUB_M) and any(trapped(k, end) for end in ((1,) if one else (1, -1))):
+                dead.add(k)
+        opened, closed, out = opened - dead, closed | dead, out | {roads[k]["name"] for k in dead}
+    return out
+
+
 def _cut_off(roads: list[dict]) -> set[str]:
     """The names of the traffic's `roads` that lead nowhere: a short one that a building cuts off from the others, or one that the map's
     edge does. The game puts cars there too, and they stand still. Two are joined where a point of one lies on the other."""
@@ -2759,6 +2804,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = part is not None and away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
+        before = {o["name"] for o in drivable if o["drivability"] > 0}
         low = _under_bridges(drivable, [*scene.meshes, *far.meshes, *bridges.meshes], mapped.through)
         for walled, what in ((_walled(drivable, walls), "a house"), (low, "a low bridge or its side")):
             if not walled:
@@ -2766,7 +2812,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             log.info("side roads that %s stands in: %d, of which %d keep their traffic", what, len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
-        for which, told in ((_stepped, "side roads with a step in them"), (_cut_off, "roads that lead to no other")):
+        for which, told in ((_stepped, "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
+                            (_cut_off, "roads that lead to no other")):
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))
                 drivable = [o | {"drivability": -1.0} if o["name"] in off else o for o in drivable]
