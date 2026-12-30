@@ -64,6 +64,7 @@ GUARD = "1WALL_RAIL"  # and at a guard rail (`core.beamng.guard_rails`)
 LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
+WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -1357,6 +1358,25 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
                   {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
 
 
+def _walled(roads: list[dict], walls: np.ndarray) -> set[str]:
+    """The names of the side `roads` that a house's wall stands across, of these triangles: a covered street in a city, or a ramp that
+    comes out of a building. The track has the house as a whole."""
+    corners = walls[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
+    low, high = (np.repeat(f(walls[:, :, 2], axis=1), 3) for f in (np.min, np.max))
+    edges = shapely.linestrings(corners[:, :, :2])
+    near, out = shapely.STRtree(edges), set()
+    for o in roads:
+        if o["name"].startswith("road_") and o["drivability"] > 0:
+            nodes = np.array(o["nodes"])
+            line = shapely.LineString(nodes[:, :2])
+            hit = near.query(shapely.buffer(line, nodes[:, 3].min() / 4, cap_style="flat"), predicate="intersects")
+            s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+            z = np.interp(shapely.line_locate_point(line, shapely.centroid(edges[hit])), s, nodes[:, 2])
+            if ((low[hit] < z + BONNET_M) & (high[hit] > z + SILL_M)).any():
+                out.add(o["name"])
+    return out
+
+
 def _route_z(roads: list[OneRoad]) -> Callable[[np.ndarray], np.ndarray]:
     """How high the nearest route is beside points in plan."""
     routes = [shapely.LineString(r.route.xy) for r in roads]
@@ -2416,6 +2436,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                 return openings.standing_clear(part, away)
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
+
+        if shut := _walled(drivable, _corners(m for m in scene.meshes if m.name.startswith(WALLS))):
+            log.info("side roads that a house stands across: %d", len(shut))
+            drivable = [o | {"drivability": -1.0} if o["name"] in shut else o for o in drivable]
 
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)

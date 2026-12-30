@@ -1360,6 +1360,17 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
     assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
 
 
+def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
+    """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
+    def road(name: str, x: float, z: float, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[x, -50.0, z, 6.0], [x, 0.0, z, 6.0], [x, 50.0, z, 6.0]]}
+    wall = np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float)  # from x -10 to 10
+    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_3_0", 12, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
+             road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
+    assert beamng_level._walled(roads, wall) == {"road_1_0", "road_2_0"}  # not beside it, nor over it or under it
+    assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+
+
 def test_no_column_stands_on_a_lower_bridge(monkeypatch):
     """A ramp's stood in the only lane of the one below it."""
     line = np.column_stack([np.arange(121.0), np.zeros(121)])
