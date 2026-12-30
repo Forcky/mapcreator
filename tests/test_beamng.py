@@ -1489,6 +1489,31 @@ def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
     assert joins(begun, (True, False), 2) and not joins(begun, (False, False), 1, 2) and not joins(begun, (True, False), 1)  # on from the route
 
 
+def test_what_is_left_of_a_street_off_the_end_of_the_route_meets_it_once():
+    """Grasstree Hill Road starts 8 m along its street, whose other end is as near the route's as a side road's that meets it. Both ends went
+    to the route's own, and the game could make no map of the roads."""
+    route = shapely.LineString([(0, 0), (500, 0)])
+    beside = shapely.buffer(route, beamng_level.JOINS_M / 2)
+    for long in (6.5, 8.4, 11.5, 17):
+        line = shapely.LineString([(-long, 0), (0, 0), (90, 0)])  # the street, the way the map has it and the other way round
+        for street, at in ((line, 0), (line.reverse(), line.length)):
+            (piece, *meets), = beamng_level._cut_where_met(street, np.array([0, long, line.length]) if at == 0 else np.array([0, 90, line.length]), beside, lambda part: False)
+            assert all(meets) and beamng_level._meets_once(piece, meets, [route]) == [at > 0, at == 0]
+    street = shapely.LineString([(100, 40), (100, 6)])  # one that meets it, a crescent off it, and a long way off its end
+    assert beamng_level._meets_once(street, [False, True], [route]) == [False, True]
+    assert beamng_level._meets_once(shapely.LineString([(100, 6), (100, 9), (112, 9), (112, 6)]), [True, True], [route]) == [True, True]
+    assert beamng_level._meets_once(shapely.LineString([(-60, 0), (-6, 0)]), [True, True], [route]) == [True, True]
+
+
+def test_a_road_folded_over_itself_is_off_the_traffic_s_map():
+    def road(name: str, *xy, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[x, y, 0.0, 6.0] for x, y in xy]}
+    roads = [road("road_1_0", (0, 0), (-3, -8), (-2, -5.6), (0, 0)), road("road_2_0", (0, 0), (9, 0), (0, 0)),
+             road("road_3_0", (0, 0), (9, 0), (9, 9), (0, 9), (0, 0)), road("road_4_0", (0, 0), (9, 0), (5, 1)),  # round a block, and a hairpin
+             road("road_5_0", (0, 0), (0.6, 0)), road("route_1", (0, 0), (9, 0), (0, 0)), road("road_6_0", (0, 0), (9, 0), (0, 0), drivability=-1.0)]
+    assert beamng_level._folded(roads) == {"road_1_0", "road_2_0"} and not beamng_level._folded([])
+
+
 def test_a_side_street_gives_way_to_the_houses():
     """In an old village the usual width of a street is often more than there is between its houses."""
     def wall(*line, z=(0, 6)):
