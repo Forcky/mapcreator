@@ -499,9 +499,10 @@ how the game's own levels do it.
   - Where a road leaves it at a flat angle at its end, as motorway ramps fork, it stays on the ground until its lanes are clear of that
     road's (`_beside`). A deck that rose from the fork on had its side in the other road's lane, and two cars of four ran into it †.
   - **Beside one another** (`core/beamng/headroom.py`). Where one bridge leaves another, or the route's own, it's as high as that
-    one until it's clear of its lanes, and the route's barrier is open there. Two side by side whose lanes are wider than the map has
-    them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
-    barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
+    one until it's clear of its lanes, and the route's barrier is open there. Two that end at one point each go on a little past it, so up
+    to 1 m counts as one place: a ramp in Auckland lay 32 cm higher in the lane that it merges into. Two side by side whose lanes are
+    wider than the map has them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways
+    had the other's barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
     bridges, and now is on 9 m. Each of the two gives as much, and where one's lanes can't get narrower the other gives the rest: on 700 m of
     Auckland's Southern Motorway one still had the other's barrier 0.8 m inside its edge. A ramp with no length to get clear is off the
     traffic's map.

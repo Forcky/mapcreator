@@ -1,5 +1,6 @@
 """Room for a car on the bridges of a BeamNG level's side roads (`core.beamng.headroom`)."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -67,6 +68,16 @@ def test_a_ramp_is_as_high_as_the_road_it_leaves_until_it_s_clear_of_its_lanes()
     assert np.allclose(made.top[on][1:-8], 10 - headroom.OVER_SEAL_M) and made.top[-1] == pytest.approx(4)
     assert np.abs(np.diff(made.top)).max() <= side_bridges.STEEPEST and through.is_empty and not shut
     assert np.allclose(still.top, road.top) and still.open_to.contains(shapely.Point(40, 5.4))  # and no barrier across it
+
+
+def test_a_ramp_that_ends_beside_the_other_s_end_is_level_with_it_too():
+    """Where a ramp of Auckland's motorway merges, each deck went on half a metre past the point they share, and the ramp's lay 32 cm
+    higher in the other's lane: a car was damaged there, and one of four traffic cars hit the wall."""
+    ramp = _ramp((10, 13))
+    ramp = replace(ramp, line=ramp.line + (0, 0.6))
+    _, made = headroom.level_with([_motorway(), ramp], [], lambda b: [])[0]
+    on = ramp.line[:, 1] < 7.2
+    assert ramp.top[on].max() > 10.35 and np.allclose(made.top[on][1:-8], 10 - headroom.OVER_SEAL_M)
 
 
 def test_a_ramp_stays_as_it_was_where_it_would_take_the_room_under_or_over_it():
