@@ -110,6 +110,21 @@ def test_the_ground_goes_down_less_where_a_car_comes_on_to_a_bridge(place):
     assert np.abs(np.diff(z[1:-1])).max() < 0.02  # in a metre
 
 
+def test_the_ground_is_level_across_a_bridge_s_end(place):
+    """Dominion Road's bridge in Auckland ended askew to its bank: at its right side the ground was 0.6 m further down than its end."""
+    level, land = place
+    x, y = (a.reshape(land.z.shape) for a in land.grid.points(slice(None)))
+    land.z[:] = np.where((x + 0.6 * y < -10) | (x > 24), 0.0, -1.2)  # to the bank's edge, which runs across at an angle
+    was = land.z.copy()
+    deck = side_bridges.Bridge(np.array([[-10.0, 0], [0, 0], [25, 0]]), np.zeros(3), 7.0, np.zeros(3), [0], [], shapely.Polygon(), np.zeros(3))
+    road = np.column_stack([np.full(5, -10.5), np.linspace(-3, 3, 5)])
+    assert land.grid.height(land.z, road).min() < -1
+    assert beamng_level._filled_at_ends(level, land, [deck]) == (land.z > was + 0.005).sum() > 4
+    assert land.grid.height(land.z, road).min() > -0.25
+    far = np.abs(x + 10) > 2.5
+    assert np.array_equal(land.z[far & (x < 20)], was[far & (x < 20)]) and np.array_equal(land.z[np.abs(y) > 5.5], was[np.abs(y) > 5.5])
+
+
 def test_the_ground_is_under_an_opening_and_the_road_s_places_are_on_it(place):
     """The route's kerb lies across a road, up against the ridge."""
     level, land = place
