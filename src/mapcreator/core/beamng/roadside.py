@@ -56,13 +56,12 @@ def trees(strip: shapely.Geometry, routes: Sequence[shapely.LineString], blocked
     none = {k: v[:0] for k, v in known.items()}
     if strip.is_empty or not len(known["pos"]):
         return none
-    x, y = grid.points()
     own, beside = (shapely.buffer(shapely.union_all([shapely.simplify(g, 1.0) for g in gs]), m) for gs, m in (
         (routes, reach.SCENERY_M), (shapely.get_parts(strip), TREES_M)))
     at = np.round((known["pos"][:, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int).clip(0, grid.size - 1)
     of = layers[at[:, 1], at[:, 0]]  # what each tree stands on
     step = max(round(8 / grid.cell), 1)
-    seen = shapely.contains_xy(own, x[::step, ::step], y[::step, ::step])
+    seen = shapely.contains_xy(own, *(p[::step, ::step].copy() for p in grid.points()))
     count = len(names)
     hectares = np.bincount(layers[::step, ::step][seen], minlength=count)[:count] * (step * grid.cell)**2 / 1e4
     stand = np.bincount(of, minlength=count)[:count].astype(float)
@@ -78,10 +77,10 @@ def trees(strip: shapely.Geometry, routes: Sequence[shapely.LineString], blocked
         each = stand[like].sum() / area if area >= LEAST_HA else CANOPY_PER_HA if name == CANOPY else 0.0
         those = np.flatnonzero(np.isin(of, like))
         those = those if len(those) else np.arange(len(of))
-        i, j = np.nonzero(here)
-        made = np.repeat(np.arange(len(i)), rng.poisson(min(each, MOST_PER_HA) * grid.cell**2 / 1e4, len(i)))
+        posts = np.flatnonzero(here)
+        made = np.repeat(posts, rng.poisson(min(each, MOST_PER_HA) * grid.cell**2 / 1e4, len(posts)))
         copy = rng.choice(those, len(made))
-        xy = np.column_stack([j[made], i[made]]) + rng.uniform(-0.5, 0.5, (len(made), 2))
+        xy = np.column_stack([made % grid.size, made // grid.size]) + rng.uniform(-0.5, 0.5, (len(made), 2))
         for key, v in known.items():
             out[key].append(v[copy])
         out["pos"][-1] = np.column_stack([xy * grid.cell + (grid.x0, grid.y0), np.zeros(len(made))])
