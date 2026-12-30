@@ -180,6 +180,7 @@ FAR_OFF_M = 1e6  # a height a post, so no infinity
 POSTS_AT_ONCE = 1 << 20  # of the terrain that are levelled together
 MOST_KM = 3000.0  # of side roads: a long road through a city has several times that round it, and those furthest off are left out
 LEAVES_M, BARRIER_OFF_M = 60.0, 0.5  # so far from where a side road's bridge leaves it, the route's lanes stay clear of its barriers, by this much
+SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
@@ -1326,6 +1327,18 @@ def _cut_where_met(line: shapely.LineString, met: np.ndarray, beside, clear) -> 
     return out
 
 
+def _meets_once(piece: shapely.LineString, meets: Sequence[bool], routes: Sequence[shapely.LineString]) -> list[bool]:
+    """Whether each end of a piece `meets` one of the routes, with the further end of what's left of a street off it where a route starts
+    or stops a few metres along: with both joined to the route's own end, the street was folded, and the game's map of the roads broke."""
+    if all(meets) and piece.length < 2 * JOINS_M:
+        ends = [shapely.Point(piece.coords[k]) for k in (0, -1)]
+        off = [[route.distance(end) for route in routes] for end in ends]
+        k, other = (int(np.argmin(each)) for each in off)
+        if k == other and abs(routes[k].project(ends[0]) - routes[k].project(ends[1])) < SAME_PLACE_M:
+            return [off[0][k] < off[1][k], off[0][k] >= off[1][k]]
+    return list(meets)
+
+
 def _joins_two(piece: shapely.LineString, meets: Sequence[bool], whole: side_bridges.Way, shared: Counter) -> bool:
     """Whether a piece of a side road has the route (`meets`) or another road at each end. `shared`: how many roads each of the map's
     nodes is on. A city's streets are mapped in pieces of a few metres: without those, a road there had gaps, and the traffic no way on."""
@@ -1491,6 +1504,20 @@ def _under_bridges(roads: list[dict], meshes, through) -> dict[str, tuple[int, i
     tri = _corners(m for m in meshes if m.name.startswith(BRIDGES) and not m.material.startswith("road"))
     tri = tri[~shapely.contains_xy(through, *tri[:, :, :2].mean(axis=1).T)]
     return _walled([o for o in roads if _on_ground(o)], Walls(tri), ROOF_M)
+
+
+def _folded(roads: list[dict]) -> set[str]:
+    """The names of the side `roads` that go out and come back over themselves. The game can't make its map of the roads with one of those:
+    there's no traffic then, no way shown to anywhere, and none of the places to start. A road round a block is no trouble to it."""
+    out = set()
+    for o in roads:
+        if o["name"].startswith("road_") and o["drivability"] > 0:
+            way = np.diff(nodes := np.array(o["nodes"])[:, :2], axis=0)
+            way = way[np.hypot(*way.T) > 0.01]
+            turns = np.abs((np.diff(np.degrees(np.arctan2(way[:, 1], way[:, 0]))) + 180) % 360 - 180)
+            if np.hypot(*(nodes[-1] - nodes[0])) < SAME_PLACE_M and (turns > TURN_DEG).any():
+                out.add(o["name"])
+    return out
 
 
 def _stepped(roads: list[dict]) -> set[str]:
@@ -1916,6 +1943,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                     beside.intersects(part)) else [(part, False, False)]
         on_bridge = w in carried and w in carried[w][0].ways
         for i, (piece, *meets) in enumerate(pieces):
+            meets = _meets_once(piece, meets, routes)
             if piece.length < SHORT_M and not on_bridge and (piece.length < LEAST_PIECE_M or not _joins_two(piece, meets, whole, shared)):
                 continue
             if called := tags.get("name") or road_guide.named(tags)[1]:
@@ -2813,7 +2841,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             log.info("side roads that %s stands in: %d, of which %d keep their traffic", what, len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
-        for which, told in ((_stepped, "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
+        for which, told in ((_folded, "side roads that fold back over themselves"), (_stepped, "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
                             (_cut_off, "roads that lead to no other")):
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))
