@@ -938,10 +938,11 @@ def test_a_race_track_s_other_layout_has_its_own_name_start_and_timed_run(level,
     race = json.loads((missions / "timeTrial/a_link/race.race.json").read_text())
     line = next(np.array(p["pos"]) for p in race["pathnodes"] if p["name"] == "Start and finish")
     assert np.hypot(*(line[:2] - ways[2].gates["line"].mean(axis=0)[:2])) < 2
-    ways[2].road[400:420, :2] += 30 * np.sin(np.arange(20) / 19 * np.pi)[:, None]  # a link
+    mid = int(np.hypot(*(ways[2].road[:, :2] - [0.0, 150.0]).T).argmin())  # on the block's north side
+    ways[2].road[mid - 10:mid + 10, :2] += 30 * np.sin(np.arange(20) / 19 * np.pi)[:, None]  # a link
     gates = beamng_level._gates(route, ways[2])
     assert sorted(g.name for g in gates) == ["Its own road", "Split 1", "Split 2", "Start and finish"] and gates[0].name == "Start and finish"
-    assert np.hypot(*(next(g for g in gates if g.name == "Its own road").at[:2] - ways[2].road[410, :2])) < 3
+    assert np.hypot(*(next(g for g in gates if g.name == "Its own road").at[:2] - ways[2].road[mid, :2])) < 3
 
 
 def test_a_race_track_s_other_layout_has_a_race_on_a_road_of_its_own(tmp_path):
@@ -2889,6 +2890,19 @@ def winter(built, tmp_path_factory):  # noqa: F811
     fence = np.array([(E0 + 60, N0 - 60), (E0 + 60, N0)], float)
     return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence,
                         wall=((E0 + 200, N0 - 120), (E0 + 220, N0 - 120)))
+
+
+def test_every_group_of_objects_is_one_the_game_finds(level, tmp_path):
+    """On a road with paddock fences and not one post or sign, the fences' group wasn't listed: Fascadale Road wasn't built."""
+    root = tmp_path / "levels" / "a_road"
+    made = beamng_level.Level("a_road", root)
+    for group in (loose.GROUP, "water", "terrain"):
+        made.objects(group, [{"class": "TSStatic", "name": f"fence_{len(made.named)}"}])
+    made.list_groups()
+    assert [o["name"] for o in check.objects(root)] == ["MissionGroup", "terrain", "fence_2", "water", "fence_1", "loose", "fence_0"]
+    told = level[0] / "levels" / "the_block" / "main" / "MissionGroup"
+    groups = [json.loads(line)["name"] for line in (told / "items.level.json").read_text(encoding="utf-8").splitlines()]
+    assert groups == [g for g in beamng_level.GROUPS if (told / g).is_dir()] and {p.name for p in told.iterdir() if p.is_dir()} == set(groups)
 
 
 def test_a_paddock_s_fence_is_in_pieces_that_go_down(level, winter):
