@@ -85,7 +85,7 @@ Q.__mul = function(a, b)
   return quat(a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
               a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z)
 end
-things, cars, played, player = {}, {}, {}, 1
+things, cars, played, pushes, player = {}, {}, {}, {}, 1
 local function thing(id, name, at, turn)
   local o = {id = id, at = at, rot = quatFromAxisAngle(vec3(0, 0, 1), -math.rad(turn)), told = 0}
   function o:getID() return self.id end
@@ -105,7 +105,8 @@ function car(id, x, y, z, fx, fy)
   cars[id] = {x = x, y = y, z = z, fx = fx, fy = fy,
     getSpawnWorldOOBBCenterXYZ = function(c) return c.x, c.y, c.z end,
     getSpawnWorldOOBB = function(c) return {getHalfExtentsXYZ = function() return 0.95, 2.2, 0.7 end} end,
-    getDirectionVectorXYZ = function(c) return c.fx, c.fy, 0 end}
+    getDirectionVectorXYZ = function(c) return c.fx, c.fy, 0 end, getRefNodeId = function() return 7 end,
+    applyClusterVelocityScaleAdd = function(c, node, scale, x, y, z) table.insert(pushes, {id, scale, x, y, z}) end}
 end
 function activeVehiclesIterator(ctx) return pairs(cars) end
 """
@@ -162,6 +163,32 @@ def test_a_post_falls_away_from_the_car_and_stands_up_again(row):
     assert [game.top(k) for k in range(5)] == [pytest.approx([0, 10 * k, 1]) for k in range(5)]
     game.drive(1, (0, -20), (0, 5), 20)
     assert game.top(0)[2] < 0.1
+
+
+BIN = [((0, 0, 0.375), (0.6, 0.6, 1.35)), ((0, 0, 1.15), (0.66, 0.66, 0.2))]
+TABLE = [((0, 0, 0.72), (1.8, 0.76, 0.05)), ((0, 0, 0.2), (1.3, 1.6, 0.3))]
+
+
+def test_a_bin_goes_over_its_edge_and_slows_the_car():
+    found, kinds, rest = loose.things([put(BIN, (0, 0, 0)), put(BIN, (0, 40, 0), 45), put(TABLE, (0, 80, 0), 45), put(POST, (0, 120, 0))], flat)
+    assert len(found) == 4 and not rest  # the table is 2.4 m from corner to corner, however it stands
+    bin_, table, post = (kinds[found[k].kind] for k in (0, 2, 3))
+    assert 0.03 < bin_.takes < table.takes < 0.2 and post.takes == 0
+    game = Game(found, kinds)
+    game.drive(1, (0, -20), (0, 20), 20)
+    foot, top = game.top(0, 0), game.top(0, 1.25)
+    assert foot == pytest.approx([0, 0.33, 0.33], abs=0.03) and top == pytest.approx([0, 1.58, 0.33], abs=0.08)  # its side is on the ground
+    push, = game.lua.globals().pushes.values()
+    assert list(push.values())[:2] == [1, 1] and push[3] == pytest.approx(0) and push[4] == pytest.approx(-20 * bin_.takes, abs=0.02)
+    game.mod.onVehicleResetted(1)
+    assert game.top(0, 0) == pytest.approx([0, 0, 0]) and game.top(0) == pytest.approx([0, 0, 1])
+    game.drive(1, (0, 20), (0, 60), 20)
+    x, y, z = game.top(1, 0)
+    assert z == pytest.approx(0.33, abs=0.03) and abs(x) == pytest.approx(y - 40) == pytest.approx(0.33 / 2 ** 0.5, abs=0.03)  # on its side too
+    game.drive(1, (0, 60), (0, 85), 20)
+    assert game.top(2, 0)[2] == pytest.approx(0.05 + 0.9, abs=0.03)  # and the table over its end, from 5 cm up
+    game.drive(1, (0, 100), (0, 140), 20)
+    assert game.top(3, 0) == pytest.approx([0, 120, 0]) and len(game.lua.globals().pushes) == 3
 
 
 def test_a_sign_is_as_wide_as_its_legs(row):

@@ -27,9 +27,9 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 |---|---|
 | Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
-| Guide posts, signs, letterboxes | They fall over when a car reaches them (below). |
+| Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
-| Power lines, bins | The track's own meshes too, but a car drives through them. |
+| Power lines, flagpoles | The track's own meshes too, but a car drives through them. |
 | Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
@@ -38,6 +38,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Timed runs | A lap, or the road from one end to the other, each way it's driven, with split times and three times to beat (below). Each layout of a race track has its own, and its own place to start. |
 | Rally stages | On a road of 1.5 km or more with two ends, each way it's driven: the game's own co-driver calls every bend, with the times to beat (below). |
 | Races | Against up to 9 computer cars, each way the road is driven, from the ordinary track's own grid (below). Each layout of a race track has its own (below). |
+| Number plates | The cars' plates are in the style of the state the road is in, or of New Zealand or Britain (below). |
 | Police chases | On a road of 2 km or more with two ends, each way it's driven: three police cars behind you, and the other end to reach (below). |
 | Sky | A few clouds, drawn with the game's own picture. Rain falls when a player turns it on. |
 | Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. A job's lighter trees leave out the same ones here. They're made to move in a light breeze, though on the PC they were tried on no tree does, the game's own neither. |
@@ -53,7 +54,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Petrol stations | A car that stops beside a pump can fill its tank, and the game's map shows where they are. |
 | Parked cars | The car parks' empty bays are places for the game's own parked cars, beside the ones the track has. |
 | Street names | The game's small map says which street you're on. |
-| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through one stays dry. No grass grows on its bed. |
+| Water | The game's own, for the track's ponds, lakes, rivers and the sea: a car floats, stalls and gets wet in it. A lake is whole, also past where the ordinary track's water ends, and falls away to 2 m from its shore. The lakes further out, which the track has in its far ground, are water too. A side road through any water stays dry: it lies 0.3 m over it at least, and so does its bridge. Only a ford is wet, and an old road that a lake drowned more than 3 m deep. No grass grows on its bed. |
 | Far hills | The track's far ground outside the terrain, out to 40 km. |
 
 Left out: the closures and tape across side roads, the police cars, and the invisible walls along the road's edges and at its ends.
@@ -188,7 +189,11 @@ A guide post or a sign's post is made to give way when a car hits it. The game h
 is a vehicle of its own, and a road has a thousand posts. So each of them stands in the level by itself, as an object that nothing
 collides with, and the level has a script (`core/beamng/loose.py`). At each frame it looks for posts that a car has reached, the game's
 traffic too, and lays them down ahead of it with the game's own sound of plastic or metal. They come to lie on the slope of the
-ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent.
+ground there, and stand up again when the player's car is reset. The car itself isn't slowed or bent by a post.
+
+Bins, benches, post boxes, phone boxes and picnic tables tip over too, over an edge, so that they lie on the ground and not half in
+it. It's the nearest of their own four sides: a phone box hit at its corner came to rest on one, up to 1.5 m high. They take some of the car's speed: a bin 5%, a bench 8%, a phone box 16%. That's what's left when one of 150 kg for each cubic metre
+of its box goes on with a car of 1.5 t. Both weights are our own guesses.
 
 What hangs together is one thing, with what stands within 3 cm of it: a post, its reflector, its board. Anything wider than 2.6 m,
 taller than 4.2 m or not on the ground, such as a sign on a traffic light's pole, stays as it was. Things made alike share a shape: Macquarie
@@ -204,6 +209,21 @@ post at a fence's end that a stay leans on stays up, and so do the bays an openi
 Grasstree Hill has 1,900 posts with four wires between each two, too many to be objects of their own. So a fence stands in pieces of 8
 bays, about 40 m, a shape each. Once a car reaches one, the script puts that piece away under the ground and makes its posts and wires
 out of three small shapes, which it can move. When the player's car is reset they're taken away again and the piece comes back.
+
+## Number plates
+
+A car that has no plate of its own takes the design that goes by the level's name, and the game's traffic has none of its own. So each
+level brings one, beside it in the zip: `vehicles/common/licenseplates/<level>/licensePlate-default.sktemplate.json`
+(`core/beamng/plates.py`). It's a file of words and numbers, and the game draws the plate from it. The letters, digits and colours follow
+the ordinary plate of each Australian state and territory, of New Zealand and of Britain today, with the state's name and without its
+slogan or badge. The numbers are made up, and after the first letter have no vowels, so that none spells a word. Another country's
+cars have a plain white plate.
+
+The game's cars have two sizes of plate, 305 x 152 mm and 520 x 110 mm. An Australian one is 372 x 134 mm, so it's laid out again for each.
+A design is the same at both ends of a car: a British one is white at the back too.
+
+With the game's option to skip making plates on (`SkipGenerateLicencePlate`), every car has a white plate that says BEAMNG, whatever
+the level brings †. On the test PC it was on, probably from the lowest picture settings.
 
 ## Joined roads
 
@@ -374,6 +394,17 @@ how the game's own levels do it.
     face there that looks down pushes it further: a slab of asphalt 3 cm thick burst all four at 35 km/h †.
   - It ends past the lip of its bank, or a car hits the ground's edge as a step.
   - The route's own bridges are the track's, and get no second deck.
+  - Over water it's drawn however low it is, and lies at least 0.3 m above it: ramps along Brisbane's river dipped into it.
+  - The heights are the ground's, with neither a viaduct nor a motorway's ramps in them: of a hundred places in Brisbane where such a
+    bridge crosses another road, 61 had no room for a car. So a deck is lifted 4.6 m clear of the roads that the map has under it, or 3.8
+    or 3 m where there's no more room, with a ramp no steeper than 1 in 6 (`over_roads`).
+  - Where there's no length for a ramp, or a lift would leave less than 2.5 m over the next road, the bridge is level with the road it
+    crosses, with no barrier there: cars go over it, where they wedged under a deck 1.7 m up (Turbot Street) †. So is it with a road that
+    shares a node with it. There it's a road on the ground like any other, which is made level across under both (`on_the_ground`): as a
+    deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. A road whose
+    bridge isn't found lies on the ground whatever its `layer`, so another's bridge goes over it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
+  - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
+  - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
   ridge the two are tens of metres apart, and by how much changes along the edge, so that's evened out (`ground.spread`). Dyers Pass
