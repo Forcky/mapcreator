@@ -196,7 +196,7 @@ CLIMBS_M = 0.4  # a car on a bridge gets over the edge of the next one's deck th
 IN_THE_WAY_M, ACROSS_M = 0.8, 12.0  # a barrier this near the middle of a side road stands across it, and is in its lanes for as long as this before and after
 INTO_LANES_M = 0.5  # and one that comes this far into them from the side takes the paint off whoever's in that lane
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
-AT_ENDS_M, FILLED_M = 1.5, 1.5  # the ground is level across this near a side road's bridge's end, if that takes no more than so much on top of it
+AT_ENDS_M, FILLED_M = 3.0, 1.5  # the ground is level across this near a side road's bridge's end, if that takes no more than so much on top of it
 ON_DECK_M = 0.2  # a side road whose deck is this far over the ground is on the deck
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
 MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
@@ -1017,8 +1017,10 @@ def _filled_at_ends(level: Level, land: Land, decks: Iterable[side_bridges.Bridg
             row, column = (a.ravel() for a in np.mgrid[low:high + 1, left:right + 1])
             from_end = np.column_stack([column, row]) * grid.cell + (grid.x0, grid.y0) - b.line[end]
             on, off = from_end @ out, np.abs(from_end @ (-out[1], out[0]))
-            level_with = np.where(on > 0, grid.height(land.z, b.line[end] + np.maximum(on, 0)[:, None] * out), b.top[end]) - beds.CAMBER * off
-            here = (np.abs(on) <= AT_ENDS_M) & (off <= half) & (level_with - land.z[row, column] < FILLED_M)
+            # As flat across as the deck at its end, and from there on as much lower at its sides as the ground under a road may be.
+            level_with = np.where(on > 0, grid.height(land.z, b.line[end] + np.maximum(on, 0)[:, None] * out), b.top[end])
+            level_with = level_with - beds.CAMBER * off * np.clip(on / AT_ENDS_M, 0, 1)
+            here = (-FILLED_M <= on) & (on <= AT_ENDS_M) & (off <= half) & (level_with - land.z[row, column] < FILLED_M)
             row, column = row[here], column[here]
             up[row, column] = np.maximum(up[row, column], level_with[here])
     row, column = np.nonzero(up > land.z + 0.01)
