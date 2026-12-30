@@ -398,7 +398,7 @@ how the game's own levels do it.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
 - **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. The houses have no way
   through, so a street that a wall stands across is left out of the traffic's map (`_walled`): 21 of the 8,008 side roads in the middle
-  of Brisbane, 2 of 4,749 in Melbourne's.
+  of Brisbane, 9 of 4,749 in Melbourne's.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
 - **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground
