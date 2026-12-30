@@ -1503,12 +1503,17 @@ def test_a_road_that_goes_on_to_a_bridge_before_its_own_end_is_on_the_bridge():
     none = beamng_level.Walls(np.zeros((0, 3, 3)))
     narrow, wide = (min(n[3] for n in beamng_level._between_houses([road], none, set(), bank, decks)[0]["nodes"]) for decks in ((), [deck]))
     assert narrow < 7.9 < wide  # nearly as wide as the bridge
-    # So it is where the bridge goes on over it by a few metres, with only the road's last node on it.
-    short = side_bridges.Bridge(np.column_stack([np.arange(41.0) - 5, np.zeros(41)]), np.full(41, 46.0), 8.0, np.full(41, 46.0), [1], [0], shapely.Point(), np.zeros(41))
+    # So it is where the bridge goes on over it by a few metres, with only the road's last node on it. A step before the bridge is one.
     x = np.array([-24.0, -16, -8, 0])
     road |= {"nodes": np.column_stack([x, 0 * x, 0 * x + 46, 0 * x + 8]).tolist()}
-    down = lambda xy: np.where(xy[:, 0] > -4, 43.0, 46.0)  # noqa: E731
-    assert beamng_level._stepped([road], [down]) == {"road_1_0"} and not beamng_level._stepped([road], [down], [short])
+    down = lambda xy: np.where(xy[:, 0] > to, 43.0, 46.0)  # noqa: E731
+    for over in (1.5, 5.0):
+        at = np.arange(-over, 36)
+        short = side_bridges.Bridge(np.column_stack([at, 0 * at]), 0 * at + 46, 8.0, 0 * at + 46, [1], [0], shapely.Point(), 0 * at)
+        to = 0.1 - over
+        assert beamng_level._stepped([road], [down]) == {"road_1_0"} and not beamng_level._stepped([road], [down], [short])
+        to = -over - 2.0
+        assert beamng_level._stepped([road], [down], [short]) == {"road_1_0"}
     # A street under it has the ground, not the deck.
     under = np.array([(-20.0, -40, 48, 6), (-20, 0, 48, 6), (-20, 40, 48, 6)])
     assert beamng_level._with_decks(under, [deck], bank) is bank
