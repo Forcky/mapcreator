@@ -154,6 +154,30 @@ def test_the_ground_kept_clear_is_the_same_asked_piece_by_piece():
     assert all(shapely.LineString(f.xy).hausdorff_distance(w) < 1e-3 for f, w in zip(got, want))
 
 
+def test_ground_whose_grown_outline_crosses_itself_is_put_right(monkeypatch):
+    """Growing a big town's ground in one piece can give an outline that crosses itself, and cutting with it stopped the
+    whole build (GEOS: "side location conflict"). Here the yard in the middle of a block comes back drawn twice."""
+    block = shapely.Polygon(shapely.box(E0 + 120, N0 + 8, E0 + 180, N0 + 30).exterior.coords,
+                            [shapely.box(E0 + 135, N0 + 12, E0 + 165, N0 + 26).exterior.coords])
+    runs = [fence((100, 20), (200, 20), look=mf.SHEET, height=1.8), fence((100, 34), (200, 34), look=mf.SHEET, height=1.8)]
+    want, _ = placed(*runs, keep_out=block)
+    assert [round(shapely.LineString(f.xy).length) for f in want] == [20, 30, 20, 100]
+    grow, crossed = shapely.buffer, []
+
+    def broken(g, by, *a, **k):
+        out = grow(g, by, *a, **k)
+        if by and isinstance(out, np.ndarray) and len(out) == 1:
+            (yard,) = out[0].interiors
+            x0, y0, x1, y1 = yard.bounds
+            out[0] = shapely.Polygon(out[0].exterior.coords, [yard.coords, shapely.box(x0, y0, x1, y0 + 2).exterior.coords])
+            crossed.append(not shapely.is_valid(out[0]))
+        return out
+    monkeypatch.setattr(shapely, "buffer", broken)
+    got, _ = placed(*runs, keep_out=block)
+    assert crossed == [True] and len(got) == len(want)
+    assert all(shapely.LineString(f.xy).hausdorff_distance(shapely.LineString(w.xy)) < 1e-3 for f, w in zip(got, want))
+
+
 def test_none_in_a_driveway_beside_a_bridge_or_far_away():
     drive = shapely.box(E0 + 140, N0, E0 + 144, N0 + 50)
     got, _ = placed(fence((100, 10), (200, 10), look=mf.SHEET, height=1.8), keep_out=drive)

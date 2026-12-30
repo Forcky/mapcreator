@@ -277,6 +277,16 @@ class _Signs:
         return more
 
 
+def _grown(ground: np.ndarray, by: float) -> np.ndarray:
+    """The pieces of ground, each reaching `by` further out. A town's roads and yards in one piece have tens of thousands of
+    corners, and growing one of those can come back with an outline that crosses itself, which nothing can be cut with: a road
+    through the middle of Edinburgh couldn't be built for it. Such an outline is put right first."""
+    grown = shapely.buffer(ground, by)
+    bad = ~shapely.is_valid(grown)
+    grown[bad] = shapely.buffer(shapely.make_valid(grown[bad]), 0.0)
+    return grown
+
+
 def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: shapely.Geometry | None = None,
            blocked: np.ndarray | None = None, signs: np.ndarray | None = None) -> tuple[list[Fence], dict]:
     """The settled fences where they can stand. `c`: the centreline (s, xy, heading); `sec` its half widths; `verge`: how far
@@ -290,7 +300,7 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
     clear = {}  # the ground kept clear, for each thickness of fence
     if keep_out is not None:
         for thick in {THICK_M.get(f.look, 0.0) for f in found}:
-            clear[thick] = shapely.STRtree(shapely.buffer(shapely.get_parts(keep_out), thick / 2 + CLEAR_M))
+            clear[thick] = shapely.STRtree(_grown(shapely.get_parts(keep_out), thick / 2 + CLEAR_M))
 
     def outside(run, tree):
         """The run less the kept ground, asked of the pieces of ground it touches: a city's has tens of thousands (its
