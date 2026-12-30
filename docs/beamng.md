@@ -513,7 +513,9 @@ how the game's own levels do it.
     for a ramp and its road, which had left one of them without traffic.
   - A footbridge that clears the route by the usual height can hang a metre over a higher deck beside it, where three cars were
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
-    as the room there, or left out under 2.2 m.
+    as the room there, or left out under 2.2 m. One with more than half of its ground under decks is under them however high it's drawn,
+    and one with a fifth of it if it stands no more than 10 m above them: four beside Sydney's elevated freeway came up through it
+    and closed 1.4 km to traffic.
   - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge. Wherever
     else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the other for a
     while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In that map 700 m
