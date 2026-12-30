@@ -68,7 +68,9 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
-GABLE_M = 1.8  # walls no higher than this are the gable of an open roof on posts, and stay up there
+# Walls no higher than this, lower than any house's storey, are the gable of an open roof on posts and stay up there. So does a wall of any
+# height with less than so many square metres inside it, as one gable by itself or a chimney has.
+GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
@@ -1794,6 +1796,22 @@ def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], grou
     return bool(low)
 
 
+def _down_the_wall(m: Mesh, down: np.ndarray) -> None:
+    """The picture on a wall whose lower corners are about to go `down` goes on down it, and isn't stretched. The plain band at the foot of
+    a storey's picture is stretched, as there's another storey past it."""
+    if not down.any():
+        return
+    edge = np.asarray(m.triangles)[:, [[0, 1], [1, 2], [2, 0], [1, 0], [2, 1], [0, 2]]].reshape(-1, 2)
+    pos, uv = np.asarray(m.positions, float), np.array(m.uvs)
+    low, high = edge[(down[edge[:, 0]] != 0) & (down[edge[:, 1]] == 0)].T
+    up = pos[high] - pos[low]
+    plain = np.isclose(uv[low, 1], buildings.PLINTH_V[1]) & np.isclose(uv[high, 1], buildings.PLINTH_V[0])
+    k = (np.abs(up[:, [0, 2]]).max(axis=1) < 0.001) & (up[:, 1] > 0.01) & ~plain  # straight up the wall
+    low, high, up = low[k], high[k], up[k]
+    uv[low, 1] += (uv[high, 1] - uv[low, 1]) / up[:, 1] * down[low]
+    m.uvs = uv
+
+
 def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarray]) -> int:
     """Lowers the foot of each house's walls into the ground where it hung over it. It's as low as the height data is round the house, and
     what's seen there can lie lower: ground that's drawn with wider gaps between its points, or a river's bed. Returns how many."""
@@ -1819,12 +1837,14 @@ def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarr
     # A chimney's walls are a thing of their own, and stand on the house whose outline they're in.
     order = np.argsort(house, kind="stable")
     outline = shapely.convex_hull(shapely.multipoints(whole[order, :2], indices=house[order]))
+    hangs &= shapely.area(outline) > INSIDE_M2
     up = np.flatnonzero(hangs)
     on, under_it = shapely.STRtree(outline).query(shapely.centroid(outline[up]), predicate="intersects")
     hangs[up[on[foot[under_it] < foot[up[on]] - 1]]] = False
     down = np.zeros(len(whole))
     down[at] = np.where(hangs, low - buildings.SINK_M - foot, 0)[house[at]]
     for m, k, z in zip(walls, first, first[1:]):
+        _down_the_wall(m, down[k:z])
         _lift(m, down[k:z])
     return int(np.unique(house[at][hangs[house[at]]]).size)
 
