@@ -463,6 +463,9 @@ how the game's own levels do it.
   to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
   into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
   817 km of the side roads in the middle of Brisbane, and 0.4 of 1,000 km in London.
+  A bank that only the track's own ground has, between two posts of the terrain, counts as well (`_seen_ground`): its corner stood
+  in the left lane at the end of North Quay, and four cars of ten hit it †. The game makes one point of two that are nearer to each other
+  than half the road's width, with the mean of their widths, so a narrow place has its points further apart than that.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road. A line that goes under a
   side road's bridge is as high as its road where the height data has the bridge in it: it stood up to 0.9 m through both carriageways
@@ -492,6 +495,12 @@ how the game's own levels do it.
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
     bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
+  - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the route's
+    start, and cars hit those †. Both are open there now (`_across`). A side road's bridge that runs into the edge of the next one, half
+    a metre higher, is off the traffic's map (`_into_a_bridge`).
+  - Where only bridges meet, each ends at that point, as high as the others. One used to go on over the next as far as the bank under
+    both, and was up to a metre too low where they meet (Auckland). The two halves of a road that part on the route's bridge aren't taken
+    for a ramp and its road, which had left one of them without traffic.
   - A footbridge that clears the route by the usual height can hang a metre over a higher deck beside it, where three cars were
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
     as the room there, or left out under 2.2 m.

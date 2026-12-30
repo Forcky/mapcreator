@@ -29,6 +29,12 @@ def test_two_decks_side_by_side_keep_their_barriers_out_of_each_other_s_lanes():
     assert room == pytest.approx(side_bridges.BESIDE_M + headroom.BARRIER_M) and one.width >= 3 * headroom.LANE_M
 
 
+def test_two_halves_of_a_road_each_as_wide_as_both_get_room_too():
+    """The map had five lanes for each half of a bridge in Auckland that had three, and the edge of one stood in the middle of the other."""
+    one, other = headroom.apart([_deck(np.column_stack([S, 0 * S + y]), 10.0, 17.5) for y in (0, 10.5)], [], lambda b: 3)
+    assert one.width == other.width and 3 * headroom.LANE_M < one.width <= 10.5 - side_bridges.BESIDE_M - headroom.BARRIER_M + 0.01
+
+
 @pytest.mark.parametrize("other", [_ramp(), _deck(np.column_stack([0 * S + 50, S - 100]), 10.0), _deck(np.column_stack([S, 0 * S + 8.8]), 16.0)])
 def test_a_deck_is_as_wide_as_before_beside_a_ramp_that_leaves_it_and_one_that_crosses_it_or_is_far_over_it(other):
     first = _motorway()
@@ -72,6 +78,20 @@ def test_a_ramp_off_the_route_s_bridge_goes_through_its_barrier_and_lies_under_i
     (ramp,), through, _ = headroom.level_with([_ramp()], [route], lambda b: [])
     assert through.contains(shapely.Point(40, 5.2)) and not through.contains(shapely.Point(40, -5.2))
     assert ramp.top[20] == pytest.approx(10 - 0.03 * 4.99 - headroom.OVER_SEAL_M, abs=0.05)
+
+
+def test_the_other_half_of_a_road_beside_the_route_s_bridge_is_no_ramp_of_it():
+    """Newton Road in Auckland parts into two halves on its bridge. The route's is wide where they part, and with that width all along it the
+    other half was on its lanes to the end, and should have been as low as the motorway under them both: no traffic had it."""
+    line = np.column_stack([S, 0 * S])
+
+    def surface(xy):
+        return np.where(np.abs(xy[:, 1]) < 3.4, 10.0, 0.0)  # the motorway is what's under it past its edge
+    route = headroom.Road(line, 0 * S + 10, 5.8, 7.15, 3.0, surface, np.where(S < 15, 0, 2.4))
+    half = _deck(np.column_stack([S, np.minimum(0.5 * S, 8.5)]), np.interp(S, [0, 40, 200], [10, 10, 13]), 6.8)
+    (kept,), _, shut = headroom.level_with([half], [route], lambda b: [])
+    assert not shut and kept.top[60:] == pytest.approx(half.top[60:]) and np.abs(kept.top - half.top).max() < 0.1
+    assert headroom.apart([half], [route], lambda b: 2)[0].width == pytest.approx(6.8)
 
 
 def test_a_footbridge_too_low_over_a_deck_is_lifted_and_comes_down_again_at_its_ramps_grade():

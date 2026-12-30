@@ -411,7 +411,8 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             others = [i for i in ending[node] if i not in chain]
             along = {i: _outward(ways[i], node) for i in others}
             on = min(others, key=lambda i: float(_heading(along[i]) @ back), default=None)
-            if node in held or on is None or not _straight_on(_heading(along[on]), back):
+            # Another deck that starts there is as high there as this one: it goes no further. On over that, it was half a metre off it.
+            if node in held or on is None or ways[on].bridge or not _straight_on(_heading(along[on]), back):
                 ends.append(np.zeros((0, 2)))
                 continue
             path, there = along[on], ways[on].nodes if ways[on].nodes[0] == node else ways[on].nodes[::-1]
