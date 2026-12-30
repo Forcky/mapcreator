@@ -121,6 +121,24 @@ def test_a_shed_under_a_deck_is_as_high_as_the_room_there_or_left_out(foot, top)
     assert (z.min(), z.max()) == pytest.approx((foot, top)) and keep.all() if top else not keep.any()
 
 
-@pytest.mark.parametrize("place", [(100, 40, 5, 5.0, 11.0), (100, 3, 12, 5.0, 11.0), (100, -3, 5, 5.0, 30.0), (100, -3, 5, 5.0, 8.0)])
+def test_a_building_that_a_deck_goes_over_is_under_it_however_high_it_s_said_to_be():
+    """Four-storey buildings under Sydney's elevated freeway stood 4 to 18 m up through it, and 1.4 km of it had no traffic."""
+    room = pytest.approx(10 - side_bridges.DEPTH_M - headroom.ROOF_M)
+    assert headroom.lowered(*_box(100, -3, 5, 5.0, 30.0), [_motorway()])[0][3] == room  # all of it
+    beside = _box(100, 0, 20, 5.0, 18.0)  # a third of it
+    assert headroom.lowered(*beside, [_motorway()])[0][3] == room and not headroom.lowered(*_box(100, 0, 20, 5.0, 21.0), [_motorway()])
+    # With the route's own bridge over the rest of it, more than half is.
+    route = headroom.Road(np.array([(0, 14), (200, 14)], float), np.full(2, 10.0), 6.0, 7.0)
+    assert headroom.lowered(*_box(100, 0, 20, 5.0, 21.0), [_motorway()], [route])
+
+
+def test_a_building_round_a_yard_isn_t_under_the_deck_over_the_yard():
+    ring = np.array([(90, -20), (120, -20), (120, 20), (90, 20), (90, 10), (115, 10), (115, -10), (90, -10)], float)
+    walls = np.array([t for a, b in zip(ring, np.roll(ring, -1, axis=0)) for t in ([[*a, 5], [*b, 5], [*b, 13]], [[*a, 5], [*b, 13], [*a, 13]])], float)
+    assert headroom._outline(walls).equals(shapely.Polygon(ring))
+    assert headroom.lowered(walls, np.zeros((0, 3, 3)), [_motorway()]) == []
+
+
+@pytest.mark.parametrize("place", [(100, 40, 5, 5.0, 11.0), (100, 4, 12, 5.0, 11.0), (100, 0, 20, 5.0, 21.0), (100, -3, 5, 5.0, 8.0)])
 def test_a_building_beside_a_deck_a_tower_and_one_with_room_stay_as_they_are(place):
     assert headroom.lowered(*_box(*place), [_motorway()]) == []

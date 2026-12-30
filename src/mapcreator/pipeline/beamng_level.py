@@ -1989,9 +1989,10 @@ class Mapped:
         return beds.Beds.of(lines, float(np.clip(grid.cell / 2, beds.EVERY_M, beds.EVERY_AT_MOST_M)))
 
 
-def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], ground_z: Callable[[np.ndarray], np.ndarray]) -> bool:
-    """Lifts the track's footbridges over the side roads' bridges, and lowers the buildings under these (`core.beamng.headroom`). Returns
-    whether any building was."""
+def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], ground_z: Callable[[np.ndarray], np.ndarray],
+                     routes: Sequence[headroom.Road] = ()) -> bool:
+    """Lifts the track's footbridges over the side roads' bridges, and lowers the buildings under these (`core.beamng.headroom`), and under
+    the `routes`' own beside them. Returns whether any building was."""
     if not found:
         return False
     meshes = [m for s in scenes for m in s.meshes if len(m.triangles)]
@@ -2007,7 +2008,7 @@ def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], grou
             for m in its:
                 _lift(m, headroom.lift(from_ac(np.asarray(m.positions, float)), soffit, up, ground_z))
     houses = [m for m in meshes if m.name.startswith("BUILDING_")]
-    low = headroom.lowered(_corners(m for m in houses if m.name.startswith(WALLS)), _corners(m for m in houses if not m.name.startswith(WALLS)), found)
+    low = headroom.lowered(_corners(m for m in houses if m.name.startswith(WALLS)), _corners(m for m in houses if not m.name.startswith(WALLS)), found, routes)
     for m in houses if low else ():
         pos = from_ac(np.asarray(m.positions, float))
         z, keep = headroom.under(pos, np.asarray(m.triangles), low)
@@ -3061,7 +3062,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
         walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title, walls)
-        if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy)):
+        if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy), [d for r in roads for d in _decks_of(r)]):
             walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
         shapely.prepare(mapped.through)
         if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
