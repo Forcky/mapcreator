@@ -99,6 +99,9 @@ WIDE_M = 1.5  # further off the racing line than the lane's own end by this, the
 AI_SMOOTH_M = 5.0
 SEAL_IN_M = 1.4  # its middle stays this far inside the tarmac: half a wide car (1 m) and a little to drift
 SEAL_REACH_M = 6.0  # where there's tarmac that wide no further off than this: a lane may leave the road over grass
+# And this far where a small move is enough: cars at 45 km/h ran 0.7 to 1.0 m beside the line on Spa's way in and way
+# out, and put two wheels 0.3 m on the grass (in game, 30 Dec 2026). A lane too narrow for it keeps the first.
+SEAL_ROOM_M, ROOM_REACH_M = 2.1, 0.9
 SEAL_EASE_M = 6.0  # it eases over to it, this smoothly
 SEAL_TRIES, SEAL_PUSH, SEAL_NEAR_M = 40, 2.0, 0.05  # rounds at most, how hard one may push, and near enough
 DECK_M = 60.0  # a bridge over the lane is no wider than this along it (estimate)
@@ -757,13 +760,14 @@ def _round(ring: Line, end: np.ndarray, ctx: Context, leaving: bool, race, bridg
     return Line(np.vstack([lap, bridge(lap, main), main]))
 
 
-def _on_seal(xy: np.ndarray, free: np.ndarray, sealed: shapely.Geometry | None) -> np.ndarray:
-    """A line's points moved, by no more than SEAL_REACH_M and as smoothly as SEAL_EASE_M, until each is SEAL_IN_M inside
-    the tarmac, but for those that aren't `free` to (0 to 1 each). The curve between the racing line and the lane knows
+def _on_seal(xy: np.ndarray, free: np.ndarray, sealed: shapely.Geometry | None, inset: float = SEAL_IN_M,
+             reach: float = SEAL_REACH_M) -> np.ndarray:
+    """A line's points moved, by no more than `reach` and as smoothly as SEAL_EASE_M, until each is `inset` inside the
+    tarmac, but for those that aren't `free` to (0 to 1 each). The curve between the racing line and the lane knows
     nothing of the road's edge: Spa's cut across the grass inside the chicane before its pits."""
     if sealed is None:
         return xy
-    inside = sealed.intersection(shapely.LineString(xy).buffer(3 * SEAL_REACH_M)).buffer(-SEAL_IN_M)
+    inside = sealed.intersection(shapely.LineString(xy).buffer(3 * SEAL_REACH_M)).buffer(-inset)
     if inside.is_empty:
         return xy
     shapely.prepare(inside)
@@ -771,7 +775,7 @@ def _on_seal(xy: np.ndarray, free: np.ndarray, sealed: shapely.Geometry | None) 
     for _ in range(SEAL_TRIES):
         points = shapely.points(at)
         far = shapely.distance(inside, points)
-        near = (far > 0.0) & (np.hypot(*(at - xy).T) + far <= SEAL_REACH_M)
+        near = (far > 0.0) & (np.hypot(*(at - xy).T) + far <= reach)
         if (far[near] * free[near, 0]).max(initial=0.0) < SEAL_NEAR_M:
             break
         to = shapely.get_coordinates(shapely.shortest_line(points[near], inside))[1::2]
@@ -845,7 +849,8 @@ def line_through(racing: ai_line.AiLine, drive_xy: np.ndarray, ctx: Context) -> 
     # Smoothed, but for its ends, which lie on the racing line.
     smooth = gaussian_filter1d(raw.xy, AI_SMOOTH_M, axis=0, mode="nearest")
     hold = np.clip((np.minimum(raw.t, raw.length - raw.t) - 20.0) / 20.0, 0.0, 1.0)[:, None]
-    fine = Line(_on_seal(raw.xy * (1 - hold) + smooth * hold, hold, ctx.sealed))
+    on_seal = _on_seal(raw.xy * (1 - hold) + smooth * hold, hold, ctx.sealed)
+    fine = Line(_on_seal(on_seal, hold, ctx.sealed, SEAL_ROOM_M, ROOM_REACH_M))
 
     heading = np.unwrap(np.arctan2(fine.way[:, 1], fine.way[:, 0]))
     curvature = gaussian_filter1d(np.gradient(heading, fine.t), 2.0)
