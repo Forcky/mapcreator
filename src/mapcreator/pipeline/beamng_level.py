@@ -65,6 +65,8 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
+# Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
+CUT_OFF_M, JOINED_M = 200.0, 2.5
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -1389,6 +1391,28 @@ def _walled(roads: list[dict], walls: np.ndarray) -> set[str]:
     return out
 
 
+def _cut_off(roads: list[dict]) -> set[str]:
+    """The names of the traffic's `roads` that lead nowhere: a short one that a building cuts off from the others, or one that the map's
+    edge does. The game puts cars there too, and they stand still. Two are joined where a point of one lies on the other."""
+    roads = [o for o in roads if o["drivability"] > 0]
+    nodes = [np.array(o["nodes"]) for o in roads]
+    if not nodes:
+        return set()
+    lines, half = np.array([shapely.LineString(n[:, :2]) for n in nodes]), np.array([n[:, 3].max() / 2 for n in nodes])
+    along = [np.append(0, np.cumsum(np.hypot(*np.diff(n[:, :2], axis=0).T))) for n in nodes]
+    every, of = np.concatenate(nodes), np.repeat(np.arange(len(nodes)), [len(n) for n in nodes])
+    points = shapely.points(every[:, :2])
+    at, on = shapely.STRtree(lines).query(points, "dwithin", half.max())
+    near = (of[at] != on) & (shapely.distance(points[at], lines[on]) <= half[on])
+    at, on = at[near], on[near]
+    up = [np.interp(s, along[k], nodes[k][:, 2]) for k, s in zip(on, shapely.line_locate_point(lines[on], points[at]))]
+    level = np.abs(every[at, 2] - np.array(up)) <= JOINED_M
+    _, piece = connected_components(coo_matrix((np.ones(level.sum()), (of[at[level]], on[level])), shape=(len(roads),) * 2), directed=False)
+    short = np.bincount(piece, shapely.length(lines)) < CUT_OFF_M
+    short[piece[[not o["name"].startswith("road_") for o in roads]]] = False  # the route's own stays
+    return {o["name"] for o, cut in zip(roads, short[piece]) if cut}
+
+
 def _route_z(roads: list[OneRoad]) -> Callable[[np.ndarray], np.ndarray]:
     """How high the nearest route is beside points in plan."""
     routes = [shapely.LineString(r.route.xy) for r in roads]
@@ -2452,6 +2476,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         if shut := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
             log.info("side roads that a house stands across: %d", len(shut))
             drivable = [o | {"drivability": -1.0} if o["name"] in shut else o for o in drivable]
+        if alone := _cut_off(drivable):
+            log.info("roads that lead to no other: %d", len(alone))
+            drivable = [o | {"drivability": -1.0} if o["name"] in alone else o for o in drivable]
 
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)
