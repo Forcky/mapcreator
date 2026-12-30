@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, memory, regions
 from mapcreator.config import Settings
-from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
+from mapcreator.core import buildings, combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
 from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
@@ -68,6 +68,7 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
+GABLE_M = 1.8  # walls no higher than this are the gable of an open roof on posts, and stay up there
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
@@ -1736,6 +1737,41 @@ def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], grou
     return bool(low)
 
 
+def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarray]) -> int:
+    """Lowers the foot of each house's walls into the ground where it hung over it. It's as low as the height data is round the house, and
+    what's seen there can lie lower: ground that's drawn with wider gaps between its points, or a river's bed. Returns how many."""
+    walls = [m for m in meshes if m.name.startswith(WALLS) and len(m.triangles)]
+    if not walls:
+        return 0
+    pos = [from_ac(np.asarray(m.positions, float)) for m in walls]
+    first = np.cumsum([0, *map(len, pos)])
+    whole, tri = np.concatenate(pos), np.concatenate([np.asarray(m.triangles) + k for m, k in zip(walls, first)])
+    _, corner = np.unique(np.round(whole[:, :2] * 50).astype(np.int64), axis=0, return_inverse=True)
+    corner, n = corner.ravel(), int(corner.max()) + 1
+    a, b, c = corner[tri].T
+    _, of = connected_components(coo_matrix((np.ones(2 * len(tri)), (np.append(a, b), np.append(b, c))), (n, n)), directed=False)
+    house = of[corner]
+    foot, low = np.full(of.max() + 1, np.inf), np.full(of.max() + 1, np.inf)
+    np.minimum.at(foot, house, whole[:, 2])
+    at = np.flatnonzero(whole[:, 2] < foot[house] + 0.05)
+    under = np.nan_to_num(ground_z(whole[at, :2]), nan=np.inf)
+    np.minimum.at(low, house[at], under)
+    top = np.full(len(foot), -np.inf)
+    np.maximum.at(top, house, whole[:, 2])
+    hangs = (low < foot) & (top - foot > GABLE_M)
+    # A chimney's walls are a thing of their own, and stand on the house whose outline they're in.
+    order = np.argsort(house, kind="stable")
+    outline = shapely.convex_hull(shapely.multipoints(whole[order, :2], indices=house[order]))
+    up = np.flatnonzero(hangs)
+    on, under_it = shapely.STRtree(outline).query(shapely.centroid(outline[up]), predicate="intersects")
+    hangs[up[on[foot[under_it] < foot[up[on]] - 1]]] = False
+    down = np.zeros(len(whole))
+    down[at] = np.where(hangs, low - buildings.SINK_M - foot, 0)[house[at]]
+    for m, k, z in zip(walls, first, first[1:]):
+        _lift(m, down[k:z])
+    return int(np.unique(house[at][hangs[house[at]]]).size)
+
+
 def _decks_of(r: OneRoad) -> list[headroom.Road]:
     """The route's own bridges, as roads beside those of the side roads."""
     on = np.flatnonzero(np.diff(np.r_[0, np.asarray(r.c["bridge"], int), 0])).reshape(-1, 2) if "bridge" in r.c else []
@@ -2673,6 +2709,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy)):
             walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
         shapely.prepare(mapped.through)
+        if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
+            log.info("houses whose walls hung over the ground: %d", feet)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
         painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
         opened, away = _openings(scene, drivable, land)

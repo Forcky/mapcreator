@@ -420,6 +420,10 @@ how the game's own levels do it.
 - **Short pieces of street.** A piece of a side road under 5 m is left out, but not where it joins two others or the route: a big city's
   streets are mapped in pieces as short as that. Without them a road through London had about 1,000 gaps in the streets round it, and
   383 roads there led the traffic nowhere. It's 155 with them, most of them yards and courts.
+- **The foot of a house** (`_feet_down`). Its walls go down to the lowest of the height data round it. What's drawn there can lie lower:
+  ground with 16 or 32 m from point to point, or a river's bed. In Brisbane and in London about 55 houses hung over it by more than a
+  metre, up to 13, and two on the Great Ocean Road had the sky under them †. Their walls go down into the level's ground now. A chimney and
+  the gable of an open roof on posts are walls too, and stay up where they are.
 - **Streets between houses** (`core/beamng/narrows.py`). Most streets have no width on the map and get the usual one of their kind. In an
   old village that's often more than there is between the houses: in one in Cornwall the asphalt of 38 of 357 side roads ran into a
   wall, 818 m in all. In a suburb of Hobart it's none, and in the middle of Melbourne 46 of 4,730. So a street without a width of its
