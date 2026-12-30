@@ -150,7 +150,7 @@ They would fix the ground at a structure built after the DEM's survey, such as S
 
 ## GA's 5 m DEM is out of place
 
-GA's 5 m DEM shows the ground a few metres from where it is, by a steady amount in each state (measured 26 and 27 Dec 2026). GA's record says the surveys were "merged into a single dataset for each State", which may be where it comes from: asking the WCS for other boxes or cell sizes changes nothing. On a hillside road it put the bank under the road's edge. `providers/ga/dem_5m.py` reads each road's heights that much to the side.
+GA's 5 m DEM shows the ground a few metres from where it is, by a steady amount in each state (measured 26 and 27 Dec 2026). GA's record says the surveys were "merged into a single dataset for each State", which may be where it comes from: asking the WCS for other boxes or cell sizes doesn't change that. On a hillside road it put the bank under the road's edge. `providers/ga/dem_5m.py` reads each road's heights that much to the side.
 
 | Where | The service's ground lies | How it was measured |
 |---|---|---|
@@ -172,6 +172,13 @@ GA's 5 m DEM shows the ground a few metres from where it is, by a steady amount 
 | Mackay | 0.13 m | 0.12 m | 0.12 m |
 
 A road over a state border takes the shift of the state most of it is in, so none steps where the shift would change.
+
+**Read on its own cells.** The WCS gives the nearest cell's height, and its cells are 0.000055 by 0.000052 degrees (`DescribeCoverage`). Until 30 Dec 2026 it was asked for cells of 0.00005 degrees both ways: every 11th column and every 32nd row came twice, and each height lay up to 2.8 m from its place, in steps a hillside road took for bumps. It's asked for whole cells of its own now (`CELL_DEG`, `CORNER`). The shifts above hold: on Queensland's 1 m survey under 0.1 m is left either way. Against that survey, along random 200 m lines, each state's shift included:
+
+| Place | Off the 1 m survey: median, 95% | On its own cells |
+|---|---|---|
+| Gillies Range | 0.28, 1.68 m | 0.15, 0.87 m |
+| Springbrook | 0.57, 1.97 m | 0.29, 1.12 m |
 
 ## NSW's 1 m LiDAR
 

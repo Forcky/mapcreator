@@ -27,17 +27,20 @@ def plane(lon, lat):
     return 100.0 + 1000.0 * (lon - 147.0) + 500.0 * (lat + 42.0)
 
 
+def cells(bbox, size):
+    """The middles of a box's cells, rows north to south."""
+    w, s, e, n = bbox
+    at = (np.arange(size) + 0.5) / size
+    return np.meshgrid(w + at * (e - w), n - at * (n - s))
+
+
 def fake_service(no_lidar_east_of: float | None = None, calls: list | None = None):
     """Tiles of a plane (exact under bilinear sampling), with NaN where there's 'no LiDAR'."""
 
     def fetch(bbox, size):
         if calls is not None:
             calls.append(bbox)
-        w, s, e, n = bbox
-        res = (e - w) / size
-        lon = w + (np.arange(size) + 0.5) * res
-        lat = n - (np.arange(size) + 0.5) * res  # rows north to south
-        lo, la = np.meshgrid(lon, lat)
+        lo, la = cells(bbox, size)
         a = plane(lo, la).astype(np.float32)
         if no_lidar_east_of is not None:
             a[lo > no_lidar_east_of] = np.nan
@@ -55,7 +58,7 @@ def road(lon0, lat0, lon1, lat1, n=400):
 def test_tiles_are_stitched_and_sampled_exactly(tmp_path):
     calls = []
     dem = Ga5mDem(tmp_path, EPSG, fetch=fake_service(calls=calls))
-    xy = road(147.015, -42.815, 147.065, -42.785)  # crosses several 0.02 degree tiles both ways
+    xy = road(147.015, -42.815, 147.065, -42.785)  # crosses several tiles both ways
     loaded = dem.load_corridor(xy, 300.0)
     assert loaded == len(calls) > 4
     lon, lat = TO_LL.transform(xy[:, 0], xy[:, 1])
@@ -70,6 +73,22 @@ def test_tiles_are_stitched_and_sampled_exactly(tmp_path):
     again = Ga5mDem(tmp_path, EPSG, fetch=lambda *a: pytest.fail("fetched a cached tile"))
     again.load_corridor(xy, 300.0)
     assert again.sample(xy[:, 0], xy[:, 1]) == pytest.approx(plane(lon, lat), abs=1e-3)
+
+
+def test_the_service_is_asked_for_whole_cells_of_its_own(tmp_path):
+    """It gives the nearest cell's height: on a grid of our own a hillside came back in steps, some cells twice."""
+    left, top = dem_5m.CORNER
+    wide, high = dem_5m.CELL_DEG
+
+    def service(bbox, size):
+        lo, la = cells(bbox, size)
+        i, j = np.floor((lo - left) / wide), np.floor((top - la) / high)  # the cell that holds each middle
+        return plane(left + (i + 0.5) * wide, top - (j + 0.5) * high).astype(np.float32)
+
+    dem = Ga5mDem(tmp_path, EPSG, fetch=service)
+    xy = road(147.015, -42.815, 147.065, -42.785)
+    dem.load_corridor(xy, 50.0)
+    assert dem.sample(*xy.T) == pytest.approx(plane(*TO_LL.transform(*xy.T)), abs=1e-3)
 
 
 @pytest.mark.parametrize("lon, lat, shift", [
@@ -93,10 +112,7 @@ def test_the_service_s_ground_is_put_back_where_it_is_by_state(tmp_path, lon, la
         return 300.0 + 0.4 * (x - x0) - 0.3 * (y - y0)
 
     def service(bbox, size):
-        w, s, e, n = bbox
-        cell = (e - w) / size
-        lo, la = np.meshgrid(w + (np.arange(size) + 0.5) * cell, n - (np.arange(size) + 0.5) * cell)
-        x, y = to_xy.transform(lo, la)
+        x, y = to_xy.transform(*cells(bbox, size))
         return hill(np.asarray(x) - shift[0], np.asarray(y) - shift[1]).astype(np.float32)
 
     dem = Ga5mDem(tmp_path, epsg, fetch=service)
