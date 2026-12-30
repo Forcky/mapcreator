@@ -86,11 +86,12 @@ Past them its heights come from the track's far ground, so a long road needs no 
 | Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
 | Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
 | Old Windsor Road, Sydney, with 2,700 km of side roads | 17.9 km | 343 s | 3.3 GB | 127 MB |
-| Right through Sydney, with 20,000 side roads | 45.3 km | 506 s | 3.7 GB | 190 MB |
+| Right through Sydney, with 20,000 side roads | 45.3 km | 642 s | 3.9 GB | 198 MB |
 
 The biggest steps (the terrain, the side roads' houses, the trees) take up to a gigabyte more than they keep, so what each frees
 goes back to the system as it ends (`memory.give_back`). Without that the last one took 4.1 GB, and held it to the end, when the
-level's own files are there twice, as they are and in the zip: a build server may keep those in memory too.
+level's own files are there twice, as they are and in the zip: a build server may keep those in memory too. Right through Sydney the most is
+4.1 GB with them.
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
 their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
@@ -539,7 +540,9 @@ how the game's own levels do it.
   from the road, and most side roads go on past that: 130 of 158 km round Fern Tree. So along the side roads as far as 1.5 km from the
   road there are houses within 60 m of them, from the maps the track has its own from and drawn as those are, and trees within 45 m.
   No map is asked for those trees. Each is a copy of one of the track's own on ground of the same name, and they stand as close together
-  as those do, so their places are an estimate. The nearest 3,000 houses and 30,000 trees at most, for the size of a level.
+  as those do, so their places are an estimate. The nearest 8,000 houses and 30,000 trees at most, for the size of a
+  level. A city has more, and past the nearest 3,000, as it was at first, its streets went on through green fields: London's outer
+  streets have 12,670 in reach. The 5,000 more are about 600,000 triangles there and take its zip from 136 to 147 MB.
 - **Sound** (`core/beamng/sounds.py`). The game has its sounds in banks that are loaded for every level, and a level only names them, so
   none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
   background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second

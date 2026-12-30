@@ -1059,6 +1059,9 @@ def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dic
     trees do. More go along a `strip` of side roads further out, off the `houses` there. Returns how many of each kind, and each one's
     x, y and size."""
     found = [t for r in roads if (t := _trees_of(r, land, side_roads, lighter)) is not None]
+    for r in roads:
+        r.tree_ground = None  # it's a quarter of a gigabyte on a long road, and what follows takes the most of all
+    memory.give_back()
     if not found:
         return {}, np.zeros((0, 3))
     p = {k: np.concatenate([t[k] for _, t in found]) for k in found[0][1]}
@@ -2924,8 +2927,6 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     memory.give_back()
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
-    for r in roads:
-        r.tree_ground = None
     memory.give_back()
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
@@ -2941,6 +2942,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     if fallen or fences:
         level.objects(loose.GROUP, _loose(level, fallen, kinds, fences, lambda part: _lying(level, strung_in[0], part, strung_in[1], wire_fences.POSTS)))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _drawn_water(level, ponds))
+    del solid, bare, small, marks, falls, posts, rails, strung, wide, ponds  # they're in the level's files now, and a city's are half a gigabyte
+    memory.give_back()
     level.objects("water", waters)
     level.objects("roads", _shared_out(level, [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted, grid.cell) + on_bridges)
     level.objects("street_lights", _street_lights(level, lamps))
@@ -2965,6 +2968,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.objects(drift_zones.FOLDER, paint)
     if town:
         level.objects("sounds", town)
+    memory.give_back()
     _road_names(level, roads, drivable, mapped, region.rules.mph)
     stops, buses = _bus_routes(level, roads, pictures)
     if buses:
