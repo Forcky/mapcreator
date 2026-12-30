@@ -1,5 +1,6 @@
 """How a side road goes on to its opening, and the ground at one (`core/beamng/openings.py`, `pipeline.beamng_level._openings`)."""
 
+import dataclasses
 from types import SimpleNamespace
 
 import numpy as np
@@ -119,7 +120,14 @@ def test_the_ground_is_level_across_a_bridge_s_end(place):
     deck = side_bridges.Bridge(np.array([[-10.0, 0], [0, 0], [25, 0]]), np.zeros(3), 7.0, np.zeros(3), [0], [], shapely.Polygon(), np.zeros(3))
     road = np.column_stack([np.full(5, -10.5), np.linspace(-3, 3, 5)])
     assert land.grid.height(land.z, road).min() < -1
-    assert beamng_level._filled_at_ends(level, land, [deck]) == (land.z > was + 0.005).sum() > 4
+    way = lambda *line: side_bridges.Way(np.array(line, float), (), 3.0, False)  # noqa: E731
+    ways, lower = [way((-60, 0), (-9, 0)), way((-10, 0), (25, 0))], way((-30, 4.5), (30, 4.5))
+    # Another road goes by beside it, further down, and stays there.
+    beamng_level._filled_at_ends(level, land, [dataclasses.replace(deck, ways=[1], onto=[0])], [*ways, lower])
+    beside = np.abs(y - 4.5) < 1.6
+    assert np.array_equal(land.z[beside], was[beside]) and (land.z > was + 0.5).any()
+    land.z[:] = was
+    assert beamng_level._filled_at_ends(level, land, [deck], ways) == (land.z > was + 0.005).sum() > 4
     assert land.grid.height(land.z, road).min() > -0.1
     far = np.abs(x + 11) > 3.5
     assert np.array_equal(land.z[far & (x < 20)], was[far & (x < 20)]) and np.array_equal(land.z[np.abs(y) > 5.5], was[np.abs(y) > 5.5])
