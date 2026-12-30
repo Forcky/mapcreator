@@ -1,7 +1,7 @@
 """A load to take along the road in BeamNG.drive, one of the game's own "delivery" missions: a truck and its trailer stand
 coupled at one end, and the load has to reach the other, or a petrol station on the way.
 
-It's there once every piece of the load is within a ball round the place, however fast and however bent. The vehicles are the game's
+It's there once every piece of the load has been within a ball round the place for a second, however bent it is. The vehicles are the game's
 own, named in a list of their own beside the mission, and nothing of the game's is in it.
 
 The files aren't documented; what's in them comes from reading the game's own 39 (version 0.41, December 2026).
@@ -23,6 +23,7 @@ FILES = ("info.json", VEHICLES, "preview.jpg", "thumbnail.jpg")
 LEAST_M = 2000.0  # a shorter road is over before the truck is up to speed
 MEDALS = (("gold", 1.15), ("silver", 1.4), ("bronze", 1.8))  # against the time of a driver who loses none (our choice)
 WITHIN_M = 8.0  # the load is there this near to its place, at least: the game's own are 1.9 to 30 m
+COUNTS_S, LOAD_PART = 1.0, 0.75  # but it has to be there for so long, all of it, and it's no more than so much of the rig's length
 OFF_ROAD_M = 5.0
 GRAVITY = 9.81
 ROLLS = 0.012  # what a heavy vehicle's tyres and the wind take, as a slope (an estimate)
@@ -52,19 +53,22 @@ class Rig:
 
 
 GOODS = (Rig("a box trailer full of goods", "us_semi", "t83_sleeper", "dryvan", "48ft_19200kg", (-0.86, 9.42, 0.48), 0.8, 19.8, 8, 2.2, 25, 25, 0.07, 6.5, (20, 11)),
-         Rig("a container", "percheron", "xl450_4x2_fifthwheel_M", "eu_trailers", "flatbed3a_container", (-0.71, 3.83, 0.20), 0.75, 16.5, 18, 2.8, 25, 16, 0.12, 5.5, (13.5, 8.2)),
+         Rig("two containers", "percheron", "xl450_4x2_fifthwheel_M", "eu_trailers", "flatbed3a_container_20ftx2", (-0.71, 3.83, 0.20), 0.75, 16.5, 12.5, 2.8, 25, 16, 0.1,
+             5.5, (13.5, 8.2)),
          Rig("a small trailer", "legran", "se_v6_towing_A", "tsfb", "unloaded", (0.0, 6.30, 0.14), 0.25, 9.7, 40, 4.0, 28))
 FUEL = Rig("a tanker full of fuel", "us_semi", "t83_longhaul", "tanker", "petroleum_3", (-0.20, 7.96, 0.47), 0.75, 20.0, 6.5, 1.8, 25, 25, 0.06, 6.5, (20, 11))
 STEEP_OVER_M = 100.0
+NOBODY_COMES_M = 2.6  # a one-way road has no room to spare for a lorry the other way, and needs none
 
 
-def rig_for(s: np.ndarray, xy: np.ndarray, z: np.ndarray, wide: np.ndarray, fuel: bool) -> Rig | None:
-    """The heaviest rig that gets along a road as it's driven, `wide` from edge to edge: the tanker or none, if `fuel` is wanted."""
+def rig_for(s: np.ndarray, xy: np.ndarray, z: np.ndarray, wide: np.ndarray, one_way: np.ndarray, fuel: bool) -> Rig | None:
+    """The heaviest rig that gets along a road as it's driven, `wide` from edge to edge and `one_way` or not at each place: the tanker or
+    none, if `fuel` is wanted."""
     at = np.linspace(s[0], s[-1], max(int((s[-1] - s[0]) / EVERY_M), 2) + 1)
     bends, broad = radii(s, xy, at), np.interp(at, s, wide)
     over = min(STEEP_OVER_M, s[-1] - s[0])
     steepest = float((np.interp(at + over, s, z) - np.interp(at, s, z)).max() / over)
-    narrowest = float(np.percentile(wide, 2))  # but for a single bridge
+    narrowest = float(np.percentile(wide + NOBODY_COMES_M * one_way, 2))  # but for a single bridge
 
     def gets_round(r: Rig) -> bool:
         return bool(((bends >= r.turns_m) | (bends + broad / 2 >= r.swings[0]) & (broad >= r.swings[1])).all())
@@ -86,6 +90,12 @@ def seconds(s: np.ndarray, xy: np.ndarray, z: np.ndarray, rig: Rig) -> float:
     for i in range(len(at) - 2, -1, -1):
         fast[i] = min(fast[i], np.sqrt(fast[i + 1] ** 2 + 2 * BRAKES * step))
     return float((step * 2 / (fast[1:] + fast[:-1])).sum())
+
+
+def within(s: np.ndarray, xy: np.ndarray, rig: Rig) -> float:
+    """How near to the end of a road a load is there, for one that's taken past it as fast as the road lets it."""
+    fast = min(float(np.sqrt(rig.leans * radii(s, xy, s[-1:])[0])), rig.fastest)
+    return max(WITHIN_M, (fast * COUNTS_S + rig.long_m * LOAD_PART) / 2)
 
 
 def radii(s: np.ndarray, xy: np.ndarray, at: np.ndarray, over_m: float = 10.0) -> np.ndarray:

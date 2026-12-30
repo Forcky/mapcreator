@@ -47,7 +47,7 @@ def test_a_load_goes_to_the_other_end_of_the_road(tmp_path, back):
     assert apart == pytest.approx(rig.offset, abs=0.01) and truck["position"][0] * on < -1
     assert abs(truck["position"][1] - y["start"]) > rig.long_m  # all of it's on the road
     assert truck["position"][2] == pytest.approx(truck["position"][1] / 100 + rig.stands, abs=0.02)
-    assert told["targetPos"][1] == y["finish"] and told["targetScl"] == deliveries.WITHIN_M and told["autoCouple"] and not told["timeLimitActive"]
+    assert told["targetPos"][1] == y["finish"] and told["targetScl"] == pytest.approx(19.9, abs=0.1) and told["autoCouple"] and not told["timeLimitActive"]
     assert len(told) == 24 and told["goldTime"] < told["silverTime"] < told["bronzeTime"] < told["availableTime"]
     assert about["setupModules"]["vehicles"] == {"enabled": False} and "5.8 km" in told["introMessage"]
     marks = abs(about["startTrigger"]["pos"][1] - y["start"])
@@ -76,14 +76,14 @@ def test_a_tanker_takes_fuel_to_the_furthest_petrol_station_on_the_road(tmp_path
 
 
 def test_the_load_is_one_that_gets_along_the_road():
-    def rig(radius=400.0, climb=0.0, wide=7.0, fuel=False):
+    def rig(radius=400.0, climb=0.0, wide=7.0, fuel=False, one_way=False):
         s, xy = bend(radius)
-        return deliveries.rig_for(s, xy, climb * s, np.full(len(s), wide), fuel)
+        return deliveries.rig_for(s, xy, climb * s, np.full(len(s), wide), np.full(len(s), one_way), fuel)
 
     semi, lorry, car = deliveries.GOODS
     assert (rig(), rig(radius=18), rig(radius=8)) == (semi, lorry, car)
-    assert (rig(climb=0.1), rig(climb=0.2), rig(climb=-0.2)) == (lorry, car, semi)
-    assert (rig(wide=6), rig(wide=4)) == (lorry, car)
+    assert (rig(climb=0.09), rig(climb=0.2), rig(climb=-0.2)) == (lorry, car, semi)
+    assert (rig(wide=6), rig(wide=4), rig(wide=4, one_way=True)) == (lorry, car, semi)
     assert (rig(radius=8, wide=12), rig(radius=14, wide=14)) == (lorry, semi)  # it swings out where the road is wide
     assert rig(fuel=True) == deliveries.FUEL and rig(radius=8, fuel=True) is None
 
@@ -94,6 +94,16 @@ def test_how_long_a_driver_takes_with_a_load():
     assert s[-1] / 25 < flat < s[-1] / 15 and up > 1.5 * flat  # and it crawls up a hill
     s, xy = bend(20.0)
     assert deliveries.seconds(s, xy, 0 * s, deliveries.GOODS[0]) / s[-1] > flat / (6000 + 200 * np.pi)
+
+
+def test_a_load_counts_at_the_speed_it_goes_past():
+    """It has to be there for a second. A small trailer that came by at 100 km/h didn't count within 8 m."""
+    s, xy = bend(400.0)
+    for rig in (*deliveries.GOODS, deliveries.FUEL):
+        assert 2 * deliveries.within(s, xy, rig) - rig.offset[1] > min(rig.fastest, 100 / 3.6)
+    s, xy = bend(12.0, length=20.0)
+    on = s <= 20 + 12 * np.pi / 2  # it ends in a tight bend, where it's slow
+    assert deliveries.within(s[on], xy[on], deliveries.GOODS[2]) < 8.8
 
 
 def test_a_rig_stands_where_the_road_is_straight():
