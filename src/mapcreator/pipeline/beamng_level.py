@@ -2152,6 +2152,7 @@ class Route:
     def __init__(self, c, sec, frame):
         self.s, self.xy, self.z, self.sec = c["s"], c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0, sec
         self.bridge, self.tunnel = c["bridge"], c["tunnel"]
+        self.one_way = c.get("one_way", np.zeros(len(self.s), bool))
         ahead = np.column_stack([np.gradient(self.xy[:, 0]), np.gradient(self.xy[:, 1])])
         self.ahead = ahead / np.linalg.norm(ahead, axis=1, keepdims=True)
 
@@ -2254,6 +2255,7 @@ class OneRoad:
         """The road, its ground and its scenery."""
         centre = work.arrays(profile_stage.STAGE, "centreline.npz")
         c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
+        c["one_way"] = np.array([signals.is_one_way(run["tags"]) for run in work.read_json("01_route", "runs.json")])[c["run"]]
         scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
         look = track_stage._grass_look(work)
         track_stage._match_far_ground([scene, far], look)
@@ -2598,12 +2600,12 @@ def _deliveries(level: Level, route: Route, title: str, ways: list[beamng_track.
         s, xy, z = np.abs(route.s[on] - route.s[on[0]]), route.xy[on], route.z[on]
         if s[-1] < deliveries.LEAST_M:
             continue
-        wide = (route.sec["half_left"] + route.sec["half_right"])[on]
+        wide, one_way = (route.sec["half_left"] + route.sec["half_right"])[on], route.one_way[on]
         by = [(int(off.argmin()), off.min()) for off in (np.hypot(*(xy - at[:2]).T) for at, _ in pumps)]
         end = max((k for k, off in by if s[k] > deliveries.LEAST_M and off < STATION_BY_M), default=None)
-        rig = deliveries.rig_for(s[:end + 1], xy[:end + 1], z[:end + 1], wide[:end + 1], True) if end is not None else None
+        rig = deliveries.rig_for(s[:end + 1], xy[:end + 1], z[:end + 1], wide[:end + 1], one_way[:end + 1], True) if end is not None else None
         if (fuel := rig is not None) is False:
-            end, rig = len(on) - 1, deliveries.rig_for(s, xy, z, wide, False)
+            end, rig = len(on) - 1, deliveries.rig_for(s, xy, z, wide, one_way, False)
         begin = deliveries.start(s, xy, z, rig.long_m)
         behind = np.flatnonzero(s >= s[begin] - rig.long_m)[0]
         along = np.array([*(xy[begin] - xy[behind]), z[begin] - z[behind]])
@@ -2614,7 +2616,7 @@ def _deliveries(level: Level, route: Route, title: str, ways: list[beamng_track.
         mark = route.gate("Mark", on[np.searchsorted(s, DELIVERY_MARK_M)], back)
         takes = deliveries.seconds(s[begin:end + 1], xy[begin:end + 1], z[begin:end + 1], rig)
         about = deliveries.info(level.name, way.key, f"{way.title or title}: {'fuel for the petrol station' if fuel else 'a delivery'}", words, mark,
-                                goal.at, max(goal.half + 2, deliveries.WITHIN_M), takes, when)
+                                goal.at, max(goal.half + 2, deliveries.within(s[:end + 1], xy[:end + 1], rig)), takes, when)
         folder = f"gameplay/missions/{level.name}/{deliveries.KIND}/{way.key}"
         level.beside(f"{folder}/info.json", json.dumps(about, indent=1))
         level.beside(f"{folder}/{deliveries.VEHICLES}", formats.lines(deliveries.vehicles(rig, at, along, level.mirrored)))
@@ -2660,7 +2662,7 @@ def _bus_routes(level: Level, roads: list[OneRoad], pictures: beamng_pictures.Pi
             continue
         called = {m["node"]: m.get("name") for m in json.loads(mapped.read_text(encoding="utf-8"))["stops"]}
         drawn = json.loads(built.read_text(encoding="utf-8"))["drawn"]
-        one_way = np.array([signals.is_one_way(run["tags"]) for run in r.work.read_json("01_route", "runs.json")])[r.c["run"]]
+        one_way = r.route.one_way
         route, number = r.route, len({line.number for line in lines}) + 1
         last = float(route.s[-1])
         for back, side in ((False, "L"), (True, "R")):
