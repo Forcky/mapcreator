@@ -400,9 +400,18 @@ how the game's own levels do it.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
 - **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. The houses have no way
   through, so a street that a wall stands across is left out of the traffic's map (`_walled`): 21 of the 8,008 side roads in the middle
-  of Brisbane, 9 of 4,749 in Melbourne's. What that cuts off from the other roads goes with it, as does a
-  piece that the map's edge cuts off, if it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m
-  of Brisbane's Parkland Crescent. It's 49 roads there.
+  of Brisbane, 9 of 4,749 in Melbourne's. Others have a house's corner in them, as the map's houses and widths don't always agree. The
+  game's cars don't go round it: one was wrecked against such a house in Brisbane. A wide one-way street has fewer lanes for them then,
+  as the game spreads its lanes evenly over the width (2 streets there), and one without room for a car in its lane is left out as
+  well (8).
+- **Streets with a step in them.** A bank or a wall that the height data has in a street's way is a step in it, and so was the end of
+  a freeway in Brisbane that was drawn on the ground under its own deck: three cars drove on under the deck there and were wrecked on the
+  river's bank. The game's cars drive on over the edge. So a side road is left out of the traffic's map where it rises over 36 % and more
+  than 1 m between two of its points (`_stepped`): the steepest street there is, Baldwin Street in Dunedin, comes to 35 %. It's 6 of
+  Brisbane's.
+- **Roads that lead nowhere.** What all that cuts off from the other roads goes with it, as does a piece that the map's edge cuts off, if
+  it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m of Brisbane's Parkland Crescent. It's 50
+  roads there.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
 - **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground

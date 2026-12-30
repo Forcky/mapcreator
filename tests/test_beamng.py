@@ -1356,6 +1356,19 @@ def test_two_bridges_that_a_road_forks_into_each_begin_on_its_ground():
     assert sorted(side_bridges.find(straight, lambda xy: np.where(np.abs(xy[:, 0] - 60) < 50, -4.0, 2.0))[0].ways) == [1, 2]
 
 
+def test_a_way_is_on_its_own_deck_whichever_others_go_on_to_it():
+    """In Brisbane a freeway was drawn on the ground under its own deck, as one that forks from it came later in the list: the game's
+    cars had a step of 4 m at the fork."""
+    def deck(ways: list, onto: list, x0: float, x1: float, z: float) -> side_bridges.Bridge:
+        line, two = np.array([[x0, 0.0], [x1, 0.0]]), np.full(2, 9.0)
+        return side_bridges.Bridge(line, np.full(2, z), 8.0, two, ways, onto, shapely.Point(), two)
+    own, fork, far = deck([4, 5], [], 0, 100, 10.0), deck([6], [5, 7], 100, 160, 10.5), deck([8], [7], 200, 240, 12.0)
+    for bridges in ([own, fork, far], [far, fork, own]):
+        on = side_bridges.carrying(bridges)
+        assert on[4] == [own] and on[5] == [own, fork] and on[6] == [fork] and set(map(id, on[7])) == {id(fork), id(far)}
+        assert set(on) == {4, 5, 6, 7, 8}
+
+
 def test_a_bridge_s_columns_stand_beside_the_road_below():
     ways = [a_way([(-90, 0), (-60, 0)], (1, 2)), a_way([(-60, 0), (60, 0)], (2, 3), bridge=True), a_way([(60, 0), (90, 0)], (3, 4))]
     b, = side_bridges.find(ways, lambda xy: creek(xy, 60.0, 8.0))
@@ -1388,13 +1401,18 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
 
 def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
-    def road(name: str, x: float, z: float, drivability: float = 1.0) -> dict:
-        return {"name": name, "drivability": drivability, "nodes": [[x, -50.0, z, 6.0], [x, 0.0, z, 6.0], [x, 50.0, z, 6.0]]}
+    def road(name: str, x: float, z: float, drivability: float = 1.0, width: float = 6.0, lanes=(1, 1)) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[x, y, z, width] for y in (-50.0, 0.0, 50.0)], "lanesLeft": lanes[0], "lanesRight": lanes[1]}
     wall = np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float)  # from x -10 to 10
-    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_3_0", 12, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
+    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_7_0", 12, 0), road("road_3_0", 12.7, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
              road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
-    assert beamng_level._walled(roads, wall) == {"road_1_0", "road_2_0"}  # not beside it, nor over it or under it
+    assert beamng_level._walled(roads, wall) == {"road_1_0": None, "road_2_0": None, "road_7_0": None}  # not beside it, nor over it or under it
     assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+    # A wide street with a house's corner in it keeps as many lanes as cars have room in. One car wide, it's driven past the house.
+    wide = [road("road_1_0", 13.7, 0, 1, 9.6, (3, 0)), road("road_2_0", 15, 0, 1, 13.6, (4, 0)), road("road_3_0", 12, 0, 1, 9.6, (3, 0)),
+            road("road_4_0", 10.5, 0, 1, 9.6, (3, 0)), road("road_5_0", 14.5, 0, 1, 12, (2, 2)), road("road_6_0", 11.2, 0, 1, 4, (1, 0)),
+            road("road_7_0", 14.3, 0, 1, 9.6, (1, 1))]
+    assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
 
 
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
@@ -1407,6 +1425,17 @@ def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
              road("route_0", [(0, 500), (120, 500)]), road("road_7_0", [(60, 540), (60, 500)]), road("road_8_0", [(0, 900), (20, 900)], 0, -1.0)]
     assert beamng_level._cut_off(roads) == {"road_3_0", "road_4_0", "road_5_0"}
     assert not beamng_level._cut_off([]) and not beamng_level._cut_off(roads[-1:])
+
+
+def test_a_side_road_with_a_step_in_it_is_off_the_traffic_s_map():
+    """In Brisbane three cars left a street that ends at a deck 4 m over it, and were wrecked under it on the river's bank."""
+    def road(name: str, z: list, every: float = 10.0, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[0.0, every * k, up, 6.0] for k, up in enumerate(z)]}
+    roads = [road("road_1_0", [6.2, 6.3, 6.4, 10.7]), road("road_2_0", [10.7, 6.4, 6.4]),  # up to a deck, from either end
+             road("road_3_0", [0, 3.4, 6.9, 10.3]), road("road_4_0", [0, 0.9, 1.0], 2.0),  # as steep as a real one gets, and up a kerb
+             road("route_1", [0, 5, 10]), road("road_5_0", [0, 5], drivability=-1.0)]
+    assert beamng_level._stepped(roads) == {"road_1_0", "road_2_0"}
+    assert not beamng_level._stepped([])
 
 
 def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):

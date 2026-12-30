@@ -65,8 +65,13 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
+# A wall counts from so far within a street's edge, and the game's cars need this much from the middle of their lane to one.
+IN_STREET_M, PAST_WALL_M = 0.4, 1.15
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
+# No street is steeper than this over its steepest ten metres (Baldwin Street in Dunedin comes to 35 %): one that rises so much more, and
+# this far between two of its points, goes up a wall, or from the ground to a deck.
+STEEPEST, STEP_M = 0.36, 1.0
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -1392,21 +1397,44 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
                   {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
 
 
-def _walled(roads: list[dict], walls: np.ndarray) -> set[str]:
-    """The names of the side `roads` that a house's wall stands across, of these triangles: a covered street in a city, or a ramp that
-    comes out of a building. The track has the house as a whole."""
+def _walled(roads: list[dict], walls: np.ndarray) -> dict[str, tuple[int, int] | None]:
+    """The side `roads` in which a house's wall stands, of these triangles, by name: a covered street in a city, a ramp that comes out of
+    a building, or a street with a house's corner in it. The track has the house as a whole. With each how many lanes there's room for,
+    evenly over its width as the game has them, or None where there's no room for a car in every lane it needs."""
     corners = walls[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
-    low, high = (np.repeat(f(walls[:, :, 2], axis=1), 3) for f in (np.min, np.max))
-    edges = shapely.linestrings(corners[:, :, :2])
-    near, out = shapely.STRtree(edges), set()
+    lies = np.hypot(*(corners[:, 0, :2] - corners[:, 1, :2]).T) > 0.01  # an upright one is a point in plan
+    low, high = (np.repeat(f(walls[:, :, 2], axis=1), 3)[lies] for f in (np.min, np.max))
+    edges = shapely.linestrings(corners[lies][:, :, :2])
+    near, out = shapely.STRtree(edges), {}
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0:
             nodes = np.array(o["nodes"])
-            line = shapely.LineString(nodes[:, :2])
-            hit = near.query(shapely.buffer(line, nodes[:, 3].min() / 4, cap_style="flat"), predicate="intersects")
+            line, half = shapely.LineString(nodes[:, :2]), nodes[:, 3].min() / 2
+            street = shapely.buffer(line, max(half - IN_STREET_M, half / 2), cap_style="flat")
+            hit = near.query(street, predicate="intersects")
             s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
             z = np.interp(shapely.line_locate_point(line, shapely.centroid(edges[hit])), s, nodes[:, 2])
-            if ((low[hit] < z + BONNET_M) & (high[hit] > z + SILL_M)).any():
+            hit = hit[(low[hit] < z + BONNET_M) & (high[hit] > z + SILL_M)]
+            if len(hit):
+                room = shapely.distance(line, shapely.intersection(edges[hit], street)).min()
+                was = lanes = o["lanesLeft"], o["lanesRight"]
+                while half - half / sum(lanes) + PAST_WALL_M > room and max(lanes) > 1:
+                    lanes = tuple(max(n - 1, min(n, 1)) for n in lanes)
+                if half - half / sum(lanes) + PAST_WALL_M > room:
+                    out[o["name"]] = None
+                elif lanes != was:
+                    out[o["name"]] = lanes
+    return out
+
+
+def _stepped(roads: list[dict]) -> set[str]:
+    """The names of the side `roads` that jump up or down somewhere, as no real one does: at a bank or a wall that the heights have in
+    its way, or where the ground ends and a deck goes on. The game's cars don't see it, and drive over the edge."""
+    out = set()
+    for o in roads:
+        if o["name"].startswith("road_") and o["drivability"] > 0:
+            along, up = np.hypot(*np.diff(nodes := np.array(o["nodes"]), axis=0).T[:2]), np.abs(np.diff(nodes[:, 2]))
+            if ((up > STEP_M) & (up > STEEPEST * along)).any():
                 out.add(o["name"])
     return out
 
@@ -1627,7 +1655,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     drawn, ways, of_route = mapped.drawn, mapped.ways, mapped.of_route
     bridges, road_z = mapped.bridges(grid, land.top, roads, ground.under_water(land.top, land.water, land.sea)), _route_z(roads)
     own = [b for b in bridges if not mapped.is_theirs(b)]
-    carried = {i: b for b in bridges for i in (*b.ways, *b.onto)}
+    carried = side_bridges.carrying(bridges)
     for w, (way, whole) in enumerate(zip(drawn, ways)):
         tags, line = way["tags"], shapely.LineString(whole.line)
         used = SIDE_ROADS[which := tags["highway"].removesuffix("_link")]
@@ -1636,8 +1664,10 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
 
         def heights(xy: np.ndarray) -> np.ndarray:
             z = grid.height(land.top, xy)
-            up = carried[w].height(xy) if w in carried else np.full(len(z), np.nan)
-            return np.where(np.isfinite(up), up, z)
+            for b in reversed(carried.get(w, ())):  # its own deck over the others that go on to it
+                up = b.height(xy)
+                z = np.where(np.isfinite(up), up, z)
+            return z
 
         def clear(part) -> bool:
             xy = shapely.get_coordinates(shapely.segmentize(part, 1.0))
@@ -1647,7 +1677,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
             if part.geom_type == "LineString":
                 pieces += _cut_where_met(part, shapely.line_locate_point(part, met[shapely.distance(part, met) < 0.01]), beside, clear) if (
                     beside.intersects(part)) else [(part, False, False)]
-        on_bridge = w in carried and w in carried[w].ways
+        on_bridge = w in carried and w in carried[w][0].ways
         for i, (piece, *meets) in enumerate(pieces):
             if piece.length < 5 and not on_bridge:
                 continue
@@ -2515,12 +2545,14 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
-        if shut := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
-            log.info("side roads that a house stands across: %d", len(shut))
-            drivable = [o | {"drivability": -1.0} if o["name"] in shut else o for o in drivable]
-        if alone := _cut_off(drivable):
-            log.info("roads that lead to no other: %d", len(alone))
-            drivable = [o | {"drivability": -1.0} if o["name"] in alone else o for o in drivable]
+        if walled := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
+            log.info("side roads that a house stands in: %d, of which %d keep their traffic", len(walled), sum(map(bool, walled.values())))
+            drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
+                             else {}) for o in drivable]
+        for which, told in ((_stepped, "side roads with a step in them"), (_cut_off, "roads that lead to no other")):
+            if off := which(drivable):
+                log.info("%s: %d", told, len(off))
+                drivable = [o | {"drivability": -1.0} if o["name"] in off else o for o in drivable]
 
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)
