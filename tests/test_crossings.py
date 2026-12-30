@@ -452,6 +452,30 @@ def test_a_hillside_on_5_m_heights_is_not_a_road_s_camber(tmp_path, monkeypatch,
     assert np.allclose(e[300:-300], leans, atol=0.002)
 
 
+@pytest.mark.parametrize("cell_m, raceway, bump_m", [
+    (2.0, None, 0.083), (5.0, None, 0.021),  # a public road
+    (5.0, 1, 0.083), (5.0, 192355328, 0.021),  # a race track of its own; Victor Harbor's old lap, on public roads
+])
+def test_a_bank_s_bumps_in_5_m_heights_are_smoothed_off_a_road(tmp_path, monkeypatch, cell_m, raceway, bump_m):
+    class Bank(_Dem):
+        resolution_m = cell_m
+
+        def sample(self, x, y):  # 8% to the south, with bumps of 10 cm every 60 m along it
+            return 30.0 + 0.08 * np.asarray(y, float) + 0.1 * np.sin(2 * np.pi * np.asarray(x, float) / 60)
+
+    place = None if raceway is None else types.SimpleNamespace(raceway=raceway, facts={})
+    monkeypatch.setattr(_Region, "elevation", lambda self, settings: Bank())
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(profile_stage.race_track, "venue", lambda work: place)
+    work = WorkDir(tmp_path / "work")
+    _route(work)
+    profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
+    line = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    middle = slice(300, -300)
+    off = line["z"][middle] - 0.08 * line["xy"][middle, 1]
+    assert np.ptp(off) / 2 == pytest.approx(bump_m, abs=0.008)
+
+
 @pytest.mark.parametrize("cell_m, reads", [(1.0, -0.06), (2.0, -0.16)])
 def test_a_walls_foot_under_a_race_tracks_edge_does_not_tip_it_on_1_m_heights(tmp_path, monkeypatch, cell_m, reads):
     class Wall(_Dem):
