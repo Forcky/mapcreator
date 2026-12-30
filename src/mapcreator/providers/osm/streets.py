@@ -15,10 +15,15 @@ GRASS = frozenset({"grass", "grass_paver"})
 
 
 def ways(settings, bbox: tuple[float, float, float, float], epsg: int, usual=None) -> list[streets.Street]:
-    """The ways a car can drive on that cross `bbox` (EPSG:`epsg`), on the ground and in the open, as wide as the country's
+    """The ways a car can drive on that cross `bbox` (EPSG:`epsg`), on the ground, in the open or through a building, as wide as the country's
     `core.usual_roads` where it has them. The index's errors are the caller's (`roads.INDEX_ERRORS`)."""
     return _read(settings, bbox, epsg, (roads.for_bbox, roads.service_ways_for_bbox),
-                 lambda line, tags: street(line, usual_roads.with_usual(tags, usual)) if drawn(tags) else None)
+                 lambda line, tags: street(line, usual_roads.with_usual(tags, usual)) if drawn(_open(tags)) else None)
+
+
+def _open(tags: dict) -> dict:
+    """A way's tags, without the "tunnel" that is a building with a street through it (`core.over_streets`)."""
+    return {k: v for k, v in tags.items() if k != "tunnel"} if tags.get("tunnel") == "building_passage" else tags
 
 
 def _read(settings, bbox, epsg: int, sources, make) -> list[streets.Street]:
@@ -91,4 +96,4 @@ def street(line: shapely.LineString, tags: dict) -> streets.Street:
         width, _ = driveway_width(tags)
     else:
         width, _ = section.width_from_tags(tags, unsealed=ground == streets.BARE)
-    return streets.Street(line, float(width), kind, ground)
+    return streets.Street(line, float(width), kind, ground, covered=tags.get("tunnel") == "building_passage" or tags.get("covered", "no") != "no")

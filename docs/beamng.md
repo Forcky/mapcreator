@@ -422,9 +422,9 @@ how the game's own levels do it.
   a road only touches have a twin of their ground without its grass, whose tufts would stand in the road.
 - **Trees on side roads.** An ordinary track has only the first few metres of a side road, so its trees keep off no more than that.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
-- **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. The houses have no way
-  through, so a street that a wall stands across is left out of the traffic's map (`_walled`): 21 of the 8,008 side roads in the middle
-  of Brisbane, 9 of 4,749 in Melbourne's. Others have a house's corner in them, as the map's houses and widths don't always agree. The
+- **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. Where the map has the
+  street go right through, so does the building (`core/over_streets.py`). A street that a wall still stands across is left out of the
+  traffic's map (`_walled`). Others have a house's corner in them, as the map's houses and widths don't always agree. The
   game's cars don't go round it: one was wrecked against such a house in Brisbane. A wide one-way street has fewer lanes for them then,
   as the game spreads its lanes evenly over the width (2 streets there), and one without room for a car in its lane is left out as
   well (8).

@@ -319,13 +319,18 @@ def _lawns(c, sec):
 def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, sealed=()) -> dict[str, list]:
     """The ground under the streets, driveways and tracks beside the route (`core.streets.grounds`); none where they can't
     be read. `sealed`: the other sealed ground there."""
-    found = []
-    if getattr(region, "streets", None) is not None:
-        try:
-            found = region.streets(shapely.LineString(xy).buffer(streets_core.REACH_M).bounds, settings)
-        except Exception as e:  # noqa: BLE001 - scenery, not the road
-            log.warning("streets beside the route unavailable (%s: %s)", type(e).__name__, e)
-    return streets_core.grounds(found, xy, footprints, sealed)
+    return streets_core.grounds(mapped_streets(region, settings, shapely.LineString(xy).buffer(streets_core.REACH_M).bounds), xy, footprints, sealed)
+
+
+def mapped_streets(region, settings: Settings, bbox: tuple) -> list:
+    """The streets, driveways and tracks mapped in a box (`core.streets.Street`s); none where they can't be read."""
+    if getattr(region, "streets", None) is None:
+        return []
+    try:
+        return region.streets(bbox, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("streets beside the route unavailable (%s: %s)", type(e).__name__, e)
+        return []
 
 
 def mapped_paths(region, settings: Settings, xy: np.ndarray) -> list:
