@@ -498,7 +498,9 @@ how the game's own levels do it.
     one until it's clear of its lanes, and the route's barrier is open there. Two side by side whose lanes are wider than the map has
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
-    bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
+    bridges, and now is on 9 m. Each of the two gives as much, and where one's lanes can't get narrower the other gives the rest: on 700 m of
+    Auckland's Southern Motorway one still had the other's barrier 0.8 m inside its edge. A ramp with no length to get clear is off the
+    traffic's map.
     That goes for the whole of the route, not its bridges alone: a ramp can leave where the route's bridge starts, and lie along the last
     of the ground before it. In Sydney two such ends lay across a lane of the route, up to 59 cm high, and a car at 41 km/h was wrecked †.
     A ramp may climb by up to 25 in 100 there, which is steeper than a street, if it can't get up otherwise. One that can't even so is off

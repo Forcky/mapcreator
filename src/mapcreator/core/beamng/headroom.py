@@ -36,6 +36,7 @@ LEVEL_M = 3.8  # and stand no further apart than this in height: with more, a ca
 SIDE_BY_SIDE_M = 20.0  # for at least so far
 LEAST_APART = 0.7  # nearer than this part of the room they need, and with its middle on the other's lanes, one leaves the other
 LANE_M = 2.6  # no lane gets narrower than this
+SHARES = 5  # how often two that lack room are looked at again, for what one could not give
 FORK_M, LEAVES_M = 0.5, 0.4  # one that ends this near another's middle, and this near its height, leaves it there
 LEAST_FORK_M = 8.0
 LEDGE_M = 0.3  # a car doesn't get up more than this
@@ -101,7 +102,18 @@ class Road:
 
 
 def apart(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Bridge], int]) -> list[Bridge]:
-    """The bridges, those that run beside another or beside a route's own no wider than there's room for."""
+    """The bridges, those that run beside another or beside a route's own no wider than there's room for. Each of two gives as much, and
+    one goes on where the other's lanes can't be any narrower."""
+    for _ in range(SHARES):
+        out = _narrower(found, routes, lanes)
+        if all(a is b for a, b in zip(out, found)):
+            break
+        found = out
+    return list(found)
+
+
+def _narrower(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Bridge], int]) -> list[Bridge]:
+    """The bridges, each narrower by half of what it and the next are too wide by."""
     roads, out = [Road.of(b) for b in found], []
     for k, b in enumerate(found):
         less, mine = 0.0, roads[k].heading(b.line)

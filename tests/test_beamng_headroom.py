@@ -33,6 +33,13 @@ def test_two_decks_side_by_side_keep_their_barriers_out_of_each_other_s_lanes():
     assert room == pytest.approx(side_bridges.BESIDE_M + headroom.BARRIER_M) and one.width >= 3 * headroom.LANE_M
 
 
+def test_the_wider_of_two_gives_what_the_other_has_none_of():
+    """On Auckland's motorway one half was as narrow as its lanes let it be, and had the other's barrier 0.8 m inside its edge for 700 m."""
+    one, other = headroom.apart([_deck(np.column_stack([S, 0 * S]), 10.0, 7.9), _deck(np.column_stack([S, 0 * S + 8.8]), 10.0, 12.3)], [], lambda b: 3)
+    assert one.width == pytest.approx(3 * headroom.LANE_M) and other.width >= 3 * headroom.LANE_M
+    assert 8.8 - one.width / 2 - other.width / 2 == pytest.approx(side_bridges.BESIDE_M + headroom.BARRIER_M, abs=0.1)
+
+
 def test_two_halves_of_a_road_each_as_wide_as_both_get_room_too():
     """The map had five lanes for each half of a bridge in Auckland that had three, and the edge of one stood in the middle of the other."""
     one, other = headroom.apart([_deck(np.column_stack([S, 0 * S + y]), 10.0, 17.5) for y in (0, 10.5)], [], lambda b: 3)
