@@ -533,9 +533,10 @@ def corners(pos: np.ndarray) -> np.ndarray:
 
 def dipped(grid: Grid, z: np.ndarray, part: formats.Part, use: np.ndarray, ends: np.ndarray) -> formats.Part:
     """The triangles `use` of the track's own ground, which lie over the terrain, with the edge where that ends taken down
-    under it. `ends`: the corners of those left out, in whichever mesh (`corners`)."""
+    under it. `ends`: the corners of those left out, in whichever mesh (`corners`), each once and in order."""
     used, tri = np.unique(part.tri[use], return_inverse=True)
     pos = np.array(part.pos[used], float)
-    edge = np.isin(corners(pos), ends) & grid.inside(pos)
+    here = corners(pos)
+    edge = grid.inside(pos) & (ends[np.searchsorted(ends, here).clip(max=len(ends) - 1)] == here if len(ends) else False)
     pos[edge, 2] = np.minimum(pos[edge, 2], grid.height(z, pos[edge]) - EDGE_UNDER_M)
     return formats.Part(part.material, pos, part.nrm[used], part.uv[used], tri.reshape(-1, 3))

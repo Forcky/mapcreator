@@ -1317,12 +1317,14 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
 def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray]) -> Scene:
     """What the side roads' bridges are made of. `roads`: every road on the ground, with its width: no column stands on one, nor on a
     lower bridge."""
-    below = shapely.union_all([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads])
+    below = np.array([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads], object)
+    tree = shapely.STRtree(below)
     decks_ = [shapely.buffer(shapely.LineString(b.line), b.width / 2) for b in bridges]
     made: dict[str, list] = {SIDE_BRIDGE: [], crossing_roads.CONCRETE: [], crossing_roads.RAIL_MATERIAL: []}
     for b, mine in zip(bridges, decks_):
         lower = [theirs for o, theirs in zip(bridges, decks_) if o is not b and theirs.intersects(mine) and side_bridges.higher(b, o)]
-        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([below, *lower]))):
+        near = below[tree.query(mine, "dwithin", 2 * side_bridges.PIER_OFF_M)]
+        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]))):
             made[kind] += some
     look = {SIDE_BRIDGE: "asphalt", crossing_roads.CONCRETE: crossing_roads.CONCRETE_TEXTURE, crossing_roads.RAIL_MATERIAL: "steel"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
