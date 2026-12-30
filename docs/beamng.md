@@ -501,6 +501,8 @@ how the game's own levels do it.
     bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
     That goes for the whole of the route, not its bridges alone: a ramp can leave where the route's bridge starts, and lie along the last
     of the ground before it. In Sydney two such ends lay across a lane of the route, up to 59 cm high, and a car at 41 km/h was wrecked †.
+    A ramp may climb by up to 25 in 100 there, which is steeper than a street, if it can't get up otherwise. One that can't even so is off
+    the traffic's map, and lies under the route's lanes all the same, with its step at their edge.
   - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the
     route's start, and cars hit those †. Both are open there now (`_across`). So is one that comes half a metre or more into such a road's
     lanes from the side, where four cars scraped along it, and the route's kerb is cut away on a link's deck. A side road's bridge that
@@ -550,6 +552,8 @@ how the game's own levels do it.
   - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
     limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
     another, and not beside the route or a bridge, which keep their heights.
+  - Beside the route it's level as far as the route's own edge there. The route's widest place was taken all the way along it, and in Sydney,
+    where that's 24 m, a bank 1 m high was left across a ramp onto a freeway: nothing got to its northbound side †.
   - A side road that runs down a wall or a bank, as its line or the height data is a few metres out, is a ramp there: no steeper than 20 %, or
     than its ground is over 60 m, with as much cut off the top of the step as is filled in at its foot (`no_steeper`). Streets went down by up to
     86 % in the middle of Brisbane, and a car hit the barrier at the foot of one †. A street up a hill keeps its slope: Baldwin Street in

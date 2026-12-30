@@ -2009,8 +2009,7 @@ class Mapped:
         self.ways = [replace(w, bridge=False) if i in down - self.no_room else w for i, w in enumerate(self.ways)]
         region = shapely.box(grid.x0, grid.y0, grid.x0 + grid.side, grid.y0 + grid.side)
         for r in roads:
-            half = float(np.max(r.sec["half_left"] + r.sec["half_right"])) / 2
-            region = shapely.difference(region, shapely.buffer(shapely.LineString(r.route.xy).simplify(0.1), half + TRACK_OFF_M))
+            region = shapely.difference(region, r.route.lanes(r.route.xy[0], np.inf, TRACK_OFF_M))
         shapely.prepare(region)
         lines = []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):

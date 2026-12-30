@@ -116,8 +116,20 @@ def test_a_short_ramp_lies_under_the_route_s_lanes_as_well():
     (made,), _, shut = headroom.level_with([ramp], [route], lambda b: low)
     on = ramp.line[:, 1] < 5.5
     assert made.top[on].max() < 10.02 and made.top[-1] == ramp.top[-1] and (made.top >= ramp.floor - 0.02).all() and not shut
-    (kept,), _, _ = headroom.level_with([ramp], [route], lambda b: [(9.0, 4.0, 7.2)])
-    assert kept.top is ramp.top  # a car fits under this one, and still has to
+    (kept,), _, shut = headroom.level_with([ramp], [route], lambda b: [(9.0, 4.0, 7.2)])  # a car fits under this one, and still has to
+    assert shut and kept.top[on].max() < 10 and (kept.top[-6:] == ramp.top[-6:]).all()  # so it's shut, and no slab across the lanes
+
+
+def test_a_ramp_too_steep_for_a_street_is_still_better_than_a_slab_across_the_route():
+    """In Sydney the end of one, 7 m past the lanes, is 1.2 m over them: that's 1 in 5.6."""
+    route = headroom.Road(np.column_stack([S - 100, 0 * S]), 0 * S + 10, 4.0, 5.35, 3.0)
+    x = np.arange(0.0, 18)
+    ramp = _deck(np.column_stack([x, 0.6 * x]), 10 + 0.09 * x, 4.0)
+    ramp.floor[-3:] = ramp.top[-3:] - 0.05
+    (made,), _, shut = headroom.level_with([ramp], [route], lambda b: [])
+    on = ramp.line[:, 1] < 5.5
+    assert made.top[on].max() < 10.05 and made.top[-1] == ramp.top[-1] and not shut
+    assert 1 / 6 < np.diff(made.top).max() / np.hypot(1, 0.6) < 0.26
 
 
 def test_the_other_half_of_a_road_beside_the_route_s_bridge_is_no_ramp_of_it():
