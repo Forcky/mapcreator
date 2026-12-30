@@ -44,12 +44,14 @@ WAVE_M = 40.0  # humps and dips along a road that are shorter than this are smoo
 STRAIGHT = -0.5  # a way on that turns less than 60 degrees (the cosine between two ways out of a joint)
 HELD = 1e4  # and how much more a place that stays as it is weighs than another
 TOGETHER = 5.0  # and how much two roads' lanes being as high as each other weighs, where they lie in each other's way
+FOLLOWS = 1000.0  # or a road being as high as the wider one that it crosses, as far as that one's edge
 IN_WAY_M, WHOLLY_M = 0.5, 2.0  # by over this much, and all of that weight from here
 LEVEL_M = 1.0, 2.0  # as long as neither is further over the other than this, and none from the second
-ABREAST_M, NEAREST, ALIKE = 8.0, 24, 0.9  # looked for this near, among so many places, and where they run about the same way (the cosine)
+ABREAST_M, NEAREST, ALIKE = 8.0, 32, 0.9  # looked for this near, among so many places, and where they run about the same way (the cosine)
 FIXED = 5.0  # what weighs more than this is somewhere that the road can't leave
 STEEP = 0.2  # a road climbs no more than this, unless its own ground does so
 STEEP_OVER_M = 60.0  # over this much of it: a street up a hill does, but not one down a wall or a bank that lies in its way
+TAPER = 6.0  # where a road goes on as a wider one its bed is as wide there, and 1 m narrower to each side so many metres on
 STEEPER = 1.05  # and it may be this much steeper than its ground is over that much
 
 
@@ -128,11 +130,15 @@ class Beds:
             self.z[on] = np.clip(self.z[on], at[on, 2] - most, at[on, 2] + most)
             weight[on] = np.maximum(weight[on], 1 + HOLDS * np.clip((self.half[on] + BESIDE_M - off[on]) / BESIDE_M, 0, 1) ** 2)
         if np.isfinite(self.z).any():
-            smooth = self.smooth(weight)
-            self.z = smooth(self.z)
-            less = self.no_steeper(weight > FIXED)
-            if (abs(less - self.z) > 0.1).any():
-                self.z = smooth(less)
+            own = self.z
+            self.z = even = self.smooth(weight)(own)
+            self.z = self.no_steeper(weight > FIXED)
+            i, j, pull, both = self._in_the_way
+            i, j, pull = i[~both], j[~both], pull[~both] * np.isfinite(self.z[j[~both]])
+            more = np.bincount(i, pull, len(self.z))
+            to = np.bincount(i, pull * np.nan_to_num(self.z[j]), len(self.z))
+            own = np.where(np.abs(self.z - even) > 0.01, self.z, own)
+            self.z = self.smooth(weight + more)((weight * own + to) / (weight + more))
         return self
 
     @cached_property
@@ -148,23 +154,65 @@ class Beds:
         return count, node, ends, i[other]
 
     @cached_property
-    def _abreast(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Places of two roads that run side by side with one's lanes in the other's, as where a ramp leaves a street at a flat angle: which
-        two, and how much it weighs that they're as high as each other."""
-        found = [(np.zeros(0, int), np.zeros(0, int), np.zeros(0))]
+    def _wide(self) -> np.ndarray:
+        """Half the width of the bed at each place: the road's own, but for one that goes on as a wider one. Its bed is as wide where they meet
+        and tapers from there (`TAPER`), as a car in the wider one's outer lane would run into its bank otherwise."""
+        _, node, ends, _ = self._joints
+        out = np.where(self.first[ends], ends + 1, ends - 1)
+        way = self.xy[out] - self.xy[ends]
+        way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
+        order = np.argsort(node[ends], kind="stable")
+        wide = self.half.copy()
+        for met in np.split(order, np.flatnonzero(np.diff(node[ends[order]])) + 1):
+            straight = way[met] @ way[met].T < STRAIGHT
+            for k, on in zip(met, straight):
+                most = float(self.half[ends[met[on]]].max(initial=0))
+                if most > self.half[ends[k]]:
+                    k, far = ends[k], int(np.ceil((most - self.half[ends[k]]) * TAPER / self.every))
+                    at = np.arange(k, k + far + 1) if self.first[k] else np.arange(k - far, k + 1)
+                    at = at[(at >= 0) & (at < len(self.road))]
+                    at = at[self.road[at] == self.road[k]]
+                    wide[at] = np.maximum(wide[at], most - np.linalg.norm(self.xy[at] - self.xy[k], axis=1) / TAPER)
+        return wide
+
+    @cached_property
+    def _in_the_way(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Places of a road that lie in another's lanes: the place, the nearest of the other's, how much it weighs that it's as high, and
+        whether the other gives way as well. It does where two run side by side, as where a ramp leaves a street at a flat angle. One that crosses a
+        wider road, or comes to it, is as high as that is as far as its edge: it's there that a street starts to climb."""
+        found = [(np.zeros(0, int), np.zeros(0, int), np.zeros(0), np.zeros(0, bool))]
         widest = 2 * float(self.half.max(initial=0))
+        _, node, _, met_at = self._joints
+        order = met_at[np.argsort(node[met_at], kind="stable")]
+        roads = np.int64(self.road.max(initial=0)) + 1
+        meet = {int(self.road[i] * roads + self.road[j]) for some in np.split(order, np.flatnonzero(np.diff(node[order])) + 1) for i in some for j in some}
+        meet = np.array(sorted(meet), np.int64)
+        ends = self.xy[self.first], self.xy[self.last]
+        by_an_end = np.minimum(*(np.linalg.norm(self.xy - e[self._number], axis=1) for e in ends)) < ABREAST_M
+        rank = self.half + np.where(by_an_end, 0, 0.02) - 1e-9 * self.road  # of two as wide, the one that goes on
         for a in range(0, len(self.xy), 100_000):
             here = np.arange(a, min(a + 100_000, len(self.xy)))
-            off, i = self._places.query(self.xy[here], k=NEAREST, distance_upper_bound=min(widest, ABREAST_M), workers=cpus.count())
+            off, j = self._places.query(self.xy[here], k=NEAREST, distance_upper_bound=min(widest, ABREAST_M), workers=cpus.count())
             row, column = np.nonzero(np.isfinite(off))
-            j, i, off = here[row], i[row, column], off[row, column]
+            i, j, off = here[row], j[row, column], off[row, column]
             by = self.half[i] + self.half[j] - off
-            on = (i > j) & (self.road[i] != self.road[j]) & (by > IN_WAY_M)
-            i, j, by = i[on], j[on], by[on]
-            on = np.abs(np.einsum("ij,ij->i", self.along[i], self.along[j])) > ALIKE
-            on &= np.abs(np.einsum("ij,ij->i", self.xy[i] - self.xy[j], self.along[j])) < 0.75 * self.every
-            found.append((i[on], j[on], TOGETHER * np.clip((by[on] - IN_WAY_M) / (WHOLLY_M - IN_WAY_M), 0, 1)))
+            on = (self.road[i] != self.road[j]) & (by > IN_WAY_M) & (node[i] != node[j])
+            i, j, by, off = i[on], j[on], by[on], off[on]
+            on = np.abs(np.einsum("ij,ij->i", self.xy[i] - self.xy[j], self.along[j])) < 0.75 * self.every
+            i, j, by, off = i[on], j[on], by[on], off[on]
+            beside = np.abs(np.einsum("ij,ij->i", self.along[i], self.along[j])) > ALIKE
+            level = np.nan_to_num(np.interp(np.abs(self.z[i] - self.z[j]), LEVEL_M, (1, 0)))  # one that's much higher has a wall between
+            joined = np.isin(self.road[i] * roads + self.road[j], meet)
+            within = ~beside & (off < self.half[j]) & (rank[j] > rank[i])
+            weight = np.where(beside, TOGETHER * np.clip((by - IN_WAY_M) / (WHOLLY_M - IN_WAY_M), 0, 1) * level, FOLLOWS * np.where(joined, 1, level))
+            on = (beside & (i > j) | within) & (weight > 0)
+            found.append((i[on], j[on], weight[on], beside[on]))
         return tuple(np.concatenate(k) for k in zip(*found))
+
+    @cached_property
+    def _number(self) -> np.ndarray:
+        """Which road each place is on, counted from none without a gap."""
+        return np.cumsum(self.first) - 1
 
     def no_steeper(self, fixed: np.ndarray) -> np.ndarray:
         """The middles' heights with no road over `STEEP`, or than its ground is over a longer way: half way between the highest
@@ -244,11 +292,10 @@ class Beds:
                                   (np.tile(rows, 3), np.concatenate([a, b, c]).astype(int))), (len(rows), count)).tocsr()
         weight = np.where(known, weight, 1e-6)
         total = np.bincount(node, weight, count)
-        i, j, pull = self._abreast
-        pull = pull * np.nan_to_num(np.interp(np.abs(self.z[i] - self.z[j]), LEVEL_M, (1, 0)))  # one that's much higher has a wall between
-        i, j = node[i], node[j]
-        both = sparse.coo_matrix((np.concatenate([pull, pull, -pull, -pull]), (np.concatenate([i, j, i, j]), np.concatenate([i, j, j, i]))), (count, count))
-        solve = splu((sparse.diags(total) + both + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc())
+        i, j, pull, both = self._in_the_way
+        i, j, pull = node[i[both]], node[j[both]], pull[both]
+        level = sparse.coo_matrix((np.concatenate([pull, pull, -pull, -pull]), (np.concatenate([i, j, i, j]), np.concatenate([i, j, j, i]))), (count, count))
+        solve = splu((sparse.diags(total) + level + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc())
         return lambda z: np.where(known, solve.solve(np.bincount(node, weight * np.where(known, z, 0), count))[node], np.nan)
 
     def _run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -260,12 +307,12 @@ class Beds:
         out = np.array(points[:, 2], float)
         if not len(self.xy) or not len(points):
             return out
-        most = float(self.half.max()) + wider + REACH_M
+        most = float(self._wide.max()) + wider + REACH_M
         off, i = self._places.query(points[:, :2], distance_upper_bound=most, workers=cpus.count())
         at = np.flatnonzero((apart > 0) & np.isfinite(out) & np.isfinite(off))
         at = at[np.isfinite(self.z[i[at]])]
         off, i = off[at], i[at]
-        edge = self.half[i] + wider
+        edge = self._wide[i] + wider
         on = np.einsum("ij,ij->i", points[at, :2] - self.xy[i], self.along[i])
         middle = self.z[i] + self.grade[i] * np.clip(on, -self.every, self.every)
         room = CAMBER * np.minimum(off, edge) + BANK * np.maximum(off - edge, 0)

@@ -508,7 +508,12 @@ how the game's own levels do it.
     Dunedin climbs 35 %. What the road comes to at either end stays where it is.
   - Two that run side by side with one's lanes in the other's are as high as each other there, as where a ramp leaves a street: their middle
     lines are nearer to each other on the map than both are wide, on 23 of 826 km in the middle of Brisbane. The ground's own slope left one
-    over 0.3 m above the other on 990 m of it, and 30 m are left. One that's 2 m higher has a wall between, and stays (`_abreast`).
+    over 0.3 m above the other on 990 m of it, and 30 m are left. One that's 2 m higher has a wall between, and stays (`_in_the_way`).
+  - A road or a path that crosses a wider one, or comes to it, is as high as that one as far as its edge, and climbs or falls from there.
+    It did so from the wider one's middle, so the start of its bank stood in a lane: of a footway beside a bridge's ramp in Brisbane it
+    stopped nine cars †. There 760 places of a side road in a wider one's lanes were over 0.3 m off its height, and 17 are left.
+  - A road that goes on as a wider one has a bed as wide as that one's where they meet, and 1 m narrower to each side every 6 m on
+    (`TAPER`). Before, the narrower one's bank began right across the wider one's outer lane, a step of 0.3 m.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
   - It's worked out at a place every metre along each road, or every 2 m or 4 m where the terrain's posts are 4 m or further apart.
