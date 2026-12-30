@@ -2375,6 +2375,16 @@ def test_a_lake_is_whole_past_where_the_track_s_water_ends():
     assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
 
 
+def test_a_fords_water_is_dark_enough_for_the_shade(tmp_path):
+    """The game gives what's see-through no shadow: in a wood a ford was as white as snow."""
+    level = beamng_level.Level("wood", tmp_path / "levels" / "wood")
+    (water_s,) = gates.water_materials().values()
+    beamng_level._mesh_material(level, Scene(None, [], {water_s.name: water_s}), water_s)
+    drawn = opened((level.root / "art/textures/ford_water.color.dds").read_bytes()).convert("RGB")
+    sent = [((np.asarray(im.convert("RGB"), float) / 255) ** 2.2).mean() for im in (drawn, textures.ford_water())]
+    assert 0.2 < sent[0] / sent[1] < 0.3
+
+
 def test_flat_land_as_low_as_the_water_isnt_its_bed_where_the_track_has_its_own_ground():
     """At Inskip Point a wood no higher than the sea beside it was drawn as the sea's bed."""
     x, y = GRID.points()

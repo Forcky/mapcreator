@@ -541,6 +541,8 @@ how the game's own levels do it.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
   low sun. Water keeps that.
+- **What's see-through takes no shadow:** a ford's water in a wood was as white as snow. Its picture sends back a quarter of the light
+  now (`FORD_LIGHT`), which is a guess that isn't looked at in the game yet.
 - **`invertBackFaceNormals`** goes with `doubleSided`: without it the back of a fence or a leaf is lit as its front is, so it's dark in
   the sun. `subSurface` needs both, by the documentation.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
@@ -595,6 +597,8 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
   It has more trees beside it than any other here and is the hardest on the card, even with the lighter trees.
 - **Grasstree Hill Road** in autumn: spectators stand on the ground behind their tape and face the road, and a car goes through them
   without a scratch. The lighter trees take a fifth to a quarter off the card's power, and look the same from the driver's seat.
+- **Lapoinya Road** in Tasmania: cars go through both its fords, both ways, at up to 30 km/h with nothing damaged. The water there is only
+  a picture, so it doesn't slow them. The pond and the creek beside the road are the game's own.
 
 Not seen in the game yet: the start's boards and crowd, clouds and rain, spring.
 
