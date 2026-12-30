@@ -573,8 +573,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         spots = [d for d in dummies if d.name.startswith("AC_START_")]
         islands, line = ring_islands[lay.key], lines[lay.key]
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
-            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], line, placed[0],
-                                    len(grid(road)))
+            there = [m for s in scenes for m in s.meshes] + boards[lay.key].meshes
+            if lay.key in race_built:  # its start lights and marshals' huts
+                there += race_built[lay.key].meshes
+            boxes = pit_boxes.place(road, scene.frame, there, line, placed[0], len(grid(road)))
             if len(boxes) < 2:
                 log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
             dummies = pit_boxes.instead_of_grid(dummies, boxes)

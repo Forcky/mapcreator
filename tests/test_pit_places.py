@@ -69,8 +69,9 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
         dummies = {b.name: {"matrix": np.vstack([np.eye(4)[:3], [*b.position, 1.0]])} for b in boxes}
         extra = np.zeros_like(line.extra)
         extra[:, 5:7] = HALF
-        validate.pit_bank_checks(rep, "t", dummies, dataclasses.replace(line, extra=extra),
-                                 validate._Cover(mesh.positions[mesh.triangles].astype(float)), np.zeros(len(boxes), dtype=bool))
+        validate.pit_way_checks(rep, "t", dummies, dataclasses.replace(line, extra=extra),
+                                validate._Cover(mesh.positions[mesh.triangles].astype(float)), np.zeros((0, 3, 3)),
+                                np.zeros(len(boxes), dtype=bool))
         return rep.ok
 
     low, high = ground(0.2), ground(1.2)
@@ -81,6 +82,51 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
     over_high = pit_boxes.place(race, FRAME, [high], line, 0.0, 26)
     assert behind(over_high) == 0 and len(over_high) > 5 and checked(over_high, high)
     assert not checked(over_low, high)
+
+
+def test_no_box_is_shut_in_behind_a_barrier(ring):
+    """Twelve of sixteen AI cars at Longford drove up to one and stayed there (in game, 30 Dec 2026)."""
+    road, line, ground = ring
+    race = dataclasses.replace(road, race_grid=RaceGrid.from_fact(None))
+
+    def rail(name, low=0.0, high=1.1):
+        """Beside half the lap, a metre in from the road's edge."""
+        a = np.linspace(0.0, np.pi, 91)
+        foot = FRAME.to_ac((RADIUS - HALF - 1.0) * np.cos(a), (RADIUS - HALF - 1.0) * np.sin(a), np.zeros(91))
+        at = np.concatenate([foot + [0.0, low, 0.0], foot + [0.0, high, 0.0]])
+        i = np.arange(90)
+        tri = np.concatenate([np.column_stack([i, i + 1, i + 92]), np.column_stack([i, i + 92, i + 91])])
+        return Mesh(name, "rail", at, np.tile([0.0, 1.0, 0.0], (182, 1)), np.zeros((182, 2)), tri)
+
+    def shut_in(boxes):
+        return [b for b in boxes if b.position[2] < -3.0]
+
+    def failed(boxes, solid):
+        rep = validate.Report()
+        dummies = {b.name: {"matrix": np.vstack([np.eye(4)[:3], [*b.position, 1.0]])} for b in boxes}
+        extra = np.zeros_like(line.extra)
+        extra[:, 5:7] = HALF
+        data = {"nodes": [{"class": 2, "name": m.name, "vertices": {"pos": m.positions}, "indices": m.triangles.ravel()}
+                          for m in solid]}
+        at = np.array([b.position for b in boxes])
+        validate.pit_way_checks(rep, "t", dummies, dataclasses.replace(line, extra=extra),
+                                validate._Cover(ground.positions[ground.triangles].astype(float)),
+                                validate._solid_near(data, at), np.zeros(len(boxes), dtype=bool))
+        return rep.failed
+
+    wide = dataclasses.replace(line, extra=line.extra + np.eye(ai_line.EXTRA_FIELDS)[5] * 3.0 + np.eye(ai_line.EXTRA_FIELDS)[6])
+    for at, edge in ((np.array([RADIUS - 9.0, 0.0]), 6.0), (np.array([RADIUS + 9.0, 0.0]), 8.0)):  # inside: on its left
+        way, far = pit_boxes.straight_out(wide, at, 0)
+        assert far == pytest.approx(edge) and way == pytest.approx([np.sign(RADIUS - at[0]), 0.0])
+    barrier = rail("1WALL_BARRIER_L000")
+    before = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
+    assert shut_in(before) and failed(before, []) == [] and f"{len(shut_in(before))} of {len(before)}" in failed(before, [barrier])[0]
+    after = pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 26)
+    assert len(after) > 5 and not shut_in(after) and failed(after, [barrier]) == []
+    # What a car drives through or under shuts nobody in: a rope that's only drawn, and a footbridge.
+    for other in (rail("ROPE"), rail("1WALL_DECK", 4.0, 5.0)):
+        there = pit_boxes.place(race, FRAME, [ground, other], line, 0.0, 26)
+        assert shut_in(there) and failed(there, [other]) == []
 
 
 def test_a_race_track_has_a_grid_spot_for_every_box_and_a_box_for_every_spot():

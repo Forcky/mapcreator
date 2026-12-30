@@ -51,6 +51,9 @@ PATH_STEP_M = 0.25
 # 37% to 1.8 m above their boxes (in game, 30 Dec 2026). The steepest they've driven out over for certain is about 4%, there
 # too, so the limit is a guess, over a car's length so that a kerb isn't taken for a bank.
 BANK_MAX, BANK_OVER_M = 0.2, 2.5
+# Nor anything solid. At Longford 18 of 26 boxes stood behind a barrier, and 12 of 16 AI cars drove up to it and stayed there
+# (in game, 30 Dec 2026). A car pulls out forwards and across, so the way out widens ahead of it, by this much at the most.
+WAY_AHEAD_M = 8.0
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
 # A race track with too few places by those rules takes some further from the road, and beside its bends too: more than
@@ -173,6 +176,20 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             y = float(fit[2])
             if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
                 return None
+            nose = HALF_LENGTH_M + NOSE_CLEAR_M
+            way_ahead = max(HALF_LENGTH_M + min(off, WAY_AHEAD_M), nose)
+            corners = xy + np.array([[-HALF_LENGTH_M, 0.0], [nose, 0.0], [way_ahead, -off], [-HALF_LENGTH_M, -off]]) \
+                @ np.array([way, out])
+            to_line, edge_at = straight_out(line, at, int(line_points.query(at)[1]))
+            across = shapely.union(shapely.Polygon(plan(corners)), strip(at, to_line, edge_at))
+            across = index.query(across, predicate="intersects")
+            across = across[solid[across]]
+            if len(across):
+                middle = stands[across][:, :, [0, 2]].mean(axis=1) - at
+                to_road = middle @ (plan(xy - out) - at)
+                under = np.interp(to_road, np.arange(len(way_out)) * PATH_STEP_M, way_out)
+                if ((high[across] > under + STANDS_M[0]) & (low[across] < under + STANDS_M[1])).any():
+                    return None
         return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple], first: Sequence[tuple] = ()) -> list[tuple]:
@@ -223,6 +240,21 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
     return found
+
+
+def straight_out(line: AiLine, at: np.ndarray, i: int) -> tuple[np.ndarray, float]:
+    """The way straight from a box at `at` (AC x, z) to the nearest point of the AI line, its `i`th: as a unit vector, and
+    how far the road's edge is along it."""
+    to = line.pos[i, [0, 2]] - at
+    gap = max(float(np.hypot(*to)), 1e-9)
+    ahead = line.pos[(i + 1) % len(line.pos), [0, 2]] - line.pos[i - 1, [0, 2]]
+    on_left = to[1] * ahead[0] - to[0] * ahead[1] > 0  # x is east and z south
+    return to / gap, gap - float(line.extra[i, 5 if on_left else 6])
+
+
+def strip(at: np.ndarray, way: np.ndarray, far: float, half: float = HALF_WIDTH_M) -> shapely.Geometry:
+    """The ground a car's width to either side of a way out, `far` metres long."""
+    return shapely.LineString([at, at + way * max(far, 0.01)]).buffer(half, cap_style="flat")
 
 
 def bank(heights: np.ndarray) -> float:
