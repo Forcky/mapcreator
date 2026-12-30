@@ -93,6 +93,20 @@ def test_a_speedway_leans_as_the_heights_have_it_and_stands_at_their_height(tmp_
         assert np.allclose(p["z"][on], 30.0 + 0.6 * 8.0, atol=0.05)  # the bank's own height, not its foot's
 
 
+@pytest.mark.parametrize("facts, leans", [({}, 0.04), ({"planned": {"value": True}}, 0.03)])
+def test_a_track_that_is_not_built_yet_leans_no_more_on_a_straight_than_it_may(tmp_path, monkeypatch, facts, leans):
+    for stage in (profile_stage, section_stage):
+        monkeypatch.setattr(stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts=facts))
+    monkeypatch.setattr(profile_stage.race_track, "raised_since", lambda place, xy: np.zeros(len(xy), bool))
+    job, work = Job(track_id="t", waypoints=HOBART), WorkDir(tmp_path / "work")
+    _route(work)
+    profile_stage.run(job, config.load(), work)
+    section_stage.run(job, config.load(), work)
+    s = np.load(work.root / section_stage.STAGE / "section.npz")
+    assert np.allclose(np.abs(s["superelevation"][600:950]), leans, atol=0.002)
+
+
 def test_a_line_s_own_strip_is_its_own_heights():
     z = np.arange(5.0)
     strip = RoadStrip.own(z)
