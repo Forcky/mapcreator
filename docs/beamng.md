@@ -498,9 +498,9 @@ how the game's own levels do it.
   - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the route's
     start, and cars hit those †. Both are open there now (`_across`). A side road's bridge that runs into the edge of the next one, half
     a metre higher, is off the traffic's map (`_into_a_bridge`).
-  - One that goes on over the map's edge is a deck as far as the map goes, level from what's known of it (`cut_off`). It lay on the
-    ground there: Auckland's motorway fell 3 m off the bank before the Newmarket Viaduct, 90 m from the edge, and all that lead to it
-    was off the traffic's map.
+  - One that goes on over the map's edge is a deck as far as the map goes, level from what's known of it (`cut_off`). A barrier stands
+    across its end there. It lay on the ground there: Auckland's motorway fell 3 m off the bank before the Newmarket Viaduct, 90 m from
+    the edge, and all that lead to it was off the traffic's map.
   - A motorway's bridge begins at the top of its bank, up to 50 m before the map has it. The height data takes the bridge off and draws
     the bank out: there it was no steeper than a street can be, and the deck began 5 m too low.
   - Two that go on over the same road, towards each other, meet where no more than 15 m of it is left. The ground between was off both

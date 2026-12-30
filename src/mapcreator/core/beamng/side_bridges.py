@@ -84,6 +84,7 @@ class Bridge:
     open_to: shapely.Geometry  # the other roads and decks that it meets, in plan: no barrier stands on one
     floor: np.ndarray  # as low as it can be: the ground, or clear of the water
     level: list[tuple[float, float]] = field(default_factory=list)  # from where to where along it it's level with a road that it crosses
+    last: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))  # where the map's edge cuts it off
     s: np.ndarray = field(init=False)
 
     def __post_init__(self):
@@ -534,7 +535,8 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
                if i not in chain and i not in onto and {nodes[0], nodes[-1]} & set(w.nodes)]
         met += [shapely.buffer(shapely.Point(line[end]), held[nodes[end]][1]) for end in (0, -1) if nodes[end] in held]
         lift = LIFT_M * np.clip(np.minimum(s, s[-1] - s) / 2, 0, 1)
-        out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met), z))
+        last = np.array([line[end] for end in (0, -1) if nodes[end] in cut]).reshape(-1, 2)
+        out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met), z, last=last))
     return out
 
 
@@ -664,7 +666,8 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
            more: np.ndarray | None = None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
     """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads and lower bridges, in plan. A barrier stands
     off the roads that it meets, out of any other's lanes at its height, and wherever else a car would fall off that side: `around` is
-    every road there is and the ground. `more`: how much wider it is than its road (`tapers`)."""
+    every road there is and the ground. So does one across its end, where the map's edge cuts it off in the air. `more`: how much wider
+    it is than its road (`tapers`)."""
     wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
     over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
@@ -689,6 +692,12 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
             concrete.append(decks.sweep(line[k:end], low[k:end] - UNDER_TAPER_M, ((out - across, -DEPTH_M), (out, -DEPTH_M), (out, 0.0), (out - across, 0.0))))
     n = max(int(b.s[-1] / PIER_EVERY_M), 1)
     t, _ = decks.frames(b.line)
+    for end, way in ((0, -1.0), (-1, 1.0)):
+        if b.gap[end] >= LEAST_GAP_M and any(math.dist(b.line[end], p) < 0.1 for p in b.last):
+            left = way * np.array([-t[end, 1], t[end, 0]])
+            by = (wide / 2 + (np.zeros(2) if more is None else more[end]))[::int(way)]
+            some, rail = decks.barrier(b.line[end] + np.outer([by[0], -by[1]], left), np.repeat(low[end], 2), 0.0, (1.0,))
+            concrete, steel = concrete + some, steel + rail
     for at in np.arange(1, n) * b.s[-1] / n:
         k = int(np.abs(b.s - at).argmin())
         for side in (-0.25, 0.25):

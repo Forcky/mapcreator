@@ -1421,6 +1421,13 @@ def test_a_bridge_goes_on_over_the_map_s_edge():
         assert dict(zip(part.nodes, part.line[:, 0].tolist())) == {2: 0, 3: 40, -7: 60}
         b, = side_bridges.find([road, part], valley)
         assert np.abs(b.top).max() < 0.1 and b.line[:, 0].max() == pytest.approx(60)  # level, as far as the map goes
+        # It ends 12 m up, so there's a barrier across it, on the deck and from one side of it to the other.
+        for more in (None, np.tile([0.0, 2.0], (len(b.line), 1))):
+            _, concrete, _ = side_bridges.pieces(b, more=more)
+            across = [c.pos for c in concrete if np.ptp(c.pos[:, 0]) < 1 and np.ptp(c.pos[:, 1]) > 10]
+            assert len(across) == 1 and 58.8 < across[0][:, 0].min() and across[0][:, 0].max() < 60.01 and across[0][:, 2].max() > 0.7
+            sides = sorted(np.abs([across[0][:, 1].min(), across[0][:, 1].max()]) - np.abs(across[0][:, 1]).min())
+            assert sides[1] - sides[0] == pytest.approx(0 if more is None else 2, abs=0.05)
     # Two in a row, and one with nothing but the ground to go by.
     first, second = a_way(line[:2], (2, 3), 12, bridge=True), side_bridges.cut_off(a_way(line[1:], (3, 4, 5), 12), box, -7)
     b, = side_bridges.find([road, first, second], valley)
