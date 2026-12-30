@@ -37,7 +37,8 @@ SIDE_BY_SIDE_M = 20.0  # for at least so far
 LEAST_APART = 0.7  # nearer than this part of the room they need, and with its middle on the other's lanes, one leaves the other
 LANE_M = 2.6  # no lane gets narrower than this
 SHARES = 4  # how often two that lack room are looked at again, for what one couldn't give
-FORK_M, LEAVES_M = 0.5, 0.4  # one that ends this near another's middle, and this near its height, leaves it there
+FORK_M, LEAVES_M = 1.0, 0.4  # one that ends this near another's middle, and this near its height, leaves it there: two that end
+# at one point each go on a little past it, their own way
 LEAST_FORK_M = 8.0
 LEDGE_M = 0.3  # a car doesn't get up more than this
 ASLANT_M = 1.5  # a road's edge is no further than this over its middle or under it
