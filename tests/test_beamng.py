@@ -509,7 +509,7 @@ def test_a_level_s_files_agree_with_each_other(level):
     assert sum(stats["trees"].values()) > 100 and stats["terrain"] == [1024, 1.0]
     with zipfile.ZipFile(out / "the_block.zip") as z:
         assert {n for n in z.namelist()} == {
-            p.relative_to(out).as_posix() for folder in (root, out / "gameplay", out / "ui") for p in folder.rglob("*") if p.is_file()}
+            p.relative_to(out).as_posix() for folder in (root, *(out / n for n in ("gameplay", "ui", "vehicles"))) for p in folder.rglob("*") if p.is_file()}
     text = (root / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap" in text and "Assetto Corsa" not in text and "CSP" not in text
     assert f"{road_app.FILE} holds" in text and f"{road_app.FILE} holds" not in beamng_level._notes(level[2], "")
@@ -1028,6 +1028,7 @@ def test_a_lap_can_be_driven_against_the_clock(level):
             assert im.size == size
     with zipfile.ZipFile(level[0] / "the_block.zip") as z:
         assert "gameplay/missions/the_block/timeTrial/forward/info.json" in z.namelist()
+        assert '"TASMANIA"' in z.read("vehicles/common/licenseplates/the_block/licensePlate-default.sktemplate.json").decode()
 
 
 def straight(length=12_000.0, step=10.0):
