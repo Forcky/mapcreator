@@ -41,6 +41,10 @@ def runs(*parts):
 
 # ---- the file ----
 
+def test_a_british_road_s_number_has_four_digits():
+    assert [rg.named({"ref": ref})[1] for ref in ("A4085", "b3304;A394", "A1(M)", "SP123A;M4", "12345", None)] == ["A4085", "B3304", "A1(M)", "M4", "", ""]
+
+
 def test_a_road_keeps_its_name_through_a_roundabout_and_over_a_crossing():
     ways = runs((HILL, 0), ({"junction": "roundabout"}, 300), (HILL, 340), (MAIN, 600), ({"name": "Cross Street"}, 900), (MAIN, 920),
                 ({}, 1200), ({"name": "Long Lane;Old Lane", "ref": "tourist drive"}, 1500))

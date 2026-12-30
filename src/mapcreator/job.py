@@ -236,13 +236,14 @@ def public_track_id(slug: str, route_hash: str) -> str:
 
 # The page's name for a road nobody named (`fallbackId` in app.js), and `public_track_id`'s.
 _NAMELESS = re.compile(r"track_[a-z0-9]{6}|road")
+UNNAMED = "Unnamed road"
 
 
 def name_from_id(track_id: str) -> str:
     """What to call a road with no name on the map: the name its track was given, or that it has none. A hosted build's
     id has a prefix and a hash round it (`public_track_id`), which belong to the folder and not in the game's menu."""
     base = re.sub(rf"^{PUBLIC_PREFIX}(.+)_[0-9a-f]{{8}}$", r"\1", track_id)
-    return "Unnamed road" if _NAMELESS.fullmatch(base) else base.replace("_", " ").title()
+    return UNNAMED if _NAMELESS.fullmatch(base) else base.replace("_", " ").title()
 
 
 def load_job(path: Path) -> Job:

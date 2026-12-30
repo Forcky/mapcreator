@@ -45,7 +45,7 @@ from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_E
                                     gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
                                     logic_dummies, queue_m, spawn_xy)
 from mapcreator.core.scene import Scene
-from mapcreator.job import Job, name_from_id
+from mapcreator.job import UNNAMED, Job, name_from_id
 from mapcreator.pipeline import (drawn_once, joins, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
                                  section_stage, winter)
 from mapcreator.pipeline.workdir import WorkDir
@@ -273,16 +273,21 @@ def _attributions(region, work: WorkDir):
 
 def _title(runs: list[dict], track_id: str, place: race.Venue | None = None, waypoints=()) -> str:
     """The track's name: its venue's own where it's a race track, else that of the hillclimb between its `waypoints`, else
-    that of the road most of it runs on. A circuit on public roads is Albert Park, not Aughtie Drive."""
+    that of the road most of it runs on. A circuit on public roads is Albert Park, not Aughtie Drive. A stretch with no name
+    goes by its number, as most of a British A road does between its towns, unless the track was given a name of its own."""
     if place is not None and place.name:
         return place.name
     if climb := catalogue.climb_between(waypoints):
         return climb.name
-    names = Counter()
+    names, given = Counter(), name_from_id(track_id)
     for r in runs:
-        if r["tags"].get("name"):
-            names[r["tags"]["name"]] += r["to_m"] - r["from_m"]
-    return names.most_common(1)[0][0] if names else name_from_id(track_id)
+        name, number = road_guide.named(r["tags"])
+        if name or number:
+            names[name or number, bool(name)] += r["to_m"] - r["from_m"]
+    if not names:
+        return given
+    most, is_name = max(names, key=names.get)
+    return most if is_name or given == UNNAMED else given
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:

@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, memory, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -66,8 +66,7 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
-# A wall counts from so far within a street's edge, and the game's cars need this much from the middle of their lane to one.
-IN_STREET_M, PAST_WALL_M = 0.4, 1.15
+PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
@@ -1267,9 +1266,9 @@ def _named(work: WorkDir, c, sec, frame, title: str, sides: list[tuple[str, str,
     guide = work.root / mesh_stage.STAGE / "road_guide.json"
     named = json.loads(guide.read_text(encoding="utf-8"))["roads"] if guide.exists() else []
     streets = []
-    for (a, name, _), b in zip(named, [*(n[0] for n in named[1:]), s[-1] + 1]):
+    for (a, name, number), b in zip(named, [*(n[0] for n in named[1:]), s[-1] + 1]):
         part = (s >= a) & (s <= b)
-        if name and name != title and part.sum() > 1:
+        if (name := name or number) and name != title and part.sum() > 1:
             half = float(np.max((sec["half_left"] + sec["half_right"])[part])) / 2
             streets.append(street_names.Street(name, shapely.LineString(xy[part]), half + BESIDE_M, 10))
     route = shapely.LineString(xy).simplify(0.1)
@@ -1384,30 +1383,63 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
                   {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
 
 
-def _walled(roads: list[dict], walls: np.ndarray) -> dict[str, tuple[int, int] | None]:
-    """The side `roads` in which a house's wall stands, of these triangles, by name: a covered street in a city, a ramp that comes out of
-    a building, or a street with a house's corner in it. The track has the house as a whole. With each how many lanes there's room for,
-    evenly over its width as the game has them, or None where there's no room for a car in every lane it needs."""
-    corners = walls[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
-    lies = np.hypot(*(corners[:, 0, :2] - corners[:, 1, :2]).T) > 0.01  # an upright one is a point in plan
-    low, high = (np.repeat(f(walls[:, :, 2], axis=1), 3)[lies] for f in (np.min, np.max))
-    edges = shapely.linestrings(corners[lies][:, :, :2])
-    near, out = shapely.STRtree(edges), {}
+class Walls:
+    """The walls of the track's houses, of these triangles."""
+
+    def __init__(self, tri: np.ndarray):
+        corners = tri[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
+        lies = np.hypot(*(corners[:, 0, :2] - corners[:, 1, :2]).T) > 0.01  # an upright one is a point in plan
+        self.low, self.high = (np.repeat(f(tri[:, :, 2], axis=1), 3)[lies] for f in (np.min, np.max))
+        self.ends = corners[lies][:, :, :2]
+        self.edges = shapely.linestrings(self.ends)
+        self._near = shapely.STRtree(self.edges)
+
+    def on(self, nodes: np.ndarray, off_m: float) -> np.ndarray:
+        """Which of them would stop a car on the road through `nodes`, no further than this from its middle."""
+        line = shapely.LineString(nodes[:, :2])
+        hit = self._near.query(shapely.buffer(line, off_m, cap_style="flat"), predicate="intersects")
+        s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+        z = np.interp(shapely.line_locate_point(line, shapely.centroid(self.edges[hit])), s, nodes[:, 2])
+        return hit[(self.low[hit] < z + BONNET_M) & (self.high[hit] > z + SILL_M)]
+
+
+def _between_houses(roads: list[dict], walls: Walls, known: set[str]) -> list[dict]:
+    """The side `roads`, those drawn on the ground as narrow as the gap between the houses (`core.beamng.narrows`), but for those whose
+    own width the map knows, by name."""
+    out, changed = [], 0
+    for o in roads:
+        if o["name"].startswith("road_") and _on_ground(o) and o["name"] not in known:
+            nodes = np.array(o["nodes"])
+            made = narrows.between(nodes, walls.ends[walls.on(nodes, nodes[:, 3].max() / 2)])
+            if made is not nodes:
+                changed += 1
+                o = o | {"position": formats.rounded(made[0, :3]), "nodes": [formats.rounded(n) for n in made]}
+        out.append(o)
+    if changed:
+        log.info("side roads as narrow as the gap between the houses: %d", changed)
+    return out
+
+
+def _walled(roads: list[dict], walls: Walls) -> dict[str, tuple[int, int] | None]:
+    """The side `roads` in which a house's wall is in a car's way, by name: a covered street in a city, a ramp that comes out of a
+    building, a street with a house's corner in it, or one between two houses. The track has the house as a whole. With each how many
+    lanes there's room for, evenly over its width as the game has them, or None where there's no room for a car in every lane it needs."""
+    def out_from_middle(half: np.ndarray, lanes: tuple[int, int]) -> np.ndarray:  # a car in its outermost lane
+        return half - half / sum(lanes) + PAST_WALL_M
+
+    out = {}
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0:
             nodes = np.array(o["nodes"])
-            line, half = shapely.LineString(nodes[:, :2]), nodes[:, 3].min() / 2
-            street = shapely.buffer(line, max(half - IN_STREET_M, half / 2), cap_style="flat")
-            hit = near.query(street, predicate="intersects")
-            s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
-            z = np.interp(shapely.line_locate_point(line, shapely.centroid(edges[hit])), s, nodes[:, 2])
-            hit = hit[(low[hit] < z + BONNET_M) & (high[hit] > z + SILL_M)]
+            was = lanes = o["lanesLeft"], o["lanesRight"]
+            hit = walls.on(nodes, out_from_middle(nodes[:, 3].max() / 2, lanes))
             if len(hit):
-                room = shapely.distance(line, shapely.intersection(edges[hit], street)).min()
-                was = lanes = o["lanesLeft"], o["lanesRight"]
-                while half - half / sum(lanes) + PAST_WALL_M > room and max(lanes) > 1:
+                line, some = shapely.LineString(nodes[:, :2]), shapely.points(shapely.get_coordinates(shapely.segmentize(walls.edges[hit], 0.5)))
+                s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+                room, half = shapely.distance(line, some), np.interp(shapely.line_locate_point(line, some), s, nodes[:, 3]) / 2
+                while (out_from_middle(half, lanes) > room).any() and max(lanes) > 1:
                     lanes = tuple(max(n - 1, min(n, 1)) for n in lanes)
-                if half - half / sum(lanes) + PAST_WALL_M > room:
+                if (out_from_middle(half, lanes) > room).any():
                     out[o["name"]] = None
                 elif lanes != was:
                     out[o["name"]] = lanes
@@ -1603,10 +1635,11 @@ class Mapped:
         return beds.Beds.of(lines, float(np.clip(grid.cell / 2, beds.EVERY_M, beds.EVERY_AT_MOST_M)))
 
 
-def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Land,
-           title: str) -> tuple[list[dict], dict, list[street_names.Street], Scene]:
-    """Each route, unseen under its own mesh, and the mapped roads round them, drawn on the ground. Returns the objects, the side
-    roads as GeoJSON (they're OpenStreetMap's), every street's name, and the side roads' bridges."""
+def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Land, title: str,
+           walls: Walls) -> tuple[list[dict], dict, list[street_names.Street], Scene]:
+    """Each route, unseen under its own mesh, and the mapped roads round them, drawn on the ground and no wider than there's room between
+    the houses' `walls`. Returns the objects, the side roads as GeoJSON (they're OpenStreetMap's), every street's name, and the side
+    roads' bridges."""
     folder, frame, grid = "art/road", roads[0].scene.frame, land.grid
     clear = Image.new("L", (16, 16), 0)
     unseen = level.material(folder, formats.material(
@@ -1626,7 +1659,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
         out.append(_decal_road(level, f"lead_{i + 1}", lead[:, :2], lead[:, 2], np.round(lead[:, 3], 1), unseen, 1.0, over_objects=True, priority=1))
     beside = shapely.buffer(shapely.MultiLineString([*near, *(lead[:, :2] for _, lead in leads)]), JOINS_M / 2)
     shapely.prepare(beside)
-    features, named = [], []
+    features, named, known = [], [], set()
     drawn, ways, of_route = mapped.drawn, mapped.ways, mapped.of_route
     bridges, road_z = mapped.bridges(grid, land.top, roads, ground.under_water(land.top, land.water, land.sea)), _route_z(roads)
     own = [b for b in bridges if not mapped.is_theirs(b)]
@@ -1654,8 +1687,8 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
         for i, (piece, *meets) in enumerate(pieces):
             if piece.length < 5 and not on_bridge:
                 continue
-            if tags.get("name"):
-                named.append((tags["name"], which, piece, width))
+            if called := tags.get("name") or road_guide.named(tags)[1]:
+                named.append((called, which, piece, width))
             nodes = _nodes(piece)
             z = heights(nodes)
             for end in (0, -1):  # it meets the route in the middle, as the real one's centre line does, and as high as it is there
@@ -1665,6 +1698,8 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                     joins[k].append(routes[k].project(p))
                     middle = shapely.get_coordinates(routes[k].interpolate(joins[k][-1]))
                     nodes, z = (np.concatenate(some if end == 0 else some[::-1]) for some in ((middle, nodes), (road_z(middle), z)))
+            if tags.get("width"):
+                known.add(f"road_{way.get('key', way['id'])}_{i}")
             out.append(_decal_road(level, f"road_{way.get('key', way['id'])}_{i}", nodes, z, width, unseen if on_bridge else loose if gravel else seal, used,
                                    lanes=lanes, limit=_limit(tags, region.rules.mph), over_objects=on_bridge or _over_a_mesh(land, nodes, width),
                                    priority=LOOSE_OVER if gravel else SEAL_OVER))
@@ -1674,6 +1709,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
                                "width_m": width, "license": "ODbL-1.0"}})
     streets = [_named(r.work, r.c, r.sec, frame, title, [] if k else named) for k, r in enumerate(roads)]
+    out = _between_houses(out, walls, known)
     out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
     layouts, at = _layout_roads(level, roads[0].route, roads[0].ways, unseen)
     joins[0] += at
@@ -1935,10 +1971,10 @@ def _starts_on_the_way(r: OneRoad, mapped: Mapped) -> list[tuple[str, str, np.nd
     road that joins it round there."""
     s, taken, found, out = r.route.s, {r.title}, [], []
     guide = r.work.root / mesh_stage.STAGE / road_guide.FILE
-    own = {row[1] for row in json.loads(guide.read_text(encoding="utf-8"))["roads"]} if guide.exists() else set()
+    own = {name for row in json.loads(guide.read_text(encoding="utf-8"))["roads"] for name in row[1:]} if guide.exists() else set()
     many = 0 if r.pits else min(MOST_STARTS, round(s[-1] / START_EVERY_M) - 1)
     for way, whole in zip(mapped.drawn, mapped.ways) if many > 0 else ():
-        if (name := road_guide.named(way["tags"])[0]) and name not in own:
+        if (name := next(filter(None, road_guide.named(way["tags"])), None)) and name not in own:
             for at in (p for p, node in zip(whole.line, whole.nodes) if node in mapped.of_route):
                 i = r.route.nearest(at)
                 if np.hypot(*(r.route.xy[i] - at)) < ON_ROUTE_M:
@@ -2514,7 +2550,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         memory.give_back()
         waters, as_water = _waters(scene, land, mapped.on_land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
-        drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title)
+        walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
+        drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title, walls)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
         painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
         opened, away = _openings(scene, drivable, land)
@@ -2529,7 +2566,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
-        if walled := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
+        if walled := _walled(drivable, walls):
             log.info("side roads that a house stands in: %d, of which %d keep their traffic", len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]

@@ -18,6 +18,7 @@ compares its players' files: only the app does (`app/MapCreatorRoads`), which a 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,10 +27,11 @@ import numpy as np
 import shapely
 
 from mapcreator.core import combined, school_zones
-from mapcreator.core.distance_signs import number_on
+from mapcreator.core.distance_signs import NUMBER
 
 FILE = "road_guide.json"  # in the track
 FORMAT_VERSION = 1
+BRITISH = re.compile(r"[AB]\d{4}|A\d{1,3}\(M\)")  # a longer number than a green sign of ours has room for, or a motorway's
 
 HOLD_M = 150.0  # a stretch with neither name nor number, up to this long, is still the road before it
 SLIVER_M = 40.0  # a stretch this short inside a road is that road
@@ -57,7 +59,8 @@ class Camera:
 
 def named(tags: dict) -> tuple[str, str]:
     """A way's name and its number ("" for one it hasn't)."""
-    return str(tags.get("name") or "").split(";")[0].strip(), number_on(tags.get("ref")) or ""
+    numbers = (part.strip().upper() for part in re.split("[;/,]", str(tags.get("ref") or "")))
+    return str(tags.get("name") or "").split(";")[0].strip(), next((n for n in numbers if NUMBER.fullmatch(n) or BRITISH.fullmatch(n)), "")
 
 
 def _stretches(values: Sequence, s: np.ndarray) -> list[list]:
