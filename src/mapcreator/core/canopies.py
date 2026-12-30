@@ -51,6 +51,7 @@ HANGING_M = 4.0  # and one on a shop, no deeper than this, has no posts
 POST_M, BIG_POST_M, BIG_M2 = 0.12, 0.2, 100.0
 POST_INSET_M = 0.25
 POST_EVERY_M = 6.0
+POST_CLEAR_M = 0.3  # from the edge of a road
 MAX_POSTS = 40
 SINK_M = 0.4
 
@@ -125,6 +126,15 @@ def posts(b, others: shapely.Geometry | None, shop: bool = False) -> np.ndarray:
             return np.zeros((0, 2))
         at = at[shapely.distance(shapely.points(at), others) > TOUCHING_M + POST_INSET_M]
     return at
+
+
+def off_the_road(at: np.ndarray, road: shapely.Geometry | None, held: bool) -> np.ndarray:
+    """Those of an open roof's posts that don't stand on a `road`: a shop's awning over a wide street's footpath had its posts in the
+    lane (Karangahape Road, Auckland). One that's `held` by a building needs none; another keeps its posts if there'd be none left."""
+    if road is None or not len(at):
+        return at
+    off = shapely.distance(shapely.points(at), road) > POST_CLEAR_M
+    return at[off] if held or off.any() else at
 
 
 def rect_sides(poly) -> tuple[float, float]:

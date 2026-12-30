@@ -177,6 +177,7 @@ HEIGHT_M = {MAST: 40.0, WATER_TOWER: 25.0, LIGHTHOUSE: 15.0, WINDPUMP: 9.0, WIND
             FIRE_TOWER: 18.0, HEADFRAME: 18.0, COOLING_TOWER: 110.0, CITY_TOWER: 190.0}
 ROTOR_M = 100.0
 MONOPOLE_M = 30.0
+GUYED_M = 90.0  # a mast higher than this has guy wires, where the map doesn't say what it's like and it's not in a town
 CELL_M = 1.35  # silos whose centres are within this many diameters stand side by side: a bank of them
 # In a bank of three or more, cells this wide are taken for a railway's concrete elevator, not farm silos.
 CONCRETE_CELL_M = (7.5, 12.5)
@@ -225,7 +226,7 @@ def complete(found: Sequence[Landmark]) -> list[Landmark]:
             guess(a, "diameter", DIAMETER_M[TANK])
             guess(a, "height", float(np.clip(0.45 * a.diameter, 2.5, 9.0)))
         elif a.kind == MAST:
-            guess(a, "style", "guyed" if (a.height or 0) > 90 else "lattice")
+            guess(a, "style", "guyed" if (a.height or 0) > GUYED_M else "lattice")
             guess(a, "height", MONOPOLE_M if a.style == "pole" else HEIGHT_M[MAST])
             guess(a, "diameter", DIAMETER_M[MAST])
         elif a.kind == CITY_TOWER:
@@ -249,19 +250,24 @@ def view_m(a: Landmark) -> float:
 
 
 def out_of_town(found: Sequence[Landmark], buildings: np.ndarray, town: Callable | None = None) -> list[Landmark]:
-    """`found`, before `complete`, less the wind turbines nothing says the size of among TOWN_BUILDINGS or more
-    `buildings` (their middles) within TOWN_M, or where the country past them (`town`: easting, northing to whether
-    there) is a town's: small ones on roofs. Two of them in central Perth stood 145 m tall at a wind farm's typical
-    size."""
+    """`found`, before `complete`, as they are among TOWN_BUILDINGS or more `buildings` (their middles) within TOWN_M, or
+    where the country past them (`town`: easting, northing to whether there) is a town's. Less the wind turbines there that
+    nothing says the size of, small ones on roofs: two of them in central Perth stood 145 m tall at a wind farm's typical
+    size. And a tall mast there has no guy wires if the map doesn't say so: there's no room for them, and one's came down in a
+    street in Melbourne."""
     tree = cKDTree(buildings) if len(buildings) else None
 
-    def on_a_roof(a: Landmark) -> bool:
-        if a.kind != TURBINE or a.rotor or a.hub or a.height:
-            return False
+    def in_town(a: Landmark) -> bool:
         near = len(tree.query_ball_point(a.xy, TOWN_M)) if tree is not None else 0
         return near >= TOWN_BUILDINGS or (town is not None and bool(np.any(town(*a.xy))))
 
-    return [a for a in found if not on_a_roof(a)]
+    out = []
+    for a in found:
+        if a.kind == TURBINE and not (a.rotor or a.hub or a.height) and in_town(a):
+            continue
+        tall = a.kind == MAST and not a.style and (a.height or 0) > GUYED_M
+        out.append(replace(a, style="lattice", estimated=a.estimated | {"style"}) if tall and in_town(a) else a)
+    return out
 
 
 def once(found: Sequence[Landmark]) -> list[Landmark]:

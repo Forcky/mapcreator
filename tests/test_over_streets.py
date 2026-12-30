@@ -5,6 +5,7 @@ import pytest
 import shapely
 
 from mapcreator.core import buildings as B
+from mapcreator.core import canopies
 from mapcreator.core import over_streets as O
 from mapcreator.core.scene import LocalFrame
 from mapcreator.core.streets import DRIVEWAY, ROAD, Street
@@ -113,6 +114,19 @@ def test_a_driveway_under_the_flats_is_lower_and_an_open_roof_keeps_its_posts():
     assert O.mark([flats, roof], [Street(street((0, -80), (0, 80)).line, 3.5, DRIVEWAY)]) == 1 and roof.over is None
     meshes, _ = built([flats])
     assert faces(meshes, "BUILDING_OVER")[:, :, 2].min() == pytest.approx(O.DRIVE_ROOM_M, abs=0.01)
+
+
+def test_no_post_of_an_awning_stands_in_the_road():
+    """The shops' awnings on Auckland's Karangahape Road had theirs 0.8 m inside its edge."""
+    shop, awning, shelter = B.Building(box(-15, 8, 15, 20), "commercial"), B.Building(box(-15, 3, 15, 8), "canopy"), B.Building(box(40, -2, 46, 2), "canopy")
+    main, drive = Street(street((-80, 0), (80, 0)).line, 7.0, ROAD), Street(street((0, -80), (0, 7)).line, 3.5, DRIVEWAY)
+    assert O.mark([shop, awning, shelter], [drive]) == 0 and awning.road is None
+    O.mark([shop, awning, shelter], [main, drive])
+    stood = canopies.posts(awning, shop.poly)
+    assert len(stood) and not len(canopies.off_the_road(stood, awning.road, True))
+    lone = canopies.posts(shelter, None)
+    assert np.array_equal(canopies.off_the_road(lone, shelter.road, False), lone)  # it would hang on nothing
+    assert len(canopies.off_the_road(lone, box(38, 0, 48, 9), False)) == len(lone) / 2 > 0
 
 
 def test_a_way_through_a_building_is_one_of_the_streets(monkeypatch):
