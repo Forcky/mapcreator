@@ -32,7 +32,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from mapcreator import cpus, regions
+from mapcreator import cpus, memory, regions
 from mapcreator.config import Settings
 from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
 from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
@@ -45,6 +45,7 @@ from mapcreator.providers.osm import roads as osm_roads
 log = logging.getLogger(__name__)
 
 STAGE = "07_beamng"
+BESIDE_LEVELS = "gameplay", "ui", "vehicles"  # the folders that a level puts files in outside its own, by the game's rules
 TERRAIN = "theTerrain.ter"
 TILE_M = 500.0
 # What an ordinary track closes its side roads with, and its invisible walls: here a car can turn off and drive on.
@@ -2457,7 +2458,7 @@ def run(job: Job, settings: Settings, work: WorkDir, joined: Sequence[network.Ro
     root = work.root / STAGE / "levels" / job.track_id
     if wrong := check.problems(root):
         raise ValueError(f"the level isn't right: {'; '.join(wrong[:5])}")
-    for made in (root.parent, *(work.root / STAGE / beside for beside in ("gameplay", "ui"))):
+    for made in (root.parent, *(work.root / STAGE / beside for beside in BESIDE_LEVELS)):
         shutil.rmtree(made, ignore_errors=True)  # a road too short for gates has no timed runs
     return stats | {"zip": f"{STAGE}/{job.track_id}.zip"}
 
@@ -2469,7 +2470,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     several, each in its own work folder. Returns what it holds."""
     name = name or work.root.name
     level, stats = Level(name, out / "levels" / name), {}
-    for old in (level.root, out / "gameplay", out / "ui"):
+    for old in (level.root, *(out / beside for beside in BESIDE_LEVELS)):
         if old.exists():
             shutil.rmtree(old)
     roads = [OneRoad.read(r.work) for r in joined] or [OneRoad.read(work)]
@@ -2492,6 +2493,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             stats |= r.read_track(Path(scratch) / str(k))
         if joined:
             beamng_network.share_out(roads, joined)
+        memory.give_back()  # each step from here on keeps little of what it takes, which on a long road through a city is a gigabyte
         scene, far = (_as_one([getattr(r, which) for r in roads]) for which in ("scene", "far"))
         scene.materials.setdefault("terrain", Material("terrain", first.look.texture(grass.BY_MATERIAL["terrain"])))  # what a town's yards are
         grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
@@ -2499,6 +2501,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
         mapped = Mapped.read(roads, settings, region, grid)
         land = _terrain(level, grid, region.elevation(settings) if grid.cell == 1 else None, scene, far, lambda z, over: mapped.beds(grid, z, roads, over), mapped.on_land)
+        memory.give_back()
         waters, as_water = _waters(scene, land, mapped.on_land)
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title)
@@ -2529,6 +2532,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         strip = roadside.strips([np.array(o["nodes"])[:, :2] for o in drivable if o["name"].startswith("road_") and _on_ground(o)], lines, inside)
         beside = beamng_roadside.houses(region, settings, frame, lines, strip, _side_roads(drivable, HOUSE_OFF_M),
                                         lambda xy: grid.height(land.top, xy), Path(scratch))
+        memory.give_back()
         mixed = beside.listed(Path(scratch), region)
         lists = {p.name: p.read_bytes() for p in (work.root / track_stage.STAGE).glob("*/*.geojson")}  # what the ODbL has us offer with what's made of it
         if mixed:
@@ -2581,7 +2585,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     layers = _under_side_roads(level, land, drivable, first.look)
     if (bays := _bays(roads, land)) or streets:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
+    memory.give_back()
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
+    for r in roads:
+        r.tree_ground = None
+    memory.give_back()
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
     spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key) + _starts_on_the_way(r, mapped)]
@@ -2650,6 +2658,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     for local, data in sorted(lists.items()):
         level.put(local, data)
 
+    memory.give_back()  # the level's files are there twice while they're zipped, and a build server may keep them in memory too
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
                     "rally_stages": stages, "races": against, "chases": chases, "runaways": runaways, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
