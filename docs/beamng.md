@@ -460,8 +460,9 @@ how the game's own levels do it.
   own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, neither edge by more than 1 m outwards, as the ground is
   level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
-  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's. A street gives way to a power pylon's leg or a pole in the
-  same way (`_standing`): three side roads of 6,100 in four cities had one in a lane.
+  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's. A street gives way to a power pylon's leg, a pole or a
+  platform in the same way (`_standing`): three side roads of 6,100 in four cities had a leg or a pole in a lane, and ten of 4,300 in Melbourne
+  a tram stop's or a station's platform.
 - **Streets beside a step in the ground.** Where a ramp leaves a street at a flat angle and climbs beside it, the map's middle lines are nearer
   to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
   into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
@@ -498,7 +499,13 @@ how the game's own levels do it.
     one until it's clear of its lanes, and the route's barrier is open there. Two side by side whose lanes are wider than the map has
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
-    bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
+    bridges, and now is on 9 m. Each of the two gives as much, and where one's lanes can't get narrower the other gives the rest: on 700 m of
+    Auckland's Southern Motorway one still had the other's barrier 0.8 m inside its edge. A ramp with no length to get clear is off the
+    traffic's map.
+    That goes for the whole of the route, not its bridges alone: a ramp can leave where the route's bridge starts, and lie along the last
+    of the ground before it. In Sydney two such ends lay across a lane of the route, up to 59 cm high, and a car at 41 km/h was wrecked †.
+    A ramp may climb by up to 25 in 100 there, which is steeper than a street, if it can't get up otherwise. One that can't even so is off
+    the traffic's map, and lies under the route's lanes all the same, with its step at their edge.
   - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the
     route's start, and cars hit those †. Both are open there now (`_across`). So is one that comes half a metre or more into such a road's
     lanes from the side, where four cars scraped along it, and the route's kerb is cut away on a link's deck. A side road's bridge that
@@ -548,6 +555,8 @@ how the game's own levels do it.
   - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
     limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
     another, and not beside the route or a bridge, which keep their heights.
+  - One that meets the route is level as far as the route's own edge there. The route's widest place was taken all the way along it, and in Sydney,
+    where that's 24 m, a bank 1 m high was left across a ramp onto a freeway: nothing got to its northbound side †.
   - A side road that runs down a wall or a bank, as its line or the height data is a few metres out, is a ramp there: no steeper than 20 %, or
     than its ground is over 60 m, with as much cut off the top of the step as is filled in at its foot (`no_steeper`). Streets went down by up to
     86 % in the middle of Brisbane, and a car hit the barrier at the foot of one †. A street up a hill keeps its slope: Baldwin Street in

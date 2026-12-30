@@ -36,17 +36,19 @@ LEVEL_M = 3.8  # and stand no further apart than this in height: with more, a ca
 SIDE_BY_SIDE_M = 20.0  # for at least so far
 LEAST_APART = 0.7  # nearer than this part of the room they need, and with its middle on the other's lanes, one leaves the other
 LANE_M = 2.6  # no lane gets narrower than this
+SHARES = 5  # how often two that lack room are looked at again, for what one could not give
 FORK_M, LEAVES_M = 0.5, 0.4  # one that ends this near another's middle, and this near its height, leaves it there
 LEAST_FORK_M = 8.0
 LEDGE_M = 0.3  # a car doesn't get up more than this
 ASLANT_M = 1.5  # a road's edge is no further than this over its middle or under it
 OVER_SEAL_M = 0.02  # a ramp lies this far under the road that it leaves: in one plane the two flickered
-GRADES = (0.05, 0.07, 0.09, 0.12, STEEPEST)  # how steep it gets from there on, the least of these that does
+GRADES = (0.05, 0.07, 0.09, 0.12, STEEPEST, 0.2, 0.25)  # how steep it gets from there on, the least of these that does
 RAISED_GRADE = 1 / 8  # a footbridge's steepest ramp (`core.rail_and_paths.RAMP_MAX`)
 CLEAR_M = 4.6
 UNDER = 0.5  # a building with more of it under decks than this is under them, however high it's said to be
 PARTLY, POKES_M = 0.2, 10.0  # and so is one with this much, but not if it's so far over the deck: a tower beside it
 ROOF_M, LEAST_ROOM_M = 0.3, 2.2  # a roof is this far under the deck, and a building at least so high
+UNDER_M = 1.6  # with less room than this no car goes under a deck, so it may be lower
 EAVES_M = 0.8  # how far a roof reaches past the walls
 
 
@@ -100,7 +102,18 @@ class Road:
 
 
 def apart(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Bridge], int]) -> list[Bridge]:
-    """The bridges, those that run beside another or beside a route's own no wider than there's room for."""
+    """The bridges, those that run beside another or beside a route's own no wider than there's room for. Each of two gives as much, and
+    one goes on where the other's lanes can't be any narrower."""
+    for _ in range(SHARES):
+        out = _narrower(found, routes, lanes)
+        if all(a is b for a, b in zip(out, found)):
+            break
+        found = out
+    return list(found)
+
+
+def _narrower(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Bridge], int]) -> list[Bridge]:
+    """The bridges, each narrower by half of what it and the next are too wide by."""
     roads, out = [Road.of(b) for b in found], []
     for k, b in enumerate(found):
         less, mine = 0.0, roads[k].heading(b.line)
@@ -136,8 +149,9 @@ def _eased(b: Bridge, on: np.ndarray, z: np.ndarray, clear: Callable[[np.ndarray
         inner = ndimage.binary_erosion(on, iterations=wide, border_value=1)  # on the other's lanes it's as high as they are
         eased = ndimage.uniform_filter1d(top, 2 * (wide // 2) + 1, mode="nearest")
         eased[ends] = top[ends]
-        top = np.where(moved & ~inner, eased, top)
-        if (top < np.minimum(b.floor + LIFT_M, b.top) - 0.02)[~on].any() or (np.abs(np.diff(top)) / np.diff(b.s) > np.maximum(STEEPEST, steep[:-1]) + 0.01).any():
+        least = np.minimum(b.floor + LIFT_M, b.top)
+        top = np.where(moved & ~inner, np.where(on, eased, np.maximum(eased, np.minimum(top, least))), top)  # no lower than it was for the curve
+        if (top < least - 0.02)[~on].any() or (np.abs(np.diff(top)) / np.diff(b.s) > np.maximum(max(STEEPEST, grade), steep[:-1]) + 0.01).any():
             continue
         if clear(top):
             return top
@@ -163,7 +177,7 @@ def level_with(found: Sequence[Bridge], routes: Sequence[Road], crossed: Callabl
                 near = (there & (off < b.width / 2 + other.lanes(b.line) + BESIDE_M))[way]
                 near[:3] |= near[3]
                 n = len(near) - 1 if near.all() else int(near.argmin())  # its other end stays where it is
-                if abs(b.s[way][n] - b.s[end]) < LEAST_FORK_M:
+                if abs(b.s[way][n] - b.s[end]) < LEAST_FORK_M and not near.all():
                     continue
                 run = np.zeros(len(near), bool)
                 run[:n] = True
@@ -179,7 +193,7 @@ def level_with(found: Sequence[Bridge], routes: Sequence[Road], crossed: Callabl
                     over = np.abs(was.s - s) < half
                     if over.any():
                         room = [float(t[over].min()) - DEPTH_M - road if was.top[over].min() > road else road - DEPTH_M - float(t[over].max()) for t in (was.top, top)]
-                        if room[1] < min(room[0], WEDGED_M) - 0.05:
+                        if room[1] < min(room[0], WEDGED_M) - 0.05 and room[0] > UNDER_M:
                             return False
                 return True
             if (top := _eased(b, on, z, clear)) is not None:
@@ -190,8 +204,15 @@ def level_with(found: Sequence[Bridge], routes: Sequence[Road], crossed: Callabl
                 for i, one in enumerate(out):  # nor has the other a barrier across the ramp
                     if across := [lanes for other, lanes in beside if one.line is other.line]:
                         out[i] = replace(one, open_to=shapely.union_all([one.open_to, *across]))
-            elif np.abs(b.top - z)[on].max() > LEDGE_M:
-                shut |= set(b.ways)
+            else:
+                if np.abs(b.top - z)[on].max() > LEDGE_M and b.s[-1] >= LEAST_FORK_M:  # a shorter one may stay as it is
+                    shut |= set(b.ways)
+                # But none lies across the route's lanes, nor across another's if there's still room under it: at their edge it has a step.
+                flat = np.where(on, np.minimum(b.top, z), b.top)
+                if not clear(flat):
+                    flat = np.where(np.any([~on & on, *(run for other, run in beside if other in routes)], axis=0), flat, b.top)
+                if (b.top - flat).max() > LEDGE_M:
+                    b = replace(b, top=flat)
         out[k] = b
         done.append(Road.of(b))
     return out, shapely.union_all(through), shut

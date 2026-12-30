@@ -74,7 +74,8 @@ WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and betw
 GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
-PYLONS = "POWER_TOWERS", "POWER_POLES"  # what holds the power lines up: the track keeps them off its side roads for the first 100 m only
+# What holds the power lines up, and the stations' and tram stops' platforms: the track keeps them off its side roads for the first 100 m only.
+BESIDE_ROADS = "POWER_TOWERS", "POWER_POLES", "PLATFORM"
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
@@ -1543,8 +1544,8 @@ class Walls:
 
 
 def _standing(meshes: Iterable[Mesh]) -> Walls:
-    """What stands in a side road's way: the walls of the houses, and the legs of the pylons and poles that carry power."""
-    return Walls(_corners(m for m in meshes if m.name.startswith((WALLS, *PYLONS))))
+    """What stands in a side road's way: the walls of the houses, the legs of the pylons and poles that carry power, and platforms."""
+    return Walls(_corners(m for m in meshes if m.name.startswith((WALLS, *BESIDE_ROADS))))
 
 
 def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: Callable[[np.ndarray], np.ndarray]) -> Callable[[np.ndarray], np.ndarray]:
@@ -1930,7 +1931,7 @@ class Mapped:
                         out.append((float(shapely.line_locate_point(line, p)), half, float(road_z(at)[0]) if i is None else up[0] if up else float(grid.height(z, at)[0])))
             return out
         narrow = headroom.apart(own, routes, lambda b: max(sum(_side_road(self.drawn[i]["tags"])[2]) for i in b.ways))
-        out, self.through, self.shut = headroom.level_with(narrow, routes, crossed)
+        out, self.through, self.shut = headroom.level_with(narrow, [_all_of(r) for r in roads], crossed)
         changed = [sum(getattr(a, what) is not getattr(b, what) for a, b in zip(was, now)) for was, now, what in ((own, narrow, "width"), (narrow, out, "top"))]
         if any(changed) or self.shut:
             log.info("side roads' bridges as narrow as there's room for beside the next: %d; ramps that go on as high as the road they leave: %d, "
@@ -2007,14 +2008,17 @@ class Mapped:
         down = {i for i, w in enumerate(self.ways) if w.bridge} - up
         # One that there's no room for is still a bridge to those it meets, or a viaduct came down to the ground where its ramp does.
         self.ways = [replace(w, bridge=False) if i in down - self.no_room else w for i, w in enumerate(self.ways)]
-        region = shapely.box(grid.x0, grid.y0, grid.x0 + grid.side, grid.y0 + grid.side)
+        # A road that meets the route is level as far as its edge there. Another ends as far off as the route is wide anywhere: by a street's
+        # bridge over the route its ends lie on the bank of the route's cutting, and went down it.
+        meets = apart = shapely.box(grid.x0, grid.y0, grid.x0 + grid.side, grid.y0 + grid.side)
         for r in roads:
             half = float(np.max(r.sec["half_left"] + r.sec["half_right"])) / 2
-            region = shapely.difference(region, shapely.buffer(shapely.LineString(r.route.xy).simplify(0.1), half + TRACK_OFF_M))
-        shapely.prepare(region)
+            apart = shapely.difference(apart, shapely.buffer(shapely.LineString(r.route.xy).simplify(0.1), half + TRACK_OFF_M))
+            meets = shapely.difference(meets, r.route.lanes(r.route.xy[0], np.inf, TRACK_OFF_M))
+        shapely.prepare([apart, meets])
         lines = []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
-            line = shapely.LineString(whole.line)
+            line, region = shapely.LineString(whole.line), apart if self.of_route.isdisjoint(whole.nodes) else meets
             if (i in down or way["tags"].get("bridge", "no") == "no") and region.intersects(line):
                 parts = [line] if region.contains(line) else shapely.get_parts(shapely.intersection(line, region))
                 lines += [(shapely.get_coordinates(part), whole.width) for part in parts if part.geom_type == "LineString"]
@@ -2115,6 +2119,14 @@ def _decks_of(r: OneRoad) -> list[headroom.Road]:
             half = float(wide.max())
             out.append(headroom.Road(r.route.xy[a:z], r.route.z[a:z], half, half + crossing_roads.KERB_M + crossing_roads.PARAPET_W, JOINS_M / 4, top, half - wide))
     return out
+
+
+def _all_of(r: OneRoad) -> headroom.Road:
+    """The whole of the route, for the side roads' bridges that end on it: one that leaves where the route's own bridge starts can lie along
+    the last of the route on the ground."""
+    wide = (r.sec["half_left"] + r.sec["half_right"]) / 2
+    half = float(wide.max())
+    return headroom.Road(r.route.xy, r.route.z, half, half + crossing_roads.KERB_M + crossing_roads.PARAPET_W, JOINS_M / 4, _road_top(r.scene), half - wide)
 
 
 def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Land, title: str,

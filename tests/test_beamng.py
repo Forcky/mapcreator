@@ -1600,19 +1600,20 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
 
 
-def test_a_side_road_goes_round_a_pylon_s_leg_and_not_round_its_wires():
-    """One stood 0.8 m and more into the lane of three side roads in Auckland and Edinburgh."""
-    def post(name, y):
-        pos = np.array([[20, 0, -y], [20.4, 0, -y], [20.4, 6, -y]], np.float32)
+def test_a_side_road_goes_round_a_pylon_s_leg_and_a_platform_and_not_round_its_wires():
+    """A leg stood 0.8 m and more into the lane of three side roads in Auckland and Edinburgh, and a tram stop's platform into ten in Melbourne."""
+    def post(name, y, up=6):
+        pos = np.array([[20, 0, -y], [20.4, 0, -y], [20.4, up, -y]], np.float32)
         return Mesh(name, "m", pos, np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
-    standing = beamng_level._standing([post("POWER_TOWERS_0", 1.5), post("POWER_WIRES_0", 0.0), post("1WALL_POWER", 0.0), post("POWER_POLES_0", 101.5)])
+    standing = beamng_level._standing([post("POWER_TOWERS_0", 1.5), post("POWER_WIRES_0", 0.0), post("1WALL_POWER", 0.0), post("POWER_POLES_0", 101.5),
+                                       post("PLATFORM_CONCRETE", 301.5, 0.7), post("PLATFORM_CONCRETE", 401.5, 0.2)])
     roads = [{"name": f"road_{k}_0", "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
-              "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 60, 7)]} for k, y in enumerate((0.0, 100.0, 200.0))]
-    leg, pole, clear = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, standing, set(), lambda xy: np.zeros(len(xy))))
-    for made, y in ((leg, 1.5), (pole, 101.5)):
+              "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 60, 7)]} for k, y in enumerate((0.0, 100.0, 200.0, 300.0, 400.0))]
+    leg, pole, clear, platform, low = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, standing, set(), lambda xy: np.zeros(len(xy))))
+    for made, y in ((leg, 1.5), (pole, 101.5), (platform, 301.5)):
         at = np.abs(made[:, 0] - 20.2).argmin()
         assert made[at, 1] + made[at, 3] / 2 < y and made[at, 3] > 2.6
-    assert (clear[:, 1] == 200).all()
+    assert (clear[:, 1] == 200).all() and (low[:, 1] == 400).all()  # a car gets over a low one
 
 
 def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
@@ -2043,6 +2044,21 @@ def test_the_end_of_a_road_under_a_deck_is_where_the_deck_is():
     deck = side_bridges.Bridge(line, z, 8.0, z, [0], [1], shapely.Point(), 0 * z)
     nodes, over = np.array([[30.0, 0], [60, 0], [90, 0]]), beamng_level._over_a_deck
     assert over([deck], nodes, np.array([6.0, 10, 10])) and not over([deck], nodes, np.array([9.9, 0, 0])) and not over([], nodes, np.zeros(3))
+
+
+def test_the_ground_is_level_under_a_ramp_as_far_as_the_route_is_wide_there():
+    """Sydney's freeway is 24 m wide at one place. Where it was 9, the ground a ramp came along lay as the heights had it: a bank a metre high
+    across it, and no car got to the freeway."""
+    s = np.arange(0.0, 400.0)
+    half = np.where(s < 20, 12.0, 4.5)
+    route = beamng_level.Route({"s": s, "xy": np.column_stack([s, 0 * s]), "z": 0 * s, "bridge": s < 0, "tunnel": s < 0}, {"half_left": half, "half_right": half},
+                               LocalFrame(0, 0, 0))
+    ramp, past = side_bridges.Way(np.array([[100.0, 30], [250, 0]]), (1, 2), 4.0, False), side_bridges.Way(np.array([[300.0, 60], [300, 0]]), (3, 4), 6.0, False)
+    link = {"id": 1, "tags": {"highway": "motorway_link"}}
+    mapped = beamng_level.Mapped([link, link], [ramp, past], {2})
+    lying = mapped.beds(ground.Grid(-50.0, -250.0, 1.0, 501), np.zeros((501, 501)), [SimpleNamespace(route=route, sec=route.sec)])
+    # The end of a street's bridge over the route, on the bank of its cutting, goes no nearer than it's wide anywhere.
+    assert [lying.xy[lying.road == k, 1].min() for k in (0, 1)] == pytest.approx([4.5 + beamng_level.TRACK_OFF_M, 12 + beamng_level.TRACK_OFF_M], abs=0.1)
 
 
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
