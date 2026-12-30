@@ -152,14 +152,18 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                 continue
             feet = xy + along[:, None] * way + across[:, None] * out
             path = xy - np.arange(0.0, off + 0.5, PATH_STEP_M)[:, None] * out
-            found.append((off, xy))
-            asked.append(np.vstack([feet, path]))
+            # And the way validation takes, straight to the AI line's nearest point: inside a hairpin that's another one.
+            direct, _, far = straight_out(line, plan(xy), i)
+            direct = plan(xy) + np.arange(0.0, max(far, 0.0) + 0.5, PATH_STEP_M)[:, None] * direct
+            found.append((off, xy, len(path)))
+            asked.append(np.vstack([plan(feet), plan(path), direct]))
         if not found:
             return []
-        h = cover.top(plan(np.vstack(asked)))
+        h = cover.top(np.vstack(asked))
         return [(*f, own) for f, own in zip(found, np.split(h, np.cumsum([len(a) for a in asked])[:-1]), strict=True)]
 
-    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, h: np.ndarray, shut_in: bool) -> tuple | None:
+    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, steps: int, h: np.ndarray,
+             shut_in: bool) -> tuple | None:
         """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
         is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge (one of
         `stand`'s places). Not behind something solid, unless `shut_in`."""
@@ -168,10 +172,10 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         edge = p["half_left"] if side > 0 else p["half_right"]
         if not np.isfinite(h).all():
             return None
-        h, way_out = h[:len(level)], h[len(level):]
+        h, way_out, direct = np.split(h, [len(level), len(level) + steps])
         fit = np.linalg.lstsq(level, h, rcond=None)[0]
         if np.abs(fit[:2]).max() > SLOPE_MAX or np.abs(level @ fit - h).max() > ROUGH_MAX_M \
-                or np.abs(np.diff(way_out)).max() > RISE_MAX_M or bank(way_out) > BANK_MAX:
+                or np.abs(np.diff(way_out)).max() > RISE_MAX_M or max(bank(way_out), bank(direct)) > BANK_MAX:
             return None
         at = plan(xy)
         if len(stands):
@@ -221,8 +225,8 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             p, before = road.at(float(d)), len(boxes)
             for side in (1.0, -1.0):
                 best = None
-                for off, xy, h in stand(p, side, offsets):
-                    box = fits(float(d), p, side, off, xy, h, shut_in)
+                for off, xy, steps, h in stand(p, side, offsets):
+                    box = fits(float(d), p, side, off, xy, steps, h, shut_in)
                     if box is not None and (best is None or box[0] < best[0]):
                         best = box
                     if best is not None and best[0] == 0:
