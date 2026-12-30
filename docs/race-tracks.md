@@ -85,7 +85,8 @@ Red start lights that the game lights before a race and puts out at the start.
 Each layout gets `data/cameras.ini`, a set of trackside cameras for replays. All of their places are estimates.
 - One stands by each corner (corners under 90 m apart share one), with more between them so that they're no more than 260 m apart.
 - Of the places it could stand, each takes the one that sees most of its stretch past the ground and the venue's buildings. Trees aren't looked at.
-- Their stretches are fractions of the AI line, end to end from 0 to 1. The camera over the start line is written twice, first and last.
+- Their stretches are fractions of the AI line, end to end from 0 to 1. The camera over the start line is written twice, first and last. So is one over the place where an AI line begins before the start line.
+- A layout with a road of its own has its own set, planned along that road. Until 30 Dec 2026 every layout had the main one's, at the same metres from the start line, so they showed the wrong places from where the layouts part.
 - A race track with two ends, such as a hillclimb, gets any road's cameras instead (`docs/ac-format.md`, "Replay cameras").
 - The file follows modders' guides. In game (23 Dec 2026), the game found one set for each layout and switched cameras where the file says.
 

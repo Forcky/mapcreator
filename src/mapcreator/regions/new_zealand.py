@@ -204,4 +204,7 @@ NEW_ZEALAND = regions.Region(
     rules=RULES,
     country="New Zealand",
     height_datum="NZVD2016",
+    # Both stages hold the 1 m heights of the ground and of what stands on it: 58 km took 4.9 GB with the two side by side,
+    # 26 km 2.7 GB (Dec 2026).
+    in_turn_km=30.0,
 )

@@ -62,6 +62,7 @@ LOW_BUSH_M = 4.0
 BUSH_SHARE = 0.75
 WIDER = np.array([(x, y) for x in np.linspace(-14, 14, 5) for y in np.linspace(-14, 14, 5)])
 AROUND = np.array([(x, y) for x in (-5.0, 0.0, 5.0) for y in (-5.0, 0.0, 5.0)])  # where its height is read
+NEAR_LOT = 10_000  # how many points' surroundings are read at once
 
 
 @dataclass(frozen=True)
@@ -180,8 +181,8 @@ class CoverGround(GroundMap):
         if self.towns is not None:
             open_land = open_land[~shapely.contains_xy(self.towns, *xy[open_land].T)]
         if len(open_land):
-            tall = self._heights(xy[open_land], WIDER)
-            out[open_land[(tall >= BUSH_M).mean(axis=1) >= BUSH_SHARE]] = HEATH  # under tall trees too: it's green there
+            share = self._near(xy[open_land], WIDER, lambda tall: (tall >= BUSH_M).mean(axis=1))
+            out[open_land[share >= BUSH_SHARE]] = HEATH  # under tall trees too: it's green there
         wild = np.flatnonzero(np.isin(out, (FOREST, HEATH)))
         if len(wild):
             growth = self._around(xy[wild])
@@ -191,11 +192,17 @@ class CoverGround(GroundMap):
 
     def _around(self, xy: np.ndarray) -> np.ndarray:
         """How high what grows round each point stands: the middle of it, so a tree on its own doesn't count."""
-        return np.median(self._heights(xy, AROUND), axis=1)
+        return self._near(xy, AROUND, lambda tall: np.median(tall, axis=1))
 
-    def _heights(self, xy: np.ndarray, near: np.ndarray) -> np.ndarray:
-        at = (np.asarray(xy, dtype=float).reshape(-1, 2)[:, None] + near).reshape(-1, 2)
-        return self.grown(*at.T).reshape(-1, len(near))
+    def _near(self, xy: np.ndarray, near: np.ndarray, of: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
+        """What `of` makes of the heights at the places `near` each point (a row a point), a lot of points at a time: a
+        long road's ground has a million, and 25 places round each."""
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        out = []
+        for i in range(0, max(len(xy), 1), NEAR_LOT):
+            at = (xy[i:i + NEAR_LOT, None] + near).reshape(-1, 2)
+            out.append(of(self.grown(*at.T).reshape(-1, len(near))))
+        return np.concatenate(out)
 
 
 def ground_map(areas: list[tuple[shapely.Geometry, int]], attributions: tuple = (), elevation: Heights | None = None,

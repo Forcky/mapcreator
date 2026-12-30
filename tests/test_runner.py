@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from mapcreator import memory
+from mapcreator import memory, regions
 from mapcreator.pipeline import race_track, route_stage
 from mapcreator.pipeline.runner import run_stages
 from mapcreator.pipeline.workdir import WorkDir
@@ -55,9 +55,9 @@ def test_a_failure_in_either_stops_the_build():
 
 @pytest.mark.parametrize(("name", "holds", "in_turn"), [
     (race_track.VENUE, {"raceway": 1}, True),  # its scenery keeps off what the mesh stage builds (`race_track.built_over`)
-    (route_stage.ROADS_NEAR, {"within_m": 300.0, "km": 384.2}, True),  # so much city that the two together run out of memory
-    (route_stage.ROADS_NEAR, {"within_m": 300.0, "km": 120.0}, False)])
-def test_the_scenery_of_a_race_track_and_of_a_long_city_road_waits_for_the_mesh(tmp_path, name, holds, in_turn):
+    (route_stage.ROADS_NEAR, {"within_m": 300.0, "km": 384.2, "in_turn": True}, True),  # the two together run out of memory
+    (route_stage.ROADS_NEAR, {"within_m": 300.0, "km": 120.0, "in_turn": False}, False)])
+def test_the_scenery_of_a_race_track_and_of_a_road_that_takes_much_memory_waits_for_the_mesh(tmp_path, name, holds, in_turn):
     work = WorkDir(tmp_path)
     work.write_json(route_stage.STAGE, name, holds)
     events = []
@@ -113,3 +113,11 @@ def test_the_roads_within_300_m_are_added_up_the_route_s_own_among_them():
     g = SimpleNamespace(xy=np.concatenate([route, beside, too_far]), seg_a=a, seg_b=a + 1)
     assert route_stage.roads_near_km(g, route) == pytest.approx(2.0, abs=0.01)
     assert route_stage.roads_near_km(SimpleNamespace(xy=g.xy, seg_a=a[:0], seg_b=a[:0]), route) == 0.0
+
+
+def test_a_long_road_in_new_zealand_takes_its_stages_in_turn():
+    nz, tas = (next(r for r in regions.REGIONS if r.key == key) for key in ("nz", "tas"))
+    assert route_stage.takes_turns(67.4, 58335.3, nz) is True  # 4.9 GB with the two side by side
+    assert not route_stage.takes_turns(40.0, 25814.1, nz)
+    assert not route_stage.takes_turns(67.4, 58335.3, tas)
+    assert route_stage.takes_turns(384.2, 51000.0, tas) is True

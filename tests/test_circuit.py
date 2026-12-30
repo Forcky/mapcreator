@@ -587,6 +587,34 @@ def test_a_start_line_in_a_bend_isn_t_a_kink_in_the_ai_line(reverse):
             assert failed(dataclasses.replace(line, pos=pos))
 
 
+def test_the_ai_line_begins_before_a_fixed_start_line_that_cars_have_to_brake_across():
+    """AC's AI doesn't look past its line's end (a visitor's loop, 30 Dec 2026), and a race track's start line can't move."""
+    frame = LocalFrame(0.0, 0.0, 0.0)
+    for reverse in (False, True):
+        road = rounded_block(before=540.0 if not reverse else 60.0, side=600.0)[reverse]
+        corner = 60.0  # from the seam to the first one, after 540 m of straight; the start line is 20 m before it
+        at = road.at(corner - 20.0)
+        gate = {f"AC_TIME_0_{side}": {"matrix": np.vstack([np.eye(4)[:3], [*frame.to_ac(
+                    at["e"] - off * np.sin(at["heading"]), at["n"] + off * np.cos(at["heading"]), 0.0), 1.0]])}
+                for side, off in (("L", 5.0), ("R", -5.0))}
+        blind = ai_line.build(road, frame, start=corner - 20.0)
+        lead = ai_line.lap_lead(blind)
+        assert 110 < lead < 250  # those cars braked over 73 to 115 m
+        line = ai_line.build_lap(road, frame, corner - 20.0)
+        assert abs(line.station[0] % road.length - (road.length + corner - 20.0 - lead)) < 5.0 and ai_line.lap_lead(line) == 0.0
+        for a_line, ok in ((line, True), (blind, False), (ai_line.build(road, frame, start=road.length - 700.0), False)):
+            rep = validate.Report()
+            validate.lap_checks(rep, "t", a_line, gate)
+            assert (not rep.failed) == ok
+        far = ai_line.build_lap(road, frame, road.length - 300.0)  # 360 m short of the corner
+        assert abs(far.station[0] - (road.length - 300.0)) < 1.0
+        move = far.pos[20] - np.mean([d["matrix"][3, :3] for d in gate.values()], axis=0)
+        gate = {name: {"matrix": d["matrix"] + np.vstack([np.zeros((3, 4)), [*move, 0.0]])} for name, d in gate.items()}
+        rep = validate.Report()
+        validate.lap_checks(rep, "t", far, gate)
+        assert rep.failed  # begins 100 m before a start line that needs no such thing
+
+
 def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
     dummies = [Dummy(f"AC_{k}_{i}", [0, 0, 0], [1, 0, 0]) for i in range(5) for k in ("PIT", "START")]
     assert pit_boxes.instead_of_grid(dummies, dummies[:1]) == dummies

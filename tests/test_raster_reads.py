@@ -119,3 +119,24 @@ def test_a_file_on_disk_is_read_once(tmp_path, monkeypatch):
     monkeypatch.setattr(raster.time, "sleep", lambda s: pytest.fail("it waited"))
     with pytest.raises(rasterio.errors.RasterioIOError):
         raster.reading(str(tmp_path / "none.tif"), lambda ds: ds.width)
+
+
+def test_many_points_are_looked_up_a_lot_at_a_time(tmp_path, monkeypatch):
+    path = tmp_path / "hill.tif"
+    values = np.random.default_rng(3).uniform(0, 50, (90, 90)).astype(np.float32)
+    with rasterio.open(path, "w", driver="GTiff", width=90, height=90, count=1, dtype="float32", crs="EPSG:28355",
+                       transform=from_origin(1000, 2090, 1, 1)) as ds:
+        ds.write(values, 1)
+    dem = raster.BlockRaster(str(path), tmp_path / "cache", region_epsg=28355, block=32)
+    dem.load_corridor([(1010, 2010), (1080, 2080)], 200)
+    x, y = np.random.default_rng(4).uniform([[990], [1990]], [[1100], [2100]], (2, 1200)).reshape(2, 40, 30)  # some off it
+    sizes, cells = [], raster.BlockRaster._cells
+    monkeypatch.setattr(raster.BlockRaster, "_cells", lambda self, r, c, fill: sizes.append(r.size) or cells(self, r, c, fill))
+    whole, nearest = dem.sample(x, y), dem.sample_nearest(x, y, fill=-1)
+    assert whole.shape == x.shape and np.isnan(whole).any() and np.isfinite(whole).any() and max(sizes) == 1200
+    sizes.clear()
+    monkeypatch.setattr(raster, "LOT_POINTS", 100)
+    np.testing.assert_array_equal(dem.sample(x, y), whole)
+    np.testing.assert_array_equal(dem.sample_nearest(x, y, fill=-1), nearest)
+    assert max(sizes) == 100
+    assert dem.sample(1040.0, 2040.0).shape == () and dem.sample(np.zeros(0), np.zeros(0)).shape == (0,)
