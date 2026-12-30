@@ -34,11 +34,12 @@ BARRIER_M = side_bridges.decks.style.PARAPET_W
 ALONG = 0.94  # two roads run side by side where their headings are within 20 degrees
 LEVEL_M = 3.8  # and stand no further apart than this in height: with more, a car has room on one under the other's edge
 SIDE_BY_SIDE_M = 20.0  # for at least so far
-LEAST_APART = 0.7  # nearer than this part of the room they need, one leaves the other
+LEAST_APART = 0.7  # nearer than this part of the room they need, and with its middle on the other's lanes, one leaves the other
 LANE_M = 2.6  # no lane gets narrower than this
 FORK_M, LEAVES_M = 0.5, 0.4  # one that ends this near another's middle, and this near its height, leaves it there
 LEAST_FORK_M = 8.0
 LEDGE_M = 0.3  # a car doesn't get up more than this
+ASLANT_M = 1.5  # a road's edge is no further than this over its middle or under it
 OVER_SEAL_M = 0.02  # a ramp lies this far under the road that it leaves: in one plane the two flickered
 GRADES = (0.05, 0.07, 0.09, 0.12, STEEPEST)  # how steep it gets from there on, the least of these that does
 RAISED_GRADE = 1 / 8  # a footbridge's steepest ramp (`core.rail_and_paths.RAMP_MAX`)
@@ -52,13 +53,15 @@ EAVES_M = 0.8  # how far a roof reaches past the walls
 @dataclass(eq=False)
 class Road:
     """Another road at the height of a deck: its middle, how high it is there, half its lanes, and how far out its barrier reaches.
-    `near`: how near its middle the end of one lies that leaves it. `surface`: how high its asphalt is at points in plan, NaN off it."""
+    `near`: how near its middle the end of one lies that leaves it. `surface`: how high its asphalt is at points in plan, NaN off it.
+    `less`: how much narrower than that half it is at each point."""
     line: np.ndarray
     top: np.ndarray
     half: float
     edge: float
     near: float = FORK_M
     surface: Callable[[np.ndarray], np.ndarray] | None = None
+    less: np.ndarray | None = None
 
     def __post_init__(self):
         self.s = side_bridges._along(self.line)
@@ -75,13 +78,18 @@ class Road:
         s = shapely.line_locate_point(self.on, at)
         return shapely.distance(self.on, at), np.interp(s, self.s, self.top), (s > 0.01) & (s < self.s[-1] - 0.01)
 
+    def lanes(self, xy: np.ndarray) -> np.ndarray:
+        """Half its lanes beside points in plan."""
+        return self.half - (np.interp(shapely.line_locate_point(self.on, shapely.points(xy)), self.s, self.less) if self.less is not None else np.zeros(len(xy)))
+
     def under(self, b: Bridge, z: np.ndarray) -> np.ndarray:
         """How high a deck may be on its lanes, whose middle is as high as `z`: under all of them where they lie aslant."""
         if self.surface is None:
             return z
         way = np.gradient(b.line, axis=0)
         left = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None] * b.width / 2
-        low = np.fmin.reduce([self.surface(b.line + side * left) for side in (-1, 0, 1)])
+        low = np.array([self.surface(b.line + side * left) for side in (-1, 0, 1)])
+        low = np.fmin.reduce(np.where(np.abs(low - z) < ASLANT_M, low, np.nan))  # and not on a road under its bridge
         known = np.isfinite(low)
         return z + np.interp(b.s, b.s[known], (low - z)[known]) if known.any() else z
 
@@ -97,15 +105,16 @@ def apart(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Brid
     for k, b in enumerate(found):
         less, mine = 0.0, roads[k].heading(b.line)
         for other in (*(r for i, r in enumerate(roads) if i != k), *routes):
-            its = other in routes
-            need = b.width / 2 + (other.edge if its else other.half + BESIDE_M + BARRIER_M)
-            if not shapely.dwithin(roads[k].on, other.on, need):
+            its, past = other in routes, other.edge - other.half if other in routes else BESIDE_M + BARRIER_M
+            if not shapely.dwithin(roads[k].on, other.on, b.width / 2 + other.half + past):
                 continue
+            half = other.lanes(b.line)
+            need = b.width / 2 + half + past
             off, z, there = other.beside(b.line)
             near = there & (off < need) & (np.abs(z - b.top) < LEVEL_M)
             beside = near & (np.abs((other.heading(b.line) * mine).sum(axis=1)) > ALONG)
-            if beside.sum() * b.s[-1] / (len(b.s) - 1) >= SIDE_BY_SIDE_M and off[near].min() > LEAST_APART * need:
-                less = max(less, (need - off[near].min()) * (2 if its else 1))
+            if beside.sum() * b.s[-1] / (len(b.s) - 1) >= SIDE_BY_SIDE_M and (off > np.minimum(LEAST_APART * need, half))[near].all():
+                less = max(less, float((need - off)[near].max()) * (2 if its else 1))
         width = max(b.width - less, min(LANE_M * lanes(b), b.width))
         out.append(replace(b, width=width) if width < b.width else b)
     return out
@@ -151,7 +160,7 @@ def level_with(found: Sequence[Bridge], routes: Sequence[Road], crossed: Callabl
             for end, way in ((0, slice(None)), (-1, slice(None, None, -1))):
                 if off[end] > other.near or abs(its[end] - b.top[end]) > LEAVES_M:
                     continue
-                near = (there & (off < b.width / 2 + other.half + BESIDE_M))[way]
+                near = (there & (off < b.width / 2 + other.lanes(b.line) + BESIDE_M))[way]
                 near[:3] |= near[3]
                 n = len(near) - 1 if near.all() else int(near.argmin())  # its other end stays where it is
                 if abs(b.s[way][n] - b.s[end]) < LEAST_FORK_M:
