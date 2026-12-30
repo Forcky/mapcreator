@@ -173,6 +173,20 @@ def test_a_pond_has_a_bed_and_a_gap_in_the_data_is_filled():
     assert (z[np.isfinite(water)] < 5).all()
 
 
+def test_a_beach_goes_down_into_the_water_as_the_track_s_own_ground_does():
+    """The sea's surface goes on under the beach in squares of 16 m or so. At Slapton in Devon each was dug out of it, a step of up to 2 m."""
+    grid = ground.Grid(0, 0, 2.0, 64)
+    slope = np.broadcast_to(3 - 0.1 * np.arange(64.0), (64, 64)).astype(np.float32)  # level with the water at post 30
+    water, none = np.full((64, 64), np.nan), np.full((64, 64), np.nan)
+    for row in range(0, 64, 8):
+        water[row:row + 8, 16 + row % 16:] = 0.0  # in from post 16 or 24
+    z = ground.heights(grid, slope, slope, none, water)
+    assert np.allclose(z[:, :30], slope[:, :30]) and np.ptp(z, axis=0).max() < 1e-6 and np.diff(z, axis=1).min() > -0.65
+    assert (z[:, 31:] <= -ground.WATER_BED[1]).all()
+    far = ground.heights(grid, slope, none, none, water)  # past the track's own ground the water's outline is all there is to go by
+    assert (far[0, 16:] < 0).all()
+
+
 def hills(grid, high=3.0, long=37.0):
     x, y = grid.points()
     return (high * np.sin(x / long) * np.cos(y / long)).astype(np.float32)

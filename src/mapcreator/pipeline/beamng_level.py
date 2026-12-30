@@ -751,12 +751,12 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
                 _lift(m, grid.height(up, at := from_ac(m.positions)) * grid.inside(at))
         ponds, side = np.where(dry, np.nan, ponds), None
         if side_of is not None:  # a bridge over water has to know that there's no ground at the water's height
-            side = side_of(ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(laid)), ground.under_water(z, ponds, sea))
+            side = side_of(ground.dug(grid, z, ponds, ground.wet(ponds, built) & ~np.isfinite(laid)), ground.under_water(z, ponds, sea))
         mine = _laid_over(grid, own, laid_on, side)
         own_on = np.concatenate([_corners([m])[mine[m.name]] for m in own if m.name in mine])
         covered = ground.squares(grid, own_on)
         # The track's own ground has a shallow bed, which is all there is where it lies over the terrain: past it, it's dug.
-        top = z = ground.dug(grid, z, ponds, np.isfinite(ponds) & ~np.isfinite(ground.rasterise(grid, own_on)[0]) & ~np.isfinite(laid))
+        top = z = ground.dug(grid, z, ponds, ground.wet(ponds, built) & ~np.isfinite(ground.rasterise(grid, own_on)[0]) & ~np.isfinite(laid))
         if side is not None:
             still = np.isfinite(laid) | np.isfinite(ponds) | ndimage.binary_dilation(holes, np.ones((3, 3), bool))
             top = z = _levelled(grid, z, side, still, [scene, far], [m for m in own if m.name in mine], laid_on)
