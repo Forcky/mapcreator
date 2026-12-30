@@ -36,6 +36,7 @@ LEVEL_M = 3.8  # and stand no further apart than this in height: with more, a ca
 SIDE_BY_SIDE_M = 20.0  # for at least so far
 LEAST_APART = 0.7  # nearer than this part of the room they need, and with its middle on the other's lanes, one leaves the other
 LANE_M = 2.6  # no lane gets narrower than this
+SHARES = 4  # how often two that lack room are looked at again, for what one couldn't give
 FORK_M, LEAVES_M = 0.5, 0.4  # one that ends this near another's middle, and this near its height, leaves it there
 LEAST_FORK_M = 8.0
 LEDGE_M = 0.3  # a car doesn't get up more than this
@@ -101,12 +102,28 @@ class Road:
 
 
 def apart(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Bridge], int]) -> list[Bridge]:
-    """The bridges, those that run beside another or beside a route's own no wider than there's room for."""
-    roads, out = [Road.of(b) for b in found], []
+    """The bridges, those that run beside another or beside a route's own no wider than there's room for. Each of two gives as much, and
+    one goes on where the other's lanes can't be any narrower."""
+    out, pairs = _narrower(found, routes, lanes)
+    for _ in range(SHARES):
+        before = out
+        out, pairs = _narrower(before, routes, lanes, pairs)
+        if all(a is b for a, b in zip(out, before)):
+            break
+    return out
+
+
+def _narrower(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Bridge], int],
+              pairs: set[tuple[int, int]] | None = None) -> tuple[list[Bridge], set[tuple[int, int]]]:
+    """The bridges, each narrower by as much as it and the next are too wide by, which is half on each side, and which of them lie beside
+    which: of the `pairs`, if they're known."""
+    roads, out, some = [Road.of(b) for b in found], [], set()
     for k, b in enumerate(found):
         less, mine = 0.0, roads[k].heading(b.line)
-        for other in (*(r for i, r in enumerate(roads) if i != k), *routes):
-            its, past = other in routes, other.edge - other.half if other in routes else BESIDE_M + BARRIER_M
+        for i, other in (*((i, r) for i, r in enumerate(roads) if i != k), *((-1 - i, r) for i, r in enumerate(routes))):
+            if pairs is not None and (k, i) not in pairs:
+                continue
+            its, past = i < 0, other.edge - other.half if i < 0 else BESIDE_M + BARRIER_M
             if not shapely.dwithin(roads[k].on, other.on, b.width / 2 + other.half + past):
                 continue
             half = other.lanes(b.line)
@@ -116,9 +133,10 @@ def apart(found: Sequence[Bridge], routes: Sequence[Road], lanes: Callable[[Brid
             beside = near & (np.abs((other.heading(b.line) * mine).sum(axis=1)) > ALONG)
             if beside.sum() * b.s[-1] / (len(b.s) - 1) >= SIDE_BY_SIDE_M and (off > np.minimum(LEAST_APART * need, half))[near].all():
                 less = max(less, float((need - off)[near].max()) * (2 if its else 1))
+                some.add((k, i))
         width = max(b.width - less, min(LANE_M * lanes(b), b.width))
         out.append(replace(b, width=width) if width < b.width else b)
-    return out
+    return out, some
 
 
 def _eased(b: Bridge, on: np.ndarray, z: np.ndarray, clear: Callable[[np.ndarray], bool]) -> np.ndarray | None:
