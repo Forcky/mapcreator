@@ -51,6 +51,7 @@ WAIT_S = 3.0  # before the next try
 ASK_AGAIN_S = 600.0  # a site that failed at every try has only one for each read, for this long
 _failing: dict[str, float] = {}  # such sites, and since when
 CURL = "/vsicurl/"
+LOT_POINTS = 2 ** 18  # how many points' values are looked up at once (`in_lots`)
 
 
 def reading(source: str, do: Callable[[rasterio.DatasetReader], T], env: dict = GDAL_ENV, **how) -> T:
@@ -224,6 +225,9 @@ class BlockRaster:
 
     def sample(self, x, y) -> np.ndarray:
         """Bilinear values at region-CRS points. NaN outside loaded tiles or the data."""
+        return in_lots(self._sample, x, y)
+
+    def _sample(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         row, col = self._rc(x, y)
         c0, r0 = np.floor(col).astype(np.int64), np.floor(row).astype(np.int64)
         fc, fr = col - c0, row - r0
@@ -235,5 +239,18 @@ class BlockRaster:
 
     def sample_nearest(self, x, y, fill: int = 0) -> np.ndarray:
         """Nearest-cell values (for class maps). `fill` outside loaded tiles."""
-        row, col = self._rc(x, y)
-        return self._cells(np.round(row).astype(np.int64), np.round(col).astype(np.int64), fill)
+        def nearest(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+            row, col = self._rc(x, y)
+            return self._cells(np.round(row).astype(np.int64), np.round(col).astype(np.int64), fill)
+
+        return in_lots(nearest, x, y)
+
+
+def in_lots(at: Callable[[np.ndarray, np.ndarray], np.ndarray], x, y) -> np.ndarray:
+    """`at(x, y)`, LOT_POINTS at a time: finding the tile of each takes some fifteen arrays as long as the points, which
+    was over 2 GB for the ground beside 25 km of New Zealand's roads (30 Dec 2026)."""
+    x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+    if x.size <= LOT_POINTS:
+        return at(x, y)
+    shape, x, y = x.shape, x.ravel(), y.ravel()
+    return np.concatenate([at(x[i:i + LOT_POINTS], y[i:i + LOT_POINTS]) for i in range(0, len(x), LOT_POINTS)]).reshape(shape)

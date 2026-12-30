@@ -563,3 +563,22 @@ def test_the_disc_faces_who_reads_it():
 def test_the_australian_atlas_is_untouched():
     a, b = furniture.atlas([50, 100]), furniture.atlas([50, 100], rules=AUSTRALIA)
     assert np.array_equal(np.asarray(a.image), np.asarray(b.image)) and "post_left" not in a.cells
+
+
+def test_the_bush_s_height_is_read_a_lot_of_points_at_a_time(monkeypatch):
+    # All at once, 25 places round each of a million points took a build over 5 GB (30 Dec 2026).
+    asked = []
+
+    def grown(x, y):
+        asked.append(len(x))
+        return np.where(np.sin(x / 40) + np.cos(y / 55) > 0.3, 6.0, 0.2)
+
+    scrub, pasture = (shapely.box(0, 0, 400, 1000), 52), (shapely.box(400, 0, 1000, 1000), 40)
+    ground = lcdb.ground_map([scrub, pasture], grown=grown)
+    xy = np.random.default_rng(5).uniform(0, 1000, (3000, 2))
+    whole, growth = ground.classes(xy), ground.growth(xy)
+    monkeypatch.setattr(lcdb, "NEAR_LOT", 70)
+    asked.clear()
+    assert (ground.classes(xy) == whole).all() and (ground.growth(xy) == growth).all()
+    assert max(asked) == 70 * len(lcdb.WIDER) and len(set(whole)) > 1
+    assert ground.growth(np.zeros((0, 2))).shape == (0,)

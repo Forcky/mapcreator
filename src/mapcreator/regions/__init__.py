@@ -237,6 +237,9 @@ class Region:
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
+    # A road longer than this has its mesh and scenery stages built one after the other (`pipeline.runner`), or None: where
+    # both hold so much of the ground along it that the two together would take more memory than a build may have.
+    in_turn_km: float | None = None
 
     # Its land, as a `shapely` polygon of longitudes and latitudes, where `bbox` holds some of another country's; else None.
     outline: object | None = field(default=None, hash=False)
