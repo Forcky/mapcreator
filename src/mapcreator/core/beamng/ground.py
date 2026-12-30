@@ -171,7 +171,8 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
         near = np.clip((DATA_FROM_M - away) / (DATA_FROM_M - MESH_TO_M), 0, 1)
         z = np.where(np.isfinite(built), near * np.nan_to_num(built) + (1 - near) * data, data)
         within = ndimage.distance_transform_edt(on).astype(np.float32)  # in posts: 1 at the outermost
-        z = np.where(on, np.nan_to_num(laid) - np.select([within < 2, within < 3], UNDER_M[:2], UNDER_M[2]), _held_down(z, laid))
+        z = np.where(on, np.nan_to_num(laid) - np.select([within < 2, within < 3], UNDER_M[:2], UNDER_M[2]),
+                     np.where(np.isfinite(built), z, _held_down(z, laid)))
     else:
         z = data
     return dug(grid, z, water, wet(water, built) & ~on).astype(np.float32)

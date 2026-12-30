@@ -157,9 +157,23 @@ def test_the_ground_stays_under_the_road_and_meets_what_s_beside_it():
     assert np.allclose(under[60, np.abs(x[60]) == 5], ground.UNDER_M[0], atol=1e-4)
     assert np.allclose(under[60, np.abs(x[60]) <= 3], ground.UNDER_M[2], atol=1e-4)
     assert np.allclose((z - data)[60, (np.abs(x[60]) > 6) & (np.abs(x[60]) < 40)], 1, atol=1e-4)  # the track's own ground
-    # That's a bank half a metre over the road: next to it, it starts level with the road, and never comes up through it.
-    assert np.allclose(z[60, np.abs(x[60]) == 6], (10.5 + 0.05 * x[60])[np.abs(x[60]) == 6], atol=1e-4)
+    # That's a bank half a metre over the road. It never comes up through it, and is lowered no more than that takes.
+    road = np.array([[[-5.0, -100, 10.25], [5, -100, 10.75], [5, 100, 10.75]], [[-5, -100, 10.25], [5, 100, 10.75], [-5, 100, 10.25]]])
+    under_it = ground.sunk(grid, z, road, np.full(2, 0.02), np.zeros((256, 256), bool))
+    assert (under_it[:, np.abs(x[0]) <= 5] < laid[:, np.abs(x[0]) <= 5]).all() and np.allclose(under_it[60, np.abs(x[60]) == 6], z[60, np.abs(x[60]) == 6], atol=0.01)
+    # Where only the height data has it, it starts level with the road.
+    bank = ground.heights(grid, data + 1, np.full_like(data, np.nan), laid, np.full_like(data, np.nan))
+    assert np.allclose(bank[60, np.abs(x[60]) == 6], (10.5 + 0.05 * x[60])[np.abs(x[60]) == 6], atol=1e-4)
     assert np.allclose((z - data)[60, np.abs(x[60]) > 100], 0, atol=1e-4)  # the height data's
+
+
+def test_there_s_no_hollow_beside_a_road_that_falls_towards_its_edge():
+    """Inside a corner of Queen Street in Auckland the ground was carried on down from the slope of a kerb, and a wheel fell 40 cm."""
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    x, _ = grid.points()
+    level_, none = np.full((64, 64), 10.0, np.float32), np.full((64, 64), np.nan)
+    laid = np.where(x < 0, 10 - 0.4 * (x + 4), np.nan)  # it comes down to 8.8 m at its edge
+    assert (ground.heights(grid, level_, level_, laid, none)[:, x[0] >= 0] == 10).all()
 
 
 def test_a_pond_has_a_bed_and_a_gap_in_the_data_is_filled():
