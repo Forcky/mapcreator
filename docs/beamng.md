@@ -94,8 +94,10 @@ level's own files are there twice, as they are and in the zip: a build server ma
 4.1 GB with them.
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
-their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
-otherwise a bank that rises straight from the verge comes up through it in a jagged line. Measured on Grasstree Hill Road at
+their edge, then 15 cm, then 30 cm. Past the edge it's the track's own ground, lowered by
+just what it takes to stay under the verge (`ground.sunk`). Where only the height data has any, the first post outside is never higher than
+the verge would be there, carried on that far; otherwise a bank that rises straight from the verge comes up through it in a jagged line.
+Beside the track's own ground that left hollows: 40 cm inside a corner of Queen Street in Auckland, and a wheel fell in †. Measured on Grasstree Hill Road at
 480,000 points, the ground comes through the road nowhere, and through the verges at one point in 10,000. In the game, the first
 thing a wheel meets is within 7 mm of the road's height.
 
