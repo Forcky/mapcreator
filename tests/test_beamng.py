@@ -1387,13 +1387,18 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
 
 def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
-    def road(name: str, x: float, z: float, drivability: float = 1.0) -> dict:
-        return {"name": name, "drivability": drivability, "nodes": [[x, -50.0, z, 6.0], [x, 0.0, z, 6.0], [x, 50.0, z, 6.0]]}
+    def road(name: str, x: float, z: float, drivability: float = 1.0, width: float = 6.0, lanes=(1, 1)) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[x, y, z, width] for y in (-50.0, 0.0, 50.0)], "lanesLeft": lanes[0], "lanesRight": lanes[1]}
     wall = np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float)  # from x -10 to 10
-    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_3_0", 12, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
+    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_7_0", 12, 0), road("road_3_0", 12.7, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
              road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
-    assert beamng_level._walled(roads, wall) == {"road_1_0", "road_2_0"}  # not beside it, nor over it or under it
+    assert beamng_level._walled(roads, wall) == {"road_1_0": None, "road_2_0": None, "road_7_0": None}  # not beside it, nor over it or under it
     assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+    # A wide street with a house's corner in it keeps as many lanes as cars have room in. One car wide, it's driven past the house.
+    wide = [road("road_1_0", 13.7, 0, 1, 9.6, (3, 0)), road("road_2_0", 15, 0, 1, 13.6, (4, 0)), road("road_3_0", 12, 0, 1, 9.6, (3, 0)),
+            road("road_4_0", 10.5, 0, 1, 9.6, (3, 0)), road("road_5_0", 14.5, 0, 1, 12, (2, 2)), road("road_6_0", 11.2, 0, 1, 4, (1, 0)),
+            road("road_7_0", 14.3, 0, 1, 9.6, (1, 1))]
+    assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
 
 
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
