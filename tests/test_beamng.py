@@ -1408,7 +1408,7 @@ def test_a_side_street_gives_way_to_the_houses():
 
     def road(name, y=0.0, **more):
         return {"name": name, "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
-                "nodes": [[float(x), y, 0.0, 5.5] for x in range(0, 121, 12)]} | more
+                "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 120, 12)]} | more  # its points aren't a whole number of metres apart
 
     walls = beamng_level.Walls(np.array([
         *wall((40, 2.2), (50, 2.2), (50, 9)),  # one side
@@ -1419,7 +1419,7 @@ def test_a_side_street_gives_way_to_the_houses():
     roads = [road(f"road_{k}_0", y) for k, y in enumerate((0.0, 100.0, 200.0, 300.0, 400.0))]
     aside, narrow, through, under, end = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, walls, set()))
     for made, y in ((aside, 0), (narrow, 100), (through, 200), (end, 400)):
-        assert made[0, :2].tolist() == [0, y] and made[-1].tolist() == [120, y, 0, 5.5] and np.diff(made[:, 0]).min() > 0
+        assert made[0, :2].tolist() == [0, y] and made[-1].tolist() == [120, y, 0, 5.5] and np.diff(made[:, 0]).min() > 0.5
         assert np.abs(made[:, 1] - y).max() <= 1 and made[:, 3].min() >= 2.6
         assert (np.abs(np.diff(made[:, 3])) <= np.diff(made[:, 0]) / 3 + 0.02).all() and (np.abs(np.diff(made[:, 1])) <= np.diff(made[:, 0]) / 10 + 0.02).all()
     by = (aside[:, 0] > 39) & (aside[:, 0] < 51)

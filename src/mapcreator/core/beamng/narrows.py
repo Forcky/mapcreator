@@ -28,7 +28,8 @@ def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
     if not len(walls) or shapely.distance(line, shapely.multilinestrings(walls)) >= half:
         return nodes
     s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
-    q = np.unique(np.concatenate([s, np.linspace(0, s[-1], int(np.ceil(s[-1] / EVERY_M)) + 1)]))
+    more = np.linspace(0, s[-1], int(np.ceil(s[-1] / EVERY_M)) + 1)
+    q = np.unique(np.concatenate([s, more[np.abs(more[:, None] - s).min(axis=1) > EVERY_M / 4]]))  # two in one place would have no direction
     xy = np.column_stack([np.interp(q, s, c) for c in nodes[:, :2].T])
     ahead = np.diff(nodes[:, :2], axis=0) / np.maximum(np.diff(s), 1e-9)[:, None]
 
@@ -52,8 +53,10 @@ def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
     wide = _eased(np.clip(np.minimum(most[0] - aside, most[1] + aside), LEAST_M / 2, half), q, NARROWS)
     keep = np.isin(q, s) | (wide < half - 0.01) | (np.abs(aside) > 0.01)
     k = np.clip(np.searchsorted(s, q, side="right") - 1, 0, len(ahead) - 1)
-    out = np.column_stack([xy + aside[:, None] * np.column_stack([-ahead[k, 1], ahead[k, 0]]), np.interp(q, s, nodes[:, 2]), 2 * wide])
-    return out[keep]
+    out = np.column_stack([xy + aside[:, None] * np.column_stack([-ahead[k, 1], ahead[k, 0]]), np.interp(q, s, nodes[:, 2]), 2 * wide])[keep]
+    apart = np.hypot(*np.diff(out[:, :2], axis=0).T) > EVERY_M / 10  # on the inside of a bend they come together
+    apart[-1:] = True
+    return out[np.append(True, apart)]
 
 
 def _eased(value: np.ndarray, at: np.ndarray, most: float) -> np.ndarray:
