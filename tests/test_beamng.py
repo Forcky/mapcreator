@@ -2120,8 +2120,7 @@ def test_the_ground_is_not_levelled_for_a_road_that_a_bridge_goes_on_over():
     ends = found[0].line[:, 0].min(), found[0].line[:, 0].max()
     assert ends[0] < -23 and ends[1] > 23
     on = lying.xy[:, 0]
-    under = beamng_level.UNDER_M + 1.01  # its last bit has one, or the ground at the bridge's end isn't level across
-    assert ((on < ends[0] + under) | (on > ends[1] - under)).all() and on.min() < -60 and on.max() > 60
+    assert ((on < ends[0] + 0.1) | (on > ends[1] - 0.1)).all() and on.min() < -60 and on.max() > 60
 
 
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
