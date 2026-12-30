@@ -3231,9 +3231,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             log.info("side roads that %s stands in: %d, of which %d keep their traffic", what, len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
+        floors = partial(grid.height, land.z), _floor(land, [*scene.meshes, *opened.meshes], away)
+        dead_ends = (partial(_ahead_of, before), "side roads that lead only to a closed one"), (_cut_off, "roads that lead to no other")
         for which, told in ((_folded, "side roads that fold back over themselves"),
-                            (partial(_stepped, floors=(partial(grid.height, land.z), _floor(land, [*scene.meshes, *opened.meshes], away)), decks=mapped.decks), "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
-                            (_cut_off, "roads that lead to no other")):
+                            (partial(_stepped, floors=floors, decks=mapped.decks), "side roads with a step in them"),
+                            *dead_ends, *dead_ends):  # twice, as what's cut off can be all that another road led to
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))
                 drivable = [o | {"drivability": -1.0} if o["name"] in off else o for o in drivable]

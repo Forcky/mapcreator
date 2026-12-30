@@ -446,7 +446,7 @@ how the game's own levels do it.
   Brisbane's.
 - **Roads that lead nowhere.** What all that cuts off from the other roads goes with it, as does a piece that the map's edge cuts off, if
   it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m of Brisbane's Parkland Crescent. It's 50
-  roads there.
+  roads there. A road that led only to one of those goes too, so both are looked for twice.
 - **Short pieces of street.** A piece of a side road under 5 m is left out, but not where it joins two others or the route: a big city's
   streets are mapped in pieces as short as that. Without them a road through London had about 1,000 gaps in the streets round it, and
   383 roads there led the traffic nowhere. It's 155 with them, most of them yards and courts.
