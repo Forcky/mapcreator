@@ -79,3 +79,26 @@ def test_the_texture_fades_to_nothing_at_the_band_s_edges():
     a = np.asarray(rubber.texture())[..., 3]
     assert a[:, 0].max() == a[:, -1].max() == 0 and a[0].max() == 0
     assert 0.3 * 255 < a.max() <= rubber.ALPHA_MAX * 255 + 1
+
+
+def test_the_band_carries_on_under_the_laps_own_bridge():
+    """The ground from above is the bridge's deck there: the band goes by the road's own cross-section, as if the bridge
+    weren't there, and by the lower road's edges where the upper one's middle is nearer."""
+    open_air, under = context(), context()
+    for ctx in (open_air, under):
+        ctx.slope_left = ctx.slope_right = np.full(len(ctx.s), 0.03)
+    ground = open_air.ground
+    under.ground = lambda e, n: ground(e, n) + np.where((np.abs(n) < 4.0) & (e > 0), 5.0, 0.0)
+    a, b = (rubber.layout(ctx, None).meshes[0] for ctx in (open_air, under))
+    assert len(a.triangles) == len(b.triangles)
+    assert b.positions == pytest.approx(a.positions, abs=0.002)
+
+
+def test_places_where_the_lap_passes_over_itself_go_by_the_road_at_that_height():
+    s = np.arange(0.0, 401.0)
+    xy = np.column_stack([np.where(s <= 200, s, 100.0), np.where(s <= 200, 0.0, s - 300.0)])  # a cross at (100, 0)
+    z = np.where(s <= 200, 0.0, 5.0)
+    ctx = types.SimpleNamespace(closed=False, length=400.0, station=lambda e, n: (
+        (e, n) if abs(n) <= abs(e - 100) else (n + 300, 100 - e)), at=lambda d: {"z": np.interp(d, s, z)})
+    line = np.column_stack([np.arange(90.0, 111.0), np.full(21, 3.0)])
+    assert rubber._stations(line, np.zeros(21), ctx) == pytest.approx(np.arange(90.0, 111.0))

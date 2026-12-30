@@ -162,6 +162,7 @@ class Context:
     bridge_kerbs: shapely.Geometry | None = None  # its own bridges' kerbs alone, with their walls on them
     bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
     # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
+    sealed: shapely.Geometry | None = None  # the track stage only: the road and every sealed patch the mesh stage cut
     loop: Context | None = None  # along another of the track's layouts only: the main lap's own
 
     @property
