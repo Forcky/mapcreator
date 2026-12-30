@@ -68,7 +68,9 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
-GABLE_M = 1.8  # walls no higher than this are the gable of an open roof on posts, and stay up there
+# Walls no higher than this, lower than any house's storey, are the gable of an open roof on posts and stay up there. So does a wall of any
+# height with less than so many square metres inside it, as one gable by itself or a chimney has.
+GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
@@ -1789,6 +1791,7 @@ def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarr
     # A chimney's walls are a thing of their own, and stand on the house whose outline they're in.
     order = np.argsort(house, kind="stable")
     outline = shapely.convex_hull(shapely.multipoints(whole[order, :2], indices=house[order]))
+    hangs &= shapely.area(outline) > INSIDE_M2
     up = np.flatnonzero(hangs)
     on, under_it = shapely.STRtree(outline).query(shapely.centroid(outline[up]), predicate="intersects")
     hangs[up[on[foot[under_it] < foot[up[on]] - 1]]] = False
