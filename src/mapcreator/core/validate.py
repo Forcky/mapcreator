@@ -736,7 +736,7 @@ def _solid_near(data: dict, at: np.ndarray) -> np.ndarray:
 def pit_way_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, cover: _Cover, solid: np.ndarray,
                    in_lane: np.ndarray) -> None:
     """Between a pit box beside the road and the road: no bank (`pit_boxes.BANK_MAX`), and nothing `solid` (the colliders'
-    triangles). An AI car never got over one nor past the other."""
+    triangles), but for the last boxes. An AI car never got over one nor past the other."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])[~in_lane]
     names = [n for n in dummies if n.startswith("AC_PIT_")]
     names = [n for n, own in zip(names, in_lane, strict=True) if not own]
@@ -745,7 +745,7 @@ def pit_way_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine,
     i, _ = pit_boxes.beside(line, pits[:, [0, 2]])
     outlines = shapely.linestrings(solid[:, [0, 1, 2, 0]][:, :, [0, 2]]) if len(solid) else np.zeros(0, dtype=object)
     index = shapely.STRtree(outlines)
-    worst, where, shut = 0.0, 0.0, []
+    worst, where, shut = 0.0, 0.0, {}
     for name, at, k in zip(names, pits[:, [0, 2]], i, strict=True):
         way, _, far = pit_boxes.straight_out(line, at, int(k))
         steps = np.arange(0.0, max(far, 0.0) + 0.5, pit_boxes.PATH_STEP_M)
@@ -757,11 +757,17 @@ def pit_way_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine,
             continue
         hit = index.query(pit_boxes.way_out_of(line, at, int(k), PIT_WAY_HALF_M), predicate="intersects")
         if len(hit) and pit_boxes.in_the_way(cover, solid[hit], float(np.nanmedian(heights))):
-            shut.append(f"{name} at {line.length[k]:.0f} m")
+            shut[name] = float(line.length[k])
     rep.check(worst <= PIT_BANK_MAX, f"{label}: no bank between a pit box and the road (a slope of {worst * 100:.0f}% at the most"
               + (f", {where:.0f} m along)" if worst else ")"))
-    rep.check(not shut, f"{label}: nothing solid between a pit box and the road"
-              + (f" ({len(shut)} of {len(pits)} are shut in: {', '.join(shut[:4])})" if shut else ""))
+    # Where there's no more room, the last boxes may be shut in: the cars of a race from the grid don't need the way out.
+    last = max((int(n.removeprefix("AC_PIT_")) for n in names if n not in shut), default=-1)
+    early = [f"{n} at {m:.0f} m" for n, m in shut.items() if int(n.removeprefix("AC_PIT_")) < last]
+    rep.check(not early, f"{label}: nothing solid between a pit box and the road, but for the last"
+              + (f" ({len(shut)} of {len(pits)} are shut in: {', '.join(early[:4])})" if early else ""))
+    if shut and not early:
+        rep.warnings.append(f"{label}: {len(shut)} of {len(pits)} pit boxes stand behind a barrier, the last ones: there's no "
+                            "room for more with a way out")
 
 
 def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, in_lane: np.ndarray | bool = False,

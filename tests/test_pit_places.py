@@ -122,7 +122,10 @@ def test_no_box_is_shut_in_behind_a_barrier(ring):
     before = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
     assert shut_in(before) and failed(before, []) == [] and f"{len(shut_in(before))} of {len(before)}" in failed(before, [barrier])[0]
     after = pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 26)
-    assert len(after) > 5 and not shut_in(after) and failed(after, [barrier]) == []
+    clear = len(after) - len(shut_in(after))
+    # The race from the grid keeps its cars: behind the barrier are only the last boxes, and none where the rest are enough.
+    assert len(after) == len(before) and clear > 10 and shut_in(after) == after[clear:] and failed(after, [barrier]) == []
+    assert shut_in(pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 10)) == []
     # What a car drives through or under shuts nobody in: a rope that's only drawn, and a footbridge.
     for other in (rail("ROPE"), rail("1WALL_DECK", 4.0, 5.0)):
         there = pit_boxes.place(race, FRAME, [ground, other], line, 0.0, 26)

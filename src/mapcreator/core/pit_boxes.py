@@ -77,7 +77,8 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
     line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to,
     facing the layout's direction. A race track short of places looks further from the road and beside its bends
-    (`FAR_OFFSETS_M`). `meshes`: every mesh of the built track."""
+    (`FAR_OFFSETS_M`), and any track short of places last of all behind barriers. `meshes`: every mesh of the built
+    track."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -155,10 +156,10 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         h = cover.top(plan(np.vstack(asked)))
         return [(*f, own) for f, own in zip(found, np.split(h, np.cumsum([len(a) for a in asked])[:-1]), strict=True)]
 
-    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, h: np.ndarray) -> tuple | None:
+    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, h: np.ndarray, shut_in: bool) -> tuple | None:
         """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
         is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge (one of
-        `stand`'s places)."""
+        `stand`'s places). Not behind something solid, unless `shut_in`."""
         way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
         out = side * np.array([-way[1], way[0]])
         edge = p["half_left"] if side > 0 else p["half_right"]
@@ -181,11 +182,12 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             y = float(fit[2])
             if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
                 return None
-            across = way_out_of(line, at, int(line_points.query(at)[1]), HALF_WIDTH_M + SEEN_CLEAR_M)
-            across = index.query(across, predicate="intersects")
-            across = across[solid[across]]
-            if len(across) and in_the_way(cover, stands[across], y):
-                return None
+            if not shut_in:
+                across = way_out_of(line, at, int(line_points.query(at)[1]), HALF_WIDTH_M + SEEN_CLEAR_M)
+                across = index.query(across, predicate="intersects")
+                across = across[solid[across]]
+                if len(across) and in_the_way(cover, stands[across], y):
+                    return None
         return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple], first: Sequence[tuple] = ()) -> list[tuple]:
@@ -207,7 +209,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                 out.append(box)
         return out
 
-    def search(offsets: tuple[float, ...], by_bends: bool, first: Sequence[tuple] = ()) -> list[tuple]:
+    def search(offsets: tuple[float, ...], by_bends: bool, first: Sequence[tuple] = (), shut_in: bool = False) -> list[tuple]:
         """`first` and as many more boxes as there's room for at these `offsets`, up to `want`."""
         boxes: list[tuple] = []
         for d in start_m + places:
@@ -217,7 +219,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             for side in (1.0, -1.0):
                 best = None
                 for off, xy, h in stand(p, side, offsets):
-                    box = fits(float(d), p, side, off, xy, h)
+                    box = fits(float(d), p, side, off, xy, h, shut_in)
                     if box is not None and (best is None or box[0] < best[0]):
                         best = box
                     if best is not None and best[0] == 0:
@@ -231,6 +233,11 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     chosen = search(OFFSETS_M, False)
     if len(chosen) < want and road.race_grid is not None:
         chosen = search(FAR_OFFSETS_M, True, chosen)
+    # The game takes no more cars than boxes, and a race from the grid needs no way out of them: where walls stand all along
+    # a lap, as on Canberra's streets, the boxes behind them come last and fill the field.
+    for offsets, by_bends in ((OFFSETS_M, False), (FAR_OFFSETS_M, True))[:1 if road.race_grid is None else 2]:
+        if len(chosen) < want and len(stands):
+            chosen = search(offsets, by_bends, chosen, shut_in=True)
     found = []
     for k, (_, at, y, p, _, _) in enumerate(chosen):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
