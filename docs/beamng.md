@@ -436,7 +436,9 @@ how the game's own levels do it.
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
   (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
-  metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
+  metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road. A line that goes under a
+  side road's bridge is as high as its road where the height data has the bridge in it: it stood up to 0.9 m through both carriageways
+  of a trunk road in London. It's left out under the deck there (`_through_decks`).
 - **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground
   would go down one bank and up the other. The deck runs from the top of one bank to the top of the other, pulled tight over the
   ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that

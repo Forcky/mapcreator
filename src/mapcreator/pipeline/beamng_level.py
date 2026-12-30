@@ -362,6 +362,21 @@ def _railway(part: formats.Part, land: Land, streets, steel: bool) -> tuple[form
     return off, replace(on, pos=pos, nrm=np.tile([0.0, 0.0, 1.0], (len(pos), 1)), tri=on.tri[top])
 
 
+def _through_decks(meshes, found: list[side_bridges.Bridge]) -> shapely.Geometry:
+    """In plan, the side roads' bridges that a railway's track stands up through: where the height data has the bridge in it, a line that
+    goes under it is as high as its road. What's there of the track is left out."""
+    tri = _corners(m for m in meshes if m.name.startswith("RAILWAY") and not m.material.startswith(railways.FLUSH))
+    middles, out = shapely.points(tri[:, :, :2].mean(axis=1)), []
+    tree = shapely.STRtree(middles)
+    for b in found:
+        line = shapely.LineString(b.line)
+        at = tree.query(deck := shapely.buffer(line, b.width / 2 + side_bridges.BESIDE_M, cap_style="flat"), predicate="intersects")
+        over = tri[at, :, 2] - np.interp(shapely.line_locate_point(line, middles[at]), b.s, b.top)[:, None]
+        if ((over.max(axis=1) > RAILS_UP_M) & (over.min(axis=1) < ROOF_M)).any():
+            out.append(deck)
+    return shapely.union_all(out)
+
+
 def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Grid, beside: np.ndarray, names: list[str]) -> list[formats.Part]:
     """A piece of verge as one part for each kind of ground beside it, its grass coloured towards that ground's. `beside`:
     the nearest ground at every post, as an index into `names`."""
@@ -2722,6 +2737,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
             log.info("houses whose walls hung over the ground: %d", feet)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
+        shapely.prepare(on_decks := _through_decks([*scene.meshes, *far.meshes], mapped.decks))
         painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
         opened, away = _openings(scene, drivable, land)
         if away is not None:
@@ -2785,6 +2801,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                         bare += _lying(level, s, part, s.materials[m.material], m.name)
                 elif m.name.startswith("RAILWAY") and not m.material.startswith(railways.FLUSH):
                     off, on = _railway(_part(m, ""), land, open_road, m.material.startswith("rail"))
+                    off = off if off is None or on_decks.is_empty else ground.parted(off, on_decks)[0]
                     for part, kind in ((off, solid), (on, marks)):
                         if part is not None:
                             kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
