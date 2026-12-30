@@ -71,3 +71,32 @@ def test_a_road_far_over_the_next_is_left_there():
 
     side = beds.Beds.of([_road((0, 0), (200, 0)), _road((0, 4), (200, 4))]).standing(wall)
     assert np.abs(side.z - 3 * side.road).max() < 0.01
+
+
+def test_a_path_climbs_from_the_edge_of_the_road_it_leaves():
+    """Not from its middle: its bank was in the road's lane, 0.9 m high at the edge."""
+    def bank(p):  # the ground climbs at 1 in 3 beside a level street
+        return np.maximum(p[:, 1], 0) / 3
+
+    street = (np.array([(0, 0), (200, 0)], float), 12.0)
+    path = (np.array([(100, 0), (100, 80)], float), 4.0)
+    side = beds.Beds.of([street, path]).standing(bank)
+    on = side.road == 1
+    z = np.interp((3, 5, 40), side.xy[on][:, 1], side.z[on])
+    beside = np.interp(100, side.xy[~on][:, 0], side.z[~on])
+    assert np.abs(z[:2] - beside).max() < 0.2
+    assert z[2] == pytest.approx(40 / 3, abs=0.3)  # and it's on its hill further up
+
+
+def test_a_road_that_goes_on_as_a_wider_one_is_as_wide_there():
+    """A car in the wider one's outer lane ran into the bank beside the narrower one's bed."""
+    narrow, wide = (np.array([(-100, 0), (0, 0)], float), 8.0), (np.array([(0, 0), (100, 0)], float), 14.0)
+    side = beds.Beds.of([narrow, wide]).standing(lambda p: np.zeros(len(p)))
+    points = np.array([(-1, 6, 2), (-9, 5, 2), (-9, 6, 2), (-40, 6, 2), (30, 6, 2)], float)
+    z = side.levelled(points, np.full(len(points), np.inf))
+    assert (z[[0, 1, 4]] < 7 * beds.CAMBER + 0.01).all()  # 6.8 m to each side a metre before it, and 5.5 m 9 m before
+    assert z[2] == pytest.approx(5.5 * beds.CAMBER + 0.5, abs=0.02)
+    assert z[3] == 2  # further back there's its own bank
+    crossing = (np.array([(0, 0), (0, 100)], float), 14.0)  # one that turns off isn't gone on as
+    side = beds.Beds.of([narrow, crossing]).standing(lambda p: np.zeros(len(p)))
+    assert side._wide[side.road == 0].max() == 4
