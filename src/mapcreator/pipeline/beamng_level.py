@@ -170,6 +170,7 @@ class Level:
     files: set[str] = field(default_factory=set)
     others: set[str] = field(default_factory=set)  # what goes in the zip beside the level, by its whole path there
     materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
+    named: set[str] = field(default_factory=set)  # its objects
     pictures: dict[str, str] = field(default_factory=dict)
     look: seasons.Look = seasons.Look(seasons.Season.SUMMER)
     mirrored: bool = False  # it's made in a mirror, and each file of it turned over (`core.beamng.turn_over`)
@@ -218,9 +219,14 @@ class Level:
         return made["name"]
 
     def objects(self, group: str, items: list[dict]) -> None:
-        """One group of the level's objects, `group` as "level_objects/water"."""
+        """One group of the level's objects, `group` as "level_objects/water". A name that's taken gets a number: the game wants
+        each once, and a clash nobody foresaw shouldn't cost a visitor their map."""
         parent = group.rsplit("/", 1)[-1]
         for o in items:
+            if (name := o["name"]) in self.named:
+                o["name"] = next(n for k in itertools.count(2) if (n := f"{name}_no_{k}") not in self.named)
+                log.warning("two objects are called %s: one in %s is now %s", name, group, o["name"])
+            self.named.add(o["name"])
             o.setdefault("persistentId", persistent_id(self.name, group, o["name"]))
             o["__parent"] = parent
         self.put(f"main/MissionGroup/{group}/items.level.json", formats.lines(items))
@@ -607,7 +613,7 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
             if held >= (LAKE_HELD if kind == water.LAKE else HELD):
                 held_to |= {seen_to[3]} if seen_to else set()
                 out += [water.block(f"{name}_{k}", b, kind) for k, b in enumerate(blocks)]
-                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, kind)]
+                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_shore_{k}", line, kind)]
                 done.add(n)
         elif lines := water.ribbons(tri):
             out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_{k}", water.widened(line), water.RIVER)]

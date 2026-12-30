@@ -356,6 +356,8 @@ how the game's own levels do it.
   end, of each frame, and of each car that comes, goes or is reset †. A shape is moved with `setPosRot`, then
   `updateInstanceRenderData` where it has `useInstanceRenderData` †. The game's quaternions turn clockwise seen from the tip of their
   axis, and of two multiplied the left one turns first †.
+- **Names:** each object of a level has one of its own. Where two of ours would share one all the same, the second gets a number and
+  the log says so, as a map is worth more than a tidy name.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
@@ -585,6 +587,12 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
   and close the road ahead; stopping at the other end gets away from them, and standing among them is an arrest.
 - **Great Lake** in Tasmania, 8.9 km: the lake is whole out to its far shore, and takes nothing off the card's speed that shows.
 
-Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
+- **The Murchison Highway through Hellyer Gorge** in Tasmania, 21.2 km, 13.4 of them damp under wet forest: loads in 33 seconds. From
+  61 km/h a car stops in 23.5 m on the damp road and in 17.9 m on the dry. The road darkens gradually, with no line where it's damp.
+  It has more trees beside it than any other here and is the hardest on the card, even with the lighter trees.
+- **Grasstree Hill Road** in autumn: spectators stand on the ground behind their tape and face the road, and a car goes through them
+  without a scratch. The lighter trees take a fifth to a quarter off the card's power, and look the same from the driver's seat.
+
+Not seen in the game yet: the start's boards and crowd, clouds and rain, spring.
 
 Still to do: a tuft here and there grows at a paved edge.

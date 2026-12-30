@@ -677,6 +677,15 @@ def test_a_square_is_under_water_where_most_of_it_is():
     assert np.argwhere(ground.mostly(wet)).tolist() == [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2]]
 
 
+def test_a_name_that_two_objects_have_doesnt_stop_a_level(tmp_path, caplog):
+    made = beamng_level.Level("l", tmp_path / "levels" / "l")
+    made.objects("water", [{"class": "WaterBlock", "name": "water_0_0"}, {"class": "River", "name": "water_0_1"}])
+    made.objects("far", [{"class": "TSStatic", "name": "water_0_0"}, {"class": "TSStatic", "name": "water_0_0"}])
+    items = [json.loads(line) for g in ("water", "far") for line in (made.root / f"main/MissionGroup/{g}/items.level.json").read_text().splitlines()]
+    assert [o["name"] for o in items] == ["water_0_0", "water_0_1", "water_0_0_no_2", "water_0_0_no_3"]
+    assert len({o["persistentId"] for o in items}) == 4 and "two objects are called water_0_0" in caplog.text
+
+
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
     def box(x, y):
         return formats.Part("m", np.array([[x, y, 0.0], [x + 1, y, 0], [x, y + 1, 0]]), np.tile([0.0, 0, 1], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
