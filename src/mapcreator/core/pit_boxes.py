@@ -47,6 +47,10 @@ MORE_ROLLS = 2
 ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope aside
 RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
 PATH_STEP_M = 0.25
+# And no bank on that way, up or down. At Marlborough's kart track three of ten AI cars never got over one that climbs 30 to
+# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). They managed 8% (Whilton Mill); the limit between is an estimate,
+# over a car's length so that a kerb isn't taken for a bank.
+BANK_MAX, BANK_OVER_M = 0.2, 2.5
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
 # A race track with too few places by those rules takes some further from the road, and beside its bends too: more than
@@ -155,7 +159,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         h, way_out = h[:len(level)], h[len(level):]
         fit = np.linalg.lstsq(level, h, rcond=None)[0]
         if np.abs(fit[:2]).max() > SLOPE_MAX or np.abs(level @ fit - h).max() > ROUGH_MAX_M \
-                or np.abs(np.diff(way_out)).max() > RISE_MAX_M:
+                or np.abs(np.diff(way_out)).max() > RISE_MAX_M or bank(way_out) > BANK_MAX:
             return None
         at = plan(xy)
         if len(stands):
@@ -219,6 +223,13 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
     return found
+
+
+def bank(heights: np.ndarray) -> float:
+    """The steepest slope over a car's length on the way out of a box, up or down: `heights` are the ground's every
+    PATH_STEP_M. A way shorter than that is taken whole."""
+    k = min(round(BANK_OVER_M / PATH_STEP_M), len(heights) - 1)
+    return float(np.fmax.reduce(np.abs(heights[k:] - heights[:-k])) / (k * PATH_STEP_M)) if k > 0 else 0.0
 
 
 def beside(line: AiLine, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
