@@ -261,6 +261,10 @@ MEND_MOTORWAY_G = 0.25
 # at MEND_KMH, and the hollow is there on both sides of the road too. On 145 race tracks with fine heights (Dec 2026)
 # nothing else real pulls over MEND_G, and what isn't road pulls 1.3 g and more: a bridge kept as ground, two tunnels' holes.
 MEND_RACE_G = 1.0
+# One that isn't built yet will be levelled for the cars that race on it: it's held to a motorway's limit, at up to this
+# speed. FIA Appendix O (2025), 7.4: "Changes in gradient [...] must be made using vertical radii adequate for the
+# performance of the cars." It gives no figures: these are our estimate.
+MEND_PLANNED_KMH = 200.0
 MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed; less on a motorway, in proportion
 MEND_GRADE = 0.10  # and how steep it may be, unless the road either side is steeper
 MEND_REACH_M = 200.0  # how far either side of the bad place the road may change
