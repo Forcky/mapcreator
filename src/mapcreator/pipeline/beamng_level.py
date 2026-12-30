@@ -2260,7 +2260,7 @@ def _drift_zones(level: Level, roads: list[OneRoad], pictures: beamng_pictures.P
                                   np.column_stack([route.xy, route.z])[whole], marks, level.path(f"{drift_zones.FOLDER}/{key}"))
         for file, doc in files.items():
             level.put(f"{drift_zones.FOLDER}/{key}/{file}", json.dumps(doc, indent=1))
-        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", pictures.run(np.array([g.at for g in gates]), gates[0].at, gates[-1].at)["preview.jpg"])
+        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", pictures.run(route.xy[(route.s >= a) & (route.s <= b)], gates[0].at, gates[-1].at)["preview.jpg"])
     return painted, len(found)
 
 
