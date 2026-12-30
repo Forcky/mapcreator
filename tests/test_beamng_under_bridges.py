@@ -48,3 +48,20 @@ def test_a_railway_that_stands_up_through_a_deck_is_left_out_there():
     assert beamng_level._through_decks(track(5.0), [deck]).is_empty and beamng_level._through_decks(track(11.0), [deck]).is_empty  # under it or over it
     assert beamng_level._through_decks(track(6.5, railways.FLUSH), [deck]).is_empty  # a tram's rails are in the road
     assert beamng_level._through_decks([], [deck]).is_empty and beamng_level._through_decks(track(6.5), []).is_empty
+
+
+def test_the_traffic_keeps_off_streets_that_lead_only_to_a_closed_one():
+    def street(name, *along, one=True, open_=1.0):
+        return {"name": name, "drivability": open_, "oneWay": one, "nodes": [[*p, 7.0] for p in along]}
+    shut = street("road_9_0", (100, 0, 0), (130, 0, 0), one=False, open_=-1.0)
+    lane, stub = street("road_1_0", (0, 0, 0), (84, 0, 0)), street("road_2_0", (84, 0, 0), (100, 0, 0), one=False)
+    before, back = {"road_9_0", "road_1_0", "road_2_0", "road_3_0"}, street("road_3_0", (84, 0, 0), (0, 4, 0))
+    ahead = beamng_level._ahead_of
+    assert ahead(before, [shut, lane, stub]) == {"road_1_0", "road_2_0"}  # no room to turn round in the 16 m before it
+    assert ahead(before, [shut, lane, stub, back]) == {"road_1_0", "road_2_0"}  # nor on the spot into the lanes that come back
+    assert ahead(before, [shut, lane, stub, street("route", (84, -50, 0), (84, 50, 0))]) == {"road_2_0"}  # there's a way off it here
+    assert ahead(before, [shut, lane, stub, street("route", (84, -50, 6), (84, 50, 6))]) == {"road_1_0", "road_2_0"}  # that one's on a bridge
+    assert ahead(before, [shut, lane, stub, street("road_4_0", (84, 60, 0), (84, 0, 0))]) == {"road_1_0", "road_2_0", "road_4_0"}  # this comes in too
+    assert not ahead(before - {"road_9_0"}, [shut, lane, stub])  # it never had any traffic: the street's own end
+    long = street("road_2_0", (50, 0, 0), (100, 0, 0), one=False)
+    assert not ahead(before, [shut, long]) and not ahead(before, [lane, stub])  # a long street's cars turn round
