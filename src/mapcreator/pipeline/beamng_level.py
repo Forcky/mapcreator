@@ -74,7 +74,8 @@ WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and betw
 GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
-PYLONS = "POWER_TOWERS", "POWER_POLES"  # what holds the power lines up: the track keeps them off its side roads for the first 100 m only
+# What holds the power lines up, and the stations' and tram stops' platforms: the track keeps them off its side roads for the first 100 m only.
+BESIDE_ROADS = "POWER_TOWERS", "POWER_POLES", "PLATFORM"
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
@@ -1543,8 +1544,8 @@ class Walls:
 
 
 def _standing(meshes: Iterable[Mesh]) -> Walls:
-    """What stands in a side road's way: the walls of the houses, and the legs of the pylons and poles that carry power."""
-    return Walls(_corners(m for m in meshes if m.name.startswith((WALLS, *PYLONS))))
+    """What stands in a side road's way: the walls of the houses, the legs of the pylons and poles that carry power, and platforms."""
+    return Walls(_corners(m for m in meshes if m.name.startswith((WALLS, *BESIDE_ROADS))))
 
 
 def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: Callable[[np.ndarray], np.ndarray]) -> Callable[[np.ndarray], np.ndarray]:
