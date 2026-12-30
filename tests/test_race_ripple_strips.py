@@ -297,3 +297,12 @@ def test_a_corner_known_to_have_none_doesn_t_strip_another_layout_of_its_own():
     v = t.venue(t.way(7, t.BUMP), no_ripple_strips=[{"xy": (t.E0 + 20, t.N0 + 280)}])
     ctx.patches = layouts.patches(v, ctx)
     assert [r["place"] for r in rs.plan(v, ctx) if r.get("layout")].count("inside") >= 1
+
+
+def test_beside_a_verge_that_climbs_a_strip_takes_longer_to_rise():
+    along = np.arange(0.0, 30.0, 0.5)
+    flat = rs._taper(along, np.full(60, 0.05), 2.0)
+    assert flat[4] == 1.0 and flat[2] == pytest.approx(0.5)
+    climbs = rs._taper(along, np.full(60, 0.18), 2.0)
+    assert (np.diff(climbs) * 0.18 <= rs.CLIMB * 0.5 + 1e-9).all() and climbs[-1] == 1.0
+    assert rs._taper(along[:9], np.full(9, 0.18), 2.0)[4] == 1.0  # a short one is full by its middle

@@ -236,7 +236,7 @@ A strip on the way out stops 5 m short of the next one on its side. None is put 
 - The FIA's circuit drawing format (2024) names the kerb types: 50 or 100 mm up at the back for the inside, 25 or 50 mm down at the back for exits. A photo can't show height, so **every height here is an estimate**. Exit strips rise instead of sinking, because the verge lies under them.
 - Red and white is the usual pair, not a finding about any one track.
 
-**How they drive.** `1KERB_###` is drawn and driven as one mesh with the `KERB` surface, so AC gives its kerb sound and vibration. It starts level at the road's edge, tucked 5 mm under it, and its back, bare concrete, slopes down to the verge at 1 in 5. No face is a step: a street kerb's 150 mm rise at 1 in 4 threw cars, and an inside strip here rises at 1 in 20. The painted blocks aren't ridges in the mesh. The AI line stays inside the road's edge, so AI cars don't aim for the strips.
+**How they drive.** `1KERB_###` is drawn and driven as one mesh with the `KERB` surface, so AC gives its kerb sound and vibration. It starts level at the road's edge, tucked 5 mm under it, and its back, bare concrete, slopes down to the verge at 1 in 5. No face is a step: a street kerb's 150 mm rise at 1 in 4 threw cars, and an inside strip here rises at 1 in 20. Beside a verge that climbs, a strip has to stand higher to show, so its ends take longer: its top rises by 4 cm a metre along the road at the most (`CLIMB`). At PF International one stood 17 cm up a metre from its start, and a car on the road's very edge took 1.3 g there (30 Dec 2026). The painted blocks aren't ridges in the mesh. The AI line stays inside the road's edge, so AI cars don't aim for the strips.
 
 **In game** (23 Dec 2026, one car at Baskerville). Crossing an inside strip gave -0.18 to +0.25 g at 60 km/h, inside the plain road's own range, and -0.45 to +0.41 g at 100 km/h, with no wheel off the ground. The wheels on it read `KERB` and none counted as off the track. Coming back from the grass over a strip's back is a hard knock: the wheel climbs about 3 cm in one frame, with 16,500 N on it at 60 km/h. That's the `GRASS` surface, whose `SIN_HEIGHT` of 0.03 holds the tyre 3 cm down: at 0 the climb was gone and the load was 8,300 N. The game's own grass has the same value, so it stays.
 
@@ -297,7 +297,7 @@ Baskerville's viewing area is the levelled strip along the bank by the start str
 
 ## The rubbered line (`core/race/rubber.py`)
 
-A dark band 3.6 m wide along each layout's AI line, 10 mm over the road and under the paint. It's darkest where the line's speeds ask most of the tyres (braking, cornering and driving out) and faint on the straights. It's drawn only: the grip is the road's, and the game's own `data/groove.ini` adds a session's rubber. The line is worked out from the road and the darkness is our choice, so it's an estimate everywhere.
+A dark band 3.6 m wide along each layout's AI line, 10 mm over the road and under the paint. It's darkest where the line's speeds ask most of the tyres (braking, cornering and driving out) and faint on the straights. It's drawn only: the grip is the road's, and the game's own `data/groove.ini` adds a session's rubber. The line is worked out from the road and the darkness is our choice, so it's an estimate everywhere. Where the lap passes under its own bridge, the band goes by the road's own cross-section, since the ground from above is the deck there.
 
 ## Corner names (`core/race/corner_names.py`)
 

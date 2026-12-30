@@ -49,6 +49,21 @@ def strength(speed: np.ndarray, radius: np.ndarray, step: float, closed: bool = 
     return FAINT + (1 - FAINT) * np.clip(grip / GRIP_FULL, 0.0, 1.0)
 
 
+def _stations(xy: np.ndarray, height: np.ndarray, ctx: Context) -> np.ndarray:
+    """How far along the route each of the line's points is. Where the lap passes over itself the nearest road can be the
+    other one, over or under it: those go by the points on either side."""
+    d = np.array([ctx.station(*p)[0] for p in xy])
+    good = np.abs(np.array([ctx.at(a)["z"] for a in d]) - height) < OVERHEAD_M
+    if good.all() or not good.any():
+        return d
+    i = np.arange(len(d))
+    turn = np.exp(2j * np.pi * d / ctx.length) if ctx.closed else None
+    if turn is None:
+        return np.interp(i, i[good], d[good])
+    whole = np.unwrap(np.angle(turn[good])) * ctx.length / (2 * np.pi)
+    return np.interp(i, i[good], whole) % ctx.length
+
+
 def layout(ctx: Context, lay) -> Built:
     line = ctx.line
     if line is None or len(line.pos) < 3:
@@ -68,17 +83,26 @@ def layout(ctx: Context, lay) -> Built:
     dark = strength(lapped(line.extra[:, 0]), lapped(line.extra[:, 4]), u[1], closed)
     # The room to each edge. The route's left is the line's right where the layout is driven the other way.
     room = np.zeros((n, 2))
+    height = lapped(line.pos[:, 1]) + ctx.frame.h0
+    d = _stations(xy, height, ctx)
+    offs, slopes = np.zeros(n), np.zeros((n, 2))
     for i, p in enumerate(xy):
-        d, off = ctx.station(*p)
-        at = ctx.at(d)
-        sides = (at["half_left"] - off, at["half_right"] + off)
-        same = left[i] @ (-np.sin(at["heading"]), np.cos(at["heading"])) > 0
+        at = ctx.at(d[i])
+        out = np.array([-np.sin(at["heading"]), np.cos(at["heading"])])
+        offs[i] = out @ (p - (at["e"], at["n"]))
+        sides = (at["half_left"] - offs[i], at["half_right"] + offs[i])
+        same = left[i] @ out > 0
         room[i] = sides if same else sides[::-1]
+        offs[i], slopes[i] = (offs[i] if same else -offs[i],
+                              (at["slope_left"], at["slope_right"])[::1 if same else -1])
     room = np.maximum(room - CLEAR_M, 0.0)
     across = np.clip(np.linspace(WIDTH_M / 2, -WIDTH_M / 2, COLUMNS)[None], -room[:, 1:], room[:, :1])
     points = xy[:, None] + across[..., None] * left[:, None]
     h = np.asarray(ctx.ground(points[..., 0].ravel(), points[..., 1].ravel()), dtype=float)
-    h[h > np.repeat(lapped(line.pos[:, 1]) + ctx.frame.h0, COLUMNS) + OVERHEAD_M] = np.nan  # under a bridge: none there
+    # Under a bridge the ground from above is its deck: the road there is as its own cross-section has it.
+    off = offs[:, None] + across
+    own = np.array([ctx.at(a)["z"] for a in d])[:, None] - np.where(off > 0, slopes[:, :1], slopes[:, 1:]) * np.abs(off)
+    h = np.where(h > np.repeat(height, COLUMNS) + OVERHEAD_M, own.ravel(), h)
     uv = np.stack([0.5 - across / WIDTH_M, np.broadcast_to(dark[:, None], across.shape)], axis=-1)
     uv = 0.01 + 0.98 * uv  # the texture repeats: its two ends mustn't blend
     pos = np.array([ctx.frame.to_ac(a, b, z + LIFT_M) for (a, b), z in zip(points.reshape(-1, 2), h)])

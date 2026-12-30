@@ -63,6 +63,8 @@ SINK_M = 0.02  # its foot, below the verge
 TUCK_M, TUCK_SINK_M = 0.03, 0.005  # the front reaches this far in under the road's edge, and this far below it
 ROW_M = 0.5  # a row of points at least this often, so the grass beside a tight bend doesn't come up through the strip,
 # nor where the verge soon tilts another way, just past a bridge (at 1 m it did at the Nürburgring, by 2 mm)
+CLIMB = 0.04  # at its ends a strip's top climbs no faster than this along the road (at PF International, beside a verge
+# 12 cm up, it stood 17 cm up a metre from its start, and a car on the road's edge took 1.3 g there)
 BANK_RISE = 0.3  # where the ground climbs more steeply than this (a race track's verge climbs by 0.25), it's a bank, and
 BANK_MIN_M = 0.4  # the strip narrows to stop short of it, to this at the least
 
@@ -242,6 +244,16 @@ def _finer(d: np.ndarray, *lines: np.ndarray) -> tuple[np.ndarray, ...]:
                  for x in lines)
 
 
+def _taper(along: np.ndarray, stands: np.ndarray, taper: float) -> np.ndarray:
+    """The share of its full size a strip has at each row, growing from its start. `stands`: how high over the road's
+    edge its top is at full size. Beside a verge that climbs that's far more than the strip's own rise, and it takes
+    longer to get there, or a car running along the road's edge hits it as a step."""
+    half = along[-1] / 2
+    for _ in range(4):
+        taper = max(taper, float(stands[along <= taper].max()) / CLIMB)
+    return np.clip(along / min(taper, half), 0.0, 1.0)
+
+
 def _strip(r: dict, name: str, ctx: Context):
     """One strip's mesh, and the ground it covers."""
     if "edge" in r:  # a link's
@@ -252,14 +264,17 @@ def _strip(r: dict, name: str, ctx: Context):
         e, n, h, out = _edge(r["side"], d, ctx)
     d, e, n, h, out = _finer(d, e, n, h, out)
     along = d - d[0]
-    taper = min(r["taper_m"], along[-1] / 2)
-    full = np.clip(np.minimum(along, along[-1] - along) / taper, 0.0, 1.0)
-    width = r["width_m"] * (END_WIDTH + (1 - END_WIDTH) * full)
-    top = h + r["rise_m"] * full
 
     def ground(off):
         g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
         return np.where(g < h + OVERHEAD_M, g, h)  # nor under a bridge, whose deck is the top there
+
+    stands = np.minimum(np.maximum(ground(r["width_m"]) - h, 0.0), BANK_RISE * r["width_m"]) + r["rise_m"]
+    run = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(e), np.diff(n)))])  # inside a hairpin, half the road's own
+    back = _taper(run[-1] - run[::-1], stands[::-1], r["taper_m"])[::-1]
+    full = np.minimum(_taper(run, stands, r["taper_m"]), back)
+    width = r["width_m"] * (END_WIDTH + (1 - END_WIDTH) * full)
+    top = h + r["rise_m"] * full
 
     for _ in range(6):
         bank = (width > BANK_MIN_M) & (ground(width) - h > BANK_RISE * width + r["rise_m"])
