@@ -448,6 +448,12 @@ def venue(work: WorkDir) -> race.Venue | None:
     return race.Venue.from_json(work.read_json(ROUTE_STAGE, VENUE)) if path.exists() else None
 
 
+def on_public_roads(place: race.Venue) -> bool:
+    """Whether the lap is on public roads (`venues.ROAD_CIRCUITS`), whose ways the route stage has made raceways. A circuit
+    that's still to be built is listed with those, but isn't one."""
+    return place.raceway in venues.ROAD_CIRCUITS and "planned" not in place.facts
+
+
 def on_streets(work: WorkDir) -> bool:
     """Whether the route is a street circuit between walls of its own (the `street_walls` fact)."""
     place = venue(work)

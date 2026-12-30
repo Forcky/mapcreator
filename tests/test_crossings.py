@@ -412,7 +412,7 @@ def test_a_race_track_takes_a_bank_for_banking_only_where_the_heights_are_fine_e
     monkeypatch.setattr(_Region, "elevation", lambda self, settings: Bank())
     monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
     monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
-    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts={}))
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(raceway=1, facts={}))
     job = Job(track_id="t", waypoints=HOBART)
     work = WorkDir(tmp_path / "work")
     _route(work)
@@ -423,6 +423,33 @@ def test_a_race_track_takes_a_bank_for_banking_only_where_the_heights_are_fine_e
         assert np.allclose(e[650:750], -0.16, atol=0.01) and out["camber_not_read_m"] == 0
     else:
         assert np.abs(e).max() < 0.002 and out["camber_not_read_m"] == pytest.approx(210, abs=4)  # and a little each side
+
+
+@pytest.mark.parametrize("cell_m, raceway, leans", [
+    (2.0, None, 0.06), (5.0, None, 0.03),  # a public road
+    (5.0, 1, 0.06), (5.0, 192355328, 0.03),  # a race track of its own; Victor Harbor's old lap, on public roads
+])
+def test_a_hillside_on_5_m_heights_is_not_a_road_s_camber(tmp_path, monkeypatch, cell_m, raceway, leans):
+    class Hillside(_Dem):
+        resolution_m = cell_m
+
+        def sample(self, x, y):  # 6% to the south all along, and smooth
+            return 30.0 + 0.06 * np.asarray(y, float) + 0.0 * np.asarray(x, float)
+
+    place = None if raceway is None else types.SimpleNamespace(raceway=raceway, facts={})
+    monkeypatch.setattr(_Region, "elevation", lambda self, settings: Hillside())
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: place)
+    job = Job(track_id="t", waypoints=HOBART)
+    work = WorkDir(tmp_path / "work")
+    _route(work)
+    (run,) = work.read_json(route_stage.STAGE, "runs.json")
+    work.write_json(route_stage.STAGE, "runs.json", [{**run, "tags": {**run["tags"], "width": "9"}}])
+    profile_stage.run(job, config.load(), work)
+    section_stage.run(job, config.load(), work)
+    e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
+    assert np.allclose(e[300:-300], leans, atol=0.002)
 
 
 @pytest.mark.parametrize("cell_m, reads", [(1.0, -0.06), (2.0, -0.16)])
@@ -437,7 +464,7 @@ def test_a_walls_foot_under_a_race_tracks_edge_does_not_tip_it_on_1_m_heights(tm
     monkeypatch.setattr(_Region, "elevation", lambda self, settings: Wall())
     monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
     monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
-    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts={}))
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(raceway=1, facts={}))
     job = Job(track_id="t", waypoints=HOBART)
     work = WorkDir(tmp_path / "work")
     _route(work)
