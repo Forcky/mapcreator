@@ -1360,6 +1360,22 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
     assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
 
 
+def test_a_ramp_rises_only_when_it_is_clear_of_the_road_it_forks_from():
+    """Two cars of four ran into the side of a deck at the fork of two motorway ramps in Brisbane: it stood in the lower one's lane."""
+    line = np.column_stack([np.arange(301.0), np.zeros(301)])
+    flat = lambda xy: np.zeros(len(xy))  # noqa: E731
+    beside = a_way([(0, 0), (100, -20)], (1, 5))  # 5.1 m from the bridge's middle at 26 m
+    ways = [a_way([(0, 0), (300, 0)], (1, 2), bridge=True), beside, a_way([(200, -30), (200, 30)], (6, 7))]
+    b = side_bridges.Bridge(line, np.full(301, 0.05), 8.0, np.full(301, 0.05), [0], [], shapely.Point(), np.zeros(301))
+    clear = (b.width + beside.width) / 2 + 1.0  # as far as the middles are apart, and as far as that is along it
+    up, = side_bridges.over_roads([b], ways, [1, 0, 0], flat, set())
+    (a, z), = up.level
+    assert a == 0 and z == pytest.approx(clear * np.hypot(100, 20) / 20, abs=1.5) and up.top[int(z) - 2] == pytest.approx(0.05, abs=0.05)
+    assert up.top[200] > 5 and np.abs(np.diff(up.top)).max() <= side_bridges.STEEPEST + 1e-6
+    over_water = dataclasses.replace(b, floor=np.full(301, 1.0), top=np.full(301, 1.05), gap=np.full(301, 1.05))
+    assert not side_bridges.over_roads([over_water], ways, [1, 0, 0], flat, set())[0].level
+
+
 def test_no_column_stands_on_a_lower_bridge(monkeypatch):
     """A ramp's stood in the only lane of the one below it."""
     line = np.column_stack([np.arange(121.0), np.zeros(121)])
@@ -2428,7 +2444,7 @@ def test_the_track_s_own_ground_rises_with_a_side_road_out_of_the_water(tmp_path
 
 
 @pytest.mark.parametrize("road, past, stands", [(3.0, -1.0, 0.4), (3.0, 0.5, 0.65), (0.5, -1.0, None)])
-def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
+def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands, tmp_path):
     """`past`: how high the far country has it. The game's own has to lie over that, or it ends where the track's does."""
     grid = ground.Grid(0.0, 0.0, 1.0, 301)
     scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
@@ -2440,6 +2456,8 @@ def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
     made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
     assert meshes == {"WATER_0"} and not water.problems(made)
     assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
+    drawn = beamng_level._drawn_water(beamng_level.Level("x", tmp_path), [beamng_level._part(sheet("WATER_1", 10, 20, 9.0), "m")])
+    assert len(drawn) == 1 and not {o["name"] for o in drawn} & {o["name"] for o in made}  # `water_0_0`, both of them
     if stands:  # a river's mouth that's as high as the sea is under the same plane, and not in a water of its own as well
         lakes = (np.isfinite(ponds) & (np.arange(301) < 40)).astype(np.int32)
         surface = np.where(lakes > 0, sea, ponds)

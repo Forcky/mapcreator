@@ -398,6 +398,12 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
     return out
 
 
+def _drawn_water(level: Level, parts: list[formats.Part]) -> list[dict]:
+    """The water that's only a picture. As `water` its first square was called `water_0_0`, and so is the game's own water for the
+    track's first pond: such a map wasn't built at all."""
+    return _statics(level, "drawn_water", parts, felt=False, px=1, tile_m=2_000.0)
+
+
 def _loose(level: Level, fallen: list[loose.Thing], kinds: list[loose.Kind], fences: wire_fences.Fences | None, lying: Callable) -> list[dict]:
     """The posts, signs and wire fences that fall over, a shape a kind or a piece, and the script that lays them down. `lying`: a
     fence's part in its material."""
@@ -2485,7 +2491,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
     if fallen or fences:
         level.objects(loose.GROUP, _loose(level, fallen, kinds, fences, lambda part: _lying(level, strung_in[0], part, strung_in[1], wire_fences.POSTS)))
-    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
+    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _drawn_water(level, ponds))
     level.objects("water", waters)
     level.objects("roads", _shared_out(level, [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted, grid.cell) + on_bridges)
     level.objects("street_lights", _street_lights(level, lamps))
