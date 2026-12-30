@@ -466,6 +466,9 @@ how the game's own levels do it.
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
     as the room there, or left out under 2.2 m.
   - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
+    Wherever else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the
+    other for a while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In
+    that map 700 m of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now.
   - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a

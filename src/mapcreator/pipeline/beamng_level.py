@@ -1349,9 +1349,10 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
     return out
 
 
-def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray]) -> Scene:
-    """What the side roads' bridges are made of. `roads`: every road on the ground, with its width: no column stands on one, nor on a
-    lower bridge."""
+def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray], ground_z: Callable[[np.ndarray], np.ndarray]) -> Scene:
+    """What the side roads' bridges are made of. `roads`: every other road, with its width: no column stands on one, nor on a lower
+    bridge."""
+    asphalt = side_bridges.Asphalt([*((n[:, :2], n[:, 2], n[:, 3]) for n in roads), *((b.line, b.top, np.full(len(b.line), b.width)) for b in bridges)])
     below = np.array([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads], object)
     tree = shapely.STRtree(below)
     decks_ = [shapely.buffer(shapely.LineString(b.line), b.width / 2) for b in bridges]
@@ -1359,7 +1360,7 @@ def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[
     for b, mine in zip(bridges, decks_):
         lower = [theirs for o, theirs in zip(bridges, decks_) if o is not b and theirs.intersects(mine) and side_bridges.higher(b, o)]
         near = below[tree.query(mine, "dwithin", 2 * side_bridges.PIER_OFF_M)]
-        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]))):
+        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]), lambda b, side: side_bridges.falls(b, side, asphalt, ground_z))):
             made[kind] += some
     look = {SIDE_BRIDGE: "asphalt", crossing_roads.CONCRETE: crossing_roads.CONCRETE_TEXTURE, crossing_roads.RAIL_MATERIAL: "steel"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
@@ -1880,7 +1881,8 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     out = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")] + layouts + out
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
     return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets[1:], streets[0])),
-            _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")]))
+            _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")],
+                          lambda xy: grid.height(land.top, xy)))
 
 
 def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, region, bridges: Scene) -> tuple[list[dict], list[dict]]:
