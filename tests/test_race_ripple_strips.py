@@ -306,3 +306,22 @@ def test_beside_a_verge_that_climbs_a_strip_takes_longer_to_rise():
     climbs = rs._taper(along, np.full(60, 0.18), 2.0)
     assert (np.diff(climbs) * 0.18 <= rs.CLIMB * 0.5 + 1e-9).all() and climbs[-1] == 1.0
     assert rs._taper(along[:9], np.full(9, 0.18), 2.0)[4] == 1.0  # a short one is full by its middle
+
+
+def test_a_row_on_the_seam_between_two_pieces_of_ground_goes_by_those_beside_it():
+    """Cadwell Park's and the Nordschleife's had a notch of 5 to 10 cm, one row long, where the ground answered nothing."""
+    ctx = oval()
+    (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 160, 200, "R")]), ctx)
+    verge, line = ctx.ground, shapely.LineString(ctx.xy)
+    climbs = lambda e, n: verge(e, n) + 0.1 * np.clip(shapely.distance(line, shapely.points(e, n)) - HALF, 0, None)
+    ctx.ground = climbs
+    whole = rs.build([r], ctx).meshes[0].positions
+
+    def seam(e, n):
+        h = np.array(climbs(e, n), dtype=float)
+        if h.size > 20:
+            h[20] = np.nan
+        return h
+
+    ctx.ground = seam
+    assert rs.build([r], ctx).meshes[0].positions == pytest.approx(whole, abs=0.003)

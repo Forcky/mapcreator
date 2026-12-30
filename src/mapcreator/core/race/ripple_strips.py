@@ -267,6 +267,9 @@ def _strip(r: dict, name: str, ctx: Context):
 
     def ground(off):
         g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
+        seen = np.isfinite(g)
+        if seen.any():  # a row right on the seam between two pieces of ground sees neither: it goes by those beside it
+            g = np.where(seen, g, h + np.interp(d, d[seen], (g - h)[seen]))
         return np.where(g < h + OVERHEAD_M, g, h)  # nor under a bridge, whose deck is the top there
 
     stands = np.minimum(np.maximum(ground(r["width_m"]) - h, 0.0), BANK_RISE * r["width_m"]) + r["rise_m"]
