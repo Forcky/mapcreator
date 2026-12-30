@@ -441,6 +441,10 @@ how the game's own levels do it.
   level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
   (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
+- **Streets beside a step in the ground.** Where a ramp leaves a street at a flat angle and climbs beside it, the map's middle lines are nearer
+  to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
+  into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
+  817 km of the side roads in the middle of Brisbane, and 0.4 of 1,000 km in London.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road. A line that goes under a
   side road's bridge is as high as its road where the height data has the bridge in it: it stood up to 0.9 m through both carriageways

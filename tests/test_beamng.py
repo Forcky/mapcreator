@@ -28,7 +28,7 @@ from mapcreator import config, regions
 from mapcreator.core import (buildings, canopies, car_parks, damp, decks, far_ground, fences, gates, grass, grassfx, parking, playgrounds, reach,
                              scenery, signals, signs, snow, sports_grounds, street_lights, textures, treefx,
                              validate)
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, openings, plants, races, rally, road_app, runaway, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
+from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_ac, ground, guard_rails, loose, narrows, openings, plants, races, rally, road_app, runaway, seasons, side_bridges, side_lines, street_names, timed_runs, traffic_lights, turn_over, water
 from mapcreator.core import roadside as roadside_core
 from mapcreator.core.road_rules import AUSTRALIA
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
@@ -1501,6 +1501,9 @@ def test_a_side_street_gives_way_to_the_houses():
     def wall(*line, z=(0, 6)):
         return [[[*p, z[0]], [*q, z[0]], [*q, z[1]]] for p, q in itertools.pairwise(line)]
 
+    def level(xy):
+        return np.zeros(len(xy))
+
     def road(name, y=0.0, **more):
         return {"name": name, "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
                 "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 120, 12)]} | more  # its points aren't a whole number of metres apart
@@ -1512,7 +1515,7 @@ def test_a_side_street_gives_way_to_the_houses():
         *wall((40, 301), (50, 301), z=(5, 9)),  # over it
         *wall((0, 401.6), (6, 401.6))], float))  # at its end
     roads = [road(f"road_{k}_0", y) for k, y in enumerate((0.0, 100.0, 200.0, 300.0, 400.0))]
-    aside, narrow, through, under, end = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, walls, set()))
+    aside, narrow, through, under, end = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, walls, set(), level))
     for made, y in ((aside, 0), (narrow, 100), (through, 200), (end, 400)):
         assert made[0, :2].tolist() == [0, y] and made[-1].tolist() == [120, y, 0, 5.5] and np.diff(made[:, 0]).min() > 0.5
         assert np.abs(made[:, 1] - y).max() <= 1 and made[:, 3].min() >= 2.6
@@ -1525,16 +1528,39 @@ def test_a_side_street_gives_way_to_the_houses():
     assert under.tolist() == roads[3]["nodes"]  # a car goes under it
     # A wide one with a house's corner by its middle keeps what's on the other side.
     corner = beamng_level.Walls(np.array(wall((40, 1.3), (50, 1.3), (50, 9)), float))
-    wide, = beamng_level._between_houses([road("road_1_0") | {"nodes": [[float(x), 0.0, 0.0, 10.5] for x in range(0, 121, 12)]}], corner, set())
+    wide, = beamng_level._between_houses([road("road_1_0") | {"nodes": [[float(x), 0.0, 0.0, 10.5] for x in range(0, 121, 12)]}], corner, set(), level)
     left, right = (np.array(wide["nodes"])[:, 1] + side * np.array(wide["nodes"])[:, 3] / 2 for side in (1, -1))
     x = np.array(wide["nodes"])[:, 0]
     assert left[(x > 39) & (x < 51)].max() == pytest.approx(1.0, abs=0.01) and -6.25 <= right.min() and right.max() < -4.4
     # The map's own width stays, and so does a road on a bridge or the route.
     kept = [roads[0], road("road_9_0", material="x_unseen"), road("route_1")]
-    assert beamng_level._between_houses(kept, walls, {"road_0_0"}) == kept
+    assert beamng_level._between_houses(kept, walls, {"road_0_0"}, level) == kept
     # Two ways need 3.4 m between two houses for a car in each lane, and one way less.
-    made = beamng_level._between_houses(roads, walls, set())
+    made = beamng_level._between_houses(roads, walls, set(), level)
     assert beamng_level._walled(made, walls) == {"road_2_0": None, "road_4_0": None}
+
+
+def test_a_side_street_keeps_clear_of_a_step_in_the_ground():
+    """In Brisbane a ramp climbs close beside a street, and the side of its bank stood in the street's left lane."""
+    def height(xy):
+        x, y = xy.T
+        return np.where((x > 90) & (x < 150), np.interp(y, [1.5, 2.5], [0.0, 1.5]), 0.0) + 0.05 * y  # with a fall across it
+
+    def road(name, half, lanes):
+        return {"name": name, "material": "x_side_road", "drivability": 1.0, "lanesLeft": lanes[0], "lanesRight": lanes[1], "position": [0, 0, 0],
+                "nodes": [[float(x), 0.0, 0.0, 2 * half] for x in range(0, 241, 6)]}
+    none = beamng_level.Walls(np.zeros((0, 3, 3)))
+    street, wide, known = beamng_level._between_houses([road("road_1_0", 3.5, (2, 0)), road("road_2_0", 10.5, (3, 3)), road("road_3_0", 3.5, (2, 0))], none, {"road_3_0"}, height)
+    for made, half in ((street, 3.5), (wide, 10.5)):
+        nodes = np.array(made["nodes"])
+        by = (nodes[:, 0] > 91) & (nodes[:, 0] < 149)
+        assert (nodes[by, 1] + nodes[by, 3] / 2).max() < 1.5 and nodes[[0, -1], 3].tolist() == [2 * half] * 2
+        assert not len(narrows.steps(nodes, height))
+    assert np.array(street["nodes"])[:, 3].min() >= 4.6 and (street["lanesLeft"], street["lanesRight"]) == (2, 0)
+    assert (wide["lanesLeft"], wide["lanesRight"]) == (2, 2) and known["nodes"] == road("road_3_0", 3.5, (2, 0))["nodes"]
+    assert not len(narrows.steps(np.array(street["nodes"]), lambda xy: 0.08 * xy[:, 1]))  # a road's own lean is no step
+    both = beamng_level._between_houses([road("road_1_0", 3.5, (2, 0))], none, set(), lambda xy: np.where(np.abs(xy[:, 1]) > 2.0, 1.0, 0.0))[0]
+    assert (both["lanesLeft"], both["lanesRight"]) == (1, 0) and 2.6 <= np.array(both["nodes"])[:, 3].min() < 4.6  # one lane between two
 
 
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
