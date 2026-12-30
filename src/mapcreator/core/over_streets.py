@@ -16,6 +16,9 @@ LEAST_M = 1.5  # shorter than this along the street, the two only touch
 ENDS_M = 0.6  # a way through starts and ends this near the building's outline
 FOOTBRIDGE_M = 12.0  # one no longer than this along the street, and no further out than SIDES_M past it, stands on nothing
 SIDES_M = 7.0
+TOUCHES_M = 0.6  # and it's on another building, or half as long again across the street as along it
+# A street mapped through a small house is a house in the wrong place, or one that's gone, unless the map says there's a way through.
+SMALL_M2, SMALL = 300.0, ("house", "shed", "unknown", "structure")
 
 
 def mark(buildings: list, streets: list) -> int:
@@ -29,18 +32,25 @@ def mark(buildings: list, streets: list) -> int:
         if b.over_m is not None:
             b.over = b.poly
     lines = np.array([s.line for s in streets], dtype=object)
-    street, building = shapely.STRtree(polys).query(lines, predicate="intersects") if len(polys) and len(lines) else np.zeros((2, 0), int)
+    tree = shapely.STRtree(polys)
+    street, building = tree.query(lines, predicate="intersects") if len(polys) and len(lines) else np.zeros((2, 0), int)
     found: dict[int, list[int]] = {}
     for i, k in zip(street.tolist(), building.tolist()):
         found.setdefault(k, []).append(i)
+
+    def on_another(k: int) -> bool:
+        return len(tree.query(polys[k], predicate="dwithin", distance=TOUCHES_M)) > 1
+
     marked = 0
     for k, some in found.items():
         b = buildings[k]
         if ways := _through(b.poly, lines[some], np.array([streets[i].width_m for i in some])):
             marked += 1
             b.room_m = ROOM_M if any(streets[i].kind == ROAD for i in some) else DRIVE_ROOM_M
-            if b.over is None and all(_footbridge(b.poly, *w) for w in ways):
+            if b.over is None and all(_footbridge(b.poly, *w, on_another(k)) for w in ways):
                 b.over = b.poly
+            elif b.over is None and b.kind in SMALL and b.poly.area < SMALL_M2 and not any(streets[i].covered for i in some):
+                marked -= 1
             elif b.over is None:
                 b.over = shapely.intersection(b.poly, shapely.union_all(
                     [shapely.buffer(_longer(line, width + BESIDE_M), width / 2 + BESIDE_M, cap_style="flat") for line, width in ways]))
@@ -65,12 +75,13 @@ def _through(poly: shapely.Polygon, lines: np.ndarray, width_m: np.ndarray) -> l
     return out
 
 
-def _footbridge(poly: shapely.Polygon, way: shapely.LineString, width: float) -> bool:
+def _footbridge(poly: shapely.Polygon, way: shapely.LineString, width: float, on_another: bool) -> bool:
     """Whether a building with a street under it is no more than what's over the street."""
     (x0, y0), (x1, y1) = way.coords[0], way.coords[-1]
     along = np.array([x1 - x0, y1 - y0]) / max(np.hypot(x1 - x0, y1 - y0), 1e-9)
     out = (shapely.get_coordinates(poly) - (x0, y0)) @ np.column_stack([along, (-along[1], along[0])])
-    return bool(np.ptp(out[:, 0]) <= FOOTBRIDGE_M and abs(out[:, 1]).max() <= width / 2 + SIDES_M)
+    long, across = np.ptp(out, axis=0)
+    return bool(long <= FOOTBRIDGE_M and abs(out[:, 1]).max() <= width / 2 + SIDES_M and (on_another or across >= 1.5 * long))
 
 
 def _longer(line: shapely.LineString, by: float) -> shapely.LineString:
