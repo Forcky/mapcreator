@@ -595,6 +595,11 @@ def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
     assert names == [f"AC_{k}_{i}" for k in ("PIT", "START") for i in range(3)]
     many = [Dummy(f"AC_{k}_{i}", [0, 0, 0], [1, 0, 0]) for i in range(24) for k in ("PIT", "START")]
     assert pit_boxes.instead_of_grid(many, []) == many[:2 * layouts.GRID_MAX]  # on the road, no more than before
+    # Boxes behind a barrier fill the field, after those with a way out: on the road, so that a car in practice has one.
+    for clear, kept in ((boxes, 3), ([], layouts.GRID_MAX)):
+        got = {d.name: d.position[0] for d in pit_boxes.instead_of_grid(many, clear, [Dummy("AC_PIT_9", [7, 0, 0], [1, 0, 0])] * 30)}
+        assert sorted(got) == sorted(d.name for d in many)
+        assert [got[f"AC_PIT_{k}"] == 7 for k in range(24)] == [k >= kept for k in range(24)]
 
 
 def test_the_road_and_the_ground_meet_at_the_join_without_a_step_or_a_hole(built):

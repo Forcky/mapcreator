@@ -30,7 +30,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
 | Power lines, flagpoles | The track's own meshes too, but a car drives through them. |
-| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
+| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. A road of over 4.5 km has more places to start, every 3 km or so, each just before a named road that joins it. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
 | Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
@@ -356,6 +356,8 @@ how the game's own levels do it.
   end, of each frame, and of each car that comes, goes or is reset †. A shape is moved with `setPosRot`, then
   `updateInstanceRenderData` where it has `useInstanceRenderData` †. The game's quaternions turn clockwise seen from the tip of their
   axis, and of two multiplied the left one turns first †.
+- **Names:** each object of a level has one of its own. Where two of ours would share one all the same, the second gets a number and
+  the log says so, as a map is worth more than a tidy name.
 - **Metal** has a `metallicFactor` of 0. A guard rail with 0.8 mirrored the sky and was a dark navy in the shade.
 - **Snow:** the ground models are `SNOW`, `SNOW_PACKED`, `SNOWBANK`, `SLUSH` and `ICE` †. `Precipitation` with the data block `Snow_menu`
   is snow falling †. The game's rain slider moves the first `Precipitation` it finds, so a level has one or the other †.
@@ -396,6 +398,11 @@ how the game's own levels do it.
   a road only touches have a twin of their ground without its grass, whose tufts would stand in the road.
 - **Trees on side roads.** An ordinary track has only the first few metres of a side road, so its trees keep off no more than that.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
+- **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. The houses have no way
+  through, so a street that a wall stands across is left out of the traffic's map (`_walled`): 21 of the 8,008 side roads in the middle
+  of Brisbane, 9 of 4,749 in Melbourne's. What that cuts off from the other roads goes with it, as does a
+  piece that the map's edge cuts off, if it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m
+  of Brisbane's Parkland Crescent. It's 49 roads there.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
 - **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground
@@ -416,6 +423,8 @@ how the game's own levels do it.
     shares a node with it. There it's a road on the ground like any other, which is made level across under both (`on_the_ground`): as a
     deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. A road whose
     bridge isn't found lies on the ground whatever its `layer`, so another's bridge goes over it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
+  - Where a road leaves it at a flat angle at its end, as motorway ramps fork, it stays on the ground until its lanes are clear of that
+    road's (`_beside`). A deck that rose from the fork on had its side in the other road's lane, and two cars of four ran into it †.
   - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
   - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
@@ -523,6 +532,9 @@ how the game's own levels do it.
   wider lake is several side by side, in pieces up to 50 m long. No ribbon goes over a road that's lower than its water, in a
   cutting behind the shore, say. A lake that no ribbon fits is up to 48 boxes, which go on under its shore wherever the land is
   higher than the water: ending at the shore they left strips of dry bed behind a straight edge of water, up to 200 m wide.
+- **Low land by the water:** the rest of a lake is found in the height data, as flat ground at the water's height. Within the track's own
+  ground that goes no more than 15 m from its water (`ground.whole_lakes`), or a wood at Inskip Point that's as low as the sea beside
+  it has the sea's bed for its ground, and its tracks aren't drawn.
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
   Burbury, a reservoir. Where the near one is lower, its bays are filled up to the lake (`ground._filled`), over all the lower land
   round them: the near survey found Great Lake 8 m down, and its bays were ponds in pits. Not where a road would come under water,
@@ -531,6 +543,8 @@ how the game's own levels do it.
 - **`translucentBlendOp`** is `LerpAlpha` for what's laid on a road, as the documentation advises for road markings. With
   `PreMulAlpha`, which it advises for glass, a surface shines in full however clear it is: wear on the asphalt had bright edges in a
   low sun. Water keeps that.
+- **What's see-through takes no shadow:** a ford's water in a wood was as white as snow. Its picture sends back a quarter of the light
+  now (`FORD_LIGHT`), which is a guess that isn't looked at in the game yet.
 - **`invertBackFaceNormals`** goes with `doubleSided`: without it the back of a fence or a leaf is lit as its front is, so it's dark in
   the sun. `subSurface` needs both, by the documentation.
 - **`subSurface`** on a material (not in its `Stages`) lets light through grass and leaves. Without it they're nearly black
@@ -580,6 +594,14 @@ With the frames held to 30 a second, as a gaming PC runs coolest:
   and close the road ahead; stopping at the other end gets away from them, and standing among them is an arrest.
 - **Great Lake** in Tasmania, 8.9 km: the lake is whole out to its far shore, and takes nothing off the card's speed that shows.
 
-Not seen in the game yet: the start's boards and crowd, damp road, clouds and rain, autumn and spring.
+- **The Murchison Highway through Hellyer Gorge** in Tasmania, 21.2 km, 13.4 of them damp under wet forest: loads in 33 seconds. From
+  61 km/h a car stops in 23.5 m on the damp road and in 17.9 m on the dry. The road darkens gradually, with no line where it's damp.
+  It has more trees beside it than any other here and is the hardest on the card, even with the lighter trees.
+- **Grasstree Hill Road** in autumn: spectators stand on the ground behind their tape and face the road, and a car goes through them
+  without a scratch. The lighter trees take a fifth to a quarter off the card's power, and look the same from the driver's seat.
+- **Lapoinya Road** in Tasmania: cars go through both its fords, both ways, at up to 30 km/h with nothing damaged. The water there is only
+  a picture, so it doesn't slow them. The pond and the creek beside the road are the game's own.
+
+Not seen in the game yet: the start's boards and crowd, clouds and rain, spring.
 
 Still to do: a tuft here and there grows at a paved edge.

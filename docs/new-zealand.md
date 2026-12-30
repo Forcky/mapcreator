@@ -6,7 +6,7 @@ Two roads have been driven in the game (28 and 29 Dec 2026): 11.7 km of Crown Ra
 
 Seven race circuits are offered by name, as Australia's are: Hampton Downs, Taupō, Manfeild, Ruapuna, Teretonga, Timaru and Pukekohe as it was until 2023. Ruapuna and Hampton Downs have been driven in the game (29 Dec 2026): races of eight cars finish on both. The others are built and looked at (`docs/race-tracks.md`).
 
-Ten kart tracks are offered too: Sir Colin Giltrap Raceway in Auckland, KartSport Whangārei, Hamilton, Wellington (Kaitoke) and Canterbury (Carrs Road), Karting Hawke's Bay and Marlborough, Manawatu Toyota Raceway, Invercargill's at Sandy Point and Hampton Downs' own. Auckland's and Manawatu's have been driven in the game (30 Dec 2026): races of six and eight cars finish. The others are built and looked at.
+Ten kart tracks are offered too: Sir Colin Giltrap Raceway in Auckland, KartSport Whangārei, Hamilton, Wellington (Kaitoke) and Canterbury (Carrs Road), Karting Hawke's Bay and Marlborough, Manawatu Toyota Raceway, Invercargill's at Sandy Point and Hampton Downs' own. Auckland's, Manawatu's and Marlborough's have been driven in the game (30 Dec 2026): races of six cars or more finish. The others are built and looked at.
 
 ## What it's built from
 

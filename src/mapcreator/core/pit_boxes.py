@@ -17,6 +17,7 @@ that it bent the other way, swapped which of 8 cars left and which stayed (in ga
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import numpy as np
 import shapely
@@ -48,9 +49,17 @@ ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope asid
 RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
 PATH_STEP_M = 0.25
 # And no bank on that way, up or down. At Marlborough's kart track three of ten AI cars never got over one that climbs 30 to
-# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). They managed 8% (Whilton Mill); the limit between is an estimate,
-# over a car's length so that a kerb isn't taken for a bank.
+# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). They drove out over 7 to 8% at Longford that
+# day, so the limit is a guess between, over a car's length so that a kerb isn't taken for a bank.
 BANK_MAX, BANK_OVER_M = 0.2, 2.5
+# Nor anything solid. At Longford 18 of 26 boxes stood behind a barrier, and 12 of 16 AI cars drove up to it and stayed there
+# (in game, 30 Dec 2026). A car pulls out forwards and turns in to the road: how far along the lap it is by the road's
+# edge, from a box at the edge, more for each metre between them, and at the most; and how far it rolls straight on first.
+# The 26 that got out in game were 3 to 4.8 m along from 2 m off the road, up to 7.5 m from 5 m off it and 12.8 m from 19 m,
+# on a curve up to 0.9 m off the straight way (1.5 m from 19 m off; Longford and Whilton Mill).
+COMES_OUT_M = (5.0, 0.5, 13.0)
+ROLLS_ON_M = 2.0
+ROAD_NEAR_M = 30.0  # of the lap, each way from beside a box: the road its car comes out to
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
 # A race track with too few places by those rules takes some further from the road, and beside its bends too: more than
@@ -65,11 +74,14 @@ STANDS_M = (0.12, 2.2)  # what stands on the ground: reaching over the first hei
 
 
 def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, start_m: float,
-          want: int) -> list[Dummy]:
+          want: int) -> tuple[list[Dummy], list[Dummy]]:
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
     line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to,
     facing the layout's direction. A race track short of places looks further from the road and beside its bends
-    (`FAR_OFFSETS_M`). `meshes`: every mesh of the built track."""
+    (`FAR_OFFSETS_M`). `meshes`: every mesh of the built track.
+
+    Then as many more as there's room for behind barriers, up to `want` in all. The game takes no more cars than boxes,
+    and a race from the grid needs no way out of them, as on Canberra's streets, where walls stand all along the lap."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -147,10 +159,10 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         h = cover.top(plan(np.vstack(asked)))
         return [(*f, own) for f, own in zip(found, np.split(h, np.cumsum([len(a) for a in asked])[:-1]), strict=True)]
 
-    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, h: np.ndarray) -> tuple | None:
+    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, h: np.ndarray, shut_in: bool) -> tuple | None:
         """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
         is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge (one of
-        `stand`'s places)."""
+        `stand`'s places). Not behind something solid, unless `shut_in`."""
         way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
         out = side * np.array([-way[1], way[0]])
         edge = p["half_left"] if side > 0 else p["half_right"]
@@ -173,6 +185,12 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             y = float(fit[2])
             if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
                 return None
+            if not shut_in:
+                across = way_out_of(line, at, int(line_points.query(at)[1]), HALF_WIDTH_M + SEEN_CLEAR_M)
+                across = index.query(across, predicate="intersects")
+                across = across[solid[across]]
+                if len(across) and in_the_way(cover, stands[across], y):
+                    return None
         return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple], first: Sequence[tuple] = ()) -> list[tuple]:
@@ -194,7 +212,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                 out.append(box)
         return out
 
-    def search(offsets: tuple[float, ...], by_bends: bool, first: Sequence[tuple] = ()) -> list[tuple]:
+    def search(offsets: tuple[float, ...], by_bends: bool, first: Sequence[tuple] = (), shut_in: bool = False) -> list[tuple]:
         """`first` and as many more boxes as there's room for at these `offsets`, up to `want`."""
         boxes: list[tuple] = []
         for d in start_m + places:
@@ -204,7 +222,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             for side in (1.0, -1.0):
                 best = None
                 for off, xy, h in stand(p, side, offsets):
-                    box = fits(float(d), p, side, off, xy, h)
+                    box = fits(float(d), p, side, off, xy, h, shut_in)
                     if box is not None and (best is None or box[0] < best[0]):
                         best = box
                     if best is not None and best[0] == 0:
@@ -218,11 +236,58 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     chosen = search(OFFSETS_M, False)
     if len(chosen) < want and road.race_grid is not None:
         chosen = search(FAR_OFFSETS_M, True, chosen)
+    clear = len(chosen)
+    for offsets, by_bends in ((OFFSETS_M, False), (FAR_OFFSETS_M, True))[:1 if road.race_grid is None else 2]:
+        if len(chosen) < want and len(stands):
+            chosen = search(offsets, by_bends, chosen, shut_in=True)
     found = []
     for k, (_, at, y, p, _, _) in enumerate(chosen):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
-    return found
+    return found[:clear], found[clear:]
+
+
+def straight_out(line: AiLine, at: np.ndarray, i: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """The way straight from a box at `at` (AC x, z) to the nearest point of the AI line, its `i`th, and the lap's own
+    direction there, as unit vectors, and how far the road's edge is along the first."""
+    to = line.pos[i, [0, 2]] - at
+    gap = max(float(np.hypot(*to)), 1e-9)
+    way = to / gap
+    left = np.array([way[1], -way[0]])  # facing along `way`, x being east and z south
+    ahead = line.pos[(i + 1) % len(line.pos), [0, 2]] - line.pos[i - 1, [0, 2]]
+    on_left = left @ ahead > 0  # the box, seen from the road
+    return way, left if on_left else -left, gap - float(line.extra[i, 5 if on_left else 6])
+
+
+def way_out_of(line: AiLine, at: np.ndarray, i: int, half: float) -> shapely.Geometry:
+    """The ground an AI car may drive over from a box at `at` to the road, in plan (AC x, z): between the way straight
+    across and the way that comes out furthest along (`COMES_OUT_M`), and `half` to either side."""
+    way, ahead, far = straight_out(line, at, i)
+    far = max(far, 0.01)
+    edge = at + way * far
+    least, more, most = COMES_OUT_M
+    area = shapely.Polygon([at, edge, edge + ahead * min(least + more * far, most), at + ahead * ROLLS_ON_M])
+    area = area.buffer(half, quad_segs=2)
+    # Less the road, and what's across it: in a hairpin the car meets the road before then.
+    near = min(int(np.ceil(ROAD_NEAR_M / max(float(line.length[1] - line.length[0]), 0.1))), len(line.pos) // 3)
+    k = np.arange(i - near, i + near + 1) % len(line.pos)
+    middle = line.pos[k][:, [0, 2]]
+    along = line.pos[(k + 1) % len(line.pos)][:, [0, 2]] - line.pos[k - 1][:, [0, 2]]
+    along /= np.maximum(np.hypot(*along.T), 1e-9)[:, None]
+    to_left = np.column_stack([along[:, 1], -along[:, 0]])
+    sides = [middle + to_left * line.extra[k, 5:6], middle - to_left * line.extra[k, 6:7]]
+    pieces = [shapely.Polygon([sides[0][j], sides[0][j + 1], sides[1][j + 1], sides[1][j]]) for j in range(len(k) - 1)]
+    left = shapely.difference(area, shapely.union_all(shapely.make_valid(pieces)))
+    parts = shapely.get_parts(left)
+    return parts[shapely.distance(parts, shapely.Point(at)).argmin()] if len(parts) else area
+
+
+def in_the_way(cover, solid: np.ndarray, y: float) -> bool:
+    """Whether any of the triangles `solid` stands on the ground under it (`cover`'s; `y` where there's none), and not over a
+    car's head or in the ground."""
+    under = cover.top(solid[:, :, [0, 2]].mean(axis=1))
+    under = np.where(np.isfinite(under), under, y)
+    return bool(((solid[:, :, 1].max(axis=1) > under + STANDS_M[0]) & (solid[:, :, 1].min(axis=1) < under + STANDS_M[1])).any())
 
 
 def bank(heights: np.ndarray) -> float:
@@ -252,13 +317,18 @@ def bends(line: AiLine) -> np.ndarray:
     return np.arctan2(cross, (before * after).sum(axis=1))
 
 
-def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:
-    """The layout's dummies with `boxes` for pit boxes. The game takes as many cars as there are boxes, so where fewer
-    were found than the grid has spots, the grid is cut to match; with under two there'd be nobody to race, and the
-    grid spots stay the boxes, the first GRID_MAX of them."""
-    if len(boxes) < 2:
-        return [d for d in dummies if not d.name.startswith(("AC_PIT_", "AC_START_"))
-                or int(d.name.rpartition("_")[2]) < GRID_MAX]
-    spots = {f"AC_START_{k}" for k in range(len(boxes))}
-    return [d for d in dummies if not d.name.startswith("AC_PIT_")
-            and (not d.name.startswith("AC_START_") or d.name in spots)] + boxes
+def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy], shut_in: Sequence[Dummy] = ()) -> list[Dummy]:
+    """The layout's dummies with `boxes` for pit boxes, and those that are `shut_in` after them (`place`). The game takes as
+    many cars as there are boxes, so where fewer were found than the grid has spots, the grid is cut to match; with under
+    two there'd be nobody to race and no way onto the lap in practice, and the grid spots stay the boxes, the first
+    GRID_MAX of them."""
+    def number(d: Dummy) -> int:
+        return int(d.name.rpartition("_")[2])
+
+    on_grid = [d for d in dummies if d.name.startswith("AC_PIT_") and number(d) < GRID_MAX] if len(boxes) < 2 else []
+    boxes = [] if on_grid else boxes
+    first = len(on_grid) + len(boxes)
+    room = sum(d.name.startswith("AC_START_") for d in dummies) - first
+    more = [replace(d, name=f"AC_PIT_{k}") for k, d in enumerate(shut_in[:max(room, 0)], first)]
+    kept = {d.name for d in on_grid} | {f"AC_START_{k}" for k in range(first + len(more))}
+    return [d for d in dummies if not d.name.startswith(("AC_PIT_", "AC_START_")) or d.name in kept] + boxes + more

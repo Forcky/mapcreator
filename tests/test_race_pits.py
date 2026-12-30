@@ -358,6 +358,18 @@ def test_the_ai_keeps_to_the_tarmac_on_its_way_to_the_lane():
     assert np.abs(np.diff(heading)).max() < 0.35  # with no kink in it
 
 
+def test_the_ai_has_room_to_drift_where_the_tarmac_is_wide_enough():
+    """At Spa the cars ran up to a metre beside a line that only just had room for their wheels (30 Dec 2026)."""
+    x = np.arange(0.0, 200.0)
+    line, free = np.column_stack([x, 0 * x + 1.5]), np.ones((200, 1))
+    wide, narrow = shapely.box(-50, 0, 100, 8), shapely.box(99, 0, 250, 3)  # 1.5 m from the edge in both
+    at = pit_lane._on_seal(line, free, wide.union(narrow), pit_lane.SEAL_ROOM_M, pit_lane.ROOM_REACH_M)
+    assert at[20:80, 1] == pytest.approx(pit_lane.SEAL_ROOM_M, abs=0.06)
+    assert at[130:, 1] == pytest.approx(1.5, abs=0.01)  # as far from both edges as it can be
+    far = pit_lane._on_seal(line - (0, 1.5), free, wide, pit_lane.SEAL_ROOM_M, pit_lane.ROOM_REACH_M)
+    assert far[:, 1] == pytest.approx(0.0)  # a lane that starts over grass isn't pulled to tarmac it never meets
+
+
 def test_the_lane_stops_short_of_a_bridge_it_hasnt_got():
     """The Nordschleife's lane runs over the road's own two bridges, where only the road has a deck."""
     ctx = track()

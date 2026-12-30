@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator import cpus, regions
 from mapcreator.config import Settings
-from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
+from mapcreator.core import combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
 from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, loose, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
@@ -64,6 +64,9 @@ GUARD = "1WALL_RAIL"  # and at a guard rail (`core.beamng.guard_rails`)
 LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
+WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
+# Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
+CUT_OFF_M, JOINED_M = 200.0, 2.5
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -101,6 +104,8 @@ VERGE_LIKE_GROUND, GROUND_SHADE = 0.75, 0.93
 GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough", "terrain_forest", "terrain_bracken")
 ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
              ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
+# As much of the light as a ford's water sends back here. The game gives what's see-through no shadow, and in a wood it was as white as snow.
+FORD_LIGHT = 0.25
 SHINY = 0.3  # under this roughness what's see-through shines however clear it is, as water does
 BOTH_SIDES = ("fence", "power_cable", "farm")
 
@@ -116,6 +121,8 @@ OF_ONE_M2 = 0.5e6, 1.0e6  # and as much as is drawn of one material in a level
 # A road drawn on the ground lies over those with a greater `renderPriority`: lines over all, and gravel under the asphalt it ends at.
 LINES_OVER, SEAL_OVER, LOOSE_OVER = 2, 10, 11
 LEAST_LANE_M = 2.7
+START_EVERY_M, MOST_STARTS = 3000.0, 6  # how often there's one more place to start along a road, and at most how many
+START_BEFORE_M, ON_ROUTE_M = 40.0, 10.0  # so far before the road that it's called after, which meets the route no further off than this
 MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
 STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
@@ -169,6 +176,7 @@ class Level:
     files: set[str] = field(default_factory=set)
     others: set[str] = field(default_factory=set)  # what goes in the zip beside the level, by its whole path there
     materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
+    named: set[str] = field(default_factory=set)  # its objects
     pictures: dict[str, str] = field(default_factory=dict)
     look: seasons.Look = seasons.Look(seasons.Season.SUMMER)
     mirrored: bool = False  # it's made in a mirror, and each file of it turned over (`core.beamng.turn_over`)
@@ -217,9 +225,14 @@ class Level:
         return made["name"]
 
     def objects(self, group: str, items: list[dict]) -> None:
-        """One group of the level's objects, `group` as "level_objects/water"."""
+        """One group of the level's objects, `group` as "level_objects/water". A name that's taken gets a number: the game wants
+        each once, and a clash nobody foresaw shouldn't cost a visitor their map."""
         parent = group.rsplit("/", 1)[-1]
         for o in items:
+            if (name := o["name"]) in self.named:
+                o["name"] = next(n for k in itertools.count(2) if (n := f"{name}_no_{k}") not in self.named)
+                log.warning("two objects are called %s: one in %s is now %s", name, group, o["name"])
+            self.named.add(o["name"])
             o.setdefault("persistentId", persistent_id(self.name, group, o["name"]))
             o["__parent"] = parent
         self.put(f"main/MissionGroup/{group}/items.level.json", formats.lines(items))
@@ -270,6 +283,8 @@ def _mesh_material(level: Level, scene: Scene, mat: Material, mesh: str = "", sn
         return level.material("art/shapes/world", formats.material(
             name, level.picture(f"{mat.texture}{_snowy(snowy)}", seasons.snowed(im, mat.name, snowy)),
             ground=_ground_model(mat.name, snowy)))
+    if mat.name == gates.WATER_MATERIAL:
+        im = Image.merge("RGBA", [b.point([round(v * FORD_LIGHT ** (1 / 2.2)) for v in range(256)]) for b in im.split()[:3]] + [im.getchannel("A")])
     cut = mat.kind != "opaque"
     colour, opacity = level.cut_out(mat.texture, im, uprights=mat.uprights) if cut else (level.picture(mat.texture, _in_the_sun(im)), "")
     return level.material("art/shapes/world", formats.material(
@@ -396,6 +411,12 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
                     "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), **collision,
                     "decalType": "Visible Mesh Final" if drawn_on else "None", "useInstanceRenderData": False})
     return out
+
+
+def _drawn_water(level: Level, parts: list[formats.Part]) -> list[dict]:
+    """The water that's only a picture. As `water` its first square was called `water_0_0`, and so is the game's own water for the
+    track's first pond: such a map wasn't built at all."""
+    return _statics(level, "drawn_water", parts, felt=False, px=1, tile_m=2_000.0)
 
 
 def _loose(level: Level, fallen: list[loose.Thing], kinds: list[loose.Kind], fences: wire_fences.Fences | None, lying: Callable) -> list[dict]:
@@ -600,7 +621,7 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
             if held >= (LAKE_HELD if kind == water.LAKE else HELD):
                 held_to |= {seen_to[3]} if seen_to else set()
                 out += [water.block(f"{name}_{k}", b, kind) for k, b in enumerate(blocks)]
-                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, kind)]
+                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_shore_{k}", line, kind)]
                 done.add(n)
         elif lines := water.ribbons(tri):
             out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_{k}", water.widened(line), water.RIVER)]
@@ -674,7 +695,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene, sid
 
     def with_lakes(data: np.ndarray, ponds: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         """The track's ponds with the whole of their lakes, the heights round those, and which of the far ground's each post is in."""
-        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off)
+        ponds = ground.whole_lakes(grid, data, ponds, level_ones, off, np.isfinite(built))
         there = np.isfinite(ground.rasterise(grid, far_water)[0]) if len(far_water) else np.zeros(ponds.shape, bool)
         there &= ~np.isfinite(ponds) & ~np.isfinite(built)
         if not there.any():
@@ -1357,6 +1378,47 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
                   {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
 
 
+def _walled(roads: list[dict], walls: np.ndarray) -> set[str]:
+    """The names of the side `roads` that a house's wall stands across, of these triangles: a covered street in a city, or a ramp that
+    comes out of a building. The track has the house as a whole."""
+    corners = walls[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
+    low, high = (np.repeat(f(walls[:, :, 2], axis=1), 3) for f in (np.min, np.max))
+    edges = shapely.linestrings(corners[:, :, :2])
+    near, out = shapely.STRtree(edges), set()
+    for o in roads:
+        if o["name"].startswith("road_") and o["drivability"] > 0:
+            nodes = np.array(o["nodes"])
+            line = shapely.LineString(nodes[:, :2])
+            hit = near.query(shapely.buffer(line, nodes[:, 3].min() / 4, cap_style="flat"), predicate="intersects")
+            s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+            z = np.interp(shapely.line_locate_point(line, shapely.centroid(edges[hit])), s, nodes[:, 2])
+            if ((low[hit] < z + BONNET_M) & (high[hit] > z + SILL_M)).any():
+                out.add(o["name"])
+    return out
+
+
+def _cut_off(roads: list[dict]) -> set[str]:
+    """The names of the traffic's `roads` that lead nowhere: a short one that a building cuts off from the others, or one that the map's
+    edge does. The game puts cars there too, and they stand still. Two are joined where a point of one lies on the other."""
+    roads = [o for o in roads if o["drivability"] > 0]
+    nodes = [np.array(o["nodes"]) for o in roads]
+    if not nodes:
+        return set()
+    lines, half = np.array([shapely.LineString(n[:, :2]) for n in nodes]), np.array([n[:, 3].max() / 2 for n in nodes])
+    along = [np.append(0, np.cumsum(np.hypot(*np.diff(n[:, :2], axis=0).T))) for n in nodes]
+    every, of = np.concatenate(nodes), np.repeat(np.arange(len(nodes)), [len(n) for n in nodes])
+    points = shapely.points(every[:, :2])
+    at, on = shapely.STRtree(lines).query(points, "dwithin", half.max())
+    near = (of[at] != on) & (shapely.distance(points[at], lines[on]) <= half[on])
+    at, on = at[near], on[near]
+    up = [np.interp(s, along[k], nodes[k][:, 2]) for k, s in zip(on, shapely.line_locate_point(lines[on], points[at]))]
+    level = np.abs(every[at, 2] - np.array(up)) <= JOINED_M
+    _, piece = connected_components(coo_matrix((np.ones(level.sum()), (of[at[level]], on[level])), shape=(len(roads),) * 2), directed=False)
+    short = np.bincount(piece, shapely.length(lines)) < CUT_OFF_M
+    short[piece[[not o["name"].startswith("road_") for o in roads]]] = False  # the route's own stays
+    return {o["name"] for o, cut in zip(roads, short[piece]) if cut}
+
+
 def _route_z(roads: list[OneRoad]) -> Callable[[np.ndarray], np.ndarray]:
     """How high the nearest route is beside points in plan."""
     routes = [shapely.LineString(r.route.xy) for r in roads]
@@ -1842,6 +1904,28 @@ def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool, 
     return [*out, ("spawns_top", f"{title}: the highest point", *route.in_lane(int(np.argmax(route.z)), False))]
 
 
+def _starts_on_the_way(r: OneRoad, mapped: Mapped) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """More places to start, as `_spawns` has them: every few kilometres along a road that isn't a race track, before the greatest named
+    road that joins it round there."""
+    s, taken, found, out = r.route.s, {r.title}, [], []
+    guide = r.work.root / mesh_stage.STAGE / road_guide.FILE
+    own = {row[1] for row in json.loads(guide.read_text(encoding="utf-8"))["roads"]} if guide.exists() else set()
+    many = 0 if r.pits else min(MOST_STARTS, round(s[-1] / START_EVERY_M) - 1)
+    for way, whole in zip(mapped.drawn, mapped.ways) if many > 0 else ():
+        if (name := road_guide.named(way["tags"])[0]) and name not in own:
+            for at in (p for p, node in zip(whole.line, whole.nodes) if node in mapped.of_route):
+                i = r.route.nearest(at)
+                if np.hypot(*(r.route.xy[i] - at)) < ON_ROUTE_M:
+                    found.append((list(SIDE_ROADS).index(way["tags"]["highway"].removesuffix("_link")), float(s[i]), name))
+    for k in range(1, many + 1):
+        middle, half = s[-1] * k / (many + 1), s[-1] / (many + 1) / 2
+        if near := [f for f in found if abs(f[1] - middle) < half and f[2] not in taken]:
+            _, station, name = min(near, key=lambda f: (f[0], abs(f[1] - middle)))
+            taken.add(name)
+            out.append((f"spawns_at{r.key}_{k}", f"{r.title}: at {name}", *r.route.in_lane(r.route.at_station(max(station - START_BEFORE_M, 0)), False)))
+    return out
+
+
 def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
     """The gates of a timed run, in the order they're driven: a lap's line and its two sectors, or a road's start, a split time
     every few kilometres, and its finish. A race track's other layout has one more on its own road, where that's furthest from the
@@ -2176,7 +2260,7 @@ def _drift_zones(level: Level, roads: list[OneRoad], pictures: beamng_pictures.P
                                   np.column_stack([route.xy, route.z])[whole], marks, level.path(f"{drift_zones.FOLDER}/{key}"))
         for file, doc in files.items():
             level.put(f"{drift_zones.FOLDER}/{key}/{file}", json.dumps(doc, indent=1))
-        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", pictures.run(np.array([g.at for g in gates]), gates[0].at, gates[-1].at)["preview.jpg"])
+        level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", pictures.run(route.xy[(route.s >= a) & (route.s <= b)], gates[0].at, gates[-1].at)["preview.jpg"])
     return painted, len(found)
 
 
@@ -2417,6 +2501,13 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
+        if shut := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
+            log.info("side roads that a house stands across: %d", len(shut))
+            drivable = [o | {"drivability": -1.0} if o["name"] in shut else o for o in drivable]
+        if alone := _cut_off(drivable):
+            log.info("roads that lead to no other: %d", len(alone))
+            drivable = [o | {"drivability": -1.0} if o["name"] in alone else o for o in drivable]
+
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)
         strip = roadside.strips([np.array(o["nodes"])[:, :2] for o in drivable if o["name"].startswith("road_") and _on_ground(o)], lines, inside)
@@ -2477,7 +2568,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
-    spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
+    spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key) + _starts_on_the_way(r, mapped)]
 
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
@@ -2485,7 +2576,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                   + _statics(level, "small", small, felt=False, px=SMALL_PX, posts=posts))
     if fallen or fences:
         level.objects(loose.GROUP, _loose(level, fallen, kinds, fences, lambda part: _lying(level, strung_in[0], part, strung_in[1], wire_fences.POSTS)))
-    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", ponds, felt=False, px=1, tile_m=2_000.0))
+    level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _drawn_water(level, ponds))
     level.objects("water", waters)
     level.objects("roads", _shared_out(level, [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted, grid.cell) + on_bridges)
     level.objects("street_lights", _street_lights(level, lamps))

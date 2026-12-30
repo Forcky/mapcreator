@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import struct
+import types
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -433,8 +434,10 @@ PICTURES = beamng_pictures.Pictures(None, [], given=Image.new("RGB", (64, 64))) 
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, wall=None, **more):
     with pytest.MonkeyPatch.context() as m:
+        if wall is not None:
+            m.setattr(beamng_level.OneRoad, "read", with_a_wall(beamng_level.OneRoad.read, *wall))
         if fence is not None:
             m.setattr(beamng_level.OneRoad, "drawn", with_a_fence(beamng_level.OneRoad.drawn, fence, out))
         region = made_up_region(ROUTE.waypoints)
@@ -460,6 +463,19 @@ def with_a_fence(drawn, line, folder):
         scene.textures[fences.TEXTURE] = str(folder / "fence.png")
         made = fences.build(fences.Plan([fences.Run(line, "L", np.zeros(len(line)))]), scene.frame, lambda x, y: np.full(np.shape(x), 100.0))
         return [(scene, [*meshes, *made.meshes]), *rest]
+
+    return its
+
+
+def with_a_wall(read, a, b):
+    """What `read` gives, with a house's wall from `a` to `b` among the scenery stage's own, 90 to 120 m over the sea."""
+    def its(work):
+        road = read(work)
+        pos = np.array([road.scene.frame.to_ac(*e, h) for h in (90.0, 120.0) for e in (a, b)], np.float32)
+        road.far.materials["wall_brick_red"] = Material("wall_brick_red", texture="asphalt")
+        road.far.meshes.append(Mesh("BUILDING_WALL_BRICK_RED_1", "wall_brick_red", pos, np.tile(np.float32([0, 0, 1]), (4, 1)), np.zeros((4, 2), np.float32),
+                                    np.array([[0, 1, 2], [1, 3, 2]])))
+        return road
 
     return its
 
@@ -660,6 +676,15 @@ def test_a_square_is_under_water_where_most_of_it_is():
     wet = np.zeros((5, 5), bool)
     wet[1:3, 1:4] = True  # posts
     assert np.argwhere(ground.mostly(wet)).tolist() == [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2]]
+
+
+def test_a_name_that_two_objects_have_doesnt_stop_a_level(tmp_path, caplog):
+    made = beamng_level.Level("l", tmp_path / "levels" / "l")
+    made.objects("water", [{"class": "WaterBlock", "name": "water_0_0"}, {"class": "River", "name": "water_0_1"}])
+    made.objects("far", [{"class": "TSStatic", "name": "water_0_0"}, {"class": "TSStatic", "name": "water_0_0"}])
+    items = [json.loads(line) for g in ("water", "far") for line in (made.root / f"main/MissionGroup/{g}/items.level.json").read_text().splitlines()]
+    assert [o["name"] for o in items] == ["water_0_0", "water_0_1", "water_0_0_no_2", "water_0_0_no_3"]
+    assert len({o["persistentId"] for o in items}) == 4 and "two objects are called water_0_0" in caplog.text
 
 
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
@@ -1358,6 +1383,51 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
     assert [p.line[0, 0] for p in parts] == pytest.approx([200, c, z, a], abs=0.1) and parts[-1].line[-1, 0] == 90
     assert parts[0].nodes[0] == 3 and parts[-1].nodes[-1] == 2 and all(p.nodes[-1] == q.nodes[0] < 0 for p, q in itertools.pairwise(parts))
     assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
+
+
+def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
+    """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
+    def road(name: str, x: float, z: float, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[x, -50.0, z, 6.0], [x, 0.0, z, 6.0], [x, 50.0, z, 6.0]]}
+    wall = np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float)  # from x -10 to 10
+    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_3_0", 12, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
+             road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
+    assert beamng_level._walled(roads, wall) == {"road_1_0", "road_2_0"}  # not beside it, nor over it or under it
+    assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+
+
+def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
+    """At Parkland Crescent four cars stood still for as long as they were watched, on 17 m of street with no way out."""
+    def road(name: str, line: list, z: float = 0.0, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[*xy, z, 6.0] for xy in line]}
+    roads = [road("road_1_0", [(0, 0), (300, 0)]), road("road_2_0", [(100, 40), (100, 2.5)]),  # ends in the other's lane
+             road("road_3_0", [(200, 40), (200, 60)]), road("road_4_0", [(200, 60), (230, 60)]),  # 50 m of two
+             road("road_5_0", [(50, -40), (50, 0), (50, 40)], 5.0), road("road_6_0", [(500, 0), (700.5, 0)]),  # a bridge over it, and a long one
+             road("route_0", [(0, 500), (120, 500)]), road("road_7_0", [(60, 540), (60, 500)]), road("road_8_0", [(0, 900), (20, 900)], 0, -1.0)]
+    assert beamng_level._cut_off(roads) == {"road_3_0", "road_4_0", "road_5_0"}
+    assert not beamng_level._cut_off([]) and not beamng_level._cut_off(roads[-1:])
+
+
+def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
+    on, off = ([o["drivability"] for o in check.objects(out / "levels" / "the_block") if o["class"] == "DecalRoad" and o["name"].startswith("road_")
+                and "corner" not in o["name"]] for out in (level[0], winter[0]))
+    assert min(on) > 0 and set(off) == {-1.0} and len(on) == len(off)
+
+
+def test_a_ramp_rises_only_when_it_is_clear_of_the_road_it_forks_from():
+    """Two cars of four ran into the side of a deck at the fork of two motorway ramps in Brisbane: it stood in the lower one's lane."""
+    line = np.column_stack([np.arange(301.0), np.zeros(301)])
+    flat = lambda xy: np.zeros(len(xy))  # noqa: E731
+    beside = a_way([(0, 0), (100, -20)], (1, 5))  # 5.1 m from the bridge's middle at 26 m
+    ways = [a_way([(0, 0), (300, 0)], (1, 2), bridge=True), beside, a_way([(200, -30), (200, 30)], (6, 7))]
+    b = side_bridges.Bridge(line, np.full(301, 0.05), 8.0, np.full(301, 0.05), [0], [], shapely.Point(), np.zeros(301))
+    clear = (b.width + beside.width) / 2 + 1.0  # as far as the middles are apart, and as far as that is along it
+    up, = side_bridges.over_roads([b], ways, [1, 0, 0], flat, set())
+    (a, z), = up.level
+    assert a == 0 and z == pytest.approx(clear * np.hypot(100, 20) / 20, abs=1.5) and up.top[int(z) - 2] == pytest.approx(0.05, abs=0.05)
+    assert up.top[200] > 5 and np.abs(np.diff(up.top)).max() <= side_bridges.STEEPEST + 1e-6
+    over_water = dataclasses.replace(b, floor=np.full(301, 1.0), top=np.full(301, 1.05), gap=np.full(301, 1.05))
+    assert not side_bridges.over_roads([over_water], ways, [1, 0, 0], flat, set())[0].level
 
 
 def test_no_column_stands_on_a_lower_bridge(monkeypatch):
@@ -2099,6 +2169,25 @@ def mission_words(told):
     return all(told[k] == f"missions.chase.general.{k[:-4]}" for k in told if k.endswith("Text") and k != "startText")
 
 
+def test_a_long_road_has_more_places_to_start_before_the_roads_that_join_it(tmp_path):
+    m = np.arange(12_001.0)
+    route = beamng_level.Route({"s": m, "xy": np.column_stack([m, 0 * m]), "z": 0 * m, "bridge": m < 0, "tunnel": m < 0},
+                               {"half_left": 0 * m + 3, "half_right": 0 * m + 3}, LocalFrame(0, 0, 0))
+    guide = tmp_path / mesh_stage.STAGE / "road_guide.json"
+    guide.parent.mkdir()
+    guide.write_text(json.dumps({"roads": [[0, "Long Road", "C1"], [9000, "Other End Road", ""]], "limits": []}), encoding="utf-8")
+    long = types.SimpleNamespace(route=route, title="Long Road", key="", pits=False, work=types.SimpleNamespace(root=tmp_path))
+    joins = [("Mill Lane", "residential", 3000, 0), ("Main Road", "secondary", 4000, 0), ("Main Road", "secondary", 6000, 0),
+             ("Creek Road", "tertiary", 6500, 0), ("Other End Road", "primary", 9000, 0), ("Hill Road", "tertiary", 9100, 30), ("", "primary", 9200, 0)]
+    mapped = beamng_level.Mapped([{"id": k, "tags": {"name": name, "highway": kind}} for k, (name, kind, *_) in enumerate(joins)],
+                                 [a_way([(x, y + 50), (x, y)], (100 + k, k)) for k, (*_, x, y) in enumerate(joins)], set(range(len(joins))))
+    more = beamng_level._starts_on_the_way(long, mapped)
+    assert [(n, words, at[0]) for n, words, at, _ in more] == [("spawns_at_1", "Long Road: at Main Road", 3960), ("spawns_at_2", "Long Road: at Creek Road", 6460)]
+    assert all(at[1] > 1 and d[0] == 1 for *_, at, d in more)  # in its lane, facing the way the road goes
+    long.pits = True
+    assert not beamng_level._starts_on_the_way(long, mapped)
+
+
 def test_a_narrow_road_s_cars_start_clear_of_its_edges():
     """The ordinary track's grid has cars 2.3 m from the middle, which is over the edge line where half the road is 3.2 m."""
     route = straight(300.0)
@@ -2318,6 +2407,25 @@ def test_a_lake_is_whole_past_where_the_track_s_water_ends():
     assert np.isnan(ground.whole_lakes(GRID, data, seen, np.zeros_like(lake))[60, 95])  # a river isn't level
 
 
+def test_a_fords_water_is_dark_enough_for_the_shade(tmp_path):
+    """The game gives what's see-through no shadow: in a wood a ford was as white as snow."""
+    level = beamng_level.Level("wood", tmp_path / "levels" / "wood")
+    (water_s,) = gates.water_materials().values()
+    beamng_level._mesh_material(level, Scene(None, [], {water_s.name: water_s}), water_s)
+    drawn = opened((level.root / "art/textures/ford_water.color.dds").read_bytes()).convert("RGB")
+    sent = [((np.asarray(im.convert("RGB"), float) / 255) ** 2.2).mean() for im in (drawn, textures.ford_water())]
+    assert 0.2 < sent[0] / sent[1] < 0.3
+
+
+def test_flat_land_as_low_as_the_water_isnt_its_bed_where_the_track_has_its_own_ground():
+    """At Inskip Point a wood no higher than the sea beside it was drawn as the sea's bed."""
+    x, y = GRID.points()
+    data, seen = np.full_like(x, 5.0, dtype=np.float32), np.where(x < 40, 5.1, np.nan)
+    before = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen)))
+    now = np.isfinite(ground.whole_lakes(GRID, data, seen, np.isfinite(seen), own=x < 90))
+    assert before[60, 75] and now[60, 45] and not now[60, 75]  # an arm of a lake that the track's water misses is a few metres wide
+
+
 def test_the_far_ground_s_lakes_are_water_too():
     """Lake Burbury was water as far as the ordinary track's goes, and from there to its far shore a paddock."""
     grid = ground.Grid(0.0, 0.0, 10.0, 160)
@@ -2428,7 +2536,7 @@ def test_the_track_s_own_ground_rises_with_a_side_road_out_of_the_water(tmp_path
 
 
 @pytest.mark.parametrize("road, past, stands", [(3.0, -1.0, 0.4), (3.0, 0.5, 0.65), (0.5, -1.0, None)])
-def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
+def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands, tmp_path):
     """`past`: how high the far country has it. The game's own has to lie over that, or it ends where the track's does."""
     grid = ground.Grid(0.0, 0.0, 1.0, 301)
     scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 150, 0.4), sheet("1GRASS_T0", 150, 300, 5.0), sheet("1ROAD_0", 200, 210, road)])
@@ -2440,6 +2548,8 @@ def test_the_sea_has_no_end_unless_the_road_is_under_it(road, past, stands):
     made, meshes = beamng_level._waters(scene, beamng_level.Land(grid, {}, z, [], None, z, {}, None, None, ponds, sea, mine))
     assert meshes == {"WATER_0"} and not water.problems(made)
     assert [o["class"] for o in made] == ["WaterPlane" if stands else "WaterBlock"]
+    drawn = beamng_level._drawn_water(beamng_level.Level("x", tmp_path), [beamng_level._part(sheet("WATER_1", 10, 20, 9.0), "m")])
+    assert len(drawn) == 1 and not {o["name"] for o in drawn} & {o["name"] for o in made}  # `water_0_0`, both of them
     if stands:  # a river's mouth that's as high as the sea is under the same plane, and not in a water of its own as well
         lakes = (np.isfinite(ponds) & (np.arange(301) < 40)).astype(np.int32)
         surface = np.where(lakes > 0, sea, ponds)
@@ -2749,7 +2859,8 @@ def winter(built, tmp_path_factory):  # noqa: F811
     out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
     line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
     fence = np.array([(E0 + 60, N0 - 60), (E0 + 60, N0)], float)
-    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence,
+                        wall=((E0 + 200, N0 - 120), (E0 + 220, N0 - 120)))
 
 
 def test_a_paddock_s_fence_is_in_pieces_that_go_down(level, winter):
