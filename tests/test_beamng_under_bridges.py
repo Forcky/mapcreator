@@ -105,6 +105,9 @@ def test_the_traffic_keeps_off_streets_that_lead_only_to_a_closed_one():
     assert ahead(before, [shut, lane, stub, street("route", (84, -50, 0), (84, 50, 0))]) == {"road_2_0"}  # there's a way off it here
     assert ahead(before, [shut, lane, stub, street("route", (84, -50, 6), (84, 50, 6))]) == {"road_1_0", "road_2_0"}  # that one's on a bridge
     assert ahead(before, [shut, lane, stub, street("road_4_0", (84, 60, 0), (84, 0, 0))]) == {"road_1_0", "road_2_0", "road_4_0"}  # this comes in too
+    under = street("road_9_0", (100, 0, -4), (130, 0, -4), one=False, open_=-1.0)
+    assert ahead(before, [under, lane, stub]) == {"road_1_0", "road_2_0"}  # it's closed as it's 4 m lower where they meet: they end in the air
+    assert not ahead(before, [street("road_9_0", (100, -20, -4), (100, 20, -4), open_=-1.0), lane, stub])  # that one goes under the end of it
     assert not ahead(before - {"road_9_0"}, [shut, lane, stub])  # it never had any traffic: the street's own end
     long = street("road_2_0", (50, 0, 0), (100, 0, 0), one=False)
     assert not ahead(before, [shut, long]) and not ahead(before, [lane, stub])  # a long street's cars turn round

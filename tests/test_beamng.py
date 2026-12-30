@@ -1847,7 +1847,7 @@ def test_an_opening_is_as_high_at_its_rim_as_the_ground_that_is_drawn_there():
     scene = Scene(None, [sheet("1ROAD_000", -30, -24, (-20, 0), (20, 0)), sheet("KERB_0", -24, -21, (-20, 0.15), (20, 0.15)), own], {})
     land = SimpleNamespace(grid=grid, z=flat, top=flat, over={own.name: np.ones(4, bool)}, ends=np.unique(ground.corners(beamng_level.from_ac(own.positions)[:2])))
     road = {"name": "road_1_0", "material": "l_side_road", "drivability": 1.0, "nodes": [[x, 0, 0, 6] for x in (-27, 0, 20)]}
-    opened, _ = beamng_level._openings(scene, [road], land)
+    opened, *_ = beamng_level._openings(scene, [road], land)
     x, y, z = np.concatenate(beamng_level._corners(opened.meshes)).T
     on = (x > -20.5) & (y > 1.2)  # up its slope, from the terrain at y = 1 to 0.2 m at y = 5
     assert on.any() and (z - 0.2 * (y - 1) / 4)[on].max() < 0.04

@@ -173,6 +173,7 @@ TREES_OFF_M = 1.5  # past a side road's edge, before the middle of the first tru
 BESIDE_LAID_M = 5.0  # the track's own ground goes this far from anything laid where a side road runs
 TOUCHES_M = 0.1  # and a point of it this near something laid is part of that
 EASED = 0.08  # how steeply it comes down to the terrain, past what the land itself does
+UNDER_ROAD_M = 0.08  # the terrain under a piece of side road that's a shape of its own is this much lower
 TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that it crosses
 RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 MEETS_M = 10.0  # a junction on the map is at most this far along a side road from where that comes up to the route
@@ -979,6 +980,41 @@ def _feels(layer: str) -> str:
     return FEELS.get(layer) or _ground_model(*_source(layer), "GRASS")
 
 
+def _dug_out(level: Level, land: Land, meshes: Iterable[Mesh], where: shapely.Geometry | None = None) -> int:
+    """The terrain out of the way of the `meshes` of side road that lie on it or in it, `where` they do: how many of its posts had
+    to go down. Not one that's as much higher as a bridge would be."""
+    grid = land.grid
+    over = ground.rasterise(grid, _corners(meshes))[0] - UNDER_ROAD_M
+    with np.errstate(invalid="ignore"):
+        row, column = np.nonzero((land.z > over) & (land.z < over + beds.DECK_M))
+    if where is not None:
+        inside = shapely.contains_xy(where, grid.x0 + column * grid.cell, grid.y0 + row * grid.cell)
+        row, column = row[inside], column[inside]
+    if len(row):
+        made = (level.root / TERRAIN).read_bytes()
+        stored, layers, called = formats.read_ter(turn_over.turned(TERRAIN, made) if level.mirrored else made)
+        step, low = land.block["maxHeight"] / formats.HEIGHT_STEPS, land.block["position"][2]
+        stored = stored.copy()
+        stored[row, column] = np.clip((over[row, column] - low) // step, 0, None).astype(stored.dtype)
+        _put_terrain(level, stored, layers, called)
+        land.z[row, column] = stored[row, column] * step + low
+        land.top[row, column] = np.minimum(land.top[row, column], land.z[row, column])
+    return len(row)
+
+
+def _over_openings(roads: list[dict], opened: Scene, where: shapely.Geometry) -> list[dict]:
+    """The side `roads` as high as the `opened` strips of them."""
+    top, out = validate._Cover(_corners(opened.meshes)[:, :, [0, 2, 1]]).top, []
+    for o in roads:
+        if o["name"].startswith("road_") and _on_ground(o) and where.intersects(shapely.LineString((nodes := np.array(o["nodes"], float))[:, :2])):
+            on = top(nodes[:, :2])
+            on[~shapely.contains_xy(where, *nodes[:, :2].T)] = np.nan
+            nodes[:, 2] = np.where(np.isfinite(on), on, nodes[:, 2])
+            o = o | {"position": formats.rounded(nodes[0, :3]), "nodes": [formats.rounded(n) for n in nodes]}
+        out.append(o)
+    return out
+
+
 def _under_side_roads(level: Level, land: Land, roads: list[dict], look: grass.Look) -> np.ndarray:
     """Sealed or gravel ground under each side road, so that a car feels one there and no grass comes up through it: in the
     terrain's squares with their middle in it, where they aren't paved already. Any other square that it touches is `MOWN`, where
@@ -1500,27 +1536,33 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
     def sealed_near(shape) -> shapely.Geometry:
         return shapely.buffer(shapely.union_all(plan[near.query(shape, predicate="intersects")]), 0.02)
     shapes: dict[str, list] = {SIDE_BRIDGE: [], SIDE_GRAVEL: []}
+    strips = []  # of the roads themselves, from a little before
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0 and _on_ground(o):
             line, width = np.array(o["nodes"])[:, :2], o["nodes"][0][3]
             for a, b in openings.runs(line, lambda xy: np.isfinite(closed.top(xy)), lambda xy: np.isfinite(road.top(xy)), width):
                 along = shapely.buffer(shapely.ops.substring(shapely.LineString(line), a, b), width + 5 * openings.ROUND_M)
                 shapes[SIDE_GRAVEL if o["material"].endswith("gravel") else SIDE_BRIDGE].append(openings.outline(line, a, b, width, sealed_near(along)))
+                strips.append(shapely.buffer(shapely.ops.substring(shapely.LineString(line), max(a - width, 0), b), width / 2 - 0.1, cap_style="square"))
     pieces: dict[str, list[decks.Piece]] = {}
-    cut, paved = [], shapely.Polygon()
+    cut, paved, of_way = [], shapely.Polygon(), shapely.STRtree(strips)
     for kind, some in shapes.items():  # those that overlap are one, and gravel ends where there's asphalt
         whole = shapely.difference(shapely.union_all([shapely.buffer(p, 0.01) for p in some if p is not None]), paved)
         paved = shapely.buffer(whole, 0.01)
         pieces[kind] = []
         for shape in shapely.get_parts(whole):
-            if shape.area > 1 and (made := openings.opening(shape, sealed_near(shapely.buffer(shape, 2)), lambda xy: np.fmax(top.top(xy), floor(xy)), floor)):
+            if shape.area > 1 and (made := openings.opening(shape, sealed_near(shapely.buffer(shape, 2)), lambda xy: np.fmax(top.top(xy), floor(xy)), floor,
+                                                                shapely.union_all([strips[k] for k in of_way.query(shape, predicate="intersects")]))):
                 ups = np.tile([0.0, 0.0, 1.0], (len(made.pos), 1))
                 pieces[kind].append(decks.Piece(made.pos, ups, made.pos[:, :2] / 4, made.tri))
                 cut.append(made.cut)
+    if not cut:
+        return Scene(scene.frame, [], {}), None
+    away = shapely.union_all(cut)
     look = {SIDE_BRIDGE: "asphalt", SIDE_GRAVEL: "gravel_road"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
     return (Scene(scene.frame, [m for kind, some in pieces.items() for m in decks.meshes(f"1ROAD_OPEN_{kind.upper()}", kind, some, here)],
-                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
+                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), away)
 
 
 class Walls:
@@ -1804,7 +1846,8 @@ def _ahead_of(before: set[str], roads: list[dict]) -> set[str]:
             if j == k or j not in opened | closed or lines[j].distance(point) > half[j]:
                 continue
             s, length = lines[j].project(point), lines[j].length
-            if abs(lines[j].interpolate(s).z - point.z) > JOINED_M:
+            if abs(lines[j].interpolate(s).z - point.z) > JOINED_M:  # it's over or under it, or closed for the step between them
+                shut |= j in closed and min(point.distance(shapely.Point(lines[j].coords[e])) for e in (0, -1)) < 0.2
                 continue
             near = min(1.0, length / 4)
             ways = [1] * (s < length - near) + [-1] * (s > near and not roads[j].get("oneWay"))
@@ -3151,10 +3194,16 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
         shapely.prepare(on_decks := _through_decks([*scene.meshes, *far.meshes], mapped.decks))
         painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
+        dug = 0
         opened, away = _openings(scene, drivable, land)
         if away is not None:
             shapely.prepare(away)
             log.info("openings for side roads: %d", len(shapely.get_parts(away)))
+            dug = _dug_out(level, land, opened.meshes, away)
+            drivable = _over_openings(drivable, opened, away)
+        dug += _dug_out(level, land, [m for m in bridges.meshes if m.name.startswith(f"SIDE_BRIDGE_{SIDE_BRIDGE.upper()}")])
+        if dug:
+            log.info("ground that stood in side roads' openings and bridges: %d places lowered", dug)
 
         def left(part: formats.Part, m: Mesh) -> formats.Part | None:
             """What's left of something where a side road has an opening through it."""

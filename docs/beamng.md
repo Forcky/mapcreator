@@ -437,7 +437,8 @@ how the game's own levels do it.
 - **Streets that lead only to a closed one.** The game's cars don't look ahead: they drove down Coronation Drive to a piece that's shut
   and stood there in a heap, eight out of eight. So a one-way street with no other way on is off the traffic's map too, and so is a
   piece of a two-way one under 40 m, with no room to turn round in, back to the last junction with another way (`_ahead_of`): 2.3 km
-  in Brisbane, 1.3 in London.
+  in Brisbane, 1.3 in London. That's also so where the two meet only in plan: a ramp in Sydney ended
+  3.7 m up in the air, over the closed piece it goes on in.
 - **Streets with a step in them.** A bank or a wall that the height data has in a street's way is a step in it, and so was the end of
   a freeway in Brisbane that was drawn on the ground under its own deck: three cars drove on under the deck there and were wrecked on the
   river's bank. The game's cars drive on over the edge. So a side road is left out of the traffic's map where it rises over 36 % and more
@@ -589,6 +590,10 @@ how the game's own levels do it.
   edge: a footpath doesn't show a `DecalRoad`, and its corners looked like dark wedges in the asphalt (McRobies Road, Tasmania) †.
   A hem 12 cm wide goes on from its rim just under what's round it. Without one there was a slit a few centimetres wide at the
   road's edge, up to 0.3 m deep, at about one opening in two.
+  - Where there's a bank at its side, it doesn't lean up that: it follows the bank's heights only close by its rim (`SOFT`). On a ramp
+    to a freeway in Sydney it did lean, with a crease up to 0.3 m high under the left wheels, and that knocked each of eight cars †.
+  - The terrain goes down 8 cm under an opening and under the decks that side roads' bridges have (`_dug_out`). It stood up to 0.8 m
+    through the start of one in Sydney.
 - **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is
   `Visible Mesh Final` †. The track's own ground has that, in shapes of its own, as it lies between the terrain and the few metres of
   asphalt that the track gives a side road. The rest has `None`, or side roads would be drawn over the route's own paint.
