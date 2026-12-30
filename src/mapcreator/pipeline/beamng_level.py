@@ -1672,12 +1672,20 @@ def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: 
     if not mine:
         return floor
 
+    def deck(b: side_bridges.Bridge, xy: np.ndarray, off_m: float) -> np.ndarray:
+        """How high it is, NaN beside it and past its ends."""
+        whole = shapely.LineString(b.line)
+        along = shapely.line_locate_point(whole, shapely.points(xy[:, :2]))
+        return np.where((along > 0) & (along < whole.length), b.height(xy, off_m), np.nan)
+
     def at(xy: np.ndarray) -> np.ndarray:
-        z = floor(xy)
+        z, to = floor(xy), shapely.line_locate_point(line, shapely.points(xy[:, :2]))
+        own, middle = np.interp(to, s, nodes[:, 2]), shapely.get_coordinates(shapely.line_interpolate_point(line, to))
+        # A ramp ends on the route's own bridge, high over the ground: it's as high as itself there.
+        z = np.where((own - floor(middle) > beds.DECK_M) & np.all([np.isnan(deck(b, middle, 1.0)) for b in mine], axis=0), own, z)
         for b in mine:
-            deck = shapely.LineString(b.line)
-            up, along = b.height(xy, b.width / 2 + side_bridges.BESIDE_M), shapely.line_locate_point(deck, shapely.points(xy[:, :2]))
-            z = np.where(np.isfinite(up) & (along > 0) & (along < deck.length), up, z)  # not past its ends, where it's the ground
+            up = deck(b, xy, b.width / 2 + side_bridges.BESIDE_M)
+            z = np.where(np.isfinite(up), up, z)
         return z
     return at
 

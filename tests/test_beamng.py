@@ -1513,7 +1513,10 @@ def test_a_road_that_goes_on_to_a_bridge_before_its_own_end_is_on_the_bridge():
         to = 0.1 - over
         assert beamng_level._stepped([road], [down]) == {"road_1_0"} and not beamng_level._stepped([road], [down], [short])
         to = -over - 2.0
-        assert beamng_level._stepped([road], [down], [short]) == {"road_1_0"}
+        shelf = lambda xy: np.where(xy[:, 0] > to, 45.0, 46.0)  # noqa: E731
+        assert beamng_level._stepped([road], [shelf], [short]) == {"road_1_0"}
+        # A ramp in Brisbane ends on the route's own bridge, 16 m over the ground.
+        assert not beamng_level._stepped([road], [lambda xy: np.full(len(xy), 30.0)], [dataclasses.replace(short, line=short.line - (20, 0))])
     # A street under it has the ground, not the deck.
     under = np.array([(-20.0, -40, 48, 6), (-20, 0, 48, 6), (-20, 40, 48, 6)])
     assert beamng_level._with_decks(under, [deck], bank) is bank
