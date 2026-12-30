@@ -411,6 +411,9 @@ how the game's own levels do it.
   well (8). What that cuts off from the other roads goes with it, as does a
   piece that the map's edge cuts off, if it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m
   of Brisbane's Parkland Crescent. It's 49 roads there.
+- **Short pieces of street.** A piece of a side road under 5 m is left out, but not where it joins two others or the route: a big city's
+  streets are mapped in pieces as short as that. Without them a road through London had about 1,000 gaps in the streets round it, and
+  383 roads there led the traffic nowhere. It's 155 with them, most of them yards and courts.
 - **Streets between houses** (`core/beamng/narrows.py`). Most streets have no width on the map and get the usual one of their kind. In an
   old village that's often more than there is between the houses: in one in Cornwall the asphalt of 38 of 357 side roads ran into a
   wall, 818 m in all. In a suburb of Hobart it's none, and in the middle of Melbourne 46 of 4,730. So a street without a width of its

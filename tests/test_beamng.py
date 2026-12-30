@@ -1401,6 +1401,19 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
 
 
+def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
+    """Without them a road in London had a thousand gaps round it, and the traffic no way on."""
+    way = a_way([(0, 0), (4, 0)], (1, 2))
+    line, begun = shapely.LineString(way.line), shapely.LineString([(1, 0), (4, 0)])
+
+    def joins(piece, meets, *others):
+        return beamng_level._joins_two(piece, meets, way, collections.Counter([*way.nodes, *others]))
+
+    assert joins(line, (False, False), 1, 2)
+    assert not joins(line, (False, False), 1) and not joins(line, (False, False))  # it ends in nothing
+    assert joins(begun, (True, False), 2) and not joins(begun, (False, False), 1, 2) and not joins(begun, (True, False), 1)  # on from the route
+
+
 def test_a_side_street_gives_way_to_the_houses():
     """In an old village the usual width of a street is often more than there is between its houses."""
     def wall(*line, z=(0, 6)):

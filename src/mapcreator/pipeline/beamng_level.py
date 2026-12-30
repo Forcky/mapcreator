@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import time
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -115,6 +116,7 @@ BOTH_SIDES = ("fence", "power_cable", "farm")
 SIDE_ROADS = {"motorway": 1.0, "trunk": 1.0, "primary": 1.0, "secondary": 1.0, "tertiary": 0.9, "unclassified": 0.8,
               "residential": 0.8, "living_street": 0.5}
 NODE_EVERY_M = 12.0
+SHORT_M, LEAST_PIECE_M = 5.0, 0.3  # a piece of a side road shorter than this is drawn only where it joins two others, and one than this never
 LINES_SEEN_M = [200, 50]  # how far off a side road's lines begin to fade, and over how many metres more, as in the game's own levels
 LINE_CLEAR = 215  # how much of a painted line there is, of 255: the asphalt shows through a little
 LINES_OFF_M = 3.0  # how far from the edge of a route its lines end, where its mouth's own ground is
@@ -1296,6 +1298,13 @@ def _cut_where_met(line: shapely.LineString, met: np.ndarray, beside, clear) -> 
     return out
 
 
+def _joins_two(piece: shapely.LineString, meets: Sequence[bool], whole: side_bridges.Way, shared: Counter) -> bool:
+    """Whether a piece of a side road has the route (`meets`) or another road at each end. `shared`: how many roads each of the map's
+    nodes is on. A city's streets are mapped in pieces of a few metres: without those, a road there had gaps, and the traffic no way on."""
+    ends = [shapely.Point(p) for p, n in ((whole.line[0], whole.nodes[0]), (whole.line[-1], whole.nodes[-1])) if shared[n] > 1]
+    return all(here or any(end.distance(shapely.Point(at)) < 0.01 for end in ends) for here, at in zip(meets, (piece.coords[0], piece.coords[-1])))
+
+
 def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
     """A road's picture ends square, so where two side roads go on from each other at a bend there's a wedge of grass between
     them. Returns a short piece round the outside of each such bend, which the game's traffic knows nothing of."""
@@ -1661,6 +1670,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     shapely.prepare(beside)
     features, named, known = [], [], set()
     drawn, ways, of_route = mapped.drawn, mapped.ways, mapped.of_route
+    shared = Counter(itertools.chain.from_iterable(set(whole.nodes) for whole in ways))
     bridges, road_z = mapped.bridges(grid, land.top, roads, ground.under_water(land.top, land.water, land.sea)), _route_z(roads)
     own = [b for b in bridges if not mapped.is_theirs(b)]
     carried = {i: b for b in bridges for i in (*b.ways, *b.onto)}
@@ -1685,7 +1695,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                     beside.intersects(part)) else [(part, False, False)]
         on_bridge = w in carried and w in carried[w].ways
         for i, (piece, *meets) in enumerate(pieces):
-            if piece.length < 5 and not on_bridge:
+            if piece.length < SHORT_M and not on_bridge and (piece.length < LEAST_PIECE_M or not _joins_two(piece, meets, whole, shared)):
                 continue
             if called := tags.get("name") or road_guide.named(tags)[1]:
                 named.append((called, which, piece, width))
