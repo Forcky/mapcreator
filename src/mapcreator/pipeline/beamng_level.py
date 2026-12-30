@@ -1830,6 +1830,7 @@ class Mapped:
     shut: set[int] = field(default_factory=set)  # the ways on ramps that no car gets along, by their place among the `ways`
     through: shapely.Geometry = field(default_factory=shapely.Polygon)  # where a ramp goes through the barrier of a route's own bridge
     cuts: int = 0  # in how many places a bridge has been cut
+    whole: set[int] = field(default_factory=set)  # the map's own ids of those on bridges that aren't
 
     @classmethod
     def read(cls, roads: list[OneRoad], settings: Settings, region, grid: ground.Grid) -> Mapped:
@@ -1938,7 +1939,7 @@ class Mapped:
     def _cut(self, bridges: list[side_bridges.Bridge]) -> bool:
         """Makes a road on the ground of each stretch of the `bridges` that's level with a road it crosses. As a deck it was flat across
         while the ground wasn't, and cars stopped at a step of up to 0.9 m at its side. Returns whether there was any."""
-        on = {i: b for b in bridges if b.level and not self.is_theirs(b) for i in b.ways}
+        on = {i: b for b in bridges if b.level and not self.is_theirs(b) and self.whole.isdisjoint(self.drawn[i]["id"] for i in b.ways) for i in b.ways}
         drawn, ways = [], []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
             parts = side_bridges.on_the_ground(on[i], whole, self._new_node) if i in on else [whole]
@@ -1948,6 +1949,10 @@ class Mapped:
                 ways.append(part)
         self.drawn, self.ways = drawn, ways
         return bool(on)
+
+    def _without_room(self) -> set[int]:
+        """The map's own ids of the ways on bridges with no room over a route or under it."""
+        return {self.drawn[i]["id"] for i in self.no_room}
 
     def _new_node(self) -> int:
         self.cuts += 1
@@ -1966,11 +1971,17 @@ class Mapped:
     def beds(self, grid: ground.Grid, z: np.ndarray, roads: list[OneRoad], over: np.ndarray | None = None) -> beds.Beds:
         """The side roads that lie on the ground, of the heights `z`, for it to be levelled across under them. So does a bridge
         whose own top is in the heights, from here on. Not beside the routes, whose own ground is as the track has it."""
-        found = self.bridges(grid, z, roads, over)
-        for _ in range(3):  # one that's shorter for it can have less room over the next road
+        found, rounds = self.bridges(grid, z, roads, over), 0
+        while rounds < 3:  # one that's shorter for it can have less room over the next road
+            uncut, shut = (self.drawn, self.ways), self._without_room()
             if not self._cut(found):
                 break
             found = self.bridges(grid, z, roads, over)
+            if lost := self._without_room() - shut - self.whole:  # it climbed over the route from there, and can't from further on
+                (self.drawn, self.ways), self.whole = uncut, self.whole | lost
+                found = self.bridges(grid, z, roads, over)
+            else:
+                rounds += 1
         up = {i for b in found for i in b.ways}
         down = {i for i, w in enumerate(self.ways) if w.bridge} - up
         # One that there's no room for is still a bridge to those it meets, or a viaduct came down to the ground where its ramp does.

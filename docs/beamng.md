@@ -488,7 +488,8 @@ how the game's own levels do it.
   - Where there's no length for a ramp, or a lift would leave less than 2.5 m over the next road, the bridge is level with the road it
     crosses, with no barrier there: cars go over it, where they wedged under a deck 1.7 m up (Turbot Street) †. So is it with a road that
     shares a node with it. There it's a road on the ground like any other, which is made level across under both (`on_the_ground`): as a
-    deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. A road whose
+    deck, flat across where the ground wasn't, it had a step of up to 0.9 m at its side, where nine cars of twelve stopped †. Not where a
+    deck needs that stretch to climb over the route: 500 m of Sydney's elevated freeway had no deck at all, and a building across it. A road whose
     bridge isn't found lies on the ground whatever its `layer`, so another's bridge goes over it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
   - Where a road leaves it at a flat angle at its end, as motorway ramps fork, it stays on the ground until its lanes are clear of that
     road's (`_beside`). A deck that rose from the fork on had its side in the other road's lane, and two cars of four ran into it †.
