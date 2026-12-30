@@ -1403,16 +1403,70 @@ def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
     def road(name: str, x: float, z: float, drivability: float = 1.0, width: float = 6.0, lanes=(1, 1)) -> dict:
         return {"name": name, "drivability": drivability, "nodes": [[x, y, z, width] for y in (-50.0, 0.0, 50.0)], "lanesLeft": lanes[0], "lanesRight": lanes[1]}
-    wall = np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float)  # from x -10 to 10
+    wall = beamng_level.Walls(np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float))  # from x -10 to 10
     roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_7_0", 12, 0), road("road_3_0", 12.7, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
              road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
     assert beamng_level._walled(roads, wall) == {"road_1_0": None, "road_2_0": None, "road_7_0": None}  # not beside it, nor over it or under it
-    assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+    assert not beamng_level._walled(roads, beamng_level.Walls(np.zeros((0, 3, 3))))
     # A wide street with a house's corner in it keeps as many lanes as cars have room in. One car wide, it's driven past the house.
     wide = [road("road_1_0", 13.7, 0, 1, 9.6, (3, 0)), road("road_2_0", 15, 0, 1, 13.6, (4, 0)), road("road_3_0", 12, 0, 1, 9.6, (3, 0)),
             road("road_4_0", 10.5, 0, 1, 9.6, (3, 0)), road("road_5_0", 14.5, 0, 1, 12, (2, 2)), road("road_6_0", 11.2, 0, 1, 4, (1, 0)),
             road("road_7_0", 14.3, 0, 1, 9.6, (1, 1))]
     assert beamng_level._walled(wide, wall) == {"road_1_0": (2, 0), "road_2_0": (2, 0), "road_3_0": (1, 0), "road_4_0": None, "road_5_0": (1, 1)}
+
+
+def test_a_short_piece_of_street_is_drawn_where_it_joins_two_others():
+    """Without them a road in London had a thousand gaps round it, and the traffic no way on."""
+    way = a_way([(0, 0), (4, 0)], (1, 2))
+    line, begun = shapely.LineString(way.line), shapely.LineString([(1, 0), (4, 0)])
+
+    def joins(piece, meets, *others):
+        return beamng_level._joins_two(piece, meets, way, collections.Counter([*way.nodes, *others]))
+
+    assert joins(line, (False, False), 1, 2)
+    assert not joins(line, (False, False), 1) and not joins(line, (False, False))  # it ends in nothing
+    assert joins(begun, (True, False), 2) and not joins(begun, (False, False), 1, 2) and not joins(begun, (True, False), 1)  # on from the route
+
+
+def test_a_side_street_gives_way_to_the_houses():
+    """In an old village the usual width of a street is often more than there is between its houses."""
+    def wall(*line, z=(0, 6)):
+        return [[[*p, z[0]], [*q, z[0]], [*q, z[1]]] for p, q in itertools.pairwise(line)]
+
+    def road(name, y=0.0, **more):
+        return {"name": name, "material": "x_side_road", "drivability": 1.0, "lanesLeft": 1, "lanesRight": 1, "position": [0, y, 0],
+                "nodes": [[x, y, 0.0, 5.5] for x in np.linspace(0, 120, 12)]} | more  # its points aren't a whole number of metres apart
+
+    walls = beamng_level.Walls(np.array([
+        *wall((40, 2.2), (50, 2.2), (50, 9)),  # one side
+        *wall((40, 101.9), (50, 101.9)), *wall((50, 97.6), (40, 97.6)),  # both sides, 4.3 m apart
+        *wall((40, 198), (50, 198), (50, 202), (40, 202), (40, 198)),  # across it
+        *wall((40, 301), (50, 301), z=(5, 9)),  # over it
+        *wall((0, 401.6), (6, 401.6))], float))  # at its end
+    roads = [road(f"road_{k}_0", y) for k, y in enumerate((0.0, 100.0, 200.0, 300.0, 400.0))]
+    aside, narrow, through, under, end = (np.array(o["nodes"]) for o in beamng_level._between_houses(roads, walls, set()))
+    for made, y in ((aside, 0), (narrow, 100), (through, 200), (end, 400)):
+        assert made[0, :2].tolist() == [0, y] and made[-1].tolist() == [120, y, 0, 5.5] and np.diff(made[:, 0]).min() > 0.5
+        assert np.abs(made[:, 1] - y).max() <= 1 and made[:, 3].min() >= 2.6
+        assert (np.abs(np.diff(made[:, 3])) <= np.diff(made[:, 0]) / 3 + 0.02).all() and (np.abs(np.diff(made[:, 1])) <= np.diff(made[:, 0]) / 10 + 0.02).all()
+    by = (aside[:, 0] > 39) & (aside[:, 0] < 51)
+    assert (aside[:, 3] == 5.5).all() and aside[by, 1] == pytest.approx(2.2 - 0.3 - 2.75, abs=0.01)  # it only moves
+    by = (narrow[:, 0] > 39) & (narrow[:, 0] < 51)
+    assert narrow[by, 3] == pytest.approx(4.3 - 0.6, abs=0.02) and narrow[by, 1] == pytest.approx(99.75, abs=0.01)
+    assert through[:, 3].min() == 2.6 and end[0, 3] == pytest.approx(2 * 1.3, abs=0.01)
+    assert under.tolist() == roads[3]["nodes"]  # a car goes under it
+    # A wide one with a house's corner by its middle keeps what's on the other side.
+    corner = beamng_level.Walls(np.array(wall((40, 1.3), (50, 1.3), (50, 9)), float))
+    wide, = beamng_level._between_houses([road("road_1_0") | {"nodes": [[float(x), 0.0, 0.0, 10.5] for x in range(0, 121, 12)]}], corner, set())
+    left, right = (np.array(wide["nodes"])[:, 1] + side * np.array(wide["nodes"])[:, 3] / 2 for side in (1, -1))
+    x = np.array(wide["nodes"])[:, 0]
+    assert left[(x > 39) & (x < 51)].max() == pytest.approx(1.0, abs=0.01) and -6.25 <= right.min() and right.max() < -4.4
+    # The map's own width stays, and so does a road on a bridge or the route.
+    kept = [roads[0], road("road_9_0", material="x_unseen"), road("route_1")]
+    assert beamng_level._between_houses(kept, walls, {"road_0_0"}) == kept
+    # Two ways need 3.4 m between two houses for a car in each lane, and one way less.
+    made = beamng_level._between_houses(roads, walls, set())
+    assert beamng_level._walled(made, walls) == {"road_2_0": None, "road_4_0": None}
 
 
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
@@ -1613,7 +1667,8 @@ def test_the_roads_over_and_under_the_route_are_no_junctions(built, tmp_path):  
     with pytest.MonkeyPatch.context() as m:
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: data)
         mapped = beamng_level.Mapped.read([road], config.load(), region, grid)
-        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), [road], mapped, region, land, "x")
+        roads, _, _, bridges = beamng_level._roads(beamng_level.Level("x", tmp_path / "x"), [road], mapped, region, land, "x",
+                                                          beamng_level.Walls(np.zeros((0, 3, 3))))
     side = [r for r in roads if r["name"].startswith("road_")]
     by_place = lambda px, py: [r for r in side if shapely.LineString(np.array(r["nodes"])[:, :2]).distance(  # noqa: E731
         shapely.Point(px + E0 - scene.frame.e0, py + N0 - scene.frame.n0)) < 0.5]
@@ -2216,6 +2271,25 @@ def test_a_long_road_has_more_places_to_start_before_the_roads_that_join_it(tmp_
     assert all(at[1] > 1 and d[0] == 1 for *_, at, d in more)  # in its lane, facing the way the road goes
     long.pits = True
     assert not beamng_level._starts_on_the_way(long, mapped)
+
+
+def test_a_road_with_no_top_to_speak_of_has_a_place_to_start_halfway():
+    m = np.arange(2001.0)
+
+    def between(z, closed=False, along=False, others=(0, 2000)):
+        route = beamng_level.Route({"s": m, "xy": np.column_stack([m, 0 * m]), "z": z, "bridge": m < 0, "tunnel": m < 0},
+                                   {"half_left": 0 * m + 3, "half_right": 0 * m + 3}, LocalFrame(0, 0, 0))
+        return [(n, words, at[0]) for n, words, at, _ in beamng_level._start_between(route, "A road", closed, [np.array([x, 0.0]) for x in others], along)]
+
+    def hill(at, high):
+        return np.maximum(high - np.abs(m - at) / 50, 0)
+
+    top, halfway = [("spawns_top", "A road: the highest point", 600)], [("spawns_halfway", "A road: halfway along", 1000)]
+    assert between(hill(600, 6)) == top == between(hill(600, 6), along=True)
+    assert between(hill(600, 4)) == between(hill(200, 30)) == between(m / 20) == halfway  # flat, or its top is by an end
+    assert between(hill(600, 4), along=True) == []
+    assert between(hill(1900, 30), True, others=[0]) == [("spawns_halfway", "A road: halfway round", 1000)]  # a lap's end is its start
+    assert between(hill(1600, 30), True, others=[0])[0][0] == "spawns_top"
 
 
 def test_the_fullest_rectangle_is_found_among_all_there_are():

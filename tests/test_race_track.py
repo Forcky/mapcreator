@@ -938,6 +938,18 @@ def test_a_circuit_on_public_roads_is_named_for_the_venue_not_its_streets():
     assert all((venues.load(way).get("name") or {}).get("value") for way in venues.ROAD_CIRCUITS)
 
 
+def test_a_road_with_no_name_goes_by_its_number():
+    """Most of a British A road has none between its towns."""
+    def title(*roads, track_id="track_a1b2c3"):
+        ends = np.cumsum([0, *(m for m, _ in roads)])
+        return track_stage._title([{"from_m": a, "to_m": b, "tags": tags} for a, b, (_, tags) in zip(ends, ends[1:], roads)], track_id)
+
+    a_road, village = {"ref": "A4085"}, {"name": "High Street", "ref": "A4085"}
+    assert title((5000, a_road), (400, village)) == "A4085" and title((300, a_road), (400, village)) == "High Street"
+    assert title((5000, a_road), track_id="over_the_pass") == "Over The Pass", "a track's own name comes before a number"
+    assert title((5000, {})) == "Unnamed road" and title((5000, village), track_id="over_the_pass") == "High Street"
+
+
 def test_a_hillclimb_on_a_public_road_is_named_for_the_climb():
     runs = [{"from_m": 0.0, "to_m": 1000.0, "tags": {"name": "Avondale Road"}}]
     climb = next(t for t in catalogue.TRACKS if t.key == "huntley")

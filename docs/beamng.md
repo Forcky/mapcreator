@@ -30,7 +30,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
 | Power lines, flagpoles | The track's own meshes too, but a car drives through them. |
-| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. A road of over 4.5 km has more places to start, every 3 km or so, each just before a named road that joins it. |
+| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits, or at the road's highest point. If that's less than 5 m over the ends, or within 300 m of one, the place is halfway instead. A road of over 4.5 km has more places to start, every 3 km or so, each just before a named road that joins it. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
 | Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
@@ -417,6 +417,16 @@ how the game's own levels do it.
 - **Roads that lead nowhere.** What all that cuts off from the other roads goes with it, as does a piece that the map's edge cuts off, if
   it's under 200 m in all (`_cut_off`): the game puts cars there too, and four stood still on 17 m of Brisbane's Parkland Crescent. It's 50
   roads there.
+- **Short pieces of street.** A piece of a side road under 5 m is left out, but not where it joins two others or the route: a big city's
+  streets are mapped in pieces as short as that. Without them a road through London had about 1,000 gaps in the streets round it, and
+  383 roads there led the traffic nowhere. It's 155 with them, most of them yards and courts.
+- **Streets between houses** (`core/beamng/narrows.py`). Most streets have no width on the map and get the usual one of their kind. In an
+  old village that's often more than there is between the houses: in one in Cornwall the asphalt of 38 of 357 side roads ran into a
+  wall, 818 m in all. In a suburb of Hobart it's none, and in the middle of Melbourne 46 of 4,730. So a street without a width of its
+  own gives way to a wall inside its edge, and has 0.3 m to it. It moves aside first, neither edge by more than 1 m outwards, as the ground is
+  level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
+  of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
+  (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
 - **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground
