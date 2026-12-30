@@ -18,7 +18,7 @@ from mapcreator import config, regions
 from mapcreator.core import ai_line, circuit, damp, grass, kn5, online, package, pit_boxes, snow, start_line, validate
 from mapcreator.core import layout as layouts
 from mapcreator.core import centreline as cl
-from mapcreator.core.scene import Dummy
+from mapcreator.core.scene import Dummy, LocalFrame
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import (mesh_stage, profile_stage, route_stage, scenery_stage, section_stage, track_stage,
                                  validate_stage)
@@ -513,6 +513,61 @@ def test_a_line_s_bend_is_read_from_its_points():
     assert np.allclose(pit_boxes.bends(line), 2 * np.pi / 100, atol=1e-5)
     line.pos = pos[::-1]
     assert np.allclose(pit_boxes.bends(line), -2 * np.pi / 100, atol=1e-5)
+
+
+def rounded_block(before, radius=18.0, side=160.0):
+    """Both ways round a square block with round corners, its seam `before` metres past one of them."""
+    corner = np.pi / 2 * radius
+    lap = 4 * (side + corner)
+    s = np.linspace(0.0, lap, round(lap) + 1)
+    k = np.where((s + before - side) % (side + corner) < corner, 1.0 / radius, 0.0)
+    k = np.where((s + before) % (side + corner) < side, 0.0, k)
+    step = s[1]
+    heading = np.concatenate([[0.0], np.cumsum((k[1:] + k[:-1]) / 2 * step)])
+    heading *= 2 * np.pi / heading[-1]
+    mid = (heading[1:] + heading[:-1]) / 2
+    xy = np.vstack([[0.0, 0.0], np.cumsum(step * np.column_stack([np.cos(mid), np.sin(mid)]), axis=0)])
+    xy -= s[:, None] / lap * xy[-1]
+    xy[-1] = xy[0]
+    flat, half = np.zeros(len(s)), np.full(len(s), 3.5)
+    return [layouts.RoadModel.from_arrays(s, xy, flat, heading, k, flat, half, half, flat, flat, reverse)
+            for reverse in (False, True)]
+
+
+def test_a_loop_s_start_line_stands_on_the_straight_before_a_corner_not_in_it():
+    """50 m on from the seam was the middle of an 18 m corner, the other way round (a visitor's loop, 30 Dec 2026)."""
+    on, back = rounded_block(before=35.0)
+    assert on.start_m == layouts.GATE_FROM_END_M  # 125 m of straight ahead
+    assert 20.0 <= back.start_m <= 35.0 - layouts.LAP_START_CLEAR_M + 1.0
+    assert [d for d, _ in layouts.grid(back)][:2] == [back.start_m - 8.0, back.start_m - 16.0]
+    on, _ = rounded_block(before=35.0, radius=40.0)
+    assert on.start_m == layouts.GATE_FROM_END_M  # a gentler bend is left alone
+    assert layouts.lap_start(rounded_block(before=0.0, radius=18.0, side=5.0)[0]) == layouts.GATE_FROM_END_M  # all bends
+
+
+@pytest.mark.parametrize("reverse", [0, 1])
+def test_a_start_line_in_a_bend_isn_t_a_kink_in_the_ai_line(reverse):
+    road = rounded_block(before=35.0, radius=12.0)[reverse]
+    frame = LocalFrame(0.0, 0.0, 0.0)
+
+    def failed(line):
+        rep = validate.Report()
+        validate.lap_checks(rep, "t", line, {})
+        return rep.failed
+
+    middle = (160.0 - 35.0 if not reverse else 35.0) + 9.0  # of the first corner
+    in_bend = ai_line.build(road, frame, start=middle, racing=False)
+    turn = np.degrees(pit_boxes.bends(in_bend))
+    assert np.abs(turn[[0, -1]]).max() > validate.LAP_TURN_DEG and failed(in_bend) == []
+    straight = ai_line.build(road, frame, start=0.0)
+    assert failed(straight) == []
+    for line in (in_bend, straight):  # a join that's really out: a point 1.5 m to the side of where the lap runs
+        ahead = line.pos[1] - line.pos[-1]
+        aside = np.array([-ahead[2], 0.0, ahead[0]]) / np.hypot(ahead[0], ahead[2])
+        for off in (1.5, -1.5):
+            pos = line.pos.copy()
+            pos[0] += off * aside
+            assert failed(dataclasses.replace(line, pos=pos))
 
 
 def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():

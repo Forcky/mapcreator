@@ -674,7 +674,7 @@ def gate_problems(road: RoadSurface, left: np.ndarray, right: np.ndarray) -> lis
 
 
 LAP_GAP_M = 2 * ai_line.AI_POINT_SPACING_M  # the AI line's last point is this close to its first, at most
-LAP_TURN_DEG = 15.0  # and it runs on across the start line without a kink
+LAP_TURN_DEG = 15.0  # and it turns no more across the start line than its bend there does, give or take this
 LAP_STEP_M = 0.1  # or a step up or down off the grade
 
 
@@ -684,12 +684,17 @@ def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> 
     gap = float(np.linalg.norm(pos[0] - pos[-1]))
     rep.check(0.1 < gap <= LAP_GAP_M, f"{label}: AI line closes on itself ({gap:.1f} m from its last point to its first)")
     before, across, after = pos[-1] - pos[-2], pos[0] - pos[-1], pos[1] - pos[0]
-    turn = [abs(np.degrees(np.angle(complex(b[0], b[2]) / complex(a[0], a[2])))) for a, b in
-            ((before, across), (across, after))]
+    turn = [float(np.degrees(np.angle(complex(b[0], -b[2]) / complex(a[0], -a[2])))) for a, b in
+            ((before, across), (across, after))]  # + to the left
+    # The start line can stand in a bend: 5 m apart, the points turn 16 degrees in one of 18 m (a visitor's loop, Dec 2026).
+    # The bend is the file's own, worked out on road that runs on past the join, at each point and the two beside it.
+    extra = np.asarray(line.extra, dtype=float)
+    bend = np.degrees(gap * extra[:, 8] / np.maximum(extra[:, 4], 1.0))
+    kink = [max(t - max(bend[[i - 1, i, i + 1]]), min(bend[[i - 1, i, i + 1]]) - t, 0.0) for t, i in zip(turn, (-1, 0))]
     grade = [float(v[1] / max(np.hypot(v[0], v[2]), 1e-9)) for v in (before, across, after)]
     step = abs(grade[1] - (grade[0] + grade[2]) / 2) * gap
-    rep.check(max(turn) <= LAP_TURN_DEG and step <= LAP_STEP_M,
-              f"{label}: AI line runs straight on across the join ({max(turn):.1f} degrees, {step:.2f} m)")
+    rep.check(max(kink) <= LAP_TURN_DEG and step <= LAP_STEP_M,
+              f"{label}: AI line runs straight on across the join, or round its bend ({max(kink):.1f} degrees, {step:.2f} m)")
     ends = [dummies.get(f"{LAP_GATES[0]}_{side}") for side in "LR"]
     if all(ends):
         middle = (ends[0]["matrix"][3, :3] + ends[1]["matrix"][3, :3]) / 2

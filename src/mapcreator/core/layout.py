@@ -44,6 +44,10 @@ from mapcreator.core import circuit, kerbs
 from mapcreator.core.scene import Dummy, LocalFrame
 
 GATE_FROM_END_M = 50.0  # the start gate, from the layout's start; also the shortest run-off
+# A circuit's start line stands there too, but not within LAP_START_CLEAR_M of a bend this tight: a visitor's loop had it in
+# the middle of an 18 m corner, one way round (30 Dec 2026).
+LAP_START_BEND_M = 30.0
+LAP_START_CLEAR_M = 10.0
 MIN_LENGTH_M = 2 * GATE_FROM_END_M + 20  # the shortest layout with room for its start and finish gates
 RUNOFF_M = 250.0  # road left after the finish gate, to brake and stop on
 RUNOFF_SHARE = 0.15  # at most this share of a short route
@@ -235,6 +239,8 @@ class RoadModel:
             runoff = min(queue + RUNOFF_AFTER_BOARD_M, QUEUE_RUNOFF_SHARE * road.length)
             if queue and runoff > road.length - road.finish:
                 road.finish_m = road.length - runoff
+        else:
+            road.start_m = lap_start(road)
         return road
 
     def unrolled(self, start: float, before_m: float, after_m: float) -> tuple["RoadModel", float]:
@@ -302,6 +308,16 @@ class RoadModel:
 def finish_distance(length: float) -> float:
     """Where the finish gate goes on a layout of `length` metres: before a run-off of real road."""
     return length - max(GATE_FROM_END_M, min(RUNOFF_M, RUNOFF_SHARE * length))
+
+
+def lap_start(road: RoadModel) -> float:
+    """Where a circuit with no start line of its own has it: GATE_FROM_END_M on from the seam, or as near to that as is
+    clear of a bend. The seam itself is on a straight (`circuit.seam`)."""
+    for d in np.arange(GATE_FROM_END_M, -0.5, -1.0):
+        at = np.arange(d - LAP_START_CLEAR_M, d + LAP_START_CLEAR_M + 0.5) % road.length
+        if np.abs(np.interp(at, road.d, road.curvature)).max() <= 1.0 / LAP_START_BEND_M:
+            return float(d)
+    return GATE_FROM_END_M
 
 
 def start_place(road: RoadModel) -> float:
