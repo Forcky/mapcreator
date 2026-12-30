@@ -558,7 +558,8 @@ how the game's own levels do it.
   higher than the water: ending at the shore they left strips of dry bed behind a straight edge of water, up to 200 m wide.
 - **Low land by the water:** the rest of a lake is found in the height data, as flat ground at the water's height. Within the track's own
   ground that goes no more than 15 m from its water (`ground.whole_lakes`), or a wood at Inskip Point that's as low as the sea beside
-  it has the sea's bed for its ground, and its tracks aren't drawn.
+  it has the sea's bed for its ground, and its tracks aren't drawn. Further out the sea is where the land cover has it: a survey sees
+  no water, and the bed that's filled in there stood out of the sea as sandbanks round Bunbury (WA).
 - **A lake's height** differs between the track's own water and the far heights, which come from another survey: 3.4 m at Lake
   Burbury, a reservoir. Where the near one is lower, its bays are filled up to the lake (`ground._filled`), over all the lower land
   round them: the near survey found Great Lake 8 m down, and its bays were ponds in pits. Not where a road would come under water,
