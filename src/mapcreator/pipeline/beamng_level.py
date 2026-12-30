@@ -69,6 +69,8 @@ LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BR
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
 WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
 GABLE_M = 1.8  # walls no higher than this are the gable of an open roof on posts, and stay up there
+ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
+BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
@@ -1424,13 +1426,13 @@ class Walls:
         self.edges = shapely.linestrings(self.ends)
         self._near = shapely.STRtree(self.edges)
 
-    def on(self, nodes: np.ndarray, off_m: float) -> np.ndarray:
-        """Which of them would stop a car on the road through `nodes`, no further than this from its middle."""
+    def on(self, nodes: np.ndarray, off_m: float, car_m: float = BONNET_M) -> np.ndarray:
+        """Which of them would stop a car this high on the road through `nodes`, no further than `off_m` from its middle."""
         line = shapely.LineString(nodes[:, :2])
         hit = self._near.query(shapely.buffer(line, off_m, cap_style="flat"), predicate="intersects")
         s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
         z = np.interp(shapely.line_locate_point(line, shapely.centroid(self.edges[hit])), s, nodes[:, 2])
-        return hit[(self.low[hit] < z + BONNET_M) & (self.high[hit] > z + SILL_M)]
+        return hit[(self.low[hit] < z + car_m) & (self.high[hit] > z + SILL_M)]
 
 
 def _between_houses(roads: list[dict], walls: Walls, known: set[str]) -> list[dict]:
@@ -1450,7 +1452,7 @@ def _between_houses(roads: list[dict], walls: Walls, known: set[str]) -> list[di
     return out
 
 
-def _walled(roads: list[dict], walls: Walls) -> dict[str, tuple[int, int] | None]:
+def _walled(roads: list[dict], walls: Walls, car_m: float = BONNET_M) -> dict[str, tuple[int, int] | None]:
     """The side `roads` in which a house's wall is in a car's way, by name: a covered street in a city, a ramp that comes out of a
     building, a street with a house's corner in it, or one between two houses. The track has the house as a whole. With each how many
     lanes there's room for, evenly over its width as the game has them, or None where there's no room for a car in every lane it needs."""
@@ -1462,7 +1464,7 @@ def _walled(roads: list[dict], walls: Walls) -> dict[str, tuple[int, int] | None
         if o["name"].startswith("road_") and o["drivability"] > 0:
             nodes = np.array(o["nodes"])
             was = lanes = o["lanesLeft"], o["lanesRight"]
-            hit = walls.on(nodes, out_from_middle(nodes[:, 3].max() / 2, lanes))
+            hit = walls.on(nodes, out_from_middle(nodes[:, 3].max() / 2, lanes), car_m)
             if len(hit):
                 line, some = shapely.LineString(nodes[:, :2]), shapely.points(shapely.get_coordinates(shapely.segmentize(walls.edges[hit], 0.5)))
                 s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
@@ -1474,6 +1476,14 @@ def _walled(roads: list[dict], walls: Walls) -> dict[str, tuple[int, int] | None
                 elif lanes != was:
                     out[o["name"]] = lanes
     return out
+
+
+def _under_bridges(roads: list[dict], meshes, through) -> dict[str, tuple[int, int] | None]:
+    """The side `roads` on the ground in which a bridge's column, its side or its underside is in a car's way, as `_walled` has them. What
+    of it is `through` a way has been cut open for a ramp."""
+    tri = _corners(m for m in meshes if m.name.startswith(BRIDGES) and not m.material.startswith("road"))
+    tri = tri[~shapely.contains_xy(through, *tri[:, :, :2].mean(axis=1).T)]
+    return _walled([o for o in roads if _on_ground(o)], Walls(tri), ROOF_M)
 
 
 def _stepped(roads: list[dict]) -> set[str]:
@@ -2727,8 +2737,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             cut = part is not None and away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
 
-        if walled := _walled(drivable, walls):
-            log.info("side roads that a house stands in: %d, of which %d keep their traffic", len(walled), sum(map(bool, walled.values())))
+        low = _under_bridges(drivable, [*scene.meshes, *far.meshes, *bridges.meshes], mapped.through)
+        for walled, what in ((_walled(drivable, walls), "a house"), (low, "a low bridge or its side")):
+            if not walled:
+                continue
+            log.info("side roads that %s stands in: %d, of which %d keep their traffic", what, len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
         for which, told in ((_stepped, "side roads with a step in them"), (_cut_off, "roads that lead to no other")):
