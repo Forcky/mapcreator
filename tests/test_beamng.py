@@ -2876,6 +2876,19 @@ def winter(built, tmp_path_factory):  # noqa: F811
                         wall=((E0 + 200, N0 - 120), (E0 + 220, N0 - 120)))
 
 
+def test_every_group_of_objects_is_one_the_game_finds(level, tmp_path):
+    """On a road with paddock fences and not one post or sign, the fences' group wasn't listed: Fascadale Road wasn't built."""
+    root = tmp_path / "levels" / "a_road"
+    made = beamng_level.Level("a_road", root)
+    for group in (loose.GROUP, "water", "terrain"):
+        made.objects(group, [{"class": "TSStatic", "name": f"fence_{len(made.named)}"}])
+    made.list_groups()
+    assert [o["name"] for o in check.objects(root)] == ["MissionGroup", "terrain", "fence_2", "water", "fence_1", "loose", "fence_0"]
+    told = level[0] / "levels" / "the_block" / "main" / "MissionGroup"
+    groups = [json.loads(line)["name"] for line in (told / "items.level.json").read_text(encoding="utf-8").splitlines()]
+    assert groups == [g for g in beamng_level.GROUPS if (told / g).is_dir()] and {p.name for p in told.iterdir() if p.is_dir()} == set(groups)
+
+
 def test_a_paddock_s_fence_is_in_pieces_that_go_down(level, winter):
     root = winter[0] / "levels" / "the_block"
     told = json.loads((root / loose.FILE).read_text(encoding="utf-8"))["fences"]
