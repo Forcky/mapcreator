@@ -70,6 +70,9 @@ WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and betw
 IN_STREET_M, PAST_WALL_M = 0.4, 1.15
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
+# No street is steeper than this over its steepest ten metres (Baldwin Street in Dunedin comes to 35 %): one that rises so much more, and
+# this far between two of its points, goes from the ground to a deck, or up a wall.
+STEEPEST, STEP_M = 0.36, 1.0
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -1413,6 +1416,19 @@ def _walled(roads: list[dict], walls: np.ndarray) -> dict[str, tuple[int, int] |
     return out
 
 
+def _stepped(roads: list[dict]) -> set[str]:
+    """The names of the side `roads` that jump up or down somewhere, as no real one does: one whose bridge the map doesn't tell of runs on
+    the ground to the deck it meets, and a bank or a wall that the heights have in a street's way is a step in it. A car that follows
+    one ends in what's under the deck."""
+    out = set()
+    for o in roads:
+        if o["name"].startswith("road_") and o["drivability"] > 0:
+            along, up = np.hypot(*np.diff(nodes := np.array(o["nodes"]), axis=0).T[:2]), np.abs(np.diff(nodes[:, 2]))
+            if ((up > STEP_M) & (up > STEEPEST * along)).any():
+                out.add(o["name"])
+    return out
+
+
 def _cut_off(roads: list[dict]) -> set[str]:
     """The names of the traffic's `roads` that lead nowhere: a short one that a building cuts off from the others, or one that the map's
     edge does. The game puts cars there too, and they stand still. Two are joined where a point of one lies on the other."""
@@ -2523,9 +2539,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             log.info("side roads that a house stands in: %d, of which %d keep their traffic", len(walled), sum(map(bool, walled.values())))
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
-        if alone := _cut_off(drivable):
-            log.info("roads that lead to no other: %d", len(alone))
-            drivable = [o | {"drivability": -1.0} if o["name"] in alone else o for o in drivable]
+        for which, told in ((_stepped, "side roads with a step in them"), (_cut_off, "roads that lead to no other")):
+            if off := which(drivable):
+                log.info("%s: %d", told, len(off))
+                drivable = [o | {"drivability": -1.0} if o["name"] in off else o for o in drivable]
 
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)
