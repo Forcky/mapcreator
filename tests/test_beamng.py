@@ -1812,6 +1812,26 @@ def test_a_street_is_narrower_beside_a_bank_that_only_the_track_s_own_ground_has
     assert beamng_level._between_houses([road], none, set(), beamng_level._seen_ground(land, [bank])) == [road]
 
 
+def test_an_opening_is_as_high_at_its_rim_as_the_ground_that_is_drawn_there():
+    """The track's own ground is down on the terrain at its edge. Past North Quay in Brisbane two openings lay on it as it was before that, and
+    cars took a step of up to 17 cm at the end of each."""
+    grid = ground.Grid(-32, -32, 1.0, 64)
+    flat = np.zeros((64, 64), np.float32)
+
+    def sheet(name: str, x0: float, x1: float, *across) -> Mesh:  # from x0 to x1, with these places across it and their heights
+        pos = np.array([[x, up, -y] for y, up in across for x in (x0, x1)], float)
+        tri = np.array([t for k in range(0, len(pos) - 2, 2) for t in ((k, k + 1, k + 2), (k + 1, k + 3, k + 2))])
+        return Mesh(name, "m", pos, np.tile([0, 1.0, 0], (len(pos), 1)), np.zeros((len(pos), 2)), tri)
+    own = sheet("1GRASS_T0", -21, 20, (1, 0.2), (5, 0.2), (12, 0.2))
+    scene = Scene(None, [sheet("1ROAD_000", -30, -24, (-20, 0), (20, 0)), sheet("KERB_0", -24, -21, (-20, 0.15), (20, 0.15)), own], {})
+    land = SimpleNamespace(grid=grid, z=flat, top=flat, over={own.name: np.ones(4, bool)}, ends=np.unique(ground.corners(beamng_level.from_ac(own.positions)[:2])))
+    road = {"name": "road_1_0", "material": "l_side_road", "drivability": 1.0, "nodes": [[x, 0, 0, 6] for x in (-27, 0, 20)]}
+    opened, _ = beamng_level._openings(scene, [road], land)
+    x, y, z = np.concatenate(beamng_level._corners(opened.meshes)).T
+    on = (x > -20.5) & (y > 1.2)  # up its slope, from the terrain at y = 1 to 0.2 m at y = 5
+    assert on.any() and (z - 0.2 * (y - 1) / 4)[on].max() < 0.04
+
+
 def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
     on, off = ([o["drivability"] for o in check.objects(out / "levels" / "the_block") if o["class"] == "DecalRoad" and o["name"].startswith("road_")
                 and "corner" not in o["name"]] for out in (level[0], winter[0]))
