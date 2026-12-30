@@ -48,8 +48,8 @@ ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope asid
 RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
 PATH_STEP_M = 0.25
 # And no bank on that way, up or down. At Marlborough's kart track three of ten AI cars never got over one that climbs 30 to
-# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). They managed 8% (Whilton Mill); the limit between is an estimate,
-# over a car's length so that a kerb isn't taken for a bank.
+# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). The steepest they've driven out over for certain is about 4%, there
+# too, so the limit is a guess, over a car's length so that a kerb isn't taken for a bank.
 BANK_MAX, BANK_OVER_M = 0.2, 2.5
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
