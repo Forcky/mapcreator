@@ -190,6 +190,33 @@ def test_profile_smoothing_removes_dem_speckle_but_keeps_hills():
     assert np.gradient(p.z, s).max() == pytest.approx(30 * 2 * np.pi / 1000, rel=0.05)
 
 
+def test_a_road_along_a_bank_on_coarse_cells_is_smoothed_harder_the_steeper_the_bank():
+    s = np.arange(0, 3000.0)
+    fall = np.select([s < 1000, s < 2000], [0.0, -0.05], 0.2)  # flat ground, down to the right, up to the left
+    xy, heading = np.column_stack([s, np.zeros(s.size)]), np.zeros(s.size)
+    seen = []
+
+    def sample(x, y):
+        seen.append(y)
+        return np.interp(x, s, fall) * y
+
+    harder = pf.along_a_bank(s, xy, heading, sample, np.full(s.size, 7.0), np.full(s.size, 1.5))
+    assert [harder[i] for i in (500, 1500, 2500)] == pytest.approx([1.25, 1.625, 3.0])
+    assert np.abs(np.diff(harder)).max() < 0.15  # it changes little by little
+    assert (np.min(seen), np.max(seen)) == (-1.5, 4.5)  # read on the strip the heights are from, within the road's edges
+    # Bumps of 10 cm every 60 m go where the bank is steep, and a hill stays.
+    hill, bumps, none = 20 * np.sin(2 * np.pi * s / 1500), 0.1 * np.sin(2 * np.pi * s / 60), np.zeros(s.size, bool)
+    left = [np.abs(pf.smooth_profile(s, hill + bumps, none, harder=h).z - hill) for h in (None, harder)]
+    assert [round(float(off[a:a + 600].max()), 2) for off in left for a in (200, 2200)] == [0.08, 0.08, 0.07, 0.01]
+
+
+def test_ground_that_is_not_known_is_no_bank():
+    s = np.arange(0, 100.0)
+    harder = pf.along_a_bank(s, np.column_stack([s, np.zeros(100)]), np.zeros(100), lambda x, y: np.full(np.shape(x), np.nan),
+                             np.full(100, 7.0), np.zeros(100))
+    assert (harder == pf.BANK_HARDER[0]).all()
+
+
 def test_a_30_m_models_wander_does_not_become_pitches():
     # A steady 6% climb read 4 m high and low every 350 m, as DEM-S reads a road cut into a hillside.
     s = np.arange(0, 5000, 2.0)

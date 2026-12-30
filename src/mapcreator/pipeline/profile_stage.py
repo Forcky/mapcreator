@@ -160,7 +160,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     else:
         detail = wrap.out(fine) & ~strip.coarse
         ground = strip.z if job.circuit else pf.level_ends(wrap.s, strip.z, detail & ~fill)
-        prof = pf.mixed_profile(wrap.s, ground, fill, detail)
+        # On coarse cells a road along a bank has the stairs of its edge in its heights. A race track of its own is wide
+        # enough to be read as it is (`section.coarse_camber`).
+        harder = None
+        if resolution > sec.COARSE_CELL_M and (place is None or race_track.on_public_roads(place)):
+            harder = pf.along_a_bank(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, wrap.out(width),
+                                     np.nan_to_num(strip.strip_offset))
+        prof = pf.mixed_profile(wrap.s, ground, fill, detail, harder=harder)
         # Ground no road could follow at its posted speed (half-built earthworks, ground older than the road), rebuilt.
         # A coarse DEM's profile is smoothed and capped too hard to hold any.
         fit, limits = _fit_speeds(run_idx, runs), _fit_limits(run_idx, runs)
@@ -171,7 +177,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         evened = pf.even_beside(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, ground, prof, speed,
                                 detail & ~fill, wrap.out(width))
         if not np.array_equal(evened, ground, equal_nan=True):
-            prof = pf.mixed_profile(wrap.s, evened, fill, detail)
+            prof = pf.mixed_profile(wrap.s, evened, fill, detail, harder=harder)
         # A motorway's smaller limit finds places at good bridges too: those keep at least their height.
         prof, moved = pf.mend(wrap.s, prof, evened, speed, detail, wrap.out(limits),
                               hold=wrap.out(on_bridge & (limits < pf.MEND_G)))

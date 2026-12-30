@@ -179,13 +179,24 @@ def humps_under(s: np.ndarray, z: np.ndarray, at_m, *, window_m: float = HUMP_WI
 
 
 DEFAULT_CUTOFF_M = 40.0
+# In cells coarser than COARSE_CELL_M a bank's edge is a flight of stairs, and a road along it has every stair in its heights.
+# Against the road itself in Queensland's 1 m heights (276 km at ten places, read in GA's 5 m ones, Dec 2026), the jolts that
+# aren't there grow with the ground's cross-fall at the line: at 100 km/h 0.024 g RMS under 2%, 0.09 at 10 to 12% and 0.15 at 15
+# to 20%, where the road itself has 0.04 to 0.1. So the heights are smoothed over this many times DEFAULT_CUTOFF_M, by the
+# cross-fall: of 900 m in 100 km that pull 0.15 g where the road pulls under 0.1, 265 are left.
+BANK_FALL = (0.03, 0.07, 0.10, 0.15)
+BANK_HARDER = (1.25, 2.0, 2.25, 3.0)
+BANK_EASE_M = 20.0  # along the road
+BANK_ACROSS = 7  # heights read across
 
 
 def smooth_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, *,
-                   cutoff_m: float = DEFAULT_CUTOFF_M) -> Profile:
+                   cutoff_m: float = DEFAULT_CUTOFF_M, harder: np.ndarray | None = None) -> Profile:
+    """`z_raw` smoothed over `cutoff_m`, straight across `fill_mask`. `harder`: how many times that, per station."""
     fill_mask = fill_mask | narrow_dips(s, z_raw)
     z_filled, filled = fill_runs(s, z_raw, fill_mask)
-    spline = make_smoothing_spline(s, z_filled, lam=lam_for_cutoff(cutoff_m))
+    spline = make_smoothing_spline(s, z_filled, w=None if harder is None else np.asarray(harder, float) ** -4.0,
+                                   lam=lam_for_cutoff(cutoff_m))
     z = spline(s)
     grade = spline.derivative(1)(s)
     vc = spline.derivative(2)(s)
@@ -585,12 +596,27 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)))
 
 
+def along_a_bank(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sample, width: np.ndarray,
+                 offset: np.ndarray) -> np.ndarray:
+    """How much harder than usual to smooth the heights of a road on coarse cells, per station, by the cross-fall there
+    (BANK_FALL). `sample(x, y)`: the DEM; `offset`: the strip the heights are read on, metres to the left of the line."""
+    probe = np.maximum(np.asarray(width, float) / 2 - 0.5, 1.0)
+    across = probe[:, None] * np.linspace(-1.0, 1.0, BANK_ACROSS)
+    left = np.column_stack([-np.sin(heading), np.cos(heading)])
+    p = xy[:, None] + left[:, None] * (across + np.asarray(offset, float)[:, None])[..., None]
+    h = np.asarray(sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(across.shape)
+    fall = np.abs(((h - h.mean(axis=1, keepdims=True)) * across).sum(axis=1) / (across ** 2).sum(axis=1))
+    size = max(int(round(BANK_EASE_M / float(s[1] - s[0]))), 1) if len(s) > 1 else 1
+    return np.interp(uniform_filter1d(np.where(np.isfinite(fall), fall, 0.0), size, mode="nearest"), BANK_FALL, BANK_HARDER)
+
+
 def mixed_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, fine: np.ndarray, *,
-                  coarse_cutoff_m: float = 8.0 * COARSE_LIKE_M, max_grade: float = COARSE_MAX_GRADE) -> Profile:
+                  coarse_cutoff_m: float = 8.0 * COARSE_LIKE_M, max_grade: float = COARSE_MAX_GRADE,
+                  harder: np.ndarray | None = None) -> Profile:
     """`smooth_profile` where the DEM is fine. Coarse stretches are smoothed harder and grade-capped, with
     their ends pinned to the fine profile (or left where they are at an end of the road), then one light pass
     smooths the joins."""
-    base = smooth_profile(s, z_raw, fill_mask)
+    base = smooth_profile(s, z_raw, fill_mask, harder=harder)
     if fine.all():
         return base
     heavy = smooth_profile(s, z_raw, fill_mask, cutoff_m=coarse_cutoff_m)
