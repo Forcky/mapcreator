@@ -37,7 +37,8 @@ from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 from mapcreator.core import racing_line
 from mapcreator.core.furniture import CAM_SIDE_FRICTION
 from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M,
-                                   AI_STOP_BEFORE_BOARD_M, GATE_FROM_END_M, RoadModel)
+                                   AI_STOP_BEFORE_BOARD_M, GATE_FROM_END_M, LAP_BEND_OVER_M, LAP_FREE_M_S, RoadModel,
+                                   quick_car)
 from mapcreator.core.scene import LocalFrame
 
 LIFT_M = 0.4
@@ -1086,6 +1087,40 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
              for a0, a1, r, short in getattr(line, "exits", []) if lead is None or arc0 <= a0 < arc1]
     return AiLine(pos=pos, length=cumulative, extra=extra, station=d if lead is None else d - lead + float(start or 0.0),
                   offset=a, centre_radius=tightest_near(d, road.d, radius_of(road.curvature, road_step)), exits=exits)
+
+
+# AC's AI doesn't look past the end of its line, where a circuit's next lap begins. In game, 30 Dec 2026, on a loop whose line
+# ended 10 m before an 18 m corner, six cars came to that end on full throttle, at 181 km/h where the line's own speed was
+# 66, and all ran off. With the same line cut 600 m further back, all six braked for the corner and got round. So where a
+# quick car (`layout.quick_car`) would come to the start line at LAP_BLIND_OVER times the speed the road ahead allows, a
+# circuit's line begins before it, at the nearest place where such a car needn't brake. Only there: from when the leader
+# passes the line's beginning until the last car is over the start line, the game shows the places wrong.
+LAP_BLIND_OVER = 1.5  # Cadwell Park's Woodland (1.9) and Nuriootpa (1.8); the next is Timaru (1.3), seen in time from its line
+
+
+def lap_lead(line: AiLine, at: float = 0.0) -> float:
+    """How far before a start line `at` metres along this lap of a circuit its AI line has to begin: 0 where it may begin on it."""
+    n = max(int(line.lap), 1)
+    step = line.lap / n
+    radius = np.interp((np.arange(n) + 0.5) * step, np.append(line.length, line.lap),
+                       np.append(line.extra[:, 4], line.extra[0, 4]))
+    over = 2 * math.ceil(LAP_BEND_OVER_M / 2 / step) + 1
+    comes, may = quick_car(uniform_filter1d(1.0 / np.maximum(radius, 1.0), over, mode="wrap"), step)
+    back = (round(at / step) - np.arange(n)) % n  # the places from the start line back
+    if comes[back[0]] <= LAP_BLIND_OVER * may[back[0]]:
+        return 0.0
+    free = np.flatnonzero((comes - may)[back] <= LAP_FREE_M_S)
+    return float(free[0] * step) if len(free) else 0.0
+
+
+def build_lap(road: RoadModel, frame: LocalFrame, start: float, **how) -> AiLine:
+    """A circuit's AI line (`build`), from its start line `start` metres along the layout, or from before it (`lap_lead`)."""
+    line = build(road, frame, start=start, **how)
+    lead = lap_lead(line)
+    if not lead:
+        return line
+    begins = np.interp(line.lap - lead, line.length, line.station)
+    return build(road, frame, start=float(begins % road.length), **how)
 
 
 # AC's AI never sees a speed hump (`core.speed_humps`). It ignores the radius and the speed written beside the line's points,

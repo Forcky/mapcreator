@@ -56,6 +56,7 @@ LAP_START_GRID_M = 40.0  # and the first eight of the grid behind it are clear o
 LAP_START_FULL_GRID_M, LAP_START_MOVES_M = 110.0, 300.0  # and all CARS_MAX of it, if that place isn't further off than this
 LAP_START_FREE_M = 20.0
 LAP_CAR_KMH, LAP_CAR_GAINS, LAP_CAR_BRAKES, LAP_CAR_TURNS = 200.0, 3.5, 7.0, 9.81  # m/s^2 but for the first
+LAP_FREE_M_S = 0.05  # over the speed it may have by no more than this, a car needn't brake
 LAP_BEND_OVER_M = 20.0  # a bend's radius is averaged over this: the AI's line cuts across a shorter one
 MIN_LENGTH_M = 2 * GATE_FROM_END_M + 20  # the shortest layout with room for its start and finish gates
 RUNOFF_M = 250.0  # road left after the finish gate, to brake and stop on
@@ -338,10 +339,8 @@ def lap_start(road: RoadModel) -> float:
 
     half = LAP_BEND_OVER_M / 2
     mean = np.abs(around(bend, half, half, np.add)) / (2 * math.ceil(half / step) + 1)
-    top = np.minimum(LAP_CAR_TURNS / np.maximum(mean, 1e-6), (LAP_CAR_KMH / 3.6) ** 2)  # speeds are squared throughout
-    comes = _carried(top, 2 * LAP_CAR_GAINS * step)  # how fast a car can be, by what it has come through
-    may = _carried(top[::-1], 2 * LAP_CAR_BRAKES * step)[::-1]  # and how fast it may be, for what lies ahead
-    free = around(np.maximum(comes - may, 0.0), 0.0, LAP_START_FREE_M, np.maximum) <= 0.0
+    comes, may = quick_car(mean, step)
+    free = around(comes - may, 0.0, LAP_START_FREE_M, np.maximum) <= LAP_FREE_M_S
     full, eight, clear = (around(np.abs(bend), back, LAP_START_CLEAR_M, np.maximum) <= 1.0 / LAP_START_BEND_M
                           for back in (LAP_START_FULL_GRID_M, LAP_START_GRID_M, LAP_START_CLEAR_M))
     at = np.arange(n) * step
@@ -351,6 +350,15 @@ def lap_start(road: RoadModel) -> float:
             best = np.argmin(np.where(good, away, np.inf))
             return GATE_FROM_END_M if away[best] < step else float(at[best])
     return GATE_FROM_END_M
+
+
+def quick_car(bend: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray]:
+    """Every `step` metres round a lap of these bends (1/m, averaged over LAP_BEND_OVER_M), how fast a quick car can be by what
+    it has come through, and how fast it may be for what lies ahead (m/s, by LAP_CAR_KMH and on). Over the second, it has to
+    brake."""
+    top = np.minimum(LAP_CAR_TURNS / np.maximum(bend, 1e-6), (LAP_CAR_KMH / 3.6) ** 2)  # squared
+    return (np.sqrt(_carried(top, 2 * LAP_CAR_GAINS * step)),
+            np.sqrt(_carried(top[::-1], 2 * LAP_CAR_BRAKES * step)[::-1]))
 
 
 def _carried(top: np.ndarray, gain: float) -> np.ndarray:

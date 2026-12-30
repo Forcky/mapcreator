@@ -9,7 +9,7 @@ import shapely
 from mapcreator.core import centreline as cl
 from mapcreator.core import circuit, race
 from mapcreator.core.layout import gate_distances, grid
-from mapcreator.core.race import layouts
+from mapcreator.core.race import cameras, layouts
 from mapcreator.core.scene import LocalFrame
 
 E0, N0 = 520000.0, 5380000.0
@@ -183,6 +183,21 @@ def test_both_layouts_have_the_same_grid_and_both_ways_their_gates():
     for d, off in grid(ahead):
         assert (ahead.at(d)["e"], ahead.at(d)["n"]) == pytest.approx((main.at(d)["e"], main.at(d)["n"]), abs=1e-6)
     assert len(gate_distances(ahead, [])) == 3
+
+
+def test_each_layout_has_replay_cameras_of_its_own():
+    ctx = context()
+    v = venue(way(7, BUMP))
+    records = cameras.plan(v, ctx)
+    assert {r.get("layout") for r in records} == {None, "layout_2"}
+    for key, road in ((None, ctx), ("layout_2", layouts.road(layouts.walks(v, ctx)[1], ctx))):
+        for direction in ("forward", "reverse"):
+            own = [r for r in records if (r.get("layout"), r["direction"]) == (key, direction)]
+            assert sum((r["to_m"] - r["from_m"]) % road.length for r in own) == pytest.approx(road.length, abs=1.0)
+            for r in own:
+                on = r["from_m"] + (r["to_m"] - r["from_m"]) % road.length * 0.8
+                p = road.at((road.start_m + (on if direction == "forward" else -on)) % road.length)
+                assert np.hypot(r["at"][0] - p["e"], r["at"][1] - p["n"]) < 120
 
 
 def test_the_pieces_only_one_layout_uses_are_clear_of_the_other():
