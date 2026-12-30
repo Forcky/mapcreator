@@ -167,8 +167,8 @@ def kept(length: float, gaps: Sequence[tuple[float, float]], least: float = LEAS
     return out
 
 
-def beside(line: np.ndarray, aside: float) -> np.ndarray:
-    """A line so many metres to the left of another, with a point for each of its points."""
+def beside(line: np.ndarray, aside: float | np.ndarray) -> np.ndarray:
+    """A line so many metres to the left of another, or as many as it says for each, with a point for each of its points."""
     step = np.diff(line, axis=0)
     step /= np.hypot(*step.T)[:, None]
     left = np.column_stack([-step[:, 1], step[:, 0]])

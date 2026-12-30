@@ -3,6 +3,8 @@
 import numpy as np
 import shapely
 
+from mapcreator.core import railways
+from mapcreator.core.beamng.side_bridges import Bridge
 from mapcreator.core.scene import Mesh
 from mapcreator.pipeline import beamng_level
 
@@ -33,6 +35,19 @@ def test_the_traffic_keeps_off_a_street_that_a_bridge_is_too_low_over():
 def test_a_wide_street_beside_a_low_deck_has_fewer_lanes():
     beside = _slab("SIDE_BRIDGE_BRIDGE_CONCRETE", (3.7, 20), 0.6)  # its edge is 3.7 m from the middle of a street 9.6 m wide
     assert beamng_level._under_bridges([_road("road_1_0", 0, width=9.6, lanes=(3, 0))], [beside], shapely.Polygon()) == {"road_1_0": (2, 0)}
+
+
+def test_a_railway_that_stands_up_through_a_deck_is_left_out_there():
+    y = np.arange(-50.0, 51, 2)
+    line, no = np.column_stack([np.zeros(len(y)), y]), np.zeros(len(y))
+    deck = Bridge(line, np.full(len(y), 6.0), 7.0, no, [0], [], (False, False), no)
+    def track(z: float, material: str = "ballast") -> list[Mesh]:
+        return [_slab("RAILWAY_0", (x, x + 4.0), z, material) for x in range(-20, 20, 4)]
+    cut = beamng_level._through_decks(track(6.5), [deck])
+    assert cut.contains(shapely.Point(3.4, 0)) and not cut.intersects(shapely.Point(4.5, 0)) and cut.area > 7 * 99
+    assert beamng_level._through_decks(track(5.0), [deck]).is_empty and beamng_level._through_decks(track(11.0), [deck]).is_empty  # under it or over it
+    assert beamng_level._through_decks(track(6.5, railways.FLUSH), [deck]).is_empty  # a tram's rails are in the road
+    assert beamng_level._through_decks([], [deck]).is_empty and beamng_level._through_decks(track(6.5), []).is_empty
 
 
 def test_the_traffic_keeps_off_streets_that_lead_only_to_a_closed_one():

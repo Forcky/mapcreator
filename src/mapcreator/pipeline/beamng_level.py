@@ -36,7 +36,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, memory, regions
 from mapcreator.config import Settings
 from mapcreator.core import buildings, combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
+from mapcreator.core.beamng import beds, bus_routes, check, dds, deliveries, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -74,6 +74,7 @@ GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
+TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
 # A street that ends where another is closed: a two-way one no longer than this has no room to turn round in, and no car turns by more
@@ -151,7 +152,9 @@ ONE_STATION_M = 20.0  # petrol pumps this near each other are one station's
 LAYOUT_APART_M = 1.5  # a race track's other layout has left a road when its middle is this far from that road's
 LAYOUT_LEAST_M = 15  # and a shorter way round something is the same road (its places are 1 m apart)
 MARK_M = 30.0  # a race's mark on the map stands this far down the road, clear of the timed run's and the rally stage's
-CHASE_MARK_M, RUNAWAY_MARK_M = 60.0, 90.0  # and a police chase's and a runaway's this far
+IN_LANE_UP_M = 0.3  # a car stands in its lane from so far over the road
+STATION_BY_M = 40.0  # a petrol station this near the road is one to take fuel to
+CHASE_MARK_M, RUNAWAY_MARK_M, DELIVERY_MARK_M = 60.0, 90.0, 120.0  # and a police chase's, a runaway's and a delivery's this far
 TOWN_KMH, TOWN_MPH = 50.0, 30.0  # the usual limit of a town street, where none is mapped
 # A street light at night: how bright (candela), as the game's documentation has one 10 m up, and as bright on the road from a
 # lower one; and its cone's inner and outer angles, wide enough for one lamp's light to reach the next's.
@@ -366,6 +369,21 @@ def _railway(part: formats.Part, land: Land, streets, steel: bool) -> tuple[form
     pos[:, 2] = land.grid.height(land.top, pos) + RAILS_UP_M
     top = shapely.area(shapely.polygons(pos[on.tri][:, :, :2])) > 1e-6  # a rail's sides are nothing when it lies in the road
     return off, replace(on, pos=pos, nrm=np.tile([0.0, 0.0, 1.0], (len(pos), 1)), tri=on.tri[top])
+
+
+def _through_decks(meshes, found: list[side_bridges.Bridge]) -> shapely.Geometry:
+    """In plan, the side roads' bridges that a railway's track stands up through: where the height data has the bridge in it, a line that
+    goes under it is as high as its road. What's there of the track is left out."""
+    tri = _corners(m for m in meshes if m.name.startswith("RAILWAY") and not m.material.startswith(railways.FLUSH))
+    middles, out = shapely.points(tri[:, :, :2].mean(axis=1)), []
+    tree = shapely.STRtree(middles)
+    for b in found:
+        line = shapely.LineString(b.line)
+        at = tree.query(deck := shapely.buffer(line, b.width / 2 + side_bridges.BESIDE_M, cap_style="flat"), predicate="intersects")
+        over = tri[at, :, 2] - np.interp(shapely.line_locate_point(line, middles[at]), b.s, b.top)[:, None]
+        if ((over.max(axis=1) > RAILS_UP_M) & (over.min(axis=1) < ROOF_M)).any():
+            out.append(deck)
+    return shapely.union_all(out)
 
 
 def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Grid, beside: np.ndarray, names: list[str]) -> list[formats.Part]:
@@ -1044,6 +1062,9 @@ def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dic
     trees do. More go along a `strip` of side roads further out, off the `houses` there. Returns how many of each kind, and each one's
     x, y and size."""
     found = [t for r in roads if (t := _trees_of(r, land, side_roads, lighter)) is not None]
+    for r in roads:
+        r.tree_ground = None  # it's a quarter of a gigabyte on a long road, and what follows takes the most of all
+    memory.give_back()
     if not found:
         return {}, np.zeros((0, 3))
     p = {k: np.concatenate([t[k] for _, t in found]) for k in found[0][1]}
@@ -1455,21 +1476,30 @@ class Walls:
         return hit[(self.low[hit] < z + car_m) & (self.high[hit] > z + SILL_M)]
 
 
-def _between_houses(roads: list[dict], walls: Walls, known: set[str]) -> list[dict]:
-    """The side `roads`, those drawn on the ground as narrow as the gap between the houses (`core.beamng.narrows`), but for those whose
-    own width the map knows, by name."""
-    out, changed = [], 0
+def _between_houses(roads: list[dict], walls: Walls, known: set[str], ground_z: Callable[[np.ndarray], np.ndarray]) -> list[dict]:
+    """The side `roads`, those drawn on the ground as narrow as the gap between the houses, or between steps in the ground
+    (`core.beamng.narrows`), but for those whose own width the map knows, by name."""
+    out, changed, stepped = [], 0, 0
     for o in roads:
         if o["name"].startswith("road_") and _on_ground(o) and o["name"] not in known:
             nodes = np.array(o["nodes"])
-            made = narrows.between(nodes, walls.ends[walls.on(nodes, nodes[:, 3].max() / 2)])
+            steps = narrows.steps(nodes, ground_z)
+            made = narrows.between(nodes, np.concatenate([walls.ends[walls.on(nodes, nodes[:, 3].max() / 2)], steps]))
             if made is not nodes:
-                changed += 1
-                o = o | {"position": formats.rounded(made[0, :3]), "nodes": [formats.rounded(n) for n in made]}
+                changed, stepped = changed + 1, stepped + bool(len(steps))
+                lanes = o["lanesLeft"], o["lanesRight"]
+                while len(steps) and made[:, 3].min() < TIGHT_LANE_M * sum(lanes) and max(lanes) > 1:
+                    lanes = _one_less(lanes)
+                o = o | {"position": formats.rounded(made[0, :3]), "nodes": [formats.rounded(n) for n in made], "lanesLeft": lanes[0], "lanesRight": lanes[1]}
         out.append(o)
     if changed:
-        log.info("side roads as narrow as the gap between the houses: %d", changed)
+        log.info("side roads as narrow as the gap between the houses, or between steps in the ground: %d, %d by a step", changed, stepped)
     return out
+
+
+def _one_less(lanes: tuple[int, int]) -> tuple[int, int]:
+    """A lane less to either side, but for the last."""
+    return tuple(max(n - 1, min(n, 1)) for n in lanes)
 
 
 def _walled(roads: list[dict], walls: Walls, car_m: float = BONNET_M) -> dict[str, tuple[int, int] | None]:
@@ -1490,7 +1520,7 @@ def _walled(roads: list[dict], walls: Walls, car_m: float = BONNET_M) -> dict[st
                 s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
                 room, half = shapely.distance(line, some), np.interp(shapely.line_locate_point(line, some), s, nodes[:, 3]) / 2
                 while (out_from_middle(half, lanes) > room).any() and max(lanes) > 1:
-                    lanes = tuple(max(n - 1, min(n, 1)) for n in lanes)
+                    lanes = _one_less(lanes)
                 if (out_from_middle(half, lanes) > room).any():
                     out[o["name"]] = None
                 elif lanes != was:
@@ -1968,7 +1998,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
                                "width_m": width, "license": "ODbL-1.0"}})
     streets = [_named(r.work, r.c, r.sec, frame, title, [] if k else named) for k, r in enumerate(roads)]
-    out = _between_houses(out, walls, known)
+    out = _between_houses(out, walls, known, lambda xy: grid.height(land.top, xy))
     out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
     layouts, at = _layout_roads(level, roads[0].route, roads[0].ways, unseen)
     joins[0] += at
@@ -2012,8 +2042,10 @@ def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
                     for gap in gaps:
                         gap.append((at - wide - LINES_OFF_M, at + wide + LINES_OFF_M))
         s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+        tight = np.flatnonzero(nodes[:, 3] < min(TIGHT_LANE_M * sum(_lanes(tags, width)), width - 0.01))  # no room for every lane: its edges alone
+        gaps[1].extend((s[max(i - 1, 0)], s[min(i + 1, len(s) - 1)]) for i in tight)
         for aside, how in paint:
-            moved, gap = side_lines.beside(xy, aside), gaps[1 if abs(aside) < width / 2 - 2 * side_lines.EDGE_INSET_M else 0 if aside > 0 else 2]
+            moved, gap = side_lines.beside(xy, aside * nodes[:, 3:4] / width), gaps[1 if abs(aside) < width / 2 - 2 * side_lines.EDGE_INSET_M else 0 if aside > 0 else 2]
             for a, b in side_lines.kept(line.length, gap):
                 if not _on_ground(o):
                     at = np.linspace(a, b, max(math.ceil(b - a), 1) + 1)
@@ -2065,6 +2097,7 @@ class Route:
     def __init__(self, c, sec, frame):
         self.s, self.xy, self.z, self.sec = c["s"], c["xy"] - (frame.e0, frame.n0), c["z"] - frame.h0, sec
         self.bridge, self.tunnel = c["bridge"], c["tunnel"]
+        self.one_way = c.get("one_way", np.zeros(len(self.s), bool))
         ahead = np.column_stack([np.gradient(self.xy[:, 0]), np.gradient(self.xy[:, 1])])
         self.ahead = ahead / np.linalg.norm(ahead, axis=1, keepdims=True)
 
@@ -2097,7 +2130,7 @@ class Route:
         """The middle of the left lane, a hand over the road, and which way it's driven."""
         d = -self.ahead[i] if back else self.ahead[i]
         half = min(self.sec["half_right" if back else "half_left"][i], WIDEST_HALF_M)
-        return np.array([*(self.xy[i] + 0.45 * half * np.array([-d[1], d[0]])), self.z[i] + 0.3]), d
+        return np.array([*(self.xy[i] + 0.45 * half * np.array([-d[1], d[0]])), self.z[i] + IN_LANE_UP_M]), d
 
     def by_kerb(self, station_m: float, back: bool, off_m: float) -> tuple[np.ndarray, np.ndarray]:
         """Where something stands `off_m` from the road's left edge as it's driven, or in the middle of a narrower half, and the way
@@ -2167,6 +2200,7 @@ class OneRoad:
         """The road, its ground and its scenery."""
         centre = work.arrays(profile_stage.STAGE, "centreline.npz")
         c = {k: centre[k] for k in ("s", "xy", "z", "heading", "run", "bridge", "tunnel")}
+        c["one_way"] = np.array([signals.is_one_way(run["tags"]) for run in work.read_json("01_route", "runs.json")])[c["run"]]
         scene, far = Scene.load(work.root / mesh_stage.STAGE), Scene.load(work.root / scenery_stage.STAGE)
         look = track_stage._grass_look(work)
         track_stage._match_far_ground([scene, far], look)
@@ -2299,9 +2333,8 @@ def _speed_cameras(level: Level, roads: list[OneRoad]) -> list[dict]:
          "scale": [1, 1, 1], "collisionType": "Visible Mesh Final", "decalType": "None"} for k, (foot, ahead) in enumerate(seen.values())]
 
 
-def _petrol_stations(level: Level, scenes: list[Scene]) -> list[dict]:
+def _petrol_stations(level: Level, pumps: list[tuple[np.ndarray, np.ndarray]]) -> list[dict]:
     """Every petrol pump the track has, as one that fills a car."""
-    pumps = beamng_track.pumps(scenes)
     if not pumps:
         return []
     near = cKDTree([at[:2] for at, _ in pumps]).query_pairs(ONE_STATION_M, output_type="ndarray")
@@ -2497,6 +2530,47 @@ def _runaways(level: Level, route: Route, title: str, ways: list[beamng_track.Wa
     return made
 
 
+def _deliveries(level: Level, route: Route, title: str, ways: list[beamng_track.Way], pictures: beamng_pictures.Pictures,
+                pumps: list[tuple[np.ndarray, np.ndarray]]) -> int:
+    """A load to take along the road for each way it's driven, but for a circuit or a short road: fuel for the furthest petrol station on it,
+    or goods for the other end. Returns how many."""
+    made, when = 0, int(time.time())
+    for way in (w for w in ways if not w.closed):
+        back = route.backwards(way)
+        order = np.arange(len(route.s))[::-1] if back else np.arange(len(route.s))
+        first, last = (route.nearest(way.gates[k].mean(axis=0)) for k in ("start", "finish"))
+        on = order[(order <= first) & (order >= last)] if back else order[(order >= first) & (order <= last)]
+        if len(on) < 2:
+            continue
+        s, xy, z = np.abs(route.s[on] - route.s[on[0]]), route.xy[on], route.z[on]
+        if s[-1] < deliveries.LEAST_M:
+            continue
+        wide, one_way = (route.sec["half_left"] + route.sec["half_right"])[on], route.one_way[on]
+        by = [(int(off.argmin()), off.min()) for off in (np.hypot(*(xy - at[:2]).T) for at, _ in pumps)]
+        end = max((k for k, off in by if s[k] > deliveries.LEAST_M and off < STATION_BY_M), default=None)
+        rig = deliveries.rig_for(s[:end + 1], xy[:end + 1], z[:end + 1], wide[:end + 1], one_way[:end + 1], True) if end is not None else None
+        if (fuel := rig is not None) is False:
+            end, rig = len(on) - 1, deliveries.rig_for(s, xy, z, wide, one_way, False)
+        begin = deliveries.start(s, xy, z, rig.long_m)
+        behind = np.flatnonzero(s >= s[begin] - rig.long_m)[0]
+        along = np.array([*(xy[begin] - xy[behind]), z[begin] - z[behind]])
+        at = route.in_lane(on[begin], back)[0] - (0, 0, IN_LANE_UP_M)
+        goal = route.gate("Goal", on[end], back)
+        km = (s[end] - s[begin]) / 1000
+        words = f"Take {rig.says} to {'the petrol station' if fuel else 'the other end of the road'}, {km:.1f} km away."
+        mark = route.gate("Mark", on[np.searchsorted(s, DELIVERY_MARK_M)], back)
+        takes = deliveries.seconds(s[begin:end + 1], xy[begin:end + 1], z[begin:end + 1], rig)
+        about = deliveries.info(level.name, way.key, f"{way.title or title}: {'fuel for the petrol station' if fuel else 'a delivery'}", words, mark,
+                                goal.at, max(goal.half + 2, deliveries.within(s[:end + 1], xy[:end + 1], rig)), takes, when)
+        folder = f"gameplay/missions/{level.name}/{deliveries.KIND}/{way.key}"
+        level.beside(f"{folder}/info.json", json.dumps(about, indent=1))
+        level.beside(f"{folder}/{deliveries.VEHICLES}", formats.lines(deliveries.vehicles(rig, at, along, level.mirrored)))
+        for file, data in _seen(pictures, route, way).items():
+            level.beside(f"{folder}/{file}", data)
+        made += 1
+    return made
+
+
 def _road_names(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, mph: bool) -> None:
     """The names and limits of the routes and the side roads round them, and the app that shows them."""
     found = []
@@ -2533,7 +2607,7 @@ def _bus_routes(level: Level, roads: list[OneRoad], pictures: beamng_pictures.Pi
             continue
         called = {m["node"]: m.get("name") for m in json.loads(mapped.read_text(encoding="utf-8"))["stops"]}
         drawn = json.loads(built.read_text(encoding="utf-8"))["drawn"]
-        one_way = np.array([signals.is_one_way(run["tags"]) for run in r.work.read_json("01_route", "runs.json")])[r.c["run"]]
+        one_way = r.route.one_way
         route, number = r.route, len({line.number for line in lines}) + 1
         last = float(route.s[-1])
         for back, side in ((False, "L"), (True, "R")):
@@ -2818,6 +2892,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
             log.info("houses whose walls hung over the ground: %d", feet)
         open_road = _side_roads([o for o in drivable if _on_ground(o)], TRACK_OFF_M)
+        shapely.prepare(on_decks := _through_decks([*scene.meshes, *far.meshes], mapped.decks))
         painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
         opened, away = _openings(scene, drivable, land)
         if away is not None:
@@ -2883,6 +2958,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                         bare += _lying(level, s, part, s.materials[m.material], m.name)
                 elif m.name.startswith("RAILWAY") and not m.material.startswith(railways.FLUSH):
                     off, on = _railway(_part(m, ""), land, open_road, m.material.startswith("rail"))
+                    off = off if off is None or on_decks.is_empty else ground.parted(off, on_decks)[0]
                     for part, kind in ((off, solid), (on, marks)):
                         if part is not None:
                             kind.extend(_lying(level, s, part, s.materials[m.material], m.name))
@@ -2907,8 +2983,6 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
     memory.give_back()
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
-    for r in roads:
-        r.tree_ground = None
     memory.give_back()
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
@@ -2924,13 +2998,16 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     if fallen or fences:
         level.objects(loose.GROUP, _loose(level, fallen, kinds, fences, lambda part: _lying(level, strung_in[0], part, strung_in[1], wire_fences.POSTS)))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _drawn_water(level, ponds))
+    del solid, bare, small, marks, falls, posts, rails, strung, wide, ponds  # they're in the level's files now, and a city's are half a gigabyte
+    memory.give_back()
     level.objects("water", waters)
     level.objects("roads", _shared_out(level, [piece for o in drivable for piece in _in_pieces(o, grid.cell)] + painted, grid.cell) + on_bridges)
     level.objects("street_lights", _street_lights(level, lamps))
     junctions = [j for r in roads for j in beamng_track.junctions(r.work, r.scene, r.route) if r.holds(j.at[None])[0]]
     level.objects("traffic_lights", _traffic_lights(level, _on_the_roads([replace(j, number=k) for k, j in enumerate(junctions)], drivable)))
     level.objects("speed_cameras", _speed_cameras(level, roads))
-    level.objects("petrol_stations", _petrol_stations(level, [s for r in roads for s in (r.scene, r.far)]))
+    pumps = beamng_track.pumps([s for r in roads for s in (r.scene, r.far)])
+    level.objects("petrol_stations", _petrol_stations(level, pumps))
     level.objects("vegetation", ([{"class": "Forest", "name": "theForest", "lodReflectScalar": 2}] if trees else []) + cover)
     level.objects("PlayerDropPoints", [
         {"class": "SpawnSphere", "name": n, "dataBlock": "SpawnSphereMarker", "position": formats.rounded(at),
@@ -2948,6 +3025,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         level.objects(drift_zones.FOLDER, paint)
     if town:
         level.objects("sounds", town)
+    memory.give_back()
     _road_names(level, roads, drivable, mapped, region.rules.mph)
     stops, buses = _bus_routes(level, roads, pictures)
     if buses:
@@ -2956,9 +3034,9 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     for folder, made in level.materials.items():
         level.put(f"{folder}/main.materials.json", formats.materials_json(made.values()))
 
-    runs, stages, against, chases, runaways = (
+    runs, stages, against, chases, runaways, loads = (
         sum(f(level, r.route, r.title, [replace(way, key=way.key + r.key) for way in r.ways], pictures) for r in roads)
-        for f in (_timed_runs, _rally_stages, _races, _chases, _runaways))
+        for f in (_timed_runs, _rally_stages, _races, _chases, _runaways, partial(_deliveries, pumps=pumps)))
     km = f"{sum(float(r.c['s'][-1]) for r in roads) / 1000:.1f} km"
     length = f"{km} of {'real roads' if joined else 'a real road'}"
     where = _whereabouts(region, c)
@@ -2979,7 +3057,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     memory.give_back()  # the level's files are there twice while they're zipped, and a build server may keep them in memory too
     zip_path = _zipped(level, out / f"{name}.zip")
     return stats | {"level": name, "terrain": [grid.size, grid.cell], "ground": land.names, "trees": trees, "roads": len(drivable), "timed_runs": runs,
-                    "rally_stages": stages, "races": against, "chases": chases, "runaways": runaways, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
+                    "rally_stages": stages, "races": against, "chases": chases, "runaways": runaways, "deliveries": loads, "drift_zones": zones, "bus_routes": buses, "fall_over": len(fallen),
                     "fence_bays": len(fences.bays) if fences else 0,
                     "shapes": sum(f.endswith(".dae") for f in level.files), "files": len(level.files),
                     "zip_mb": round(zip_path.stat().st_size / 1e6, 1)}

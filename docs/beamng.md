@@ -86,11 +86,12 @@ Past them its heights come from the track's far ground, so a long road needs no 
 | Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
 | Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
 | Old Windsor Road, Sydney, with 2,700 km of side roads | 17.9 km | 343 s | 3.3 GB | 127 MB |
-| Right through Sydney, with 20,000 side roads | 45.3 km | 506 s | 3.7 GB | 190 MB |
+| Right through Sydney, with 20,000 side roads | 45.3 km | 642 s | 3.9 GB | 198 MB |
 
 The biggest steps (the terrain, the side roads' houses, the trees) take up to a gigabyte more than they keep, so what each frees
 goes back to the system as it ends (`memory.give_back`). Without that the last one took 4.1 GB, and held it to the end, when the
-level's own files are there twice, as they are and in the zip: a build server may keep those in memory too.
+level's own files are there twice, as they are and in the zip: a build server may keep those in memory too. Right through Sydney the most is
+4.1 GB with them.
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
 their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
@@ -171,6 +172,24 @@ firm push mostly does it: the limit for its damage is the one nearly all of the 
 along a guard rail goes past it †. It gets away at the other end, or 400 m ahead of the player, and slows a little when they fall
 behind. On Great Ocean Road it ran 3.9 km at 58 to 129 km/h without a scrape †. The times to beat are shares of what a fast driver takes to the
 other end, or of 400 s on a long road.
+
+## Deliveries
+
+`core/beamng/deliveries.py` makes one of the game's own "delivery" missions for each way a road of 2 km or more is driven, but for a
+race track's laps. A truck and its trailer stand coupled near one end, on the first stretch that's straight and even for their whole
+length, and the load has to reach the other end. Where there's a petrol station by the road, 2 km or more along it, it's a tanker of
+fuel for the furthest one instead.
+
+- The vehicles are the game's own, by name alone. The heaviest that gets along is picked, by the road's tightest bend, its steepest
+  climb over 100 m and its width: a lorry of 34 t (bends of 25 m, 7 %, 6.5 m wide), one with two containers (16 m, 10 %, 5.5 m), or
+  a car with a small trailer. A lorry swings out round a tighter corner where the road is wide enough. These limits, and the times to
+  beat, are estimates.
+- It's there once every piece of the load has been near its place for a second †: within 8 m, or more where it's fast enough to go past
+  in less, up to 20 m. There's no need to stop. A one-way stretch may be 2.6 m narrower.
+- How long a driver takes is worked out from the rig's power and weight, the climbs and the bends (`seconds`). Gold is 1.15 times that,
+  silver 1.4 and bronze 1.8, and there's no limit.
+- `vehicles.prefab.json` beside the mission's `info.json` lists the two, one JSON object a line. A vehicle's own axes run to its left,
+  back and up. A trailer stands where the game has it once it's coupled, read for each pair, or the two wouldn't meet †.
 
 ## Drift zones
 
@@ -440,8 +459,14 @@ how the game's own levels do it.
   level that far, and then it narrows, down to 2.6 m. In Cornwall 124 m are left, most of them where the street goes through the house, and 20 more
   of the village's streets have traffic. Two lanes between two houses need 3.4 m for the game's cars. The side roads' own file
   (`side_roads.geojson`) keeps the usual widths, as it's OpenStreetMap's.
+- **Streets beside a step in the ground.** Where a ramp leaves a street at a flat angle and climbs beside it, the map's middle lines are nearer
+  to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
+  into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
+  817 km of the side roads in the middle of Brisbane, and 0.4 of 1,000 km in London.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
-  metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road.
+  metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road. A line that goes under a
+  side road's bridge is as high as its road where the height data has the bridge in it: it stood up to 0.9 m through both carriageways
+  of a trunk road in London. It's left out under the deck there (`_through_decks`).
 - **Side roads' bridges** (`core/beamng/side_bridges.py`). The height data has the ground under a bridge, so a road drawn on the ground
   would go down one bank and up the other. The deck runs from the top of one bank to the top of the other, pulled tight over the
   ground between them. Where that's under 0.7 m above it, the data has the bridge's own top in it, and none is drawn. Bridges that
@@ -495,6 +520,18 @@ how the game's own levels do it.
   - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
     limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
     another, and not beside the route or a bridge, which keep their heights.
+  - A side road that runs down a wall or a bank, as its line or the height data is a few metres out, is a ramp there: no steeper than 20 %, or
+    than its ground is over 60 m, with as much cut off the top of the step as is filled in at its foot (`no_steeper`). Streets went down by up to
+    86 % in the middle of Brisbane, and a car hit the barrier at the foot of one †. A street up a hill keeps its slope: Baldwin Street in
+    Dunedin climbs 35 %. What the road comes to at either end stays where it is.
+  - Two that run side by side with one's lanes in the other's are as high as each other there, as where a ramp leaves a street: their middle
+    lines are nearer to each other on the map than both are wide, on 23 of 826 km in the middle of Brisbane. The ground's own slope left one
+    over 0.3 m above the other on 990 m of it, and 30 m are left. One that's 2 m higher has a wall between, and stays (`_in_the_way`).
+  - A road or a path that crosses a wider one, or comes to it, is as high as that one as far as its edge, and climbs or falls from there.
+    It did so from the wider one's middle, so the start of its bank stood in a lane: of a footway beside a bridge's ramp in Brisbane it
+    stopped nine cars †. There 760 places of a side road in a wider one's lanes were over 0.3 m off its height, and 17 are left.
+  - A road that goes on as a wider one has a bed as wide as that one's where they meet, and 1 m narrower to each side every 6 m on
+    (`TAPER`). Before, the narrower one's bank began right across the wider one's outer lane, a step of 0.3 m.
   - In a level with a height every 2 m, the track's own finer ground lies over the terrain as far as 30 m from what's laid on it.
     Beside a side road that's 5 m, or its road would go on leaning where it leaves the route.
   - It's worked out at a place every metre along each road, or every 2 m or 4 m where the terrain's posts are 4 m or further apart.
@@ -537,7 +574,9 @@ how the game's own levels do it.
   from the road, and most side roads go on past that: 130 of 158 km round Fern Tree. So along the side roads as far as 1.5 km from the
   road there are houses within 60 m of them, from the maps the track has its own from and drawn as those are, and trees within 45 m.
   No map is asked for those trees. Each is a copy of one of the track's own on ground of the same name, and they stand as close together
-  as those do, so their places are an estimate. The nearest 3,000 houses and 30,000 trees at most, for the size of a level.
+  as those do, so their places are an estimate. The nearest 8,000 houses and 30,000 trees at most, for the size of a
+  level. A city has more, and past the nearest 3,000, as it was at first, its streets went on through green fields: London's outer
+  streets have 12,670 in reach. The 5,000 more are about 600,000 triangles there and take its zip from 136 to 147 MB.
 - **Sound** (`core/beamng/sounds.py`). The game has its sounds in banks that are loaded for every level, and a level only names them, so
   none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
   background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second

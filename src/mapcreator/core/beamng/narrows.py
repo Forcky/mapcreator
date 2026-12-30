@@ -7,9 +7,15 @@ them (30 December 2026). In a suburb of Hobart it's none, and in the middle of M
 So a street without a width of its own gives way to a wall that stands inside its edge. It moves aside first, as the map's lines and
 its houses are each a metre or so out, and then it narrows, a little at a time to either side of the place. Where that leaves less
 than a car needs, the street goes on through the house as it did, as narrow as it may be: under an arch, most likely.
+
+So does one with a step in the ground inside its edge (`steps`). Where a ramp leaves a street at a flat angle and climbs beside it, the
+two are nearer to each other on the map than both are wide, and the side of the higher one stood up to 2.4 m high in a lane of the
+other, whose edge was a drop to the higher one. In the middle of Brisbane that's 1.9 of 810 km of its side streets.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import numpy as np
 import shapely
@@ -18,7 +24,29 @@ CLEAR_M = 0.3  # between a street's edge and a wall
 OUT_M = 1.0  # neither edge moves out further than this: the ground is level for as much past them
 LEAST_M = 2.6  # and gets no narrower
 EVERY_M = 3.0  # how far apart its places are
+STEP_M, ACROSS_M = 0.35, 0.5  # the ground is a step to a car where it goes up or down by this much in a metre, and how far apart that's looked at
 MOVES, NARROWS = 1 / 10, 1 / 6  # how fast it does either, in metres a metre
+
+
+def steps(nodes: np.ndarray, height: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
+    """Where the ground of a street jumps up or down between its middle and its edges, as pieces along it for `between`. `height`:
+    the ground's, at points in plan."""
+    line, half = shapely.LineString(nodes[:, :2]), float(nodes[:, 3].max()) / 2
+    n = max(int(line.length), 1)
+    at = (np.arange(n) + 0.5) * line.length / n
+    s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+    ahead = (np.diff(nodes[:, :2], axis=0) / np.maximum(np.diff(s), 1e-9)[:, None])[np.clip(np.searchsorted(s, at, side="right") - 1, 0, len(s) - 2)]
+    xy, wide = np.column_stack([np.interp(at, s, c) for c in nodes[:, :2].T]), np.interp(at, s, nodes[:, 3])
+    off = np.arange(0, half + ACROSS_M / 2, ACROSS_M)
+    found = []
+    for left in (np.column_stack([-ahead[:, 1], ahead[:, 0]]), np.column_stack([ahead[:, 1], -ahead[:, 0]])):
+        points = xy[:, None] + left[:, None] * off[:, None]
+        z = height(points.reshape(-1, 2)).reshape(points.shape[:2])
+        jumps = (np.abs(z[:, 2:] - z[:, :-2]) > STEP_M) & (off[2:] <= wide[:, None] / 2)
+        k = np.flatnonzero(jumps.any(axis=1))
+        first = points[k, jumps[k].argmax(axis=1)]
+        found.append(np.stack([first - ahead[k] / 4, first + ahead[k] / 4], axis=1))
+    return np.concatenate(found)
 
 
 def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
