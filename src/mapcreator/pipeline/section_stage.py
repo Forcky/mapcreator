@@ -206,6 +206,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
     if unread.any():
         e = wrap.back(sec.no_outward_guess(wrap.s, wrap.out(e), wrap.out(unread), wrap.out(bend)))
+    if cell_m > sec.COARSE_CELL_M:
+        e = wrap.back(sec.coarse_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(width),
+                                        racing and not race_track.on_public_roads(place)))
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
