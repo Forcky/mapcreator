@@ -174,8 +174,13 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
         z = np.where(on, np.nan_to_num(laid) - np.select([within < 2, within < 3], UNDER_M[:2], UNDER_M[2]), _held_down(z, laid))
     else:
         z = data
-    wet = np.isfinite(water) & ~on
-    return dug(grid, z, water, wet).astype(np.float32)
+    return dug(grid, z, water, wet(water, built) & ~on).astype(np.float32)
+
+
+def wet(water: np.ndarray, built: np.ndarray) -> np.ndarray:
+    """The posts under water. A lake's or the sea's surface goes on under the banks of the track's own ground (`built`), in squares of 16 m
+    or so: where that ground is over it, it's the shore, and dug out it was a steep bank with those squares' teeth."""
+    return np.isfinite(water) & ~(built > water)
 
 
 def under_water(z: np.ndarray, water: np.ndarray, sea: float | None) -> np.ndarray:
