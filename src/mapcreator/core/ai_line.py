@@ -1096,20 +1096,22 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
 # circuit's line begins before it, at the nearest place where such a car needn't brake. Only there: from when the leader
 # passes the line's beginning until the last car is over the start line, the game shows the places wrong.
 LAP_BLIND_OVER = 1.5  # Cadwell Park's Woodland (1.9) and Nuriootpa (1.8); the next is Timaru (1.3), seen in time from its line
+LAP_LEAD_MAX_M = 600.0  # and no further before it than was tried
 
 
-def lap_lead(line: AiLine, at: float = 0.0) -> float:
-    """How far before a start line `at` metres along this lap of a circuit its AI line has to begin: 0 where it may begin on it."""
+def lap_lead(line: AiLine, at: float = 0.0, over: float = LAP_BLIND_OVER) -> float:
+    """How far before a start line `at` metres along this lap of a circuit its AI line has to begin: 0 where it may begin on
+    it, by `over`, or there's no better place."""
     n = max(int(line.lap), 1)
     step = line.lap / n
     radius = np.interp((np.arange(n) + 0.5) * step, np.append(line.length, line.lap),
                        np.append(line.extra[:, 4], line.extra[0, 4]))
-    over = 2 * math.ceil(LAP_BEND_OVER_M / 2 / step) + 1
-    comes, may = quick_car(uniform_filter1d(1.0 / np.maximum(radius, 1.0), over, mode="wrap"), step)
+    width = 2 * math.ceil(LAP_BEND_OVER_M / 2 / step) + 1
+    comes, may = quick_car(uniform_filter1d(1.0 / np.maximum(radius, 1.0), width, mode="wrap"), step)
     back = (round(at / step) - np.arange(n)) % n  # the places from the start line back
-    if comes[back[0]] <= LAP_BLIND_OVER * may[back[0]]:
+    if comes[back[0]] <= over * may[back[0]]:
         return 0.0
-    free = np.flatnonzero((comes - may)[back] <= LAP_FREE_M_S)
+    free = np.flatnonzero((comes - may)[back][:int(LAP_LEAD_MAX_M / step)] <= LAP_FREE_M_S)
     return float(free[0] * step) if len(free) else 0.0
 
 

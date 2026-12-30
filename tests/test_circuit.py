@@ -602,12 +602,17 @@ def test_the_ai_line_begins_before_a_fixed_start_line_that_cars_have_to_brake_ac
         assert 110 < lead < 250  # those cars braked over 73 to 115 m
         line = ai_line.build_lap(road, frame, corner - 20.0)
         assert abs(line.station[0] % road.length - (road.length + corner - 20.0 - lead)) < 5.0 and ai_line.lap_lead(line) == 0.0
-        for a_line, ok in ((line, True), (blind, False), (ai_line.build(road, frame, start=road.length - 400.0), False)):
+        for a_line, ok in ((line, True), (blind, False), (ai_line.build(road, frame, start=road.length - 700.0), False)):
             rep = validate.Report()
             validate.lap_checks(rep, "t", a_line, gate)
             assert (not rep.failed) == ok
         far = ai_line.build_lap(road, frame, road.length - 300.0)  # 360 m short of the corner
         assert abs(far.station[0] - (road.length - 300.0)) < 1.0
+        move = far.pos[20] - np.mean([d["matrix"][3, :3] for d in gate.values()], axis=0)
+        gate = {name: {"matrix": d["matrix"] + np.vstack([np.zeros((3, 4)), [*move, 0.0]])} for name, d in gate.items()}
+        rep = validate.Report()
+        validate.lap_checks(rep, "t", far, gate)
+        assert rep.failed  # begins 100 m before a start line that needs no such thing
 
 
 def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
