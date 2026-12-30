@@ -18,7 +18,7 @@ from mapcreator.core.beamng import ground
 
 OUT_M = 1500.0  # from the road
 HOUSES_M, TREES_M = 60.0, 45.0  # from a side road's middle
-MOST_HOUSES, MOST_TREES = 3000, 30_000  # the nearest to the road, for the size of the level
+MOST_HOUSES, MOST_TREES = 8000, 30_000  # the nearest to the road, for the size of the level
 SQUARE_M = 2000.0  # of the ground, that a map is asked for at a time: theLIST takes a second to answer however few there are
 EDGE_M = 60.0  # nothing stands nearer to the level's own edge
 # Ground that's only known to have trees over it, and the kinds of ground the track's own trees say how close they stand there by.

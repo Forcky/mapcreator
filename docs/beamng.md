@@ -528,7 +528,9 @@ how the game's own levels do it.
   from the road, and most side roads go on past that: 130 of 158 km round Fern Tree. So along the side roads as far as 1.5 km from the
   road there are houses within 60 m of them, from the maps the track has its own from and drawn as those are, and trees within 45 m.
   No map is asked for those trees. Each is a copy of one of the track's own on ground of the same name, and they stand as close together
-  as those do, so their places are an estimate. The nearest 3,000 houses and 30,000 trees at most, for the size of a level.
+  as those do, so their places are an estimate. The nearest 8,000 houses and 30,000 trees at most, for the size of a
+  level. A city has more, and past the nearest 3,000, as it was at first, its streets went on through green fields: London's outer
+  streets have 12,670 in reach. The 5,000 more are about 600,000 triangles there and take its zip from 136 to 147 MB.
 - **Sound** (`core/beamng/sounds.py`). The game has its sounds in banks that are loaded for every level, and a level only names them, so
   none is in ours. One file names the wind, which the game plays from the level's own trees within 150 m of a listener, and a
   background that's heard everywhere, for one of its kinds of country. We take that by the ground's look and the kinds of trees. A second
