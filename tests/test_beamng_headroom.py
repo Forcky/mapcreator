@@ -1,0 +1,106 @@
+"""Room for a car on the bridges of a BeamNG level's side roads (`core.beamng.headroom`)."""
+
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator.core.beamng import headroom, side_bridges
+
+S = np.arange(0, 201.0)
+
+
+def _deck(xy, z, width: float = 7.0, over: float = 5.0) -> side_bridges.Bridge:
+    z = np.broadcast_to(z, (len(xy),)).astype(float).copy()
+    return side_bridges.Bridge(xy, z, width, np.full(len(xy), over), [0], [], shapely.Polygon(), z - over)
+
+
+def _ramp(z: tuple[float, float] = (10, 4)) -> side_bridges.Bridge:
+    """One that leaves a road along x at its start, a metre further from it for every twelve from there on."""
+    return _deck(np.column_stack([S, np.where(S < 10, 0.3 * S, 3 + 0.08 * (S - 10))]), np.interp(S, [0, 200], z), 4.0)
+
+
+def _motorway(z: float = 10.0) -> side_bridges.Bridge:
+    return _deck(np.column_stack([S, 0 * S]), z, 10.5)
+
+
+def test_two_decks_side_by_side_keep_their_barriers_out_of_each_other_s_lanes():
+    one, other = headroom.apart([_motorway(), _deck(np.column_stack([S, 0 * S + 8.8]), 10.3, 10.5)], [], lambda b: 3)
+    room = 8.8 - one.width / 2 - other.width / 2
+    assert room == pytest.approx(side_bridges.BESIDE_M + headroom.BARRIER_M) and one.width >= 3 * headroom.LANE_M
+
+
+@pytest.mark.parametrize("other", [_ramp(), _deck(np.column_stack([0 * S + 50, S - 100]), 10.0), _deck(np.column_stack([S, 0 * S + 8.8]), 16.0)])
+def test_a_deck_is_as_wide_as_before_beside_a_ramp_that_leaves_it_and_one_that_crosses_it_or_is_far_over_it(other):
+    first = _motorway()
+    assert headroom.apart([first, other], [], lambda b: 3) == [first, other]
+
+
+def test_a_deck_beside_the_route_s_own_bridge_clears_its_barrier():
+    route = headroom.Road(np.column_stack([S, 0 * S]), 0 * S + 10, 6.8, 8.15)
+    (one,) = headroom.apart([_deck(np.column_stack([S, 0 * S + 13]), 10.0, 14.0)], [route], lambda b: 3)
+    assert one.width == pytest.approx(2 * (13 - 8.15)) and one.width < 14
+
+
+def test_a_ramp_is_as_high_as_the_road_it_leaves_until_it_s_clear_of_its_lanes():
+    road, ramp = _motorway(), _ramp()
+    (still, made), through, shut = headroom.level_with([road, ramp], [], lambda b: [])
+    off = ramp.line[:, 1]
+    on = off < (road.width + ramp.width) / 2
+    assert ramp.top[on].min() < 8.4  # it had fallen this far below the road's edge
+    assert np.allclose(made.top[on][1:-8], 10 - headroom.OVER_SEAL_M) and made.top[-1] == pytest.approx(4)
+    assert np.abs(np.diff(made.top)).max() <= side_bridges.STEEPEST and through.is_empty and not shut
+    assert np.allclose(still.top, road.top) and still.open_to.contains(shapely.Point(40, 5.4))  # and no barrier across it
+
+
+def test_a_ramp_stays_as_it_was_where_it_would_take_the_room_under_or_over_it():
+    under = headroom.level_with([_motorway(), _ramp((10, 16))], [], lambda b: [(60.0, 5.0, 8.0)])[0][1]  # a road 3 m under its own height there
+    assert np.allclose(under.top, _ramp((10, 16)).top)
+    assert not np.allclose(headroom.level_with([_motorway(), _ramp((10, 16))], [], lambda b: [])[0][1].top, under.top)
+
+
+def test_a_ramp_with_no_length_to_come_down_past_the_road_it_leaves_is_shut():
+    ramp = _ramp((10, 4))
+    part = slice(0, 75)  # its lanes are clear of the other's only after 61 m
+    short = side_bridges.Bridge(ramp.line[part], np.interp(S[part], [0, 74], [10, 4]), 4.0, ramp.gap[part], [7], [], ramp.open_to, ramp.floor[part] - 5)
+    (_, same), _, shut = headroom.level_with([_motorway(), short], [], lambda b: [])
+    assert shut == {7} and same.top is short.top
+
+
+def test_a_ramp_off_the_route_s_bridge_goes_through_its_barrier_and_lies_under_its_slope():
+    line = np.column_stack([S, 0 * S])
+    route = headroom.Road(line, 0 * S + 10, 5.0, 6.35, 3.0, lambda xy: np.where(np.abs(xy[:, 1]) < 5, 10 - 0.03 * xy[:, 1], np.nan))
+    (ramp,), through, _ = headroom.level_with([_ramp()], [route], lambda b: [])
+    assert through.contains(shapely.Point(40, 5.2)) and not through.contains(shapely.Point(40, -5.2))
+    assert ramp.top[20] == pytest.approx(10 - 0.03 * 4.99 - headroom.OVER_SEAL_M, abs=0.05)
+
+
+def test_a_footbridge_too_low_over_a_deck_is_lifted_and_comes_down_again_at_its_ramps_grade():
+    corners = np.array([[90, -40], [93, -40], [93, 40], [90, 40]], float)
+    soffit = np.array([[[*corners[k], 11.5] for k in tri] for tri in ((0, 1, 2), (0, 2, 3))])
+    up = headroom.raised(soffit, [_motorway()])
+    lifted = up(np.array([[91.5, 0], [91.5, 5.25 + 16], [91.5, 40]]))
+    assert lifted == pytest.approx([headroom.CLEAR_M - 1.5, headroom.CLEAR_M - 1.5 - 2, 0], abs=0.05)
+    column = np.array([[91.5, 0, 11.5], [91.5, 0, 5.0], [91.5, 0, 8.225]])
+    assert headroom.lift(column, soffit, up, lambda xy: np.full(len(xy), 5.0)) == pytest.approx([3.1, 0, 1.55], abs=0.05)
+    assert headroom.raised(soffit + [0, 0, 4], [_motorway()]) is None and headroom.raised(soffit - [0, 0, 6], [_motorway()]) is None
+
+
+def _box(x: float, y: float, wide: float, low: float, high: float) -> tuple[np.ndarray, np.ndarray]:
+    ring = np.array([[x, y], [x + wide, y], [x + wide, y + wide], [x, y + wide]], float)
+    walls = [[[*a, low], [*b, low], [*b, high]] for a, b in zip(ring, np.roll(ring, -1, axis=0))] + [
+        [[*a, low], [*b, high], [*a, high]] for a, b in zip(ring, np.roll(ring, -1, axis=0))]
+    return np.array(walls), np.array([[[*ring[k], high] for k in tri] for tri in ((0, 1, 2), (0, 2, 3))])
+
+
+@pytest.mark.parametrize("foot, top", [(5.0, 10 - side_bridges.DEPTH_M - headroom.ROOF_M), (7.5, None)])
+def test_a_shed_under_a_deck_is_as_high_as_the_room_there_or_left_out(foot, top):
+    walls, roof = _box(100, -3, 5, foot, foot + 6)
+    low = headroom.lowered(walls, roof, [_motorway()])
+    tri = np.arange(3 * len(walls)).reshape(-1, 3)
+    z, keep = headroom.under(walls.reshape(-1, 3), tri, low)
+    assert (z.min(), z.max()) == pytest.approx((foot, top)) and keep.all() if top else not keep.any()
+
+
+@pytest.mark.parametrize("place", [(100, 40, 5, 5.0, 11.0), (100, 3, 12, 5.0, 11.0), (100, -3, 5, 5.0, 30.0), (100, -3, 5, 5.0, 8.0)])
+def test_a_building_beside_a_deck_a_tower_and_one_with_room_stay_as_they_are(place):
+    assert headroom.lowered(*_box(*place), [_motorway()]) == []

@@ -449,6 +449,14 @@ how the game's own levels do it.
     bridge isn't found lies on the ground whatever its `layer`, so another's bridge goes over it. Of Brisbane's 107 crossings 88 have room, 15 are level and 4 have less than 2.5 m, over a road in a dip.
   - Where a road leaves it at a flat angle at its end, as motorway ramps fork, it stays on the ground until its lanes are clear of that
     road's (`_beside`). A deck that rose from the fork on had its side in the other road's lane, and two cars of four ran into it †.
+  - **Beside one another** (`core/beamng/headroom.py`). Where one bridge leaves another, or the route's own, it's as high as that
+    one until it's clear of its lanes, and the route's barrier is open there. Two side by side whose lanes are wider than the map has
+    them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
+    barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
+    bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
+  - A footbridge that clears the route by the usual height can hang a metre over a higher deck beside it, where three cars were
+    wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
+    as the room there, or left out under 2.2 m.
   - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
   - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
