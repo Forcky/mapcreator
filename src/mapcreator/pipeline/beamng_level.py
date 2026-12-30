@@ -36,7 +36,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, memory, regions
 from mapcreator.config import Settings
 from mapcreator.core import buildings, combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, deliveries, drift_zones, escape, fair, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
+from mapcreator.core.beamng import beds, bus_routes, check, dds, deliveries, drift_zones, escape, fair, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, road_map, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -1270,6 +1270,21 @@ def _spaced(road: dict) -> dict:
         if min(np.hypot(*(nodes[k] - nodes[j])[:2]) for j in (keep[-1], -1)) >= NODES_APART_M:
             keep.append(k)
     return road if len(keep) + 1 >= len(nodes) else road | {"nodes": [road["nodes"][k] for k in (*keep, len(nodes) - 1)]}
+
+
+def _one_over_another(roads: list[dict]) -> list[dict]:
+    """The same roads, with no point of one that the game would make one with a point of another over it (`core.beamng.road_map`)."""
+    open_ = [i for i, o in enumerate(roads) if o["drivability"] > 0 and not o["useSubdivisions"]]
+    if not open_:
+        return roads
+    was = [np.array(roads[i]["nodes"], float) for i in open_]
+    out, moved = list(roads), 0
+    for i, old, new in zip(open_, was, road_map.over_each_other(was)):
+        if not np.array_equal(old, new):
+            out[i], moved = roads[i] | {"nodes": [formats.rounded(n) for n in new]}, moved + 1
+    if moved:
+        log.info("roads with a point too near another's over or under them: %d", moved)
+    return out
 
 
 def _in_pieces(road: dict, cell: float) -> list[dict]:
@@ -3286,6 +3301,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))
                 drivable = [o | {"drivability": -1.0} if o["name"] in off else o for o in drivable]
+        drivable = _one_over_another(drivable)
 
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)
