@@ -24,8 +24,15 @@ SMALL_M2, SMALL = 300.0, ("house", "shed", "unknown", "structure")
 def mark(buildings: list, streets: list) -> int:
     """Find the `buildings` (`core.buildings.Building`) the `streets` (`core.streets.Street`) go through from one side to the
     other, and set how much of their ground is open (`Building.over`). One that's mapped as standing off the ground
-    (`Building.over_m`) is open all over. An open roof (`core.canopies`) has no walls to begin with. Returns how many have a
-    street through them."""
+    (`Building.over_m`) is open all over. An open roof (`core.canopies`) has no walls to begin with, and is told what of it lies
+    over a road (`Building.road`). Returns how many have a street through them."""
+    roads = np.array([shapely.buffer(s.line, s.width_m / 2, cap_style="flat") for s in streets if s.kind == ROAD], dtype=object)
+    roofs = [b for b in buildings if b.kind == "canopy"]
+    if len(roads) and roofs:
+        near = shapely.STRtree(roads)
+        for b in roofs:
+            if len(on := near.query(b.poly, predicate="intersects")):
+                b.road = shapely.union_all(roads[on])
     buildings = [b for b in buildings if b.kind != "canopy"]
     polys = np.array([b.poly for b in buildings], dtype=object)
     for b in buildings:

@@ -112,6 +112,7 @@ class Building:
     over_m: float | None = None
     over: shapely.Geometry | None = None
     room_m: float = over_streets.ROOM_M  # how high the way through is
+    road: shapely.Geometry | None = None  # what lies under an open roof of the roads by it, for its posts to stand off them
 
 
 class Footprints(list):
@@ -918,7 +919,7 @@ def _open_roof(b: Building, p: Plan, floor: float, touching: list, shop: bool, h
         counts["pumps"] += draw.pumps(b.poly, under, colour)
         return
     size = canopies.BIG_POST_M if b.poly.area > canopies.BIG_M2 else canopies.POST_M
-    for at in canopies.posts(b, over, shop):
+    for at in canopies.off_the_road(canopies.posts(b, over, shop), b.road, over is not None):
         draw.post(at, size, under)
 
 
