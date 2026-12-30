@@ -238,6 +238,11 @@ class NationalElevation:
             self.attributions = (*credits, self.attributions[-1])  # DEM-S still fills any holes
         return tiles
 
+    def reach(self, line_xy, buffer_m: float) -> int:
+        """More ground round the same road, from the source it's on: `load_corridor` would choose one for this line."""
+        tiles = self.coarse.load_corridor(line_xy, buffer_m)
+        return tiles + (self.chosen.load_corridor(line_xy, buffer_m) if self.chosen is not None else 0)
+
     def sample(self, x, y) -> np.ndarray:
         return self._sample(x, y, self._step)
 

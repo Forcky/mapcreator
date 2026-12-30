@@ -36,6 +36,7 @@ from mapcreator.core.turn_over import track as turn_track_over
 from mapcreator.job import Job, Season, Waypoint
 from mapcreator.pipeline import beamng_level, beamng_pictures, beamng_track, mesh_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.ga.dem_5m import NationalElevation
 from mapcreator.providers.osm import roads as osm_roads
 
 ROUTE = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
@@ -767,9 +768,36 @@ def test_height_data_coarser_than_the_ground_is_read_no_finer_than_it_is():
         dem, grid = Dem(), ground.Grid(-32.0, -32.0, 1.0, 64)
         dem.resolution_m = metres
         x, y = grid.points()
-        got = beamng_level._height_data(dem, LocalFrame(50.0, 10.0, 2.0), grid)
+        got = beamng_level._height_data(dem, np.array([[0.0, 0.0], [50.0, 0.0]]), LocalFrame(50.0, 10.0, 2.0), grid)
         assert got.shape == x.shape and dem.read <= most * x.size
         assert np.abs(got - (dem.sample(x + 50, y + 10) - 2)).max() < 0.15
+
+
+def test_a_level_s_land_takes_its_road_s_heights_though_its_edges_have_none_of_them(tmp_path):
+    """Leschenault Drive (WA) has the sea north of it: its land was 30 m heights, 3 m off the ground under its houses."""
+    class Source:
+        def __init__(self, name, metres, height, ends=np.inf):
+            self.name, self.resolution_m, self.height, self.ends, self.attribution = name, metres, height, ends, None
+            self.near = None
+
+        def covers(self, *_):
+            return True
+
+        def load_corridor(self, xy, reach_m):
+            self.near = np.asarray(xy)[0, 1]
+            return 1
+
+        def sample(self, x, y):
+            return np.where(np.asarray(y) < self.ends, self.height, np.nan)
+
+    fine = Source("fine", 5.0, 10.0, ends=700.0)
+    road = np.column_stack([np.linspace(-100, 100, 50), np.zeros(50)])
+    dem = NationalElevation(tmp_path, 28350, fines=[fine], coarse=Source("coarse", 30.0, 14.0))
+    grid = ground.Grid(-1024.0, -1024.0, 8.0, 256)
+    got = beamng_level._height_data(dem, road, LocalFrame(0.0, 0.0, 0.0), grid)
+    _, y = grid.points()
+    assert np.allclose(got[y < 690], 10.0) and dem.chosen is fine
+    assert fine.near == 0.0  # and what a source knows of its road is still this road's
 
 
 def test_a_level_does_without_height_data_past_the_track_s_own_ground(level):
@@ -780,7 +808,7 @@ def test_a_level_does_without_height_data_past_the_track_s_own_ground(level):
     work = level[2]
     scene, far = Scene.load(work.root / "04_mesh"), Scene.load(work.root / "04b_scenery")
     grid, before, _ = land_of(level[0] / "levels" / "the_block")
-    land = beamng_level._terrain(beamng_level.Level("other", level[0] / "other"), grid, Closed(), scene, far)
+    land = beamng_level._terrain(beamng_level.Level("other", level[0] / "other"), grid, Closed(), np.zeros((2, 2)), scene, far)
     assert np.isfinite(land.z).all() and np.ptp(land.z) < 2 * np.ptp(before)
     built_, _ = ground.rasterise(grid, beamng_level._corners(m for m in scene.meshes if beamng_level._own(m)))
     near = np.isfinite(built_)
@@ -804,7 +832,7 @@ def test_a_town_past_the_track_s_own_ground_is_yards_and_not_asphalt(level):
     town = Mesh("FARGROUND_0", far_ground.TOWN, np.array([[x0, 0, -y0], [x0 + side, 0, -y0], [x0, 0, -y0 - side]], np.float32),
                 np.tile([0, 1, 0], (3, 1)).astype(np.float32), np.zeros((3, 2)), np.array([[0, 1, 2]]))
     made = beamng_level.Level("town", level[0] / "town")
-    land = beamng_level._terrain(made, grid, Flat(), scene, Scene(scene.frame, [town]))
+    land = beamng_level._terrain(made, grid, Flat(), np.zeros((2, 2)), scene, Scene(scene.frame, [town]))
     k = land.names.index(beamng_level.YARDS)
     own, there = (np.isfinite(ground.rasterise(grid, beamng_level._corners(some))[0]) for some in ([m for m in scene.meshes if beamng_level._own(m)], [town]))
     assert (land.beside[there & ~own] == k).all() and (land.beside[own] != k).all() and (there & ~own).any()
@@ -2657,7 +2685,7 @@ def test_the_track_s_own_ground_rises_with_a_side_road_out_of_the_water(tmp_path
     bank = Mesh("1GRASS_T0", "terrain", pos, np.tile([0, 1, 0], (len(pos), 1)).astype(np.float32), pos[:, [0, 2]],
                 np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, d])]))
     scene = Scene(LocalFrame(0, 0, 0), [sheet("WATER_0", 0, 198, 0.5), sheet("1ROAD_0", 200, 210, 0.02), bank])
-    land = beamng_level._terrain(beamng_level.Level("x", tmp_path), grid, None, scene, Scene(scene.frame, []),
+    land = beamng_level._terrain(beamng_level.Level("x", tmp_path), grid, None, None, scene, Scene(scene.frame, []),
                                  on_land=lambda m: shapely.box(0, 150 - 3 - m, 300, 150 + 3 + m))
     up = bank.positions[:, 1].reshape(61, 61)
     assert up[30, 30:39] == pytest.approx(0.8, abs=0.01) and not up[:28].any() and not up[33:].any()

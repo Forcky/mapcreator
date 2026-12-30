@@ -25,7 +25,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 
 | Part | In the level |
 |---|---|
-| Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
+| Ground | One terrain with a height every metre, or further apart for a long road (below). Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data, from the source that the road's own heights come from, even where a coast or a survey's edge crosses the map; between, one gives way to the other. |
 | Road, verges, kerbs, footpaths, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
 | Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
