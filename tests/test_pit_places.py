@@ -37,9 +37,9 @@ def ring():
 
 def test_a_race_track_all_bends_has_boxes_inside_them(ring):
     road, line, ground = ring
-    assert pit_boxes.place(road, FRAME, [ground], line, 0.0, 26) == []  # a street: cars run wide beside a bend
+    assert pit_boxes.place(road, FRAME, [ground], line, 0.0, 26) == ([], [])  # a street: cars run wide beside a bend
     race = dataclasses.replace(road, race_grid=RaceGrid.from_fact(None))
-    boxes = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
+    boxes, _ = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
     at = np.array([b.position for b in boxes])
     assert len(boxes) > 10 and [b.name for b in boxes] == [f"AC_PIT_{k}" for k in range(len(boxes))]
     # Inside the lap, where the line bends to, and well clear of all of it.
@@ -76,11 +76,11 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
         return rep.ok
 
     low, high = ground(0.2), ground(1.2)
-    over_low = pit_boxes.place(race, FRAME, [low], line, 0.0, 26)
+    over_low, _ = pit_boxes.place(race, FRAME, [low], line, 0.0, 26)
     assert behind(over_low) > 2 and checked(over_low, low)  # a verge a car drives over
     ditch = ground(-1.2)
-    assert behind(pit_boxes.place(race, FRAME, [ditch], line, 0.0, 26)) == 0 and not checked(over_low, ditch)
-    over_high = pit_boxes.place(race, FRAME, [high], line, 0.0, 26)
+    assert behind(pit_boxes.place(race, FRAME, [ditch], line, 0.0, 26)[0]) == 0 and not checked(over_low, ditch)
+    over_high, _ = pit_boxes.place(race, FRAME, [high], line, 0.0, 26)
     assert behind(over_high) == 0 and len(over_high) > 5 and checked(over_high, high)
     assert not checked(over_low, high)
 
@@ -119,16 +119,16 @@ def test_no_box_is_shut_in_behind_a_barrier(ring):
         assert far == pytest.approx(edge)
         assert way == pytest.approx([np.sign(RADIUS - at), 0.0]) and ahead == pytest.approx([0.0, -1.0], abs=0.01)
     barrier = rail("1WALL_BARRIER_L000")
-    before = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
+    before, _ = pit_boxes.place(race, FRAME, [ground], line, 0.0, 26)
     assert shut_in(before) and failed(before, []) == [] and f"{len(shut_in(before))} of {len(before)}" in failed(before, [barrier])[0]
-    after = pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 26)
-    clear = len(after) - len(shut_in(after))
-    # The race from the grid keeps its cars: behind the barrier are only the last boxes, and none where the rest are enough.
-    assert len(after) == len(before) and clear > 10 and shut_in(after) == after[clear:] and failed(after, [barrier]) == []
-    assert shut_in(pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 10)) == []
+    after, behind = pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 26)
+    assert len(after) > 10 and not shut_in(after) and shut_in(behind) == behind and failed(after + behind, [barrier]) == []
+    # A race from the grid keeps its cars, with the boxes behind the barrier last, and none of those where the rest do.
+    assert len(after + behind) == len(before) and [b.name for b in after + behind] == [b.name for b in before]
+    assert pit_boxes.place(race, FRAME, [ground, barrier], line, 0.0, 10)[1] == []
     # What a car drives through or under shuts nobody in: a rope that's only drawn, and a footbridge.
     for other in (rail("ROPE"), rail("1WALL_DECK", 4.0, 5.0)):
-        there = pit_boxes.place(race, FRAME, [ground, other], line, 0.0, 26)
+        there, _ = pit_boxes.place(race, FRAME, [ground, other], line, 0.0, 26)
         assert shut_in(there) and failed(there, [other]) == []
 
 

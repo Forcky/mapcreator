@@ -576,10 +576,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             there = [m for s in scenes for m in s.meshes] + boards[lay.key].meshes
             if lay.key in race_built:  # its start lights and marshals' huts
                 there += race_built[lay.key].meshes
-            boxes = pit_boxes.place(road, scene.frame, there, line, placed[0], len(grid(road)))
+            boxes, shut_in = pit_boxes.place(road, scene.frame, there, line, placed[0], len(grid(road)))
             if len(boxes) < 2:
                 log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
-            dummies = pit_boxes.instead_of_grid(dummies, boxes)
+            dummies = pit_boxes.instead_of_grid(dummies, boxes, shut_in)
         if job.circuit:
             gates = dict(zip(("start", "sector_2", "sector_3"), placed))
             usual_places = (road.start_m, *((placed[0] + k * road.length / len(placed)) % road.length for k in (1, 2)))

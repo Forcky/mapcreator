@@ -17,6 +17,7 @@ that it bent the other way, swapped which of 8 cars left and which stayed (in ga
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import numpy as np
 import shapely
@@ -48,8 +49,8 @@ ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope asid
 RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
 PATH_STEP_M = 0.25
 # And no bank on that way, up or down. At Marlborough's kart track three of ten AI cars never got over one that climbs 30 to
-# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). The steepest they've driven out over for certain is about 4%, there
-# too, so the limit is a guess, over a car's length so that a kerb isn't taken for a bank.
+# 37% to 1.8 m above their boxes (in game, 30 Dec 2026). They drove out over 7 to 8% at Longford that
+# day, so the limit is a guess between, over a car's length so that a kerb isn't taken for a bank.
 BANK_MAX, BANK_OVER_M = 0.2, 2.5
 # Nor anything solid. At Longford 18 of 26 boxes stood behind a barrier, and 12 of 16 AI cars drove up to it and stayed there
 # (in game, 30 Dec 2026). A car pulls out forwards and turns in to the road: how far along the lap it is by the road's
@@ -73,12 +74,14 @@ STANDS_M = (0.12, 2.2)  # what stands on the ground: reaching over the first hei
 
 
 def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, start_m: float,
-          want: int) -> list[Dummy]:
+          want: int) -> tuple[list[Dummy], list[Dummy]]:
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
     line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to,
     facing the layout's direction. A race track short of places looks further from the road and beside its bends
-    (`FAR_OFFSETS_M`), and any track short of places last of all behind barriers. `meshes`: every mesh of the built
-    track."""
+    (`FAR_OFFSETS_M`). `meshes`: every mesh of the built track.
+
+    Then as many more as there's room for behind barriers, up to `want` in all. The game takes no more cars than boxes,
+    and a race from the grid needs no way out of them, as on Canberra's streets, where walls stand all along the lap."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -233,8 +236,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     chosen = search(OFFSETS_M, False)
     if len(chosen) < want and road.race_grid is not None:
         chosen = search(FAR_OFFSETS_M, True, chosen)
-    # The game takes no more cars than boxes, and a race from the grid needs no way out of them: where walls stand all along
-    # a lap, as on Canberra's streets, the boxes behind them come last and fill the field.
+    clear = len(chosen)
     for offsets, by_bends in ((OFFSETS_M, False), (FAR_OFFSETS_M, True))[:1 if road.race_grid is None else 2]:
         if len(chosen) < want and len(stands):
             chosen = search(offsets, by_bends, chosen, shut_in=True)
@@ -242,7 +244,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     for k, (_, at, y, p, _, _) in enumerate(chosen):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
-    return found
+    return found[:clear], found[clear:]
 
 
 def straight_out(line: AiLine, at: np.ndarray, i: int) -> tuple[np.ndarray, np.ndarray, float]:
@@ -315,13 +317,18 @@ def bends(line: AiLine) -> np.ndarray:
     return np.arctan2(cross, (before * after).sum(axis=1))
 
 
-def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:
-    """The layout's dummies with `boxes` for pit boxes. The game takes as many cars as there are boxes, so where fewer
-    were found than the grid has spots, the grid is cut to match; with under two there'd be nobody to race, and the
-    grid spots stay the boxes, the first GRID_MAX of them."""
-    if len(boxes) < 2:
-        return [d for d in dummies if not d.name.startswith(("AC_PIT_", "AC_START_"))
-                or int(d.name.rpartition("_")[2]) < GRID_MAX]
-    spots = {f"AC_START_{k}" for k in range(len(boxes))}
-    return [d for d in dummies if not d.name.startswith("AC_PIT_")
-            and (not d.name.startswith("AC_START_") or d.name in spots)] + boxes
+def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy], shut_in: Sequence[Dummy] = ()) -> list[Dummy]:
+    """The layout's dummies with `boxes` for pit boxes, and those that are `shut_in` after them (`place`). The game takes as
+    many cars as there are boxes, so where fewer were found than the grid has spots, the grid is cut to match; with under
+    two there'd be nobody to race and no way onto the lap in practice, and the grid spots stay the boxes, the first
+    GRID_MAX of them."""
+    def number(d: Dummy) -> int:
+        return int(d.name.rpartition("_")[2])
+
+    on_grid = [d for d in dummies if d.name.startswith("AC_PIT_") and number(d) < GRID_MAX] if len(boxes) < 2 else []
+    boxes = [] if on_grid else boxes
+    first = len(on_grid) + len(boxes)
+    room = sum(d.name.startswith("AC_START_") for d in dummies) - first
+    more = [replace(d, name=f"AC_PIT_{k}") for k, d in enumerate(shut_in[:max(room, 0)], first)]
+    kept = {d.name for d in on_grid} | {f"AC_START_{k}" for k in range(first + len(more))}
+    return [d for d in dummies if not d.name.startswith(("AC_PIT_", "AC_START_")) or d.name in kept] + boxes + more
