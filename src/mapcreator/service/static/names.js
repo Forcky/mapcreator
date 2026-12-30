@@ -188,20 +188,24 @@ const placeNames = (() => {
     const { first, suburbs } = await openSet(set);
     let plain = ` ${words(text).join(" ")} `;
     for (const [state, code] of STATES) plain = plain.replace(` ${state} `, ` ${code} `);
-    const typed = plain.trim().split(" ").filter(Boolean).slice(0, MAX_WORDS);
+    // "A 57" is the A57 too: the map writes a road's number in one piece, but "D 189 Track" in two.
+    const joined = plain.replace(/ ([a-z]) (?=\d{1,4} )/g, " $1");
+    const ways = [...new Set([plain, joined])].map((way) => way.trim().split(" ").filter(Boolean).slice(0, MAX_WORDS));
     let more = false;
     const wanted = new Set();
-    for (const word of typed) {
-      if (SHORT[word] && word.length < 5 && typed.length > 1) continue; // "St Kilda" is found by its other word
-      const holding = filesWith(word, first);
-      const few = holding.slice(0, word.length > 2 ? MAX_FILES : 1);
-      more = more || few.length < holding.length;
-      few.forEach((i) => wanted.add(i));
+    for (const typed of ways) {
+      for (const word of typed) {
+        if (SHORT[word] && word.length < 5 && typed.length > 1) continue; // "St Kilda" is found by its other word
+        const holding = filesWith(word, first);
+        const few = holding.slice(0, word.length > 2 ? MAX_FILES : 1);
+        more = more || few.length < holding.length;
+        few.forEach((i) => wanted.add(i));
+      }
     }
-    const asked = typed.map((word) => [word, ...(SHORT[word] || [])]);
+    const asked = ways.map((typed) => typed.map((word) => [word, ...(SHORT[word] || [])]));
     for (const rows of await Promise.all([...wanted].map((i) => openFile(set, i, suburbs)))) {
       for (const row of rows) {
-        const how = fit(row, asked, inView);
+        const how = asked.map((way) => fit(row, way, inView)).find(Boolean);
         if (how) found.set(`${row.name}|${row.kind}|${row.lon}|${row.lat}`, { row, fit: how });
       }
     }

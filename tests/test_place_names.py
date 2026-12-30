@@ -397,3 +397,11 @@ def test_roads_people_look_for_are_found():
         if want:
             assert results[text]["rows"][0] == want, text
     assert results["burke rd camberwell"]["rows"][0][0] == "Burke Road"
+
+
+def test_a_road_s_number_is_found_with_a_space_in_it():
+    british = STATIC / "vendor/osm-names-gb"
+    spaced, plain = search(british, "A 57 Sheffield", "a57 sheffield")
+    assert plain["rows"] and spaced["rows"] == plain["rows"]
+    apart, = search(NAMES, "D 189 Track")  # a name that's written in two pieces
+    assert apart["rows"][0][0] == "D 189 Track"
