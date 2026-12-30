@@ -1370,6 +1370,19 @@ def test_two_bridges_that_a_road_forks_into_each_begin_on_its_ground():
     assert sorted(side_bridges.find(straight, lambda xy: np.where(np.abs(xy[:, 0] - 60) < 50, -4.0, 2.0))[0].ways) == [1, 2]
 
 
+def test_a_way_is_on_its_own_deck_whichever_others_go_on_to_it():
+    """In Brisbane a freeway was drawn on the ground under its own deck, as one that forks from it came later in the list: the game's
+    cars had a step of 4 m at the fork."""
+    def deck(ways: list, onto: list, x0: float, x1: float, z: float) -> side_bridges.Bridge:
+        line, two = np.array([[x0, 0.0], [x1, 0.0]]), np.full(2, 9.0)
+        return side_bridges.Bridge(line, np.full(2, z), 8.0, two, ways, onto, shapely.Point(), two)
+    own, fork, far = deck([4, 5], [], 0, 100, 10.0), deck([6], [5, 7], 100, 160, 10.5), deck([8], [7], 200, 240, 12.0)
+    for bridges in ([own, fork, far], [far, fork, own]):
+        on = side_bridges.carrying(bridges)
+        assert on[4] == [own] and on[5] == [own, fork] and on[6] == [fork] and set(map(id, on[7])) == {id(fork), id(far)}
+        assert set(on) == {4, 5, 6, 7, 8}
+
+
 def test_a_bridge_s_columns_stand_beside_the_road_below():
     ways = [a_way([(-90, 0), (-60, 0)], (1, 2)), a_way([(-60, 0), (60, 0)], (2, 3), bridge=True), a_way([(60, 0), (90, 0)], (3, 4))]
     b, = side_bridges.find(ways, lambda xy: creek(xy, 60.0, 8.0))

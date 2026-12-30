@@ -88,6 +88,18 @@ class Bridge:
         return np.where(shapely.distance(line, at) <= off_m, np.interp(shapely.line_locate_point(line, at), self.s, self.top), np.nan)
 
 
+def carrying(bridges: Sequence[Bridge]) -> dict[int, list[Bridge]]:
+    """The decks that each way is on: its own first, then those that go on to it from its ends. One can have both, as a freeway has
+    whose deck another's meets at a fork: with the other alone, it was drawn on the ground under its own."""
+    out: dict[int, list[Bridge]] = {}
+    for which in ("ways", "onto"):
+        for b in bridges:
+            for i in getattr(b, which):
+                if b not in out.setdefault(i, []):
+                    out[i].append(b)
+    return out
+
+
 def _along(line: np.ndarray) -> np.ndarray:
     return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
 
