@@ -30,7 +30,7 @@ spectators, is read back from the KN5s it wrote (`pipeline/beamng_track.py`).
 | Guide posts, signs, letterboxes, bins, benches | They fall over when a car reaches them. A bin or a bench takes a little of its speed (below). |
 | Wire fences along paddocks | They go down with their wires where a car drives into them, and take some of its speed (below). |
 | Power lines, flagpoles | The track's own meshes too, but a car drives through them. |
-| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. |
+| Start and finish | The boards of a rally stage, or a circuit's painted line, grid and start lights. A player starts in the lane where the ordinary track's car waits, from either end, on a race track's grid, in its pits or at the road's highest point. A road of over 4.5 km has more places to start, every 3 km or so, each just before a named road that joins it. |
 | Spectators and marshals | Where the track has them. A car drives through them. |
 | Street lights | The poles are solid. Each lamp glows and lights the road at night: the game turns them on at dusk and off at dawn. |
 | Signs, guide posts' reflectors | They send headlights back, as the real ones do. |
