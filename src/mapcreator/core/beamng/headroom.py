@@ -44,8 +44,8 @@ OVER_SEAL_M = 0.02  # a ramp lies this far under the road that it leaves: in one
 GRADES = (0.05, 0.07, 0.09, 0.12, STEEPEST)  # how steep it gets from there on, the least of these that does
 RAISED_GRADE = 1 / 8  # a footbridge's steepest ramp (`core.rail_and_paths.RAMP_MAX`)
 CLEAR_M = 4.6
-POKES_M = 4.0  # what's this far over a deck is a building beside it
-UNDER = 0.5  # and one that's under it, by this part of it
+UNDER = 0.5  # a building with more of it under decks than this is under them, however high it's said to be
+PARTLY, POKES_M = 0.2, 10.0  # and so is one with this much, but not if it's so far over the deck: a tower beside it
 ROOF_M, LEAST_ROOM_M = 0.3, 2.2  # a roof is this far under the deck, and a building at least so high
 EAVES_M = 0.8  # how far a roof reaches past the walls
 
@@ -255,7 +255,7 @@ def lowered(walls: np.ndarray, roofs: np.ndarray, found: Sequence[Bridge], route
     middle = roofs[:, :, :2].mean(axis=1) if len(roofs) else np.zeros((0, 2))
     for one in np.unique(of[near]):
         its = walls[of == one]
-        shape = shapely.convex_hull(shapely.MultiPoint(its[:, :, :2].reshape(-1, 2)))
+        shape = _outline(its)
         foot, top = float(its[:, :, 2].min()), float(its[:, :, 2].max())
         mine = shapely.contains_xy(shapely.buffer(shape, EAVES_M), *middle.T)
         top = max(top, float(high[mine].max(initial=top)))
@@ -264,9 +264,21 @@ def lowered(walls: np.ndarray, roofs: np.ndarray, found: Sequence[Bridge], route
             if shapely.intersects(deck, shape) and (at := shapely.get_coordinates(shapely.intersection(deck, shape))).size:
                 z = np.interp(shapely.line_locate_point(shapely.LineString(b.line), shapely.points(at)), b.s, b.top)
                 least = min(least, float(z.min())) if z.min() > foot else least
-        if least < math.inf and least - DEPTH_M - ROOF_M < top < least + POKES_M and shapely.intersection(every, shape).area > UNDER * shape.area:
+        part = shapely.intersection(every, shape).area / max(shape.area, 1e-9)
+        if least - DEPTH_M - ROOF_M < top and least < math.inf and (part > UNDER or part > PARTLY and top < least + POKES_M):
             out.append((shape, foot, top, least - DEPTH_M - ROOF_M))
     return out
+
+
+def _outline(walls: np.ndarray) -> shapely.Geometry:
+    """A building's outline, by the triangles of its walls. One with a wing round a yard isn't all that's between the two."""
+    ends = np.round(walls[:, [[0, 1], [1, 2], [2, 0]], :2].reshape(-1, 2, 2), 2)
+    ends = np.unique(np.sort(ends.view(complex)[..., 0], axis=1), axis=0)
+    ends = ends[np.abs(ends[:, 0] - ends[:, 1]) > 0.01]
+    whole = shapely.convex_hull(shapely.multipoints(np.column_stack([ends.real.ravel(), ends.imag.ravel()])))
+    lines = shapely.union_all(shapely.linestrings(np.stack([ends.real, ends.imag], axis=-1)))
+    shape = shapely.union_all(shapely.get_parts(shapely.polygonize(shapely.get_parts(lines))))
+    return shape if shape.area > whole.area / 5 else whole
 
 
 def under(pos: np.ndarray, tri: np.ndarray, low: Sequence[tuple[shapely.Geometry, float, float, float]]) -> tuple[np.ndarray, np.ndarray]:

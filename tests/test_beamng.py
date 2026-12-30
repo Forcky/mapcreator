@@ -1557,6 +1557,33 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
     assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
 
 
+def test_a_viaduct_keeps_the_start_it_climbs_over_the_route_from(monkeypatch):
+    """Sydney's Western Distributor was a road on the ground for 40 m where a street goes across, and from there it was too steep to clear the
+    route: 500 m of it had no deck, and a building stood across it."""
+    ways = [a_way([(0, 0), (200, 0)], (1, 2), bridge=True), a_way([(0, 50), (200, 50)], (3, 4), bridge=True)]
+    drawn = [{"id": k, "tags": {"highway": "motorway", "bridge": "yes", "layer": "1"}} for k in (70, 80)]
+    mapped, seen = beamng_level.Mapped(drawn, ways, set()), []
+
+    def bridges(self, *args):
+        """Each is level with a street for its first 14 m. The first has room over the route only if it's whole."""
+        out, self.no_room = [], set()
+        for i, (way, one) in enumerate(zip(self.drawn, self.ways)):
+            line, high = np.column_stack([np.linspace(*one.line[[0, -1], 0], 50), np.full(50, one.line[0, 1])]), np.full(50, 9.0)
+            if not one.bridge:
+                continue
+            if way["id"] == 70 and np.ptp(line[:, 0]) < 199:
+                self.no_room.add(i)
+                continue
+            out.append(side_bridges.Bridge(line, high, 8.0, high, [i], [], shapely.Point(), high, level=[(0, 14)] if np.ptp(line[:, 0]) > 199 else []))
+        seen.append(len(self.ways))
+        return out
+
+    monkeypatch.setattr(beamng_level.Mapped, "bridges", bridges)
+    mapped.beds(ground.Grid(-300.0, -300.0, 10.0, 60), np.zeros((60, 60)), [])
+    assert seen == [2, 4, 2, 3] and not mapped.no_room and mapped.whole == {70}
+    assert [(way["id"], w.bridge, round(float(np.ptp(w.line[:, 0])))) for way, w in zip(mapped.drawn, mapped.ways)] == [(70, True, 200), (80, False, 14), (80, True, 186)]
+
+
 def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
     """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
     def road(name: str, x: float, z: float, drivability: float = 1.0, width: float = 6.0, lanes=(1, 1)) -> dict:

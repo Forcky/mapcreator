@@ -1830,6 +1830,7 @@ class Mapped:
     shut: set[int] = field(default_factory=set)  # the ways on ramps that no car gets along, by their place among the `ways`
     through: shapely.Geometry = field(default_factory=shapely.Polygon)  # where a ramp goes through the barrier of a route's own bridge
     cuts: int = 0  # in how many places a bridge has been cut
+    whole: set[int] = field(default_factory=set)  # the map's own ids of those on bridges that aren't
 
     @classmethod
     def read(cls, roads: list[OneRoad], settings: Settings, region, grid: ground.Grid) -> Mapped:
@@ -1938,7 +1939,7 @@ class Mapped:
     def _cut(self, bridges: list[side_bridges.Bridge]) -> bool:
         """Makes a road on the ground of each stretch of the `bridges` that's level with a road it crosses. As a deck it was flat across
         while the ground wasn't, and cars stopped at a step of up to 0.9 m at its side. Returns whether there was any."""
-        on = {i: b for b in bridges if b.level and not self.is_theirs(b) for i in b.ways}
+        on = {i: b for b in bridges if b.level and not self.is_theirs(b) and self.whole.isdisjoint(self.drawn[i]["id"] for i in b.ways) for i in b.ways}
         drawn, ways = [], []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
             parts = side_bridges.on_the_ground(on[i], whole, self._new_node) if i in on else [whole]
@@ -1948,6 +1949,10 @@ class Mapped:
                 ways.append(part)
         self.drawn, self.ways = drawn, ways
         return bool(on)
+
+    def _without_room(self) -> set[int]:
+        """The map's own ids of the ways on bridges with no room over a route or under it."""
+        return {self.drawn[i]["id"] for i in self.no_room}
 
     def _new_node(self) -> int:
         self.cuts += 1
@@ -1966,11 +1971,17 @@ class Mapped:
     def beds(self, grid: ground.Grid, z: np.ndarray, roads: list[OneRoad], over: np.ndarray | None = None) -> beds.Beds:
         """The side roads that lie on the ground, of the heights `z`, for it to be levelled across under them. So does a bridge
         whose own top is in the heights, from here on. Not beside the routes, whose own ground is as the track has it."""
-        found = self.bridges(grid, z, roads, over)
-        for _ in range(3):  # one that's shorter for it can have less room over the next road
+        found, rounds = self.bridges(grid, z, roads, over), 0
+        while rounds < 3:  # one that's shorter for it can have less room over the next road
+            uncut, shut = (self.drawn, self.ways), self._without_room()
             if not self._cut(found):
                 break
             found = self.bridges(grid, z, roads, over)
+            if lost := self._without_room() - shut - self.whole:  # it climbed over the route from there, and can't from further on
+                (self.drawn, self.ways), self.whole = uncut, self.whole | lost
+                found = self.bridges(grid, z, roads, over)
+            else:
+                rounds += 1
         up = {i for b in found for i in b.ways}
         down = {i for i, w in enumerate(self.ways) if w.bridge} - up
         # One that there's no room for is still a bridge to those it meets, or a viaduct came down to the ground where its ramp does.
@@ -1989,9 +2000,10 @@ class Mapped:
         return beds.Beds.of(lines, float(np.clip(grid.cell / 2, beds.EVERY_M, beds.EVERY_AT_MOST_M)))
 
 
-def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], ground_z: Callable[[np.ndarray], np.ndarray]) -> bool:
-    """Lifts the track's footbridges over the side roads' bridges, and lowers the buildings under these (`core.beamng.headroom`). Returns
-    whether any building was."""
+def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], ground_z: Callable[[np.ndarray], np.ndarray],
+                     routes: Sequence[headroom.Road] = ()) -> bool:
+    """Lifts the track's footbridges over the side roads' bridges, and lowers the buildings under these (`core.beamng.headroom`), and under
+    the `routes`' own beside them. Returns whether any building was."""
     if not found:
         return False
     meshes = [m for s in scenes for m in s.meshes if len(m.triangles)]
@@ -2007,7 +2019,7 @@ def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], grou
             for m in its:
                 _lift(m, headroom.lift(from_ac(np.asarray(m.positions, float)), soffit, up, ground_z))
     houses = [m for m in meshes if m.name.startswith("BUILDING_")]
-    low = headroom.lowered(_corners(m for m in houses if m.name.startswith(WALLS)), _corners(m for m in houses if not m.name.startswith(WALLS)), found)
+    low = headroom.lowered(_corners(m for m in houses if m.name.startswith(WALLS)), _corners(m for m in houses if not m.name.startswith(WALLS)), found, routes)
     for m in houses if low else ():
         pos = from_ac(np.asarray(m.positions, float))
         z, keep = headroom.under(pos, np.asarray(m.triangles), low)
@@ -3061,7 +3073,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         log.info("water: %d of the game's own objects; %d drawn", len(waters), sum(m.name.startswith("WATER") for m in scene.meshes) - len(as_water))
         walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
         drivable, side_roads, streets, bridges = _roads(level, roads, mapped, region, land, "" if joined else title, walls)
-        if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy)):
+        if _clear_the_decks(mapped.decks, [scene, far], lambda xy: grid.height(land.top, xy), [d for r in roads for d in _decks_of(r)]):
             walls = Walls(_corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS)))
         shapely.prepare(mapped.through)
         if feet := _feet_down([*scene.meshes, *far.meshes], lambda xy: np.where(grid.inside(xy), grid.height(land.top, xy), np.nan)):
