@@ -375,3 +375,43 @@ def test_vicmap_silos():
     got = vic.from_features([{"properties": {"ufi": 1, "feature_subtype": k, "name_label": None},
                               "geometry": {"type": "MultiPoint", "coordinates": [[x, y]]}} for k in ("silo", "tower")])
     assert [(a.kind, a.xy.tolist()) for a in got] == [(lm.SILO, [x, y])]
+
+
+def _tower(shape, i=1, ty="way", **tags):
+    tags = {k.replace("__", ":"): v for k, v in tags.items()}
+    return Feature({"man_made": "tower", "tower:type": "communication", **tags}, shape, ty, i)
+
+
+def test_a_city_s_tower_is_a_column_with_rooms_and_no_wires():
+    """Auckland's Sky Tower was a steel mast with guy wires down into six streets (31 Dec 2026)."""
+    (sky,) = lm.complete(osm.from_features([_tower(circle(0, 0, 40), 19745928, "relation", building="yes", height="328")]))
+    assert sky.kind == lm.CITY_TOWER and (sky.height, sky.diameter, sky.shaft) == (328, 12, 237) and len(sky.drums) == 2
+    assert sky.published == {"diameter", "shaft"} and sky.estimated == {"drums"}  # so neither is passed on as the map's
+    b = lm.build(lm.Plan(near=[sky], near_edge=[5.0]), flat, None, FRAME)
+    assert not any(m.material == lm.CABLE for m in b.meshes)
+    wide = np.vstack([m.positions for m in b.meshes])
+    assert np.hypot(wide[:, 0], wide[:, 2]).max() < 16
+    (plain,) = lm.complete(osm.from_features([_tower(circle(0, 0, 13), height="188.4", building="tower", building__material="concrete")]))
+    assert plain.kind == lm.CITY_TOWER and not plain.drums and abs(plain.diameter - 13) < 0.3
+    (other,) = lm.complete(osm.from_features([_tower(circle(0, 0, 40), height="200", building="yes")]))
+    assert other.drums[0][0] == pytest.approx(110) and other.drums[0][2] > 2 * other.diameter
+
+
+def test_a_turret_mapped_as_a_part_stands_on_a_shaft_and_a_spire_or_a_lattice_is_no_city_tower():
+    turret = _tower(circle(0, 0, 29), tower__type="observation", building__part="yes", height="270", min_height="240")
+    (a,) = lm.complete(osm.from_features([turret]))
+    assert a.kind == lm.CITY_TOWER and a.drums[0][:2] == (240, 270) and abs(a.drums[0][2] - 29) < 0.5
+    assert osm.from_features([_tower(circle(0, 0, 2), building__part="yes", height="249")]) == []
+    for more in ({"tower__construction": "lattice", "building": "yes"}, {"building__material": "metal", "building": "yes"}, {}):
+        (m,) = osm.from_features([_tower(circle(0, 0, 13), height="172", **more)])
+        assert m.kind == lm.MAST
+    (low,) = osm.from_features([_tower(circle(0, 0, 5), tower__type="observation", building="yes", height="18")])
+    assert low.kind == lm.FIRE_TOWER
+
+
+def test_a_city_tower_takes_the_place_of_the_mast_another_source_has_there_and_is_seen_from_far_off():
+    tower = osm.from_features([_tower(circle(3, 0, 12.6), height="130", tower__construction="concrete")])
+    (a,) = lm.complete(lm.merged([lm.Landmark(lm.MAST, at(0, 0), source="theLIST")], tower))
+    assert a.kind == lm.CITY_TOWER and a.height == 130 and a.source == osm.SOURCE
+    assert lm.view_m(a) > 7000  # kunanyi / Mount Wellington's from Hobart's streets
+    assert lm.view_m(a) > 2 * lm.view_m(lm.Landmark(lm.MAST, at(0, 0), height=130))

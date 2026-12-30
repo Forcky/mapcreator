@@ -1065,7 +1065,7 @@ def _combined_landmarks(found: list, outlines: dict, region) -> list[combined.It
         if stands_in is not None:
             by += _building_credits(stands_in, region)
         sizes = {f"{k}_m": round(float(getattr(a, k)), 1) for k in ("height", "diameter", "hub", "rotor")
-                 if getattr(a, k) and k not in a.estimated}
+                 if getattr(a, k) and k not in a.estimated | a.published}
         items.append(combined.Item(shapely.Point(a.xy), by, {"kind": a.kind, "name": a.name, "style": a.style, **sizes}))
     return items
 
