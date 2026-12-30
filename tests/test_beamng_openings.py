@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core.beamng import formats, ground, openings
+from mapcreator.core.beamng import fair, formats, ground, openings
 from mapcreator.core.scene import Mesh, Scene
 from mapcreator.pipeline import beamng_level
 
@@ -44,6 +44,45 @@ def _sheet(name: str, material: str, x: tuple[float, float], up: float, half: fl
     return Mesh(name, material, pos, np.tile([0, 1.0, 0], (4, 1)), np.zeros((4, 2)), np.array([[0, 1, 2], [1, 3, 2]]))
 
 
+def test_a_road_runs_on_to_its_opening_without_a_kink():
+    """At a ramp to a freeway in Sydney it was 14 % down, then level within half a metre, and each of eight cars bottomed out there."""
+    s = np.arange(0, 60, 0.5)
+    z = np.tile(np.maximum(s - 30, 0)[:, None] * 0.14, (1, 6))
+    fixed = np.repeat(s[:, None] >= 45, 6, axis=1)
+    even = z + fair.evened(z, fixed, 0.5, 0.8)
+    kink = lambda h: np.abs(h[6:] - 2 * h[3:-3] + h[:-6]).max() / 1.5  # a wheel's grade, 1.5 m on
+    assert kink(z) == pytest.approx(0.14) and kink(even) < 0.045
+    assert (even[fixed] == z[fixed]).all() and even[:2] == pytest.approx(z[:2], abs=1e-4) and np.ptp(even, axis=1).max() < 1e-4
+    assert 0.1 < np.abs(even - z).max() <= fair.MOST_M
+    z[60:64, 0] += 0.3  # what's only at one side of it goes too
+    assert np.ptp((z + fair.evened(z, fixed, 0.5, 0.8))[60:64], axis=1).max() < 0.12
+    assert not fair.evened(z[:4], fixed[:4], 0.5, 0.8).any()
+
+
+def test_the_ground_goes_with_a_road_that_bends_less(place):
+    """A road over the ridge on to the route, whose kerb lies across it, with a fence's post beside it on the ridge."""
+    level, land = place
+    post = Mesh("FENCE_0", "m", np.array([[-15.5, 0.6, 2], [-15.5, 1.8, 2], [-15.4, 0.6, 2]], float), np.tile([0, 0, 1.0], (3, 1)), np.zeros((3, 2)), np.array([[0, 1, 2]]))
+    yard = _sheet("1ROAD_001", "road", (-16.5, -14.5), 0.6, 10)
+    yard.positions[:, 2] -= 13.5  # something laid 3.5 m from the road's middle, as wide as the ridge
+    scene = Scene(None, [_sheet("1ROAD_000", "road", (-30, -24), 0), _sheet("KERB_0", "kerb", (-24, -21), 0.15), yard, post], {})
+    road = {"name": "road_1_0", "material": "l_side_road", "drivability": 1.0, "position": [-27, 0, 0], "nodes": [[a, 0.0, 0.0, 6.0] for a in (-27, -16, 20)]}
+    opened, away, higher = beamng_level._openings(scene, [road], land)
+    was, of = land.z.copy(), higher.of(land.grid)
+    beamng_level._raised(level, land, of, [scene])
+    down = land.z - was
+    assert down == pytest.approx(of, abs=0.01) and down[32, 15:18].min() < -0.15 and np.abs(down).max() <= fair.MOST_M + 0.01
+    assert not down[:, 45:].any() and not down[:26].any()  # further along the road, and further off than its bank
+    assert (down[36:, 16:18] == 0).all() and down[34, 16] < -0.1  # under the road, not under what stays
+    assert np.abs(np.diff(land.z[32], 2)).max() < np.abs(np.diff(was[32], 2)).max()
+    stored, _, _ = formats.read_ter((level.root / beamng_level.TERRAIN).read_bytes())
+    step = land.block["maxHeight"] / formats.HEIGHT_STEPS
+    assert stored * step + land.block["position"][2] == pytest.approx(land.z, abs=step)  # what the game reads
+    assert post.positions[0, 1] < 0.55 and post.positions[1, 1] == 1.8  # it stands on it still
+    out, = beamng_level._over_openings([road], opened, away, higher.up)
+    assert out["nodes"][1][2] < -0.1 and out["nodes"][2][2] == 0  # its places on the traffic's map too
+
+
 def test_the_ground_is_under_a_side_road_s_deck(place):
     """It stood 0.8 m through the start of a bridge in Sydney, in its left lane."""
     level, land = place
@@ -63,12 +102,12 @@ def test_the_ground_is_under_an_opening_and_the_road_s_places_are_on_it(place):
     level, land = place
     scene = Scene(None, [_sheet("1ROAD_000", "road", (-30, -20), 0), _sheet("KERB_0", "kerb", (-20, -17.5), 0.15)], {})
     road = {"name": "road_1_0", "material": "l_side_road", "drivability": 1.0, "position": [-27, 0, 0], "nodes": [[a, 0.0, 9.0, 6.0] for a in (-27, -18, 20)]}
-    opened, away = beamng_level._openings(scene, [road], land)
+    opened, away, _ = beamng_level._openings(scene, [road], land)
     beamng_level._dug_out(level, land, opened.meshes, away)
     top = beamng_level.validate._Cover(beamng_level._corners(opened.meshes)[:, :, [0, 2, 1]]).top
     x, y = (a.ravel() for a in land.grid.points(slice(None)))
     over = top(np.column_stack([x, y])) - land.z.ravel()
     inside = np.isfinite(over) & shapely.contains_xy(shapely.buffer(away, -0.1), x, y)
     assert inside.sum() > 10 and over[inside].min() > 0.07
-    out, = beamng_level._over_openings([road], opened, away)
+    out, = beamng_level._over_openings([road], opened, away, lambda xy: 0 * xy[:, 0])
     assert [n[2] for n in out["nodes"]] == [9.0, pytest.approx(0.1, abs=0.1), 9.0]  # only the one on it

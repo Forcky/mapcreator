@@ -592,6 +592,11 @@ how the game's own levels do it.
   road's edge, up to 0.3 m deep, at about one opening in two.
   - Where there's a bank at its side, it doesn't lean up that: it follows the bank's heights only close by its rim (`SOFT`). On a ramp
     to a freeway in Sydney it did lean, with a crease up to 0.3 m high under the left wheels, and that knocked each of eight cars †.
+  - The road runs on to it without a kink (`core/beamng/fair.py`). At that ramp it was 14 % down and then level within half a metre. Its
+    surface from 12 m before the opening to 12 m past it is bent like a thin plate now: humps and dips shorter than 25 m go, by 0.4 m at
+    most, and the ground does the same up to 2 m to each side, with what stands on it. What's laid stays as it is. On a road through Sydney
+    a wheel's way on to an opening bends by over 5 % within 1.5 m on 88 of 390 tracks, from 233, and in Auckland on 71 of 315, from 240.
+    Only on a map whose terrain has a post every metre: on a longer road's the track's own ground lies over the terrain there.
   - The terrain goes down 8 cm under an opening and under the decks that side roads' bridges have (`_dug_out`). It stood up to 0.8 m
     through the start of one in Sydney.
 - **What a side road is drawn on.** A `DecalRoad` shows on the terrain, and on a shape only where the shape's `decalType` is

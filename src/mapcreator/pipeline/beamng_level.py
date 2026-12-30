@@ -36,7 +36,7 @@ from scipy.spatial import cKDTree
 from mapcreator import cpus, memory, regions
 from mapcreator.config import Settings
 from mapcreator.core import buildings, combined, crossing_roads, damp, decks, far_ground, gates, grass, grass_year, grassfx, lane_marks, police_car, railways, reach, road_guide, section, signals, snow, sprites, street_lights, textures, treefx, usual_roads, validate
-from mapcreator.core.beamng import beds, bus_routes, check, dds, deliveries, drift_zones, escape, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
+from mapcreator.core.beamng import beds, bus_routes, check, dds, deliveries, drift_zones, escape, fair, formats, freeroam, from_above, from_ac, ground, guard_rails, headroom, loose, narrows, openings, persistent_id, plants, plates, races, rally, road_app, roadside, runaway, seasons, side_bridges, side_lines, sounds, street_names, timed_runs, traffic_lights, turn_over, water, wire_fences
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import beamng_network, beamng_pictures, beamng_roadside, beamng_track, mesh_stage, network, profile_stage, race_track, scenery_stage, section_stage, track_stage
@@ -892,6 +892,13 @@ def _eased(grid: ground.Grid, z: np.ndarray, own: Sequence[Mesh], ends: np.ndarr
         _lift(m, up)
 
 
+def _feet_with(grid: ground.Grid, z: np.ndarray, up: np.ndarray, scenes: Iterable[Scene]) -> None:
+    """The feet of whatever stands on the ground of heights `z` go `up` with it."""
+    for m in (m for s in scenes for m in s.meshes if len(m.positions) and not _laid(m) and not _own(m) and not m.name.startswith((*WIDE, "WATER", "RAILWAY"))):
+        at = from_ac(m.positions)
+        _lift(m, np.where(np.abs(at[:, 2] - grid.height(z, at)) < STANDS_M, grid.height(up, at), 0) * grid.inside(at))
+
+
 def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarray, scenes: list[Scene], own: Sequence[Mesh] = (),
               laid: np.ndarray | None = None) -> np.ndarray:
     """The heights with a level bed under each side road, but at the posts that stay as they are (`still`). What stands beside one
@@ -915,11 +922,7 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
         row, column = np.divmod(some, grid.size)
         points = np.column_stack([grid.x0 + column * grid.cell, grid.y0 + row * grid.cell, z[row, column]])
         out[row, column] = side.levelled(points, apart[row, column], grid.cell)
-    down = np.minimum(out - z, 0)
-    for m in (m for s in scenes for m in s.meshes if len(m.positions) and not _laid(m) and not _own(m) and not m.name.startswith((*WIDE, "WATER", "RAILWAY"))):
-        at = from_ac(m.positions)
-        less = np.where(np.abs(at[:, 2] - grid.height(z, at)) < STANDS_M, grid.height(down, at), 0) * grid.inside(at)
-        _lift(m, less)
+    _feet_with(grid, z, np.minimum(out - z, 0), scenes)
     for m in own if beside is not None else ():
         at = from_ac(m.positions)
         clear = np.maximum(beside.nearest(at[:, :2], beds.FREE_M)[0] - TOUCHES_M, 0)
@@ -980,6 +983,26 @@ def _feels(layer: str) -> str:
     return FEELS.get(layer) or _ground_model(*_source(layer), "GRASS")
 
 
+def _moved(level: Level, land: Land, row: np.ndarray, column: np.ndarray, z: np.ndarray) -> None:
+    """These posts of the terrain at the height `z`, in the level's file too."""
+    made = (level.root / TERRAIN).read_bytes()
+    stored, layers, called = formats.read_ter(turn_over.turned(TERRAIN, made) if level.mirrored else made)
+    step, low = land.block["maxHeight"] / formats.HEIGHT_STEPS, land.block["position"][2]
+    stored = stored.copy()
+    stored[row, column] = np.clip((z - low) // step, 0, formats.HEIGHT_STEPS - 1).astype(stored.dtype)
+    _put_terrain(level, stored, layers, called)
+    land.z[row, column] = stored[row, column] * step + low
+
+
+def _raised(level: Level, land: Land, higher: np.ndarray, scenes: Iterable[Scene]) -> None:
+    """The terrain up by as much as it's to be `higher` at each post, or down where that's under nothing. What stands on it in the
+    `scenes` goes down with it."""
+    row, column = np.nonzero(np.abs(higher) > 1e-3)
+    if len(row):
+        _feet_with(land.grid, land.z, np.minimum(higher, 0), scenes)
+        _moved(level, land, row, column, land.z[row, column] + higher[row, column])
+
+
 def _dug_out(level: Level, land: Land, meshes: Iterable[Mesh], where: shapely.Geometry | None = None) -> int:
     """The terrain out of the way of the `meshes` of side road that lie on it or in it, `where` they do: how many of its posts had
     to go down. Not one that's as much higher as a bridge would be."""
@@ -991,25 +1014,19 @@ def _dug_out(level: Level, land: Land, meshes: Iterable[Mesh], where: shapely.Ge
         inside = shapely.contains_xy(where, grid.x0 + column * grid.cell, grid.y0 + row * grid.cell)
         row, column = row[inside], column[inside]
     if len(row):
-        made = (level.root / TERRAIN).read_bytes()
-        stored, layers, called = formats.read_ter(turn_over.turned(TERRAIN, made) if level.mirrored else made)
-        step, low = land.block["maxHeight"] / formats.HEIGHT_STEPS, land.block["position"][2]
-        stored = stored.copy()
-        stored[row, column] = np.clip((over[row, column] - low) // step, 0, None).astype(stored.dtype)
-        _put_terrain(level, stored, layers, called)
-        land.z[row, column] = stored[row, column] * step + low
+        _moved(level, land, row, column, over[row, column])
         land.top[row, column] = np.minimum(land.top[row, column], land.z[row, column])
     return len(row)
 
 
-def _over_openings(roads: list[dict], opened: Scene, where: shapely.Geometry) -> list[dict]:
-    """The side `roads` as high as the `opened` strips of them."""
+def _over_openings(roads: list[dict], opened: Scene, where: shapely.Geometry, up: Callable[[np.ndarray], np.ndarray]) -> list[dict]:
+    """The side `roads` as high as the `opened` strips of them, and beside those as much further `up` as the ground there."""
     top, out = validate._Cover(_corners(opened.meshes)[:, :, [0, 2, 1]]).top, []
     for o in roads:
         if o["name"].startswith("road_") and _on_ground(o) and where.intersects(shapely.LineString((nodes := np.array(o["nodes"], float))[:, :2])):
             on = top(nodes[:, :2])
             on[~shapely.contains_xy(where, *nodes[:, :2].T)] = np.nan
-            nodes[:, 2] = np.where(np.isfinite(on), on, nodes[:, 2])
+            nodes[:, 2] = np.where(np.isfinite(on), on, nodes[:, 2] + up(nodes[:, :2]))
             o = o | {"position": formats.rounded(nodes[0, :3]), "nodes": [formats.rounded(n) for n in nodes]}
         out.append(o)
     return out
@@ -1512,9 +1529,9 @@ def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[
                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures)
 
 
-def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shapely.Geometry | None]:
+def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shapely.Geometry | None, fair.Rises | None]:
     """An opening for each of the side `roads` that something of the track's lies across, as shapes, and where what's laid there
-    is cut away for them."""
+    is cut away for them. And how the ground rises or falls for the roads to run on to them."""
     sealed, shut = [], []
     for m in scene.meshes:
         if len(m.triangles) and (_laid(m) or _own(m)):
@@ -1523,7 +1540,7 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
             tri = tri[land.grid.inside(tri).all(axis=1) & (np.abs(middles[:, 2] - land.grid.height(land.top, middles)) < STANDS_M)]
             (sealed if _driven(m) else shut).append((tri, _own(m)))
     if not sealed or not shut:
-        return Scene(scene.frame, [], {}), None
+        return Scene(scene.frame, [], {}), None, None
     whole = np.concatenate([t for t, _ in (*sealed, *shut)])
     road, closed, top = (validate._Cover(t[:, :, [0, 2, 1]]) for t in (
         np.concatenate([t for t, _ in sealed]), np.concatenate([t for t, own in shut if not own]), whole))
@@ -1557,12 +1574,20 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
                 pieces[kind].append(decks.Piece(made.pos, ups, made.pos[:, :2] / 4, made.tri))
                 cut.append(made.cut)
     if not cut:
-        return Scene(scene.frame, [], {}), None
-    away = shapely.union_all(cut)
+        return Scene(scene.frame, [], {}), None, None
+    away, higher = shapely.union_all(cut), None
+    if land.top is land.z:  # else the track's own ground lies over a coarser terrain and would have to go up too
+        beside = shapely.polygons(np.concatenate([t for t, own in (*sealed, *shut) if not own])[:, :, :2])
+        drawn = validate._Cover(np.concatenate([p.pos[p.tri] for some in pieces.values() for p in some])[:, :, [0, 2, 1]]).top
+        higher = fair.Rises([np.array(o["nodes"], float) for o in roads if o["name"].startswith("road_") and o["drivability"] > 0 and _on_ground(o)
+                             and away.intersects(shapely.LineString([n[:2] for n in o["nodes"]]))],
+                            drawn, road.top, floor, shapely.STRtree(beside[~shapely.contains_properly(away, shapely.centroid(beside))]))
+        for p in (p for some in pieces.values() for p in some):
+            p.pos = p.pos + np.outer(higher.up(p.pos[:, :2]), [0, 0, 1])
     look = {SIDE_BRIDGE: "asphalt", SIDE_GRAVEL: "gravel_road"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
     return (Scene(scene.frame, [m for kind, some in pieces.items() for m in decks.meshes(f"1ROAD_OPEN_{kind.upper()}", kind, some, here)],
-                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), away)
+                  {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), away, higher)
 
 
 class Walls:
@@ -3195,12 +3220,14 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         shapely.prepare(on_decks := _through_decks([*scene.meshes, *far.meshes], mapped.decks))
         painted, on_bridges = _side_lines(level, roads, drivable, mapped, region, bridges)
         dug = 0
-        opened, away = _openings(scene, drivable, land)
+        opened, away, higher = _openings(scene, drivable, land)
         if away is not None:
             shapely.prepare(away)
             log.info("openings for side roads: %d", len(shapely.get_parts(away)))
+            if higher is not None:
+                _raised(level, land, higher.of(grid), [scene, far])
             dug = _dug_out(level, land, opened.meshes, away)
-            drivable = _over_openings(drivable, opened, away)
+            drivable = _over_openings(drivable, opened, away, higher.up if higher is not None else lambda xy: np.zeros(len(xy)))
         dug += _dug_out(level, land, [m for m in bridges.meshes if m.name.startswith(f"SIDE_BRIDGE_{SIDE_BRIDGE.upper()}")])
         if dug:
             log.info("ground that stood in side roads' openings and bridges: %d places lowered", dug)
