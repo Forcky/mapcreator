@@ -32,6 +32,42 @@ def test_the_traffic_keeps_off_a_street_that_a_bridge_is_too_low_over():
     assert not beamng_level._under_bridges(roads, [], no)
 
 
+def _parapet(name: str, *line, foot: float = 0.0, top: float = 0.8, material: str = "bridge_concrete") -> Mesh:
+    """A barrier along a line, a metre a piece."""
+    xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(line), 1.0))
+    pos = np.array([[x, z, -y] for z in (foot, top) for x, y in xy], np.float32)
+    k, n = np.arange(len(xy) - 1), len(xy)
+    return Mesh(name, material, pos, np.zeros_like(pos), np.zeros((len(pos), 2), np.float32), np.concatenate([np.column_stack([k, k + 1, k + n]), np.column_stack([k + 1, k + n + 1, k + n])]))
+
+
+def test_a_barrier_is_open_where_a_link_goes_through_it():
+    """Newton Road in Auckland: two links between its halves left the route's bridge through its barrier, and cars hit it."""
+    no = shapely.Polygon()
+    link, beside = _road("road_1_0", 0, "x_unseen", 4.0), _road("road_2_0", 40)
+    across, along = _parapet("BRIDGE_3", (-30, 0), (30, 0)), _parapet("RAIL_001", (43, -50), (43, 50))
+    away = beamng_level._across([link, beside], [across, along], no)
+    assert away.contains(shapely.box(-2.5, -0.4, 2.5, 0.4)) and away.area < 6 * 3 and not away.intersects(shapely.box(30, -50, 50, 50))
+    flat = beamng_level._across([link], [_parapet("RAIL_001", (-4, -20), (4, 20))], no)  # it's in both lanes for longer
+    assert flat.contains(shapely.box(-1.9, -9, 1.9, 9)) and flat.area < 6 * 30
+    for road, some, through in (([link], [_parapet("BRIDGE_3", (-30, 0), (30, 0), foot=3, top=4)], no), ([link], [across], shapely.box(-31, -1, 31, 1)),
+                                ([link | {"drivability": -1.0}], [across], no), ([_road("route_1", 0)], [across], no), ([link], [], no), ([], [across], no)):
+        assert beamng_level._across(road, some, through).is_empty
+    assert all(beamng_level.BARRIERS.match(n) for n in ("BRIDGE_3", "FURNITURE_BRIDGE_3_RAIL", "RAIL_001", "1WALL_RAIL_001"))
+    assert not any(beamng_level.BARRIERS.match(n) for n in ("BRIDGE_3_U", "RAILWAY_1", "SIDE_BRIDGE_STEEL"))
+
+
+def test_the_traffic_keeps_off_a_bridge_that_runs_into_the_next():
+    def into(*edges, up: float = 0.0) -> dict:
+        y = np.arange(-50.0, 51)
+        lanes = {name: np.column_stack([np.full(len(y), x), y, up * np.cos(np.pi * y / 100)]) for name, x in (("road_1_0", 0.0), ("road_2_0", 40.0))}
+        roads = [_road("road_1_0", 0, "x_unseen"), _road("road_2_0", 40, "x_unseen"), _road("road_3_0", 0), _road("route_1", 0, "x_unseen")]
+        return beamng_level._into_a_bridge(roads, [_parapet("SIDE_BRIDGE_BRIDGE_CONCRETE", *line, foot=foot, top=top) for line, foot, top in edges], lanes)
+    across = (-20, 10), (20, 10)
+    assert into((across, -0.4, 0.5)) == {"road_1_0": None} and not into()
+    assert not into((across, -0.4, 0.35)) and not into((((3, -50), (3, 50)), -0.4, 0.8))  # it gets over that, and drives beside this
+    assert not into((((0, -5), (0, 5)), 0.7, 0.9), up=0.9)  # its own deck, in the middle of a hump
+
+
 def test_a_wide_street_beside_a_low_deck_has_fewer_lanes():
     beside = _slab("SIDE_BRIDGE_BRIDGE_CONCRETE", (3.7, 20), 0.6)  # its edge is 3.7 m from the middle of a street 9.6 m wide
     assert beamng_level._under_bridges([_road("road_1_0", 0, width=9.6, lanes=(3, 0))], [beside], shapely.Polygon()) == {"road_1_0": (2, 0)}

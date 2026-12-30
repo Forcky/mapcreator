@@ -14,10 +14,10 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import buildings, canopies, combined, keep_right
+from mapcreator.core import buildings, canopies, combined, keep_right, over_streets
 from mapcreator.core.beamng import roadside
 from mapcreator.core.scene import LocalFrame, Material, Scene
-from mapcreator.pipeline import scenery_stage
+from mapcreator.pipeline import mesh_stage, scenery_stage
 
 log = logging.getLogger(__name__)
 
@@ -52,21 +52,23 @@ def houses(region, settings: Settings, frame: LocalFrame, routes: Sequence[shape
         return out
     line = shapely.union_all([shapely.simplify(r, 1.0) for r in routes])
     line, strip, clear = (shapely.transform(g, lambda xy: xy + at) for g in (line, strip, clear))
-    everything, far, began = [], np.zeros(0), time.monotonic()
+    everything, streets, far, began = [], [], np.zeros(0), time.monotonic()
     shapely.prepare([line, strip])
     for off, (x0, y0, x1, y1) in roadside.squares(shapely.transform(strip, lambda xy: xy - at), routes):
         if time.monotonic() - began > GIVE_UP_S or len(far) >= roadside.MOST_HOUSES and off >= np.partition(far, roadside.MOST_HOUSES - 1)[roadside.MOST_HOUSES - 1]:
             break  # there are nearer ones enough
         try:
-            found = ask((x0 + frame.e0, y0 + frame.n0, x1 + frame.e0, y1 + frame.n0), settings)
+            found = ask(box := (x0 + frame.e0, y0 + frame.n0, x1 + frame.e0, y1 + frame.n0), settings)
         except Exception as e:  # noqa: BLE001 - any source failure costs these houses, not the level
             log.warning("no more houses along the side roads (%s: %s)", type(e).__name__, e)
             break
+        streets += mesh_stage.mapped_streets(region, settings, box)
         found = _new(found, everything)
         everything += found
         far = np.concatenate([far, shapely.distance(line, np.array([b.poly for b, k in zip(found, _beside(found, strip, line)) if k], dtype=object))])
     if not len(far):
         return out
+    over_streets.mark(everything, streets)
     route = shapely.get_coordinates(routes[0]) + at
     chosen = buildings.select(everything, route, clear, np.inf)
     chosen = [b for b, k in zip(chosen, _beside(chosen, strip, line)) if k]

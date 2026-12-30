@@ -422,9 +422,9 @@ how the game's own levels do it.
   a road only touches have a twin of their ground without its grass, whose tufts would stand in the road.
 - **Trees on side roads.** An ordinary track has only the first few metres of a side road, so its trees keep off no more than that.
   Here the whole road is open: every tree within 1.5 m of its edge is left out. A road up Macquarie Pass had one in its middle.
-- **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. The houses have no way
-  through, so a street that a wall stands across is left out of the traffic's map (`_walled`): 21 of the 8,008 side roads in the middle
-  of Brisbane, 9 of 4,749 in Melbourne's. Others have a house's corner in them, as the map's houses and widths don't always agree. The
+- **Houses over side roads.** A city has streets that go through a building, and ramps that come out of one. Where the map has the
+  street go right through, so does the building (`core/over_streets.py`). A street that a wall still stands across is left out of the
+  traffic's map (`_walled`). Others have a house's corner in them, as the map's houses and widths don't always agree. The
   game's cars don't go round it: one was wrecked against such a house in Brisbane. A wide one-way street has fewer lanes for them then,
   as the game spreads its lanes evenly over the width (2 streets there), and one without room for a car in its lane is left out as
   well (8).
@@ -463,6 +463,9 @@ how the game's own levels do it.
   to each other than both are wide. The side of the higher one stood up to 2.4 m high in a lane of the other, and the game's cars drove
   into it †. Such a street makes room in the same way (`narrows.steps`), and has fewer lanes where they'd be under 2.3 m. That was 1.8 of
   817 km of the side roads in the middle of Brisbane, and 0.4 of 1,000 km in London.
+  A bank that only the track's own ground has, between two posts of the terrain, counts as well (`_seen_ground`): its corner stood
+  in the left lane at the end of North Quay, and four cars of ten hit it †. The game makes one point of two that are nearer to each other
+  than half the road's width, with the mean of their widths, so a narrow place has its points further apart than that.
 - **A railway across a side road.** An ordinary track's cars drive on the ground under its bed. Here the bed is felt, and is up to a
   metre high, so it's left out where a side road crosses it (`ground.parted`), and only the rails lie in the road. A line that goes under a
   side road's bridge is as high as its road where the height data has the bridge in it: it stood up to 0.9 m through both carriageways
@@ -492,6 +495,12 @@ how the game's own levels do it.
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
     bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
+  - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the route's
+    start, and cars hit those †. Both are open there now (`_across`). A side road's bridge that runs into the edge of the next one, half
+    a metre higher, is off the traffic's map (`_into_a_bridge`).
+  - Where only bridges meet, each ends at that point, as high as the others. One used to go on over the next as far as the bank under
+    both, and was up to a metre too low where they meet (Auckland). The two halves of a road that part on the route's bridge aren't taken
+    for a ramp and its road, which had left one of them without traffic.
   - A footbridge that clears the route by the usual height can hang a metre over a higher deck beside it, where three cars were
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
     as the room there, or left out under 2.2 m.
@@ -593,6 +602,8 @@ how the game's own levels do it.
   computer drivers and no way to anywhere †. Without it the game goes by the points and the width we give. The route keeps it: its
   own road is flat under it, and the curve through its points is the way the computer's cars take. `overObjects` is on only where a
   side road runs over a bridge or the track's own ground (`_over_a_mesh`).
+- **Beside the route.** A side road's last 6 m go straight on to the route's middle, the way it was heading, and no more than 30 m along it.
+  Square across, a ramp that came in alongside turned by 80 degrees there: 43 of 107 in Brisbane, by over 30.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
   under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
   if there's 4.6 m under it, and otherwise the side road stops on both sides.

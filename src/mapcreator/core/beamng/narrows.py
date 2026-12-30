@@ -23,7 +23,8 @@ import shapely
 CLEAR_M = 0.3  # between a street's edge and a wall
 OUT_M = 1.0  # neither edge moves out further than this: the ground is level for as much past them
 LEAST_M = 2.6  # and gets no narrower
-EVERY_M = 3.0  # how far apart its places are
+EVERY_M, APART = 3.0, 1.1  # how far apart its places are at least, and in half widths of the street
+BENDS_M = 0.2  # a point this near the line between its neighbours is no bend
 STEP_M, ACROSS_M = 0.35, 0.5  # the ground is a step to a car where it goes up or down by this much in a metre, and how far apart that's looked at
 MOVES, NARROWS = 1 / 10, 1 / 6  # how fast it does either, in metres a metre
 
@@ -56,8 +57,7 @@ def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
     if not len(walls) or shapely.distance(line, shapely.multilinestrings(walls)) >= half:
         return nodes
     s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
-    more = np.linspace(0, s[-1], int(np.ceil(s[-1] / EVERY_M)) + 1)
-    q = np.unique(np.concatenate([s, more[np.abs(more[:, None] - s).min(axis=1) > EVERY_M / 4]]))  # two in one place would have no direction
+    q = _places(line, s, max(EVERY_M, half * APART))
     xy = np.column_stack([np.interp(q, s, c) for c in nodes[:, :2].T])
     ahead = np.diff(nodes[:, :2], axis=0) / np.maximum(np.diff(s), 1e-9)[:, None]
 
@@ -79,12 +79,26 @@ def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
     ends = np.minimum(q, q[-1] - q) * MOVES
     aside = np.clip(-_eased(-np.maximum(want, 0), q, MOVES) + _eased(np.minimum(want, 0), q, MOVES), -ends, ends)
     wide = _eased(np.clip(np.minimum(most[0] - aside, most[1] + aside), LEAST_M / 2, half), q, NARROWS)
-    keep = np.isin(q, s) | (wide < half - 0.01) | (np.abs(aside) > 0.01)
     k = np.clip(np.searchsorted(s, q, side="right") - 1, 0, len(ahead) - 1)
-    out = np.column_stack([xy + aside[:, None] * np.column_stack([-ahead[k, 1], ahead[k, 0]]), np.interp(q, s, nodes[:, 2]), 2 * wide])[keep]
+    out = np.column_stack([xy + aside[:, None] * np.column_stack([-ahead[k, 1], ahead[k, 0]]), np.interp(q, s, nodes[:, 2]), 2 * wide])
+    changed = (wide < half - 0.01) | (np.abs(aside) > 0.01)
+    keep = changed | np.isin(q, s)
+    after = np.clip(np.searchsorted(q, s), 1, len(q) - 1)
+    own = ~np.isin(s, q) & ~changed[after - 1] & ~changed[after]  # where it stays as it was
+    order = np.argsort(np.concatenate([q[keep], s[own]]), kind="stable")
+    out = np.concatenate([out[keep], nodes[own]])[order]
     apart = np.hypot(*np.diff(out[:, :2], axis=0).T) > EVERY_M / 10  # on the inside of a bend they come together
     apart[-1:] = True
     return out[np.append(True, apart)]
+
+
+def _places(line: shapely.LineString, s: np.ndarray, every: float) -> np.ndarray:
+    """How far along a street its places are: those of its points that it bends at, and between them others no nearer than `every`, if
+    it's that far. The game makes one point of two that are nearer than half its width, and the cars then drove past the narrow
+    place as if it were wide."""
+    bends = np.unique(s[np.isin(shapely.get_coordinates(line), shapely.get_coordinates(shapely.simplify(line, BENDS_M))).all(axis=1)])
+    gaps = np.diff(bends)
+    return np.unique(np.concatenate([a + np.arange(n) * gap / n for a, gap, n in zip(bends, gaps, np.maximum(gaps // every, 1).astype(int))] + [bends[-1:]]))
 
 
 def _eased(value: np.ndarray, at: np.ndarray, most: float) -> np.ndarray:
