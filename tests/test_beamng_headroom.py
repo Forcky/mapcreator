@@ -1,10 +1,14 @@
 """Room for a car on the bridges of a BeamNG level's side roads (`core.beamng.headroom`)."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import shapely
 
 from mapcreator.core.beamng import headroom, side_bridges
+from mapcreator.core.scene import Mesh
+from mapcreator.pipeline import beamng_level
 
 S = np.arange(0, 201.0)
 
@@ -79,6 +83,53 @@ def test_a_ramp_off_the_route_s_bridge_goes_through_its_barrier_and_lies_under_i
     assert through.contains(shapely.Point(40, 5.2)) and not through.contains(shapely.Point(40, -5.2))
     assert ramp.top[20] == pytest.approx(10 - 0.03 * 4.99 - headroom.OVER_SEAL_M, abs=0.05)
     assert ramp.top[0] < 10 - 0.03 * 1.9  # its end too, which came up through the lane beside the middle
+
+
+def test_a_ramp_lies_under_the_route_s_lanes_before_its_bridge_too():
+    """In Sydney the last 12 m of one lay along the route just before the route's own bridge, up to 59 cm over a lane: a car that hit its end
+    at 41 km/h was wrecked."""
+    x = np.arange(-200.0, 101)
+    road = Mesh("1ROAD_000", "road", np.array([[e, 10, n] for n in (-4, 4) for e in (-200, 100)], np.float32), np.zeros((4, 3)), np.zeros((4, 2)), np.array([[0, 1, 2], [1, 3, 2]]))
+    r = SimpleNamespace(c={"bridge": x >= 0}, sec={"half_left": 0 * x + 4, "half_right": 0 * x + 4}, scene=SimpleNamespace(meshes=[road]),
+                        route=SimpleNamespace(xy=np.column_stack([x, 0 * x]), z=0 * x + 10))
+    ramp = _deck(np.column_stack([-S, 0.1 * S]), np.interp(S, [0, 200], [10, 16]), 4.0)
+    (was,), _, _ = headroom.level_with([ramp], beamng_level._decks_of(r), lambda b: [])
+    (made,), _, shut = headroom.level_with([ramp], [beamng_level._all_of(r)], lambda b: [])
+    on = S < 60  # its edge is off the route's lanes from there on
+    assert was.top[on].max() > 11.5 and made.top[on].max() < 10 and made.top[-1] == 16 and not shut
+
+
+def test_a_short_ramp_lies_under_the_route_s_lanes_as_well():
+    """Two in Sydney were too short for the rule: one of 7 m that lies on the lanes as a whole, and one of 17 m that's down on its bank at the
+    other end and has no room for a car under it."""
+    route = headroom.Road(np.column_stack([S - 100, 0 * S]), 0 * S + 10, 4.0, 5.35, 3.0)
+    x = np.arange(0.0, 8)
+    (short,), _, shut = headroom.level_with([_deck(np.column_stack([x, 0.1 * x]), 10 + 0.015 * x, 4.0)], [route], lambda b: [])
+    assert short.top[:-1].max() < 10 and not shut
+    steep = _deck(np.column_stack([x, 0.1 * x]), 10 - 0.1 * x, 4.0)  # its far end is as high as the next road, which the route's lanes aren't
+    (same,), _, shut = headroom.level_with([steep], [route], lambda b: [])
+    assert same.top is steep.top and not shut
+    x = np.arange(0.0, 18)
+    ramp = _deck(np.column_stack([x, 0.6 * x]), 10 + 0.05 * x, 4.0)
+    ramp.floor[-4:] = ramp.top[-4:] - 0.05
+    low = [(9.0, 4.0, 8.2)]  # how far along, how wide, and how high the road under it is: 1.4 m of room
+    (made,), _, shut = headroom.level_with([ramp], [route], lambda b: low)
+    on = ramp.line[:, 1] < 5.5
+    assert made.top[on].max() < 10.02 and made.top[-1] == ramp.top[-1] and (made.top >= ramp.floor - 0.02).all() and not shut
+    (kept,), _, shut = headroom.level_with([ramp], [route], lambda b: [(9.0, 4.0, 7.2)])  # a car fits under this one, and still has to
+    assert shut and kept.top[on].max() < 10 and (kept.top[-6:] == ramp.top[-6:]).all()  # so it's shut, and no slab across the lanes
+
+
+def test_a_ramp_too_steep_for_a_street_is_still_better_than_a_slab_across_the_route():
+    """In Sydney the end of one, 7 m past the lanes, is 1.2 m over them: that's 1 in 5.6."""
+    route = headroom.Road(np.column_stack([S - 100, 0 * S]), 0 * S + 10, 4.0, 5.35, 3.0)
+    x = np.arange(0.0, 18)
+    ramp = _deck(np.column_stack([x, 0.6 * x]), 10 + 0.09 * x, 4.0)
+    ramp.floor[-3:] = ramp.top[-3:] - 0.05
+    (made,), _, shut = headroom.level_with([ramp], [route], lambda b: [])
+    on = ramp.line[:, 1] < 5.5
+    assert made.top[on].max() < 10.05 and made.top[-1] == ramp.top[-1] and not shut
+    assert 1 / 6 < np.diff(made.top).max() / np.hypot(1, 0.6) < 0.26
 
 
 def test_the_other_half_of_a_road_beside_the_route_s_bridge_is_no_ramp_of_it():
