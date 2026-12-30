@@ -119,6 +119,22 @@ def test_a_steep_reading_is_the_road_s_only_where_it_leans_into_a_bend(fall, wob
     assert np.all(unread == (not read))
 
 
+@pytest.mark.parametrize("radius, reads, taken", [
+    (-100.0, 0.06, 0.06), (100.0, -0.06, -0.06),  # into the bend: a camber a road may well have there
+    (-100.0, 0.12, 0.068), (-400.0, 0.12, 0.045), (1e9, 0.06, 0.03), (1e9, -0.06, -0.03),  # more than any has
+    (-100.0, -0.02, 0.0), (100.0, 0.09, 0.0),  # out of it: the bank beside the road, however little it leans
+    (1e9, 0.025, 0.025), (-1000.0, -0.025, -0.019),  # hardly a bend: a crossfall either way
+])
+def test_coarse_heights_tell_only_so_much_of_a_road_s_camber(radius, reads, taken):
+    s, e, curvature = np.arange(400.0), np.full(400, reads), np.full(400, 1.0 / radius)
+    road = [sec.coarse_camber(s, e, curvature, np.full(400, w), raceway=False) for w in (4.0, 14.0)]
+    assert np.allclose(road, taken, atol=0.001)
+    # A race track of its own is wide enough to be seen, unless it's as narrow as a lane.
+    for width, share in ((10.0, 0.0), (7.0, 0.5), (5.0, 1.0)):
+        track = sec.coarse_camber(s, e, curvature, np.full(400, width), raceway=True)
+        assert np.allclose(track, reads + share * (taken - reads), atol=0.001)
+
+
 def test_the_readings_next_to_a_bank_are_left_out_too():
     s = np.arange(400.0)
     x, h = _across(0.05)

@@ -90,6 +90,23 @@ BESIDE_EVERY_M = 5.0  # the strip is chosen this often along the road
 BESIDE_FAR = 0.0025
 BESIDE_JUMP = 0.02
 BESIDE_NONE_M = 0.12
+# On cells coarser than COARSE_CELL_M a road is hardly wider than one of them, so the verge and the bank beside it are in
+# every height across it, and smooth enough to pass for a road. Set beside the flattest strip near the line in
+# Queensland's 1 m heights (390 km of sealed roads at ten places, read in GA's 5 m ones, Dec 2026), a lean out of a bend
+# says next to nothing: where it reads 3% or more, the road leans 1% into the bend at the median. Into a bend, and on the
+# straight, the road's lean grows with the reading only so far, the further the tighter the bend. So it's read no further
+# than that (`coarse_camber`): the mean error goes from 3.0 to 2.5 points and the worst twentieth's from 8.8 to 6.3. A
+# wide main road gains too: read over 9 m, 2.5 to 2.2 and 7.3 to 5.6. On Mount Panorama's lap, in NSW's 5 m heights and
+# against its 1 m ones, the camber it changes by over a point was 3.6 points off and is 1.6.
+# A race track that isn't a public road is read right: it's wider, and mapped along its middle. Morgan Park's camber is
+# 0.7 points off in GA's heights, Queensland Raceway's 1.1, and on 75 km of circuits 8 m wide or wider their own 1 m
+# heights, averaged over 5 m cells, give it within half a point at any radius.
+COARSE_CELL_M = 2.0
+COARSE_TRACK_M = (6.0, 8.0)  # such a track is held in full up to the one width, and not at all from the other
+COARSE_BEND_M = 30.0  # the bend's radius is read over this length
+COARSE_INTO = ((0.0, 0.001, 0.0025, 0.004, 0.006, 0.011, 0.022),  # curvature, and the most a road leans into the bend
+               (0.030, 0.034, 0.045, 0.050, 0.060, 0.070, 0.085))
+COARSE_OUT = ((0.0, 1.0 / 1500.0, 1.0 / ROAD_BEND_RADIUS_M), (0.030, 0.025, 0.0))  # and the most out of it
 GUESS_EASE_M = 40.0  # a camber carried on from its neighbours is let go over this where it would lean out of a bend
 GUESS_ISLAND_M = 60.0  # and with it, one that is read over less than this between two that aren't
 # A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
@@ -585,6 +602,15 @@ def narrowness(width) -> np.ndarray:
 def camber_limit(width, most: float = MAX_SUPERELEVATION) -> np.ndarray:
     """The largest camber (superelevation) a road this wide gets: 4% under 5 m, rising to `most` at 6.4 m."""
     return most - (most - NARROW_CAMBER) * narrowness(width)
+
+
+def coarse_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, width: np.ndarray, raceway: bool) -> np.ndarray:
+    """The camber `e` (+ = left edge higher) read off cells coarser than COARSE_CELL_M, held to what such heights can tell
+    of a road, or of a narrow race track that isn't a public road (`raceway`). `curvature` is + to the left."""
+    bend = eased(s, curvature, COARSE_BEND_M)
+    into, out = (np.interp(np.abs(bend), *limits) for limits in (COARSE_INTO, COARSE_OUT))
+    held = np.clip(e, np.where(bend > 0, -into, -out), np.where(bend > 0, out, into))
+    return e + (np.interp(width, COARSE_TRACK_M, (1.0, 0.0)) if raceway else 1.0) * (held - e)
 
 
 def motorway_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, motorway: np.ndarray) -> np.ndarray:
