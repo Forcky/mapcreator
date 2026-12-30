@@ -17,33 +17,37 @@ CLEAR = 1.1  # how far apart their points have to be, in half widths of the wide
 MEETS_M = 1.0  # where another road ends this near a point, they meet there
 STRAIGHT_M = 0.3  # a road may do without a point if it goes this near it without
 SLID_M = 1.0  # one that it can't do without is moved along it, by steps of this much
+ROUNDS = 3
 
 
 def over_each_other(roads: Sequence[np.ndarray]) -> list[np.ndarray]:
     """The `roads`' points (x, y, z, width) without those that the game would make one with a road's over or under them. The road goes on
     straight past such a point, or, if it bends there, has it a little further along. Its ends stay, and where another road meets it."""
-    roads = [np.asarray(r, float) for r in roads]
-    which = [len(r) for r in roads]
-    all_, road = np.concatenate(roads), np.repeat(np.arange(len(roads)), which)
-    place = np.concatenate([np.arange(n) for n in which])
-    pairs = cKDTree(all_[:, :3]).query_pairs(CLEAR * all_[:, 3].max() / 2, output_type="ndarray")
-    pairs = pairs[(road[pairs[:, 0]] != road[pairs[:, 1]]) & _one(all_[pairs[:, 0]], all_[pairs[:, 1]])]
-    if not len(pairs):
-        return roads
-    ends = cKDTree(np.concatenate([r[[0, -1], :3] for r in roads]))
+    out, meets = [np.asarray(r, float) for r in roads], cKDTree(np.concatenate([np.asarray(r, float)[[0, -1], :3] for r in roads]))
+    for _ in range(ROUNDS):  # one that's clear of a road can be by the next
+        if not _cleared(out, meets):
+            break
+    return out
+
+
+def _cleared(roads: list[np.ndarray], meets: cKDTree) -> bool:
+    """Clears each of the `roads` of those over it, and says whether there was any to clear."""
+    many = [len(r) for r in roads]
+    every, road, place = np.concatenate(roads), np.repeat(np.arange(len(roads)), many), np.concatenate([np.arange(n) for n in many])
+    pairs = cKDTree(every[:, :3]).query_pairs(CLEAR * every[:, 3].max() / 2, output_type="ndarray")
+    pairs = pairs[(road[pairs[:, 0]] != road[pairs[:, 1]]) & _one(every[pairs[:, 0]], every[pairs[:, 1]])]
     for a, b in pairs:
-        for k, other in sorted(((a, b), (b, a)), key=lambda p: -all_[p[0], 2]):  # the upper one's first: it's a bridge, whose road isn't seen
-            mine = roads[road[k]]
-            at = np.flatnonzero((mine[:, :3] == all_[k, :3]).all(axis=1))
-            its = roads[road[other]]
+        for k, other in sorted(((a, b), (b, a)), key=lambda p: -every[p[0], 2]):  # the upper one's first: it's a bridge, whose road isn't seen
+            mine, its = roads[road[k]], roads[road[other]]
+            at = np.flatnonzero((mine[:, :3] == every[k, :3]).all(axis=1))
             if not len(at) or not _one(mine[at[0]][None], its).any():
                 break  # one before it saw to this
-            if place[k] in (0, which[road[k]] - 1) or len(ends.query_ball_point(all_[k, :3], MEETS_M)):
+            if place[k] in (0, many[road[k]] - 1) or meets.query_ball_point(every[k, :3], MEETS_M):
                 continue
             if (without := _without(mine, int(at[0]), its)) is not None:
                 roads[road[k]] = without
                 break
-    return roads
+    return len(pairs) > 0
 
 
 def _one(a: np.ndarray, b: np.ndarray) -> np.ndarray:

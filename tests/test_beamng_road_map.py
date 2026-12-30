@@ -39,6 +39,13 @@ def test_a_road_that_bends_there_has_its_point_further_along():
     assert np.array_equal(over, ramp) and not made_one(over, under)
 
 
+def test_a_point_moved_clear_of_one_road_is_clear_of_the_next_too():
+    ramp = a_road([(-30, 0), (0, 0), (0, 40)], 6.0, 14)
+    streets = [a_road([(-20, -20), (1, -1), (20, 20)], 0.0, 7), a_road([(-20, 9), (0, 9), (20, 9)], 0.0, 7), a_road([(-9, 20), (-9, 1), (-9, -20)], 0.0, 7)]
+    over, *under = road_map.over_each_other([ramp, *streets])
+    assert not any(made_one(over, s) for s in under)
+
+
 @pytest.mark.parametrize("z", [0.0, 1.0, 9.0])
 def test_roads_that_meet_or_have_room_stay_as_they_are(z):
     a, b = a_road([(-30, 0), (0, 0), (30, 0)], z, 14), a_road([(0, -30), (0, 1), (0, 30)], 0.0, 7)
