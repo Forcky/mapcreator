@@ -17,7 +17,7 @@ import shutil
 import tempfile
 import time
 import zipfile
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -77,6 +77,7 @@ BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridg
 # What holds the power lines up, and the stations' and tram stops' platforms: the track keeps them off its side roads for the first 100 m only.
 BESIDE_ROADS = "POWER_TOWERS", "POWER_POLES", "PLATFORM"
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
+STRAIGHT_ON = 0.87  # a road goes on as another whose way differs by no more than this cosine, 30 degrees
 TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
@@ -1585,6 +1586,42 @@ def _between_houses(roads: list[dict], walls: Walls, known: set[str], ground_z: 
         out.append(o)
     if changed:
         log.info("side roads as narrow as the gap between the houses, or between steps in the ground: %d, %d by a step", changed, stepped)
+    return _narrow_before(out, walls, known)
+
+
+def _narrow_before(roads: list[dict], walls: Walls, known: set[str]) -> list[dict]:
+    """The side `roads`, those of more lanes than one as narrow at their ends as the first of the road they go on as has room for
+    (`core.beamng.narrows.before`). In Melbourne a road of four lanes became one of two 3 m before a tram stop's platform, and
+    whoever was in its outer lane drove into the end of that."""
+    ends = defaultdict(list)
+    lines = [np.array(o["nodes"]) for o in roads]
+    for k, o in enumerate(roads):
+        if o["name"].startswith("road_"):
+            for way in (1, -1):
+                ends[tuple(np.round(lines[k][::way][-1, :2], 1))].append((k, way))
+    out, changed = list(roads), 0
+    for there in ends.values():
+        for k, way in there:
+            o, half = out[k], lines[k][::way][-1, 3] / 2
+            if o["name"] in known or not _on_ground(o) or o["lanesLeft"] + o["lanesRight"] < 2:
+                continue
+            for j, its in there:
+                on = lines[j][::-its]
+                a, b = lines[k][::way][-1, :2] - lines[k][::way][-2, :2], on[1, :2] - on[0, :2]
+                if j == k or a @ b < STRAIGHT_ON * np.hypot(*a) * np.hypot(*b):
+                    continue
+                near = shapely.get_coordinates(shapely.ops.substring(shapely.LineString(on[:, :2]), 0, half / narrows.MOVES))
+                if len(near) < 2:
+                    continue
+                s = np.append(0, np.cumsum(np.hypot(*np.diff(on[:, :2], axis=0).T)))
+                z = np.interp(np.append(0, np.cumsum(np.hypot(*np.diff(near, axis=0).T))), s, on[:, 2])
+                hit = walls.on(np.column_stack([near, z]), half)
+                made = narrows.before(np.array(o["nodes"])[::way], near, walls.ends[hit], o["lanesLeft"] + o["lanesRight"], PAST_WALL_M)
+                if len(hit) and made[-1, 3] < 2 * half - 0.01:
+                    changed += 1
+                    o = out[k] = o | {"position": formats.rounded(made[::way][0, :3]), "nodes": [formats.rounded(n) for n in made[::way]]}
+    if changed:
+        log.info("side roads narrower towards an end, for what stands just past it: %d", changed)
     return out
 
 

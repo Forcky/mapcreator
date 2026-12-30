@@ -11,6 +11,8 @@ than a car needs, the street goes on through the house as it did, as narrow as i
 So does one with a step in the ground inside its edge (`steps`). Where a ramp leaves a street at a flat angle and climbs beside it, the
 two are nearer to each other on the map than both are wide, and the side of the higher one stood up to 2.4 m high in a lane of the
 other, whose edge was a drop to the higher one. In the middle of Brisbane that's 1.9 of 810 km of its side streets.
+
+And a wide road that goes on as a narrower one with something solid beside it (`before`): it's narrow by the time it gets there.
 """
 
 from __future__ import annotations
@@ -90,6 +92,28 @@ def between(nodes: np.ndarray, walls: np.ndarray) -> np.ndarray:
     apart = np.hypot(*np.diff(out[:, :2], axis=0).T) > EVERY_M / 10  # on the inside of a bend they come together
     apart[-1:] = True
     return out[np.append(True, apart)]
+
+
+def before(nodes: np.ndarray, on: np.ndarray, walls: np.ndarray, lanes: int, car_m: float) -> np.ndarray:
+    """A road's `nodes` with room at its last end for the `walls` a little way along the road `on` that it goes on as, whose first
+    node is there: a car in the outermost of its `lanes` hasn't the length to come in after the joint. `car_m`: what a car needs from
+    the middle of its lane."""
+    half = float(nodes[-1, 3]) / 2
+    if lanes < 2 or not len(walls):
+        return nodes
+    line = shapely.LineString(on[:, :2])
+    some = shapely.points(shapely.get_coordinates(shapely.segmentize(shapely.linestrings(walls), 0.5)))
+    most = float((shapely.distance(line, some) + MOVES * shapely.line_locate_point(line, some)).min())
+    room = max((most - car_m) / (1 - 1 / lanes), LEAST_M / 2)
+    if room >= half - 0.05:
+        return nodes
+    s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+    first = int(np.flatnonzero(s <= max(s[-1] - (half - room) / NARROWS, 0)).max())  # the road's last point as wide as it was
+    line = shapely.LineString(nodes[first:, :2])
+    at = s[first] + _places(line, s[first:] - s[first], max(EVERY_M, half * APART))
+    made = np.column_stack([np.interp(at, s, c) for c in nodes.T])
+    made[:, 3] = np.minimum(made[:, 3], 2 * (room + NARROWS * (s[-1] - at)))
+    return np.concatenate([nodes[:first], made])
 
 
 def _places(line: shapely.LineString, s: np.ndarray, every: float) -> np.ndarray:
