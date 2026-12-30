@@ -2128,9 +2128,16 @@ class Mapped:
             apart = shapely.difference(apart, shapely.buffer(shapely.LineString(r.route.xy).simplify(0.1), half + TRACK_OFF_M))
             meets = shapely.difference(meets, r.route.lanes(r.route.xy[0], np.inf, TRACK_OFF_M))
         shapely.prepare([apart, meets])
+        # Nor has a road a bed where a bridge goes on over it, down the bank: levelled, that was a road 20 % steep, and no bank to end the bridge at.
+        under: dict[int, list] = defaultdict(list)
+        for b in found:
+            for i in b.onto:
+                under[i].append(shapely.buffer(shapely.LineString(b.line), 1.0, cap_style="flat"))
         lines = []
         for i, (way, whole) in enumerate(zip(self.drawn, self.ways)):
             line, region = shapely.LineString(whole.line), apart if self.of_route.isdisjoint(whole.nodes) else meets
+            if i in under:
+                line = shapely.difference(line, shapely.union_all(under[i]))
             if (i in down or way["tags"].get("bridge", "no") == "no") and region.intersects(line):
                 parts = [line] if region.contains(line) else shapely.get_parts(shapely.intersection(line, region))
                 lines += [(shapely.get_coordinates(part), whole.width) for part in parts if part.geom_type == "LineString"]

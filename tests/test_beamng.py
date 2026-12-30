@@ -1394,6 +1394,14 @@ def test_a_bridge_ends_past_the_lip_of_its_bank():
     assert np.abs(b.line[:, 0]).max() < 12
 
 
+def test_a_bridge_that_the_map_ends_on_the_level_below_its_bank_goes_up_it():
+    """Mayoral Drive's in Auckland ended by the road below, 4 m before a bank of 30 %, and the street ran down it."""
+    ground = lambda xy: np.interp(xy[:, 0], [-32, -22, -14, 14, 15, 60], [0, -4, -4, -4, 0, 0])  # noqa: E731
+    ways = [a_way([(-60, 0), (-18, 0)], (1, 2)), a_way([(-18, 0), (16, 0)], (2, 3), bridge=True), a_way([(16, 0), (60, 0)], (3, 4))]
+    b, = side_bridges.find(ways, ground)
+    assert -35 < b.line[:, 0].min() < -30 and b.top[b.line[:, 0].argmin()] == pytest.approx(0, abs=0.1)
+
+
 def test_a_string_pulled_tight_lies_over_every_bump():
     s = np.arange(7.0)
     assert np.allclose(side_bridges.tight(s, np.array([0, -5, -5, 2, -5, -5, 1.0])), [0, 2 / 3, 4 / 3, 2, 5 / 3, 4 / 3, 1])
@@ -2083,6 +2091,25 @@ def test_the_ground_is_level_under_a_ramp_as_far_as_the_route_is_wide_there():
     lying = mapped.beds(ground.Grid(-50.0, -250.0, 1.0, 501), np.zeros((501, 501)), [SimpleNamespace(route=route, sec=route.sec)])
     # The end of a street's bridge over the route, on the bank of its cutting, goes no nearer than it's wide anywhere.
     assert [lying.xy[lying.road == k, 1].min() for k in (0, 1)] == pytest.approx([4.5 + beamng_level.TRACK_OFF_M, 12 + beamng_level.TRACK_OFF_M], abs=0.1)
+
+
+def test_the_ground_is_not_levelled_for_a_road_that_a_bridge_goes_on_over():
+    """Dominion Road's bridge in Auckland began at the top of its bank. The road's own bed ran on under it, 17 % steep, and then there was
+    no bank any more: the bridge ended where the map has it, 5 m further down."""
+    grid = ground.Grid(-70.0, -70.0, 1.0, 141)
+    x, y = np.meshgrid(*[grid.x0 + np.arange(grid.size)] * 2)
+    z = creek(np.column_stack([x.ravel(), y.ravel()]), 24.0, 6.0, 0.4).reshape(x.shape)
+    ways = [a_way([(-65, 0), (-14, 0)], (1, 2)), a_way([(-14, 0), (14, 0)], (2, 3), bridge=True), a_way([(14, 0), (65, 0)], (3, 4))]
+    mapped = beamng_level.Mapped([{"id": i, "tags": {"highway": "primary"} | ({"bridge": "yes"} if i == 1 else {})} for i in range(3)], ways, set())
+    s = np.arange(0.0, 100.0)
+    route = beamng_level.Route({"s": s, "xy": np.column_stack([s - 50, 0 * s + 60]), "z": 0 * s, "bridge": s < 0, "tunnel": s < 0},
+                               {"half_left": 0 * s + 4, "half_right": 0 * s + 4}, LocalFrame(0, 0, 0))
+    roads = [SimpleNamespace(route=route, sec=route.sec, line=shapely.LineString(route.xy))]
+    found, lying = mapped.bridges(grid, z, roads), mapped.beds(grid, z, roads)
+    ends = found[0].line[:, 0].min(), found[0].line[:, 0].max()
+    assert ends[0] < -23 and ends[1] > 23
+    on = lying.xy[:, 0]
+    assert ((on < ends[0] + 0.1) | (on > ends[1] - 0.1)).all() and on.min() < -60 and on.max() > 60
 
 
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
