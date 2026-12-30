@@ -121,6 +121,8 @@ OF_ONE_M2 = 0.5e6, 1.0e6  # and as much as is drawn of one material in a level
 # A road drawn on the ground lies over those with a greater `renderPriority`: lines over all, and gravel under the asphalt it ends at.
 LINES_OVER, SEAL_OVER, LOOSE_OVER = 2, 10, 11
 LEAST_LANE_M = 2.7
+START_EVERY_M, MOST_STARTS = 3000.0, 6  # how often there's one more place to start along a road, and at most how many
+START_BEFORE_M, ON_ROUTE_M = 40.0, 10.0  # so far before the road that it's called after, which meets the route no further off than this
 MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
 STOP_OFF_M = 8.0  # a side road this near a stop line is the one it's for
@@ -1902,6 +1904,28 @@ def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool, 
     return [*out, ("spawns_top", f"{title}: the highest point", *route.in_lane(int(np.argmax(route.z)), False))]
 
 
+def _starts_on_the_way(r: OneRoad, mapped: Mapped) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """More places to start, as `_spawns` has them: every few kilometres along a road that isn't a race track, before the greatest named
+    road that joins it round there."""
+    s, taken, found, out = r.route.s, {r.title}, [], []
+    guide = r.work.root / mesh_stage.STAGE / road_guide.FILE
+    own = {row[1] for row in json.loads(guide.read_text(encoding="utf-8"))["roads"]} if guide.exists() else set()
+    many = 0 if r.pits else min(MOST_STARTS, round(s[-1] / START_EVERY_M) - 1)
+    for way, whole in zip(mapped.drawn, mapped.ways) if many > 0 else ():
+        if (name := road_guide.named(way["tags"])[0]) and name not in own:
+            for at in (p for p, node in zip(whole.line, whole.nodes) if node in mapped.of_route):
+                i = r.route.nearest(at)
+                if np.hypot(*(r.route.xy[i] - at)) < ON_ROUTE_M:
+                    found.append((list(SIDE_ROADS).index(way["tags"]["highway"].removesuffix("_link")), float(s[i]), name))
+    for k in range(1, many + 1):
+        middle, half = s[-1] * k / (many + 1), s[-1] / (many + 1) / 2
+        if near := [f for f in found if abs(f[1] - middle) < half and f[2] not in taken]:
+            _, station, name = min(near, key=lambda f: (f[0], abs(f[1] - middle)))
+            taken.add(name)
+            out.append((f"spawns_at{r.key}_{k}", f"{r.title}: at {name}", *r.route.in_lane(r.route.at_station(max(station - START_BEFORE_M, 0)), False)))
+    return out
+
+
 def _gates(route: Route, way: beamng_track.Way) -> list[timed_runs.Gate]:
     """The gates of a timed run, in the order they're driven: a lap's line and its two sectors, or a road's start, a split time
     every few kilometres, and its finish. A race track's other layout has one more on its own road, where that's furthest from the
@@ -2544,7 +2568,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
-    spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key)]
+    spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key) + _starts_on_the_way(r, mapped)]
 
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)

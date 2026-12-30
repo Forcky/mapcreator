@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import struct
+import types
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -2166,6 +2167,25 @@ def test_a_player_can_be_the_police_and_stop_a_runaway(tmp_path, back):
 def mission_words(told):
     """Each text of a chase is the game's own, or what's told before it starts."""
     return all(told[k] == f"missions.chase.general.{k[:-4]}" for k in told if k.endswith("Text") and k != "startText")
+
+
+def test_a_long_road_has_more_places_to_start_before_the_roads_that_join_it(tmp_path):
+    m = np.arange(12_001.0)
+    route = beamng_level.Route({"s": m, "xy": np.column_stack([m, 0 * m]), "z": 0 * m, "bridge": m < 0, "tunnel": m < 0},
+                               {"half_left": 0 * m + 3, "half_right": 0 * m + 3}, LocalFrame(0, 0, 0))
+    guide = tmp_path / mesh_stage.STAGE / "road_guide.json"
+    guide.parent.mkdir()
+    guide.write_text(json.dumps({"roads": [[0, "Long Road", "C1"], [9000, "Other End Road", ""]], "limits": []}), encoding="utf-8")
+    long = types.SimpleNamespace(route=route, title="Long Road", key="", pits=False, work=types.SimpleNamespace(root=tmp_path))
+    joins = [("Mill Lane", "residential", 3000, 0), ("Main Road", "secondary", 4000, 0), ("Main Road", "secondary", 6000, 0),
+             ("Creek Road", "tertiary", 6500, 0), ("Other End Road", "primary", 9000, 0), ("Hill Road", "tertiary", 9100, 30), ("", "primary", 9200, 0)]
+    mapped = beamng_level.Mapped([{"id": k, "tags": {"name": name, "highway": kind}} for k, (name, kind, *_) in enumerate(joins)],
+                                 [a_way([(x, y + 50), (x, y)], (100 + k, k)) for k, (*_, x, y) in enumerate(joins)], set(range(len(joins))))
+    more = beamng_level._starts_on_the_way(long, mapped)
+    assert [(n, words, at[0]) for n, words, at, _ in more] == [("spawns_at_1", "Long Road: at Main Road", 3960), ("spawns_at_2", "Long Road: at Creek Road", 6460)]
+    assert all(at[1] > 1 and d[0] == 1 for *_, at, d in more)  # in its lane, facing the way the road goes
+    long.pits = True
+    assert not beamng_level._starts_on_the_way(long, mapped)
 
 
 def test_a_narrow_road_s_cars_start_clear_of_its_edges():
