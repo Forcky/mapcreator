@@ -10,12 +10,13 @@ import numpy as np
 import pytest
 import shapely
 from PIL import Image
+from scipy.spatial import cKDTree
 from test_circuit import E0, EMPTY, N0, STAGES, Crowns, Ground, at, layout_model, osm, ring
 
 from mapcreator import config, regions
 from mapcreator.core import ai_line, layout, mesh, package, race, racing_line
 from mapcreator.core import section as section_core
-from mapcreator.core.scene import Material, Mesh
+from mapcreator.core.scene import Dummy, Material, Mesh
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -406,6 +407,59 @@ def test_with_too_few_boxes_the_grid_is_cut_to_match():
     assert race_track.with_dummies(whole, []) is whole
 
 
+def test_boxes_beside_the_road_make_up_for_a_short_pit_lane(monkeypatch):
+    def dummy(name, x, z):
+        return Dummy(name, [x, 0.0, z], [1.0, 0.0, 0.0])
+
+    grid = [dummy(f"AC_START_{k}", -10.0 * k, 0.0) for k in range(6)]
+    beside = [dummy(f"AC_PIT_{k}", x, z) for k, (x, z) in enumerate([
+        (-200.0, 20.0),  # 5 m from the lane's own box
+        (-300.0, 28.0),  # on the lane
+        (-350.0, 8.0), (-370.0, 8.0), (-30.0, 0.5), (-400.0, 8.0)])]  # the fifth is on the grid
+    lane = types.SimpleNamespace(pos=np.column_stack([np.arange(-500.0, 0.0), np.zeros(500), np.full(500, 30.0)]))
+    own = [dummy("AC_PIT_0", -200.0, 25.0)]
+    # Only four were found beside the road, so the grid had been cut to four.
+    out = race_track.with_dummies(grid[:4] + beside, own, grid, lane)
+    pits = {d.name: d.position for d in out if d.name.startswith("AC_PIT_")}
+    assert pits == {"AC_PIT_0": own[0].position, "AC_PIT_1": beside[2].position, "AC_PIT_2": beside[3].position,
+                    "AC_PIT_3": beside[5].position}
+    assert [d.name for d in out if d.name.startswith("AC_START_")] == [f"AC_START_{k}" for k in range(4)]
+    # As many as the grid has spots, and no more.
+    assert sum(d.name.startswith("AC_PIT_") for d in race_track.with_dummies(grid[:2] + beside, own, grid[:2], lane)) == 2
+    # An AI car sent to the pits would never find a box that isn't in the lane: such a layout has no line through it.
+    lines = {"pit_lane.ai": lane, "other.ai": lane}
+    assert list(race_track.ai_lines(lines, own, out)) == ["other.ai"]
+    assert list(race_track.ai_lines(lines, [], grid + beside)) == ["other.ai"]
+    # A lane with room enough keeps every car in it.
+    monkeypatch.setattr(race_track, "LANE_CARS", 1)
+    out = race_track.with_dummies(grid[:4] + beside, own, grid, lane)
+    assert [d.name for d in out] == ["AC_START_0", "AC_PIT_0"]
+    assert list(race_track.ai_lines(lines, own, out)) == ["pit_lane.ai", "other.ai"]
+
+
+def test_a_grid_ends_where_its_cars_would_stand_across_the_lap_or_by_a_rail():
+    """Whilton Mill's and Cadwell Park's Club Circuit's, which had as few cars as boxes until December 2026."""
+    x = np.concatenate([np.full(60, 100.0), np.arange(100.0, 200.0)])  # north for 60 m, then east to the line
+    z = np.concatenate([np.arange(60.0, 0.0, -1.0), np.zeros(100)])
+    line = ai_line.AiLine(np.column_stack([x, 0 * x, z]), np.arange(160.0), np.zeros((160, 18)))
+    grid = [Dummy(f"AC_START_{k}", [190.0 - 16 * k, 0.0, 1.0], [1.0, 0.0, 0.0]) for k in range(5)]
+    grid += [Dummy("AC_START_5", [101.0, 0.0, 30.0], [1.0, 0.0, 0.0]), Dummy("AC_START_6", [150.0, 0.0, 0.0], [1.0, 0, 0])]
+    assert race_track.standing(grid, line, None) == grid[:5]
+    rail = cKDTree([[190.0 - 16 * 3, 3.5]])
+    assert race_track.standing(grid, line, rail) == grid[:3]
+
+
+def test_a_full_pit_lane_fills_the_grid_however_few_boxes_were_found_beside_the_road():
+    """Martinsville, December 2026: 26 boxes, and a grid cut to the 14 beside its banked half mile."""
+    def dummy(name):
+        return types.SimpleNamespace(name=name)
+
+    grid = [dummy(f"AC_START_{k}") for k in range(6)]
+    own = [dummy(f"AC_PIT_{k}") for k in range(6)]
+    out = race_track.with_dummies([*grid[:2], dummy("AC_PIT_0"), dummy("AC_PIT_1")], own, grid)
+    assert [d.name for d in out] == [d.name for d in grid + own]
+
+
 def test_the_edge_line_stops_where_the_facts_say():
     s = np.arange(0.0, 101.0)
     xy = np.column_stack([s, 0 * s])
@@ -461,8 +515,9 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     data = {"nodes": [{"class": 2, "name": "1PITLANE_P00", "vertices": vertices,
                        "indices": np.array([0, 1, 2, 0, 2, 3])}]}
     boxes = {"AC_PIT_0": box(30, 20), "AC_PIT_1": box(40, 20)}
-    assert validate._in_pit_lane(data, boxes)
-    assert not validate._in_pit_lane(data, boxes | {"AC_PIT_2": box(50, 8)})  # one of them on the grass
+    assert validate._in_pit_lane(data, boxes).all()
+    more = validate._in_pit_lane(data, boxes | {"AC_PIT_2": box(50, 8)})  # the last of them on the grass
+    assert more.tolist() == [True, True, False]
 
     def failed(lane_line, in_lane=True):
         rep = validate.Report()
@@ -473,6 +528,10 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     assert len(failed(None)) == 1
     assert len(failed(line(60.0))) == 1
     assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
+    # One in the lane and one beside the road: each as its own kind is, and no AI car may be sent down the lane.
+    mixed = np.array([True, False])
+    assert ["bends towards" in f for f in failed(None, in_lane=mixed)] == [True]
+    assert any("every pit box stands in the pit lane" in f for f in failed(line(25.0), in_lane=mixed))
 
 
 def test_a_step_in_a_race_track_s_road_and_a_way_to_the_pits_over_the_grass_fail():

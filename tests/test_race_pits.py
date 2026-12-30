@@ -216,6 +216,30 @@ def test_a_way_drawn_backwards_is_driven_the_right_way():
     assert lane["xy"][0] == [40.0, 0.0] and lane["side"] == "R"
 
 
+def test_a_lane_nearer_to_the_other_side_of_the_lap_still_runs_as_its_own_does():
+    """Monaco's pits: between the start straight and the harbour's edge, and nearer to that."""
+    inside = way(1, [(40, 0), (70, 75), (330, 75), (360, 0)], highway="raceway")  # the lap comes back at 120
+    xy = pit_lane.lane(venue([inside]), track()).drive.xy
+    assert xy[0, 0] == pytest.approx(40, abs=1) and xy[-1, 0] == pytest.approx(360, abs=1)
+
+
+def test_of_two_ways_in_the_one_that_belongs_to_this_part_of_the_lap_is_taken():
+    """The Nürburgring's 24 hours lap: the Grand Prix lane begins before the lap leaves for the Nordschleife."""
+    early = way(1, [(395, 120), (330, 60), (120, -14), (320, -14), (360, 0)], highway="raceway", oneway="yes")
+    late = way(2, [(40, 0), (120, -14)], highway="raceway", oneway="yes")
+    xy = pit_lane.through([early, late], track().xy, 0.0)
+    assert np.hypot(*(xy[0] - (40, 0))) < 1 and np.hypot(*(xy[-1] - (360, 0))) < 1
+
+
+def test_a_working_lane_short_of_room_reaches_further_along():
+    """The Nürburgring's 24 hours lap: past its first 55 m the usual stretch lies beside the pit building."""
+    building = way(9, [(170, -24), (420, -24), (420, -40), (170, -40), (170, -24)], None, building="yes")
+    short = pit_lane.plan(venue(ways=[LANE], buildings=[building]), track())
+    whole = pit_lane.plan(venue(ways=[LANE]), track())
+    assert short[0]["work_m"][0] < 60 and whole[0]["work_m"][0] > 90
+    assert 13 < len(of(short, "box")) < len(of(whole, "box")) == pit_lane.BOX_MAX
+
+
 def test_the_drive_line_keeps_by_a_mapped_wall():
     ctx = track()
     facts = {"pit_lane": {"ways": [1]}, "pit_wall": {"xy": [[100, -14], [300, -14]]},
@@ -233,6 +257,17 @@ def test_the_drive_line_keeps_by_a_mapped_wall():
         assert m.material in built.materials and built.materials[m.material].texture in built.textures
     assert not next(m for m in built.meshes if m.name == "1WALL_PITWALL").renderable
     assert not any(key in m.name for m in built.meshes for key in SURFACE_KEYS)  # a wall is a wall and nothing else
+
+
+def test_a_wall_as_long_as_the_lane_leaves_the_way_in_and_out_open():
+    """Sebring's, whose lane is mapped from beside the track to beside it, not from the track."""
+    lane = way(1, [(80, -14), (320, -14)], highway="raceway", name="Pit lane")
+    facts = {"pit_lane": {"ways": [1]}, "pit_wall": {"xy": [[80, -9], [320, -9]]}}
+    records = pit_lane.plan(venue(ways=[lane], facts=facts), track())
+    (wall,) = of(records, "wall")
+    e = np.array(wall["xy"])[:, 0]
+    assert e.min() == pytest.approx(80 + pit_lane.WALL_END_M, abs=1.5)
+    assert e.max() == pytest.approx(320 - pit_lane.WALL_END_M, abs=1.5)
 
 
 def test_heights_meet_the_track_and_follow_the_ground():
@@ -300,6 +335,44 @@ def test_out_of_the_pits_the_ai_follows_a_hairpin_round():
     past = shapely.points(np.column_stack([e, n]))[(e > 396) | (n > 5)]
     assert len(past) > 5
     assert shapely.distance(shapely.LineString(ctx.xy), past).max() < HALF
+
+
+def test_the_ai_keeps_to_the_tarmac_on_its_way_to_the_lane():
+    """The road narrows on the lane's side just before the lane leaves it: at Spa the AI cut across the grass and a
+    ripple strip there."""
+    ctx = track()
+    drive = pit_lane.lane(venue(), ctx).drive.xy
+    grass = shapely.box(10, -HALF, 38, 0)  # what the way from the racing line to the lane cuts across
+    seal = ctx.tarmac.union(shapely.LineString(drive).buffer(pit_lane.FAST_M / 2)).difference(grass)
+
+    def out(sealed):  # how far the line is from ground a car's width can stand on
+        line = pit_lane.line_through(ctx.line, drive, replace(ctx, sealed=sealed))
+        e, n, _ = ctx.frame.from_ac(line.pos)
+        off = shapely.distance(seal.buffer(-pit_lane.CAR_HALF_M), shapely.points(np.column_stack([e, n])))
+        return off[(e > -20) & (e < 100) & (n < 20)].max(), line
+
+    cut, _ = out(None)
+    kept, line = out(seal)
+    assert cut > 1.0 and kept < 0.1
+    heading = np.unwrap(np.arctan2(line.extra[:, 15], line.extra[:, 13]))
+    assert np.abs(np.diff(heading)).max() < 0.35  # with no kink in it
+
+
+def test_the_lane_stops_short_of_a_bridge_it_hasnt_got():
+    """The Nordschleife's lane runs over the road's own two bridges, where only the road has a deck."""
+    ctx = track()
+
+    def ground(e, n):  # a road 5 m down under the lane, 10 m wide with banks 5 m wide, at 100 m
+        away = np.abs(np.asarray(e, float) - 100.0)
+        return np.where(np.asarray(n, float) < -8, -np.clip(10.0 - away, 0.0, 5.0), 0.0)
+
+    under = shapely.box(95, -60, 105, 60)
+    whole = pit_lane.lane(venue(), ctx).drive.xy
+    assert np.allclose(pit_lane.lane(venue(), replace(ctx, ground=ground)).drive.xy, whole)  # a way of its own, filled
+    cut = pit_lane.lane(venue(), replace(ctx, ground=ground, crossing=under)).drive.xy
+    assert 122 < cut[0, 0] < 130 and np.allclose(cut[-1], whole[-1])
+    level = pit_lane.lane(venue(), replace(ctx, crossing=under)).drive.xy  # a road on the level crosses it
+    assert np.allclose(level, whole)
 
 
 def test_a_layout_that_misses_the_way_into_the_pits_goes_round_to_it_by_the_main_lap():

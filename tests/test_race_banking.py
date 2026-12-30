@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import banking
+from mapcreator.core import ai_line, banking
+from mapcreator.core.layout import RoadModel
+from mapcreator.core.scene import LocalFrame
 from mapcreator.providers import venues
 
 STEP = 1.0
@@ -113,3 +115,22 @@ def test_calder_park_s_longest_layout_goes_round_the_thunderdome():
     facts = venues.load(295452674)
     assert facts["ovals"][0]["banking"] == venues.load(295452676)["banking"]
     assert {"ways": [405585803, 295452676, 45249213], "key": "oval"}.items() <= facts["layouts"][-1].items()
+
+
+def test_the_ai_keeps_further_from_the_edge_of_a_bend_on_a_steep_bank():
+    """Bristol's: held to the file's 105 km/h its line came within 2.4 m of the top edge, where cars do 145 (in game, 30
+    December 2026)."""
+    s, xy, *_ = oval(straight=150.0, radius=60.0)
+    heading = np.unwrap(np.arctan2(*np.gradient(xy, axis=0).T[::-1]))
+    curvature = np.gradient(heading, s)
+    flat, half = np.zeros(len(s)), np.full(len(s), 6.0)
+
+    def least(lean):
+        """The line's least room to the right, the outside, with the road rising to it by `lean` a metre."""
+        road = RoadModel.from_arrays(s, xy, flat, heading, curvature, flat, half, half, np.full(len(s), lean),
+                                     np.full(len(s), -lean), False)
+        return ai_line.build(road, LocalFrame(0.0, 0.0, 0.0), start=0.0).extra[:, 6].min()
+
+    level = least(0.0)
+    assert least(0.15) == pytest.approx(level, abs=1e-6)  # any other circuit's camber: as before
+    assert least(0.45) > level + 0.4
