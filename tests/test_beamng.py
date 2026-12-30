@@ -1563,12 +1563,12 @@ def test_no_column_stands_on_a_lower_bridge(monkeypatch):
     assert side_bridges.higher(high, low) and not side_bridges.higher(low, high)
     feet, was = {}, side_bridges.pieces
 
-    def pieces(b, below=None):
-        made = was(b, below)
+    def pieces(b, below=None, fall=None):
+        made = was(b, below, fall)
         feet[b.top[0]] = [p for p in made[1] if np.ptp(p.pos[:, 0]) < 3 and np.ptp(p.pos[:, 2]) > 3]
         return made
     monkeypatch.setattr(side_bridges, "pieces", pieces)
-    beamng_level._side_bridges(Scene(LocalFrame(0, 0, 0), [], {}, {}), [low, high], [])
+    beamng_level._side_bridges(Scene(LocalFrame(0, 0, 0), [], {}, {}), [low, high], [], lambda xy: np.zeros(len(xy)))
     assert feet[5.0] and not feet[11.0]
 
 

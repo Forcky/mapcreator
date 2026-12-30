@@ -43,6 +43,7 @@ LEAST_STEP, ROUNDINGS = 0.2, 60  # an edge goes on by this much of its middle's 
 LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
 BESIDE_M = 0.25  # between a lane's edge and the barrier
+PAST_EDGE_M, LEDGE_M, OVER_BARRIER_M, DROP_M = 0.5, 0.5, 1.5, 1.0  # beside a deck's edge, what's level with it, what a barrier would stand up into, and a fall
 OFF_LANES_M = 0.75  # and this far from the lanes of a road that comes onto it, a barrier ends: a car hit one that ended at their edge
 DEPTH_M = 0.8  # an estimate, as the spans are
 CLEAR_M = (4.6, 3.8, 3.0)  # the room under a deck lifted over a road: for any truck, for most, or else for a car
@@ -464,8 +465,37 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
     return out
 
 
-def pieces(b: Bridge, below=None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
-    """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads and lower bridges, in plan."""
+class Asphalt:
+    """Where there's a road to drive on, and how high: of each its middle, its heights and its width at every point."""
+
+    def __init__(self, roads: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]]):
+        self.roads = [(shapely.LineString(line[:, :2]), _along(line[:, :2]), z, width) for line, z, width in roads]
+        self._near = shapely.STRtree([shapely.buffer(line, float(width.max()) / 2 + BESIDE_M, cap_style="flat") for line, _, _, width in self.roads])
+
+    def at(self, xy: np.ndarray, z: np.ndarray, low: float, high: float) -> np.ndarray:
+        """Whether there's another road over points in plan, no further under or over the heights `z` than this."""
+        out = np.zeros(len(xy), bool)
+        k, road = self._near.query(points := shapely.points(xy), predicate="intersects")
+        for i in np.unique(road):
+            line, s, top, width = self.roads[i]
+            here = k[road == i]
+            along = shapely.line_locate_point(line, points[here])
+            up = np.interp(along, s, top) - z[here]
+            out[here] |= (shapely.distance(line, points[here]) < np.interp(along, s, width) / 2 + BESIDE_M) & (up > low) & (up < high)
+        return out
+
+
+def falls(b: Bridge, side: float, asphalt: Asphalt, ground: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
+    """Where a car would fall off one side of a bridge if it had no barrier there. A road that it meets has none across it, but two that
+    part at a flat angle, or pass at different heights, had none for 10 m and more where there's nothing beside them."""
+    wide = _wide(b.width)
+    edge, out = (decks.offset(b.line, side * off) for off in ((wide - decks.style.PARAPET_W) / 2, wide / 2 + PAST_EDGE_M))
+    return ~asphalt.at(edge, b.top, -LEDGE_M, OVER_BARRIER_M) & ~asphalt.at(out, b.top, -LEDGE_M, LEDGE_M) & (b.top - ground(out) > DROP_M)
+
+
+def pieces(b: Bridge, below=None, fall: Callable[[Bridge, float], np.ndarray] | None = None) -> tuple[list[decks.Piece], list[decks.Piece], list[decks.Piece]]:
+    """A bridge's asphalt, concrete and steel. No column stands on `below`: the other roads and lower bridges, in plan. A barrier stands
+    off the roads that it meets, and wherever else a car would `fall` off that side."""
     wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
     over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
@@ -475,7 +505,8 @@ def pieces(b: Bridge, below=None) -> tuple[list[decks.Piece], list[decks.Piece],
     concrete, steel = [decks.deck(b.line, low, wide, DEPTH_M)], []
     for side in (1.0, -1.0):
         edge = decks.offset(b.line, side * (wide - decks.style.PARAPET_W) / 2)
-        free = np.concatenate([[False], ~shapely.intersects(b.open_to, shapely.points(edge)), [False]])
+        free = ~shapely.intersects(b.open_to, shapely.points(edge))
+        free = np.concatenate([[False], free if fall is None else free | fall(b, side), [False]])
         for k, end in np.flatnonzero(free[1:] != free[:-1]).reshape(-1, 2):
             if end - k > 1:
                 more, rail = decks.barrier(b.line[k:end], low[k:end], wide, (side,))

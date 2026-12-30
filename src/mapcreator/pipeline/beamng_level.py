@@ -1364,9 +1364,10 @@ def _corners_filled(level: Level, roads: list[dict], height) -> list[dict]:
     return out
 
 
-def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray]) -> Scene:
-    """What the side roads' bridges are made of. `roads`: every road on the ground, with its width: no column stands on one, nor on a
-    lower bridge."""
+def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[np.ndarray], ground_z: Callable[[np.ndarray], np.ndarray]) -> Scene:
+    """What the side roads' bridges are made of. `roads`: every other road, with its width: no column stands on one, nor on a lower
+    bridge."""
+    asphalt = side_bridges.Asphalt([*((n[:, :2], n[:, 2], n[:, 3]) for n in roads), *((b.line, b.top, np.full(len(b.line), b.width)) for b in bridges)])
     below = np.array([shapely.buffer(shapely.LineString(n[:, :2]), float(n[:, 3].max()) / 2) for n in roads], object)
     tree = shapely.STRtree(below)
     decks_ = [shapely.buffer(shapely.LineString(b.line), b.width / 2) for b in bridges]
@@ -1374,7 +1375,7 @@ def _side_bridges(scene: Scene, bridges: list[side_bridges.Bridge], roads: list[
     for b, mine in zip(bridges, decks_):
         lower = [theirs for o, theirs in zip(bridges, decks_) if o is not b and theirs.intersects(mine) and side_bridges.higher(b, o)]
         near = below[tree.query(mine, "dwithin", 2 * side_bridges.PIER_OFF_M)]
-        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]))):
+        for kind, some in zip(made, side_bridges.pieces(b, shapely.union_all([*near, *lower]), lambda b, side: side_bridges.falls(b, side, asphalt, ground_z))):
             made[kind] += some
     look = {SIDE_BRIDGE: "asphalt", crossing_roads.CONCRETE: crossing_roads.CONCRETE_TEXTURE, crossing_roads.RAIL_MATERIAL: "steel"}
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
@@ -1762,6 +1763,22 @@ def _clear_the_decks(found: list[side_bridges.Bridge], scenes: list[Scene], grou
     return bool(low)
 
 
+def _down_the_wall(m: Mesh, down: np.ndarray) -> None:
+    """The picture on a wall whose lower corners are about to go `down` goes on down it, and isn't stretched. The plain band at the foot of
+    a storey's picture is stretched, as there's another storey past it."""
+    if not down.any():
+        return
+    edge = np.asarray(m.triangles)[:, [[0, 1], [1, 2], [2, 0], [1, 0], [2, 1], [0, 2]]].reshape(-1, 2)
+    pos, uv = np.asarray(m.positions, float), np.array(m.uvs)
+    low, high = edge[(down[edge[:, 0]] != 0) & (down[edge[:, 1]] == 0)].T
+    up = pos[high] - pos[low]
+    plain = np.isclose(uv[low, 1], buildings.PLINTH_V[1]) & np.isclose(uv[high, 1], buildings.PLINTH_V[0])
+    k = (np.abs(up[:, [0, 2]]).max(axis=1) < 0.001) & (up[:, 1] > 0.01) & ~plain  # straight up the wall
+    low, high, up = low[k], high[k], up[k]
+    uv[low, 1] += (uv[high, 1] - uv[low, 1]) / up[:, 1] * down[low]
+    m.uvs = uv
+
+
 def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarray]) -> int:
     """Lowers the foot of each house's walls into the ground where it hung over it. It's as low as the height data is round the house, and
     what's seen there can lie lower: ground that's drawn with wider gaps between its points, or a river's bed. Returns how many."""
@@ -1793,6 +1810,7 @@ def _feet_down(meshes: Sequence[Mesh], ground_z: Callable[[np.ndarray], np.ndarr
     down = np.zeros(len(whole))
     down[at] = np.where(hangs, low - buildings.SINK_M - foot, 0)[house[at]]
     for m, k, z in zip(walls, first, first[1:]):
+        _down_the_wall(m, down[k:z])
         _lift(m, down[k:z])
     return int(np.unique(house[at][hangs[house[at]]]).size)
 
@@ -1895,7 +1913,8 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     out = [o for k, r in enumerate(roads) for o in _route_roads(level, r.work, r.c, r.sec, frame, joins[k], unseen, f"route{r.key}")] + layouts + out
     log.info("side roads: %d, with %d bridges of their own", len(features), len(own))
     return (out, {"type": "FeatureCollection", "features": features}, list(itertools.chain(*streets[1:], streets[0])),
-            _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")]))
+            _side_bridges(roads[0].scene, own, [np.array(o["nodes"]) for o in out if o["material"] != unseen or not o["name"].startswith("road_")],
+                          lambda xy: grid.height(land.top, xy)))
 
 
 def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped: Mapped, region, bridges: Scene) -> tuple[list[dict], list[dict]]:

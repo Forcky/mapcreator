@@ -426,8 +426,9 @@ how the game's own levels do it.
   383 roads there led the traffic nowhere. It's 155 with them, most of them yards and courts.
 - **The foot of a house** (`_feet_down`). Its walls go down to the lowest of the height data round it. What's drawn there can lie lower:
   ground with 16 or 32 m from point to point, or a river's bed. In Brisbane and in London about 55 houses hung over it by more than a
-  metre, up to 13, and two on the Great Ocean Road had the sky under them †. Their walls go down into the level's ground now. A chimney and
-  the gable of an open roof on posts are walls too, and stay up where they are.
+  metre, up to 13, and two on the Great Ocean Road had the sky under them †. Their walls go down into the level's ground now, and
+  the bricks on them go on down as big as they were (`_down_the_wall`): stretched, they stood out as blocks †. A chimney and the gable
+  of an open roof on posts are walls too, and stay up where they are.
 - **Streets between houses** (`core/beamng/narrows.py`). Most streets have no width on the map and get the usual one of their kind. In an
   old village that's often more than there is between the houses: in one in Cornwall the asphalt of 38 of 357 side roads ran into a
   wall, 818 m in all. In a suburb of Hobart it's none, and in the middle of Melbourne 46 of 4,730. So a street without a width of its
@@ -468,6 +469,9 @@ how the game's own levels do it.
     wrecked †. It's lifted 4.6 m clear of that. A building under a deck that stands up through it, as its height is a guess, is as high
     as the room there, or left out under 2.2 m.
   - No column stands on a road or a lower bridge, and a barrier ends 0.75 m from the lanes of a road that comes onto the bridge.
+    Wherever else a car would fall off the edge there is one (`falls`). Two roads that part at a flat angle are both that near to the
+    other for a while, and a ramp's outer edge had none for up to 13 m. A deck beside another at a different height had none at all. In
+    that map 700 m of the decks' edges had a drop of over 1.5 m and no barrier, and 20 m have now.
   - One that crosses the route is lifted over it in the same way, by 3.8 m at least. One with no room over it or under it is left out.
   - One that leaves the route at a flat angle has no barrier on the route's lanes (`Route.lanes`).
 - **Where the track's own ground ends**, some hundreds of metres from the road, the far ground's heights take over within 250 m. On a
