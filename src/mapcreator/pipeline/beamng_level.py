@@ -197,7 +197,6 @@ IN_THE_WAY_M, ACROSS_M = 0.8, 12.0  # a barrier this near the middle of a side r
 INTO_LANES_M = 0.5  # and one that comes this far into them from the side takes the paint off whoever's in that lane
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
 ON_DECK_M = 0.2  # a side road whose deck is this far over the ground is on the deck
-CROSSES_M = 3  # one that has more than this of its middle on a deck goes along it, and not across
 JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
 MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
@@ -1633,15 +1632,16 @@ def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: 
     s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
     on = np.unique(np.concatenate([s, np.arange(0, s[-1], 1.0)])) if near else s
     on = np.column_stack([np.interp(on, s, nodes[:, k]) for k in range(3)])
-    mine = [b for b in near if (np.abs(b.height(on) - on[:, 2]) < side_bridges.MEETS_M).sum() > CROSSES_M]
+    mine = [b for b in near if (np.abs(b.height(on) - on[:, 2]) < side_bridges.MEETS_M).any()]
     if not mine:
         return floor
 
     def at(xy: np.ndarray) -> np.ndarray:
         z = floor(xy)
         for b in mine:
-            up = b.height(xy, b.width / 2 + side_bridges.BESIDE_M)
-            z = np.where(np.isfinite(up), up, z)
+            deck = shapely.LineString(b.line)
+            up, along = b.height(xy, b.width / 2 + side_bridges.BESIDE_M), shapely.line_locate_point(deck, shapely.points(xy[:, :2]))
+            z = np.where(np.isfinite(up) & (along > 0) & (along < deck.length), up, z)  # not past its ends, where it's the ground
         return z
     return at
 
