@@ -186,7 +186,8 @@ POSTS_AT_ONCE = 1 << 20  # of the terrain that are levelled together
 MOST_KM = 3000.0  # of side roads: a long road through a city has several times that round it, and those furthest off are left out
 LEAVES_M, BARRIER_OFF_M = 60.0, 0.5  # so far from where a side road's bridge leaves it, the route's lanes stay clear of its barriers, by this much
 SAME_PLACE_M = 1.0  # two ends of a side road no further apart than this along the route meet it at one place
-JOINS_M = 12.0  # a side road's end this near the route's middle joins it there
+JOINS_M = 12.0  # a side road's end this near the route's middle joins it there,
+MERGES_M, COMES_M = 30.0, 5.0  # and one that comes in beside it no further on than this, the way its last so many metres go
 CAR_M = 1.3  # a car on a race's grid stands at least this far from the road's edge, by its middle
 WIDEST_HALF_M = 4.0  # half a road of two lanes: a player starts in the middle of the left one, however much wider it is
 # The groups of a level's objects, in the order in which the game gets them.
@@ -1377,9 +1378,21 @@ def _meets_once(piece: shapely.LineString, meets: Sequence[bool], routes: Sequen
         ends = [shapely.Point(piece.coords[k]) for k in (0, -1)]
         off = [[route.distance(end) for route in routes] for end in ends]
         k, other = (int(np.argmin(each)) for each in off)
-        if k == other and abs(routes[k].project(ends[0]) - routes[k].project(ends[1])) < SAME_PLACE_M:
+        if k == other and abs(routes[k].project(ends[0]) - routes[k].project(ends[1])) < JOINS_M / 2:
             return [off[0][k] < off[1][k], off[0][k] >= off[1][k]]
     return list(meets)
+
+
+def _merges(route: shapely.LineString, at: shapely.Point, ahead: np.ndarray) -> float:
+    """How far along a route a side road joins it that ends beside it, going `ahead`: straight on from there. Taken square across, a ramp
+    that came in alongside turned by 80 degrees, and back again in the middle of the route."""
+    on = route.project(at)
+    if not 1 < on < route.length - 1:  # it goes on from where the route ends
+        return on
+    a, b = (shapely.get_coordinates(route.interpolate(on + d))[0] for d in (-1, 1))
+    with_it, across = (b - a) @ ahead, abs((b - a)[0] * ahead[1] - (b - a)[1] * ahead[0])
+    further = min(route.distance(at) * abs(with_it) / max(across, 1e-6), MERGES_M)
+    return float(np.clip(on + math.copysign(further, with_it), 1, route.length - 1))
 
 
 def _joins_two(piece: shapely.LineString, meets: Sequence[bool], whole: side_bridges.Way, shared: Counter) -> bool:
@@ -2035,11 +2048,13 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                 named.append((called, which, piece, width))
             nodes = _nodes(piece)
             z = heights(nodes)
+            back = min(COMES_M, piece.length)
             for end in (0, -1):  # it meets the route in the middle, as the real one's centre line does, and as high as it is there
                 p = shapely.Point(nodes[end])
                 k = int(np.argmin(shapely.distance(near, p)))
                 if meets[end] and routes[k].distance(p) < JOINS_M:
-                    joins[k].append(routes[k].project(p))
+                    ahead = shapely.get_coordinates(p)[0] - shapely.get_coordinates(piece.interpolate(-back if end else back))[0]
+                    joins[k].append(_merges(routes[k], p, ahead))
                     middle = shapely.get_coordinates(routes[k].interpolate(joins[k][-1]))
                     nodes, z = (np.concatenate(some if end == 0 else some[::-1]) for some in ((middle, nodes), (road_z(middle), z)))
             if tags.get("width"):
@@ -2094,8 +2109,11 @@ def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
         for at, end in ((0.0, xy[0]), (line.length, xy[-1])):  # where it meets a route, it's in the middle of that
             for route, wide in zip(near, half):
                 if route.distance(shapely.Point(end)) < 0.2:
+                    m = np.arange(0.0, min(line.length, MERGES_M + JOINS_M))  # one that comes in beside it is over it for longer
+                    beside = shapely.distance(route, shapely.line_interpolate_point(line, np.abs(at - m))) < wide + LINES_OFF_M
+                    far = len(m) if beside.all() else int(np.argmin(beside))
                     for gap in gaps:
-                        gap.append((at - wide - LINES_OFF_M, at + wide + LINES_OFF_M))
+                        gap.append((at - far, at + far))
         s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
         tight = np.flatnonzero(nodes[:, 3] < min(TIGHT_LANE_M * sum(_lanes(tags, width)), width - 0.01))  # no room for every lane: its edges alone
         gaps[1].extend((s[max(i - 1, 0)], s[min(i + 1, len(s) - 1)]) for i in tight)

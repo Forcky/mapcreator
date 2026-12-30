@@ -1506,6 +1506,19 @@ def test_what_is_left_of_a_street_off_the_end_of_the_route_meets_it_once():
     assert beamng_level._meets_once(shapely.LineString(), [False, False], [route]) == [False, False]  # nothing of a road that's off the map
 
 
+def test_a_ramp_joins_the_route_where_it_would_get_to_its_middle():
+    """Taken square across to the middle, one that came in alongside turned by 80 degrees twice, in the traffic's way."""
+    route = shapely.LineString([(0, 0), (500, 0)])
+
+    def joins(at, *ahead) -> float:
+        return beamng_level._merges(route, shapely.Point(at), np.array(ahead, float))
+    assert joins((200, 6), 0, -5) == pytest.approx(200) and joins((200, 6), 3, -3) == pytest.approx(206)
+    assert joins((200, -6), 5, 0.5) == 230 and joins((200, -6), -5, 1) == 170  # on to the route, and off it
+    assert joins((490, 6), 5, -1) == 499 and joins((-8, 0), 5, 0) == 0  # by its end, and a street that goes on from there
+    near = shapely.LineString([(100, 6), (100, 9), (102, 6)])  # out and back again at one place
+    assert beamng_level._meets_once(near, [True, True], [route]) == [False, True]
+
+
 def test_a_road_folded_over_itself_is_off_the_traffic_s_map():
     def road(name: str, *xy, drivability: float = 1.0) -> dict:
         return {"name": name, "drivability": drivability, "nodes": [[x, y, 0.0, 6.0] for x, y in xy]}

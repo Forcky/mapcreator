@@ -593,6 +593,8 @@ how the game's own levels do it.
   computer drivers and no way to anywhere †. Without it the game goes by the points and the width we give. The route keeps it: its
   own road is flat under it, and the curve through its points is the way the computer's cars take. `overObjects` is on only where a
   side road runs over a bridge or the track's own ground (`_over_a_mesh`).
+- **Beside the route.** A side road's last 6 m go straight on to the route's middle, the way it was heading, and no more than 30 m along it.
+  Square across, a ramp that came in alongside turned by 80 degrees there: 43 of 107 in Brisbane, by over 30.
 - **Over or under the route.** A side road joins the route only where the map says that they share a point. One that goes over it or
   under it carries on. The ordinary track leaves out a bridge over the route when its heights leave no room; the level draws its own
   if there's 4.6 m under it, and otherwise the side road stops on both sides.
