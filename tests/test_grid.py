@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from mapcreator.core import layout, online, package, stage_boards
+from mapcreator.core import kn5, layout, online, package, stage_boards, validate
 from mapcreator.core.layout import RoadModel, grid, logic_dummies
 from mapcreator.core.scene import LocalFrame
 
@@ -49,6 +49,46 @@ def test_each_spot_gets_a_pit_and_a_start_at_the_crowned_road_height():
     assert centre[1] == pytest.approx(100.0 - 0.03 * nudge + layout.SPAWN_HEIGHT_M)  # just off the crown
     assert side[1] == pytest.approx(100.0 - 0.03 * (2.0 + nudge) + layout.SPAWN_HEIGHT_M)  # 2 m down the crown
     assert side[2] == pytest.approx(-2.0 - nudge)  # left of an eastbound road is north, which is -z in AC
+
+
+def _wheels(road: RoadModel) -> list[float]:
+    """How far over the road the lowest wheel of each car on the grid is, on a road drawn as two flat sides."""
+    frame = LocalFrame(0.0, 0.0, 0.0)
+    edges = [np.array([frame.to_ac(e, side * 6.0, z - slope * 6.0 * abs(side)) for e, z, slope in zip(road.e, road.z, slopes)])
+             for side, slopes in ((1, road.slope_left), (0, road.slope_left), (-1, road.slope_right))]
+    pos = np.concatenate(edges)
+    n = len(road.e)
+    k = np.arange(n - 1)
+    tri = np.concatenate([np.stack([k + a, k + b, k + 1 + a], 1) for a, b in ((0, n), (n, 2 * n))]
+                         + [np.stack([k + 1 + a, k + b, k + 1 + b], 1) for a, b in ((0, n), (n, 2 * n))])
+    built = validate.RoadSurface([{"class": 2, "name": "1ROAD_0", "vertices": {"pos": pos}, "indices": tri.ravel()}])
+    return [validate.wheel_height(built, kn5.dummy_matrix(d.position, d.forward, d.up))
+            for d in logic_dummies(road, frame) if d.name.startswith("AC_START_")]
+
+
+def test_no_car_on_a_steep_bank_or_hill_starts_with_a_wheel_under_the_road():
+    # Bristol Motor Speedway, 30 Dec 2026: a level car on 25 degrees of bank had one side 15 cm under it.
+    flat = straight(6.0)
+    assert min(_wheels(flat)) > 0.25
+    assert logic_dummies(flat, LocalFrame(0.0, 0.0, 0.0))[4].position[1] < 100.0 + layout.SPAWN_HEIGHT_M  # as ever
+    bank = np.tan(np.radians(25))
+    banked = straight(6.0)
+    banked.slope_left, banked.slope_right = np.full(banked.d.size, bank), np.full(banked.d.size, -bank)
+    assert min(_wheels(banked)) == pytest.approx(layout.SPAWN_WHEEL_CLEAR_M, abs=0.01)
+    hill = straight(6.0)
+    hill.z = 100.0 + 0.3 * hill.d
+    assert min(_wheels(hill)) == pytest.approx(layout.SPAWN_WHEEL_CLEAR_M, abs=0.02)
+
+
+def test_a_wheel_under_the_road_is_found():
+    # The same bank with the car only as high over the road under its middle as on a flat one.
+    bank = np.tan(np.radians(25))
+    pos = np.array([[x, 100.0 + bank * z, z] for x in (-20.0, 20.0) for z in (-6.0, 6.0)])
+    road = validate.RoadSurface([{"class": 2, "name": "1ROAD_0", "vertices": {"pos": pos},
+                                  "indices": np.array([0, 1, 2, 1, 3, 2])}])
+    m = kn5.dummy_matrix([0.0, 100.0 + layout.SPAWN_HEIGHT_M, 0.0], [1.0, 0.0, 0.0])
+    assert validate.wheel_height(road, m) == pytest.approx(0.3 - bank * layout.SPAWN_WHEEL_ACROSS_M, abs=0.001)
+    assert validate.wheel_height(road, m) < validate.SPAWN_WHEEL_HEIGHT[0]
 
 
 def test_no_spawn_stands_on_a_road_mesh_vertex():

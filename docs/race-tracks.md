@@ -44,6 +44,8 @@ A circuit whose link goes round such an oval names it in its facts' `ovals`, wit
 
 **Heights that aren't the road's.** A survey's ground model leaves out bridges, and sometimes the road over a tunnel with them, or keeps part of a footbridge as ground. Where the builder's own rules for those miss one, the venue's `straight_over` gives the two ends of it in the same way. Dijon's start straight has a hole 4 m deep over its tunnel, and the Nürburgring's a hole of 3 m.
 
+**A lap that passes over itself.** PF International's kart track goes over its own road on a bridge, 3.4 m up. The builder takes such a lap only from a venue whose facts say so (`over_itself`), where OpenStreetMap has the two roads at different levels, and refuses it if the heights come out less than 3 m apart, road to road (1.8 m for a car, under a deck 1.2 m deep: estimates). England's 1 m heights keep the bridge as part of the ground. So the lower road goes straight on through it, and the ground is dug out there: level with that road to 1.5 m past its edges, then up a bank on each side (`bridges.UnderOwnDecks`). What's laid on the lower road, its ripple strips and the pit lane's AI line, stays on it, and there's no rubber on it under the deck. Not driven in the game yet.
+
 **Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
 
 ### Venues looked at and left out
@@ -53,7 +55,7 @@ Looked for on 27 December 2026, in OpenStreetMap's data of that week. Each needs
 - **The mapped line isn't the lap that was raced.** Newcastle's street circuit comes to 2.3 km against 2.6: its hairpin at Nobbys was laid over a car park. DriveIt NQ (Townsville) is only sketched. Bedford Autodrome's laps come out 5 to 7% short of the published ones, and we couldn't find out why.
 - **Which way it went, or in what order, isn't known to us:** the Homebush street circuit (Sydney), whose roads have changed since, Narrogin, Northam, Albany's town circuit, Geraldton and Bunbury (Western Australia), Leyburn (Queensland), Wirlinga (Albury) and Parramatta Park (Sydney).
 - **The lap uses the same road twice,** which the builder can't do: Mount Cotton hillclimb and Legend of the Lakes hillclimb (Mount Gambier).
-- **The lap passes over itself on a bridge,** which the builder can't do yet: Highlands Motorsport Park (Cromwell, New Zealand) and the kart track PF International (Lincolnshire). Nor can it build a lap that crosses itself on the level: Dunsfold's test track (Surrey).
+- **The lap passes over itself on a bridge,** and the heights we have are too coarse to tell the two roads apart: Highlands Motorsport Park (Cromwell, New Zealand). Nor can the builder make a lap that crosses itself on the level: Dunsfold's test track (Surrey).
 - **Its grid has no room:** Anglesey's Club Circuit joins the pit straight beside the start line.
 - **Not mapped as a track in Britain:** the hillclimbs at Wiscombe Park, Doune and Barbon Manor.
 - **Not mapped, or its line, start or finish couldn't be confirmed:** the hillclimbs at Mountain View (Grafton), King Edward Park (Newcastle), Queens Domain (Hobart), Prince Henry Drive (Toowoomba), Jacks Hill, Mount Cooperabung and up the Esses at Mount Panorama, and the circuits at Oakburn Park, Ringwood Park, Caversham, Catalina Park, Fairbairn Park and Phillip Island's first road circuit.
@@ -225,7 +227,7 @@ Which flag goes where follows FIA Appendix H, 2.5, again read as a summary. The 
 | Ends | rise over 2 m | rise over 8 m |
 | Colours | red and white | red and white |
 
-A strip on the way out stops 5 m short of the next one on its side. None is put on the way in, nor at a corner the venue's `no_ripple_strips` facts name. Symmons Plains' hairpin is one: someone who knows the track recalls a wall round the outside of the exit and an inside banked too steeply to cut. That's a recollection, not a measurement. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back. A link road's own corners have the rule's strips too, wherever the link is a road of its own. Where the ground beside the road climbs like a bank (more than 30%), the strip narrows, to 0.4 m at the least, and stops short of it.
+A strip on the way out stops 5 m short of the next one on its side. None is put on the way in, nor at a corner the venue's `no_ripple_strips` facts name. Symmons Plains' hairpin is one: someone who knows the track recalls a wall round the outside of the exit and an inside banked too steeply to cut. That's a recollection, not a measurement. A strip is cut where a pit lane or link road meets the road and where the road is on a bridge, whose kerb and wall stand there, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back. A link road's own corners have the rule's strips too, wherever the link is a road of its own. Where the ground beside the road climbs like a bank (more than 30%), the strip narrows, to 0.4 m at the least, and stops short of it.
 
 **What that rests on.**
 

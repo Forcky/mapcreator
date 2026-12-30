@@ -23,9 +23,13 @@ WALL = [
 FACTS = {
     "name": {"value": "Bristol Motor Speedway", "source": "The track's operator", "licence": "none needed: a fact",
              "estimated": False},
-    # On the front straight. Where on it is our estimate.
-    "start_line": {"line": [[-82.2559431, 36.5144749], [-82.2558644, 36.514411]],
+    # Near the end of the eastern straight, so that the whole grid behind it stands on the straight and none of it on the
+    # bend's bank. Which straight is the front one, and where on it the line is, is our estimate.
+    "start_line": {"line": [[-82.2565489, 36.5163969], [-82.2564333, 36.5164517]],
                    "source": "Our estimate, on OpenStreetMap's line", "licence": "ODbL 1.0", "estimated": True},
+    # The rows are closer than usual, for the same reason: the straight is 130 m long.
+    "car_grid": {"row_pitch_m": 8.0, "pole": "left", "source": "Our estimate",
+                 "licence": "none needed: our own", "estimated": True},
     "width": {"value_m": 12, "source": "Read from the 1 m heights: how far the banking reaches",
               "licence": "none needed: a fact", "estimated": True},
     "pit_lane": {"built": False, "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
