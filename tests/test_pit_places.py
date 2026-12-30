@@ -5,7 +5,7 @@ import dataclasses
 import numpy as np
 import pytest
 
-from mapcreator.core import ai_line, pit_boxes
+from mapcreator.core import ai_line, pit_boxes, validate
 from mapcreator.core.layout import RaceGrid, RoadModel
 from mapcreator.core.scene import Dummy, LocalFrame, Mesh
 from mapcreator.pipeline import race_track
@@ -43,6 +43,44 @@ def test_a_race_track_all_bends_has_boxes_inside_them(ring):
     assert np.hypot(at[:, 0], at[:, 2]).max() <= RADIUS - HALF - 5.0 + 0.1
     apart = np.hypot(*(at[:, None, [0, 2]] - at[None, :, [0, 2]]).transpose(2, 0, 1))
     assert apart[~np.eye(len(at), dtype=bool)].min() >= pit_boxes.APART_M
+
+
+def test_no_box_has_a_bank_between_it_and_the_road(ring):
+    """Three of ten AI cars at Marlborough's kart track never got over one (in game, 30 Dec 2026)."""
+    road, line, _ = ring
+    race = dataclasses.replace(road, race_grid=RaceGrid.from_fact(None))
+    a = np.linspace(0.0, 2 * np.pi, 361)
+    r = np.array([0.0, RADIUS - 8.5, RADIUS - 6.5, RADIUS - 4.5, 90.0])  # a ridge between the road and the boxes inside it
+
+    def ground(high):
+        """A ridge that high beside half the lap, and none beside the rest."""
+        y = np.where(a[:, None] < np.pi, [0.0, 0.0, high, 0.0, 0.0], 0.0)
+        at = FRAME.to_ac((r * np.cos(a)[:, None]).ravel(), (r * np.sin(a)[:, None]).ravel(), y.ravel())
+        i = (np.arange(360)[:, None] * 5 + np.arange(4)).ravel()
+        tri = np.concatenate([np.column_stack([i, i + 1, i + 6]), np.column_stack([i, i + 6, i + 5])])
+        return Mesh("1GRASS_T000", "grass", at, np.tile([0.0, 1.0, 0.0], (len(at), 1)), np.zeros((len(at), 2)), tri)
+
+    def behind(boxes):
+        """How many of them are on the ridge's half of the lap."""
+        return sum(b.position[2] < -3.0 for b in boxes)
+
+    def checked(boxes, mesh):
+        rep = validate.Report()
+        dummies = {b.name: {"matrix": np.vstack([np.eye(4)[:3], [*b.position, 1.0]])} for b in boxes}
+        extra = np.zeros_like(line.extra)
+        extra[:, 5:7] = HALF
+        validate.pit_bank_checks(rep, "t", dummies, dataclasses.replace(line, extra=extra),
+                                 validate._Cover(mesh.positions[mesh.triangles].astype(float)), np.zeros(len(boxes), dtype=bool))
+        return rep.ok
+
+    low, high = ground(0.2), ground(1.2)
+    over_low = pit_boxes.place(race, FRAME, [low], line, 0.0, 26)
+    assert behind(over_low) > 2 and checked(over_low, low)  # a verge a car drives over
+    ditch = ground(-1.2)
+    assert behind(pit_boxes.place(race, FRAME, [ditch], line, 0.0, 26)) == 0 and not checked(over_low, ditch)
+    over_high = pit_boxes.place(race, FRAME, [high], line, 0.0, 26)
+    assert behind(over_high) == 0 and len(over_high) > 5 and checked(over_high, high)
+    assert not checked(over_low, high)
 
 
 def test_a_race_track_has_a_grid_spot_for_every_box_and_a_box_for_every_spot():
