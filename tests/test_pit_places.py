@@ -55,9 +55,9 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
     a = np.linspace(0.0, 2 * np.pi, 361)
     r = np.array([0.0, RADIUS - 8.5, RADIUS - 6.5, RADIUS - 4.5, 90.0])  # a ridge between the road and the boxes inside it
 
-    def ground(high):
-        """A ridge that high beside half the lap, and none beside the rest."""
-        y = np.where(a[:, None] < np.pi, [0.0, 0.0, high, 0.0, 0.0], 0.0)
+    def ground(high, ridges=1):
+        """A ridge that high beside half the lap, and none beside the rest, or so many of them."""
+        y = np.where(a[:, None] * ridges % (2 * np.pi) < np.pi, [0.0, 0.0, high, 0.0, 0.0], 0.0)
         at = FRAME.to_ac((r * np.cos(a)[:, None]).ravel(), (r * np.sin(a)[:, None]).ravel(), y.ravel())
         i = (np.arange(360)[:, None] * 5 + np.arange(4)).ravel()
         tri = np.concatenate([np.column_stack([i, i + 1, i + 6]), np.column_stack([i, i + 6, i + 5])])
@@ -67,7 +67,7 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
         """How many of them are on the ridge's half of the lap."""
         return sum(b.position[2] < -3.0 for b in boxes)
 
-    def checked(boxes, mesh):
+    def checked(boxes, mesh, line=line):
         rep = validate.Report()
         dummies = {b.name: {"matrix": np.vstack([np.eye(4)[:3], [*b.position, 1.0]])} for b in boxes}
         validate.pit_way_checks(rep, "t", dummies, line,
@@ -83,6 +83,12 @@ def test_no_box_has_a_bank_between_it_and_the_road(ring):
     over_high, _ = pit_boxes.place(race, FRAME, [high], line, 0.0, 26)
     assert behind(over_high) == 0 and len(over_high) > 5 and checked(over_high, high)
     assert not checked(over_low, high)
+    # Nor on the way straight to the AI line, where that isn't straight across the road (Bryant Park's hairpin).
+    for aside in ([3.0, 0.0, 0.0], [-3.0, 0.0, 0.0], [0.0, 0.0, 3.0], [0.0, 0.0, -3.0]):
+        moved = dataclasses.replace(line, pos=line.pos + aside)
+        ridges = ground(1.2, 6)
+        boxes, _ = pit_boxes.place(race, FRAME, [ridges], moved, 0.0, 26)
+        assert len(boxes) > 5 and checked(boxes, ridges, moved)
 
 
 def test_no_box_is_shut_in_behind_a_barrier(ring):
