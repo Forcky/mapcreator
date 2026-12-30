@@ -1930,7 +1930,7 @@ class Mapped:
                         out.append((float(shapely.line_locate_point(line, p)), half, float(road_z(at)[0]) if i is None else up[0] if up else float(grid.height(z, at)[0])))
             return out
         narrow = headroom.apart(own, routes, lambda b: max(sum(_side_road(self.drawn[i]["tags"])[2]) for i in b.ways))
-        out, self.through, self.shut = headroom.level_with(narrow, routes, crossed)
+        out, self.through, self.shut = headroom.level_with(narrow, [_all_of(r) for r in roads], crossed)
         changed = [sum(getattr(a, what) is not getattr(b, what) for a, b in zip(was, now)) for was, now, what in ((own, narrow, "width"), (narrow, out, "top"))]
         if any(changed) or self.shut:
             log.info("side roads' bridges as narrow as there's room for beside the next: %d; ramps that go on as high as the road they leave: %d, "
@@ -2115,6 +2115,14 @@ def _decks_of(r: OneRoad) -> list[headroom.Road]:
             half = float(wide.max())
             out.append(headroom.Road(r.route.xy[a:z], r.route.z[a:z], half, half + crossing_roads.KERB_M + crossing_roads.PARAPET_W, JOINS_M / 4, top, half - wide))
     return out
+
+
+def _all_of(r: OneRoad) -> headroom.Road:
+    """The whole of the route, for the side roads' bridges that end on it: one that leaves where the route's own bridge starts can lie along
+    the last of the route on the ground."""
+    wide = (r.sec["half_left"] + r.sec["half_right"]) / 2
+    half = float(wide.max())
+    return headroom.Road(r.route.xy, r.route.z, half, half + crossing_roads.KERB_M + crossing_roads.PARAPET_W, JOINS_M / 4, _road_top(r.scene), half - wide)
 
 
 def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Land, title: str,

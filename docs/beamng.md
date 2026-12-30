@@ -499,6 +499,8 @@ how the game's own levels do it.
     them apart are as narrow as there's room for, down to 2.6 m a lane: each of the Story Bridge's carriageways had the other's
     barrier in its outer lane for a kilometre. In a map of Brisbane something solid was in a lane on 2.2 km of the side roads'
     bridges, and now is on 9 m. A ramp with no length to get clear is off the traffic's map.
+    That goes for the whole of the route, not its bridges alone: a ramp can leave where the route's bridge starts, and lie along the last
+    of the ground before it. In Sydney two such ends lay across a lane of the route, up to 59 cm high, and a car at 41 km/h was wrecked †.
   - A short link between the two halves of a road goes straight through the barrier of the route's bridge, or the guard rail at the
     route's start, and cars hit those †. Both are open there now (`_across`). So is one that comes half a metre or more into such a road's
     lanes from the side, where four cars scraped along it, and the route's kerb is cut away on a link's deck. A side road's bridge that
