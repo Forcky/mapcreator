@@ -199,6 +199,22 @@ def test_a_road_down_to_a_tunnel_doesn_t_climb_to_the_street_over_it():
                           roofed=S >= 255.0)
     assert got.z[S < 245].max() < 3.5  # it climbed all the way from 90 m before the portal
     assert np.array_equal(got.z[S >= 255], z_raw[S >= 255]) and not got.off_road[S >= 255].any()
+def test_the_road_goes_down_into_a_valley_and_not_straight_over_it():
+    # Shands Road in Victoria's hills on a 5 m DEM: the line comes down a hillside beside its road, through a valley 13 m deep
+    # that's level across, and climbs a hillside again. The road went from one side to the other, 8 m in the air.
+    side = [(-20.0, 0.0), (-13.0, 0.0), (-7.0, 0.0), (0.0, 3.0), (20.0, 11.0)]
+    down = [(o, z - 13.0) for o, z in ((-20.0, 0.0), (-13.0, 0.0), (-7.0, 0.0), (0.0, 0.0), (20.0, 0.0))]
+    ground = across({0.0: side, 110.0: side, 165.0: down, 185.0: down, 240.0: side, 400.0: side})
+    z_raw, got = strip_of(ground)
+    valley = (S > 167) & (S < 183)
+    assert np.allclose(got.z[valley], -13.0, atol=0.3)
+    assert np.allclose(got.z[(S > 60) & (S < 105)], 0.0, atol=0.3) and z_raw[80] == 3.0
+    assert (got.z - z_raw).max() < 0.5  # nowhere is it over the line's own ground
+    # Over a gully that the DEM has under the route's own bridge it does go straight on.
+    z_raw, got = strip_of(ground, bridge=(S > 105) & (S < 245))
+    assert np.allclose(got.z[valley], 0.0, atol=0.3)
+
+
 def test_a_few_metres_between_two_stretches_off_the_road_are_coarse_too():
     # Macquarie Pass on a 5 m DEM: the line crosses the road for 10 m between two stretches on the hillside. Pinned to
     # the readings there, the coarse profile either side bent to 36%.

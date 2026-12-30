@@ -863,6 +863,14 @@ def test_another_lap_has_its_facts_and_a_start_line_that_says_which_way_it_goes(
     assert not any(only <= other for k, (_, other) in venues.OTHER_LAPS.items() if k != key)
 
 
+def test_which_laps_are_on_public_roads():
+    keys = [way for way in venues.ROAD_CIRCUITS if race_track.on_public_roads(race.Venue(way, None, facts=venues.load(way)))]
+    assert 192355328 in keys and 1 not in keys  # Victor Harbor's old lap
+    left = set(venues.ROAD_CIRCUITS) - set(keys)
+    assert left and all("planned" in venues.load(way) for way in left)  # Adelaide's from 2027 aren't built yet
+    assert not race_track.on_public_roads(race.Venue(1, None))
+
+
 @pytest.mark.parametrize("key", [k for k in venues.ROAD_CIRCUITS if venues.joins(k)])
 def test_the_joins_belong_to_their_circuit(key):
     assert {w["way"] for w in venues.joins(key)} <= venues.ROAD_CIRCUITS[key]

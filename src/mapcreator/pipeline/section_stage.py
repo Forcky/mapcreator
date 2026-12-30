@@ -206,9 +206,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
     if unread.any():
         e = wrap.back(sec.no_outward_guess(wrap.s, wrap.out(e), wrap.out(unread), wrap.out(bend)))
+    if cell_m > sec.COARSE_CELL_M:
+        e = wrap.back(sec.coarse_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(width),
+                                        racing and not race_track.on_public_roads(place)))
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    if race_track.planned(place):
+        e = wrap.back(sec.planned_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"])))
     speed = None  # where the tilt is kept steady
     if (read_across or not as_it_is) and not steep:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),

@@ -163,14 +163,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         prof = pf.mixed_profile(wrap.s, ground, fill, detail)
         # Ground no road could follow at its posted speed (half-built earthworks, ground older than the road), rebuilt.
         # A coarse DEM's profile is smoothed and capped too hard to hold any.
-        speed = ai_line.speed_profile(wrap.s, wrap.out(line.curvature), prof.grade, wrap.out(_fit_speeds(run_idx, runs)))
+        fit, limits = _fit_speeds(run_idx, runs), _fit_limits(run_idx, runs)
+        if race_track.planned(place):
+            fit, limits = np.full(len(fit), pf.MEND_PLANNED_KMH / 3.6), np.full(len(limits), pf.MEND_MOTORWAY_G)
+        speed = ai_line.speed_profile(wrap.s, wrap.out(line.curvature), prof.grade, wrap.out(fit))
         # First the jolts that only the line has, where it keeps to the road's edge: the road beside it is even.
         evened = pf.even_beside(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, ground, prof, speed,
                                 detail & ~fill, wrap.out(width))
         if not np.array_equal(evened, ground, equal_nan=True):
             prof = pf.mixed_profile(wrap.s, evened, fill, detail)
         # A motorway's smaller limit finds places at good bridges too: those keep at least their height.
-        limits = _fit_limits(run_idx, runs)
         prof, moved = pf.mend(wrap.s, prof, evened, speed, detail, wrap.out(limits),
                               hold=wrap.out(on_bridge & (limits < pf.MEND_G)))
         mended = (np.abs(moved) > pf.MEND_MIN_M) | (np.abs(evened - strip.z) > pf.MEND_MIN_M) | roof
