@@ -96,4 +96,4 @@ def street(line: shapely.LineString, tags: dict) -> streets.Street:
         width, _ = driveway_width(tags)
     else:
         width, _ = section.width_from_tags(tags, unsealed=ground == streets.BARE)
-    return streets.Street(line, float(width), kind, ground)
+    return streets.Street(line, float(width), kind, ground, covered=tags.get("tunnel") == "building_passage" or tags.get("covered", "no") != "no")

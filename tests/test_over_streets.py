@@ -98,6 +98,16 @@ def test_one_over_the_road_is_drawn_and_one_beside_it_in_the_way_is_not():
     assert len(got) == 1 and got[0].over.equals(got[0].poly)
 
 
+def test_a_house_on_a_street_is_a_mistake_unless_the_map_says_there_s_a_way_through():
+    house = B.Building(box(-6, -4, 6, 5))
+    line = street((0, -80), (0, 80)).line
+    assert O.mark([house], [Street(line, 6.0, ROAD)]) == 0 and house.over is None
+    assert O.mark([house], [Street(line, 6.0, ROAD, covered=True)]) == 1
+    assert 60 < house.over.area < 80 and house.kind == "unknown"  # with a way through, and not hung over the street
+    assert O.mark([beside := B.Building(house.poly), B.Building(box(6, -10, 20, 10))], [Street(line, 6.0, ROAD)]) == 1
+    assert beside.over is beside.poly  # it's on the next building
+
+
 def test_a_driveway_under_the_flats_is_lower_and_an_open_roof_keeps_its_posts():
     flats, roof = B.Building(box(-10, -8, 10, 8), "apartments"), B.Building(box(-10, 20, 10, 30), "canopy")
     assert O.mark([flats, roof], [Street(street((0, -80), (0, 80)).line, 3.5, DRIVEWAY)]) == 1 and roof.over is None
@@ -112,4 +122,4 @@ def test_a_way_through_a_building_is_one_of_the_streets(monkeypatch):
     data = {"elements": [{"type": "node", "id": k + 1, "lon": x, "lat": y} for k, (x, y) in enumerate(at)] + ways}
     monkeypatch.setattr(osm.roads, "for_bbox", lambda *a: data)
     monkeypatch.setattr(osm.roads, "service_ways_for_bbox", lambda *a: {"elements": []})
-    assert len(osm.ways(None, (0, 0, 1, 1), 28355)) == 2
+    assert [w.covered for w in osm.ways(None, (0, 0, 1, 1), 28355)] == [False, True]
