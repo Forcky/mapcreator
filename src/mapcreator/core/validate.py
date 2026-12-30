@@ -716,27 +716,58 @@ def _in_pit_lane(data: dict, dummies: dict) -> np.ndarray:
 PIT_LINE_REACH_M = 15.0  # a pit lane's box is at most this from the AI's line through the lane
 
 
-PIT_WAY_M = 30.0  # ground read round the pit boxes: they're at most 20 m from the road's edge
+PIT_WAY_M = 30.0  # what's read round the pit boxes: they're at most 20 m from the road's edge
+PIT_WAY_HALF_M = 0.9  # half a car's width; the boxes are placed with more room (`pit_boxes`)
 PIT_BANK_MAX = pit_boxes.BANK_MAX + 0.03  # the way out is read here from the AI line, there from the road's middle
 
 
-def pit_bank_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, cover: _Cover,
-                    in_lane: np.ndarray) -> None:
-    """No bank between a pit box beside the road and the road: an AI car never got over one (`pit_boxes.BANK_MAX`)."""
+def _solid_near(data: dict, at: np.ndarray) -> np.ndarray:
+    """The triangles of a layout's colliders within PIT_WAY_M of the places `at` (AC positions), as a box round them all."""
+    low, high = at[:, [0, 2]].min(axis=0) - PIT_WAY_M, at[:, [0, 2]].max(axis=0) + PIT_WAY_M
+    out = [np.zeros((0, 3, 3))]
+    for nd in data["nodes"]:
+        if nd["class"] == 2 and nd["name"][:1].isdigit() and "WALL" in nd["name"]:
+            t = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
+            xz = t[:, :, [0, 2]]
+            out.append(t[((xz.min(axis=1) <= high) & (xz.max(axis=1) >= low)).all(axis=1)])
+    return np.concatenate(out)
+
+
+def pit_way_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, cover: _Cover, solid: np.ndarray,
+                   in_lane: np.ndarray) -> None:
+    """Between a pit box beside the road and the road: no bank (`pit_boxes.BANK_MAX`), and nothing `solid` (the colliders'
+    triangles), but for the last boxes. An AI car never got over one nor past the other."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])[~in_lane]
+    names = [n for n in dummies if n.startswith("AC_PIT_")]
+    names = [n for n, own in zip(names, in_lane, strict=True) if not own]
     if not len(pits):
         return
-    i, left = pit_boxes.beside(line, pits[:, [0, 2]])
-    past = np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6])  # the road's edge
-    worst, where = 0.0, 0.0
-    for at, k, far in zip(pits[:, [0, 2]], i, past, strict=True):
-        way = line.pos[k, [0, 2]] - at
+    i, _ = pit_boxes.beside(line, pits[:, [0, 2]])
+    outlines = shapely.linestrings(solid[:, [0, 1, 2, 0]][:, :, [0, 2]]) if len(solid) else np.zeros(0, dtype=object)
+    index = shapely.STRtree(outlines)
+    worst, where, shut = 0.0, 0.0, {}
+    for name, at, k in zip(names, pits[:, [0, 2]], i, strict=True):
+        way, _, far = pit_boxes.straight_out(line, at, int(k))
         steps = np.arange(0.0, max(far, 0.0) + 0.5, pit_boxes.PATH_STEP_M)
-        slope = pit_boxes.bank(cover.top(at + steps[:, None] * way / max(np.hypot(*way), 1e-9)))
+        heights = cover.top(at + steps[:, None] * way)
+        slope = pit_boxes.bank(heights)
         if slope > worst:
             worst, where = slope, float(line.length[k])
+        if far <= 0.0 or not np.isfinite(heights).any():
+            continue
+        hit = index.query(pit_boxes.way_out_of(line, at, int(k), PIT_WAY_HALF_M), predicate="intersects")
+        if len(hit) and pit_boxes.in_the_way(cover, solid[hit], float(np.nanmedian(heights))):
+            shut[name] = float(line.length[k])
     rep.check(worst <= PIT_BANK_MAX, f"{label}: no bank between a pit box and the road (a slope of {worst * 100:.0f}% at the most"
               + (f", {where:.0f} m along)" if worst else ")"))
+    # Where there's no more room, the last boxes may be shut in: the cars of a race from the grid don't need the way out.
+    last = max((int(n.removeprefix("AC_PIT_")) for n in names if n not in shut), default=-1)
+    early = [f"{n} at {m:.0f} m" for n, m in shut.items() if int(n.removeprefix("AC_PIT_")) < last]
+    rep.check(not early, f"{label}: nothing solid between a pit box and the road, but for the last"
+              + (f" ({len(shut)} of {len(pits)} are shut in: {', '.join(early[:4])})" if early else ""))
+    if shut and not early:
+        rep.warnings.append(f"{label}: {len(shut)} of {len(pits)} pit boxes stand behind a barrier, the last ones: there's no "
+                            "room for more with a way out")
 
 
 def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, in_lane: np.ndarray | bool = False,
@@ -837,7 +868,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     road = RoadSurface(data["nodes"])
     pits = [n for n in dummies if n.startswith("AC_PIT_")] if is_circuit(dummies) else []
     if pits:  # off the road, on whatever ground is there (`pit_checks`)
-        at = np.array([dummies[n]["matrix"][3, :3] for n in pits])
+        at = pits_at = np.array([dummies[n]["matrix"][3, :3] for n in pits])
         tri = np.concatenate([nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
                               if nd["class"] == 2 and is_ground_mesh(nd["name"])])
         xz = tri[:, :, [0, 2]]
@@ -907,7 +938,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         in_lane = _in_pit_lane(data, dummies)
         pit_checks(rep, label, dummies, line, in_lane=in_lane, lane_line=lane_line)
         if pits:
-            pit_bank_checks(rep, label, dummies, line, round_pits, in_lane)
+            pit_way_checks(rep, label, dummies, line, round_pits, _solid_near(data, pits_at), in_lane)
         if lane_line is not None:
             race_road_checks(rep, label, data, line, lane_line)
     _middle, middle_radius = road_middle(line)
