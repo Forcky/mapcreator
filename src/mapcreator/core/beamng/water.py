@@ -85,22 +85,26 @@ def _back(xy: np.ndarray, deg: float) -> np.ndarray:
 
 def _fullest(mask: np.ndarray, value: np.ndarray) -> tuple[int, int, int, int, int]:
     """The rectangle of True in `mask` with the most `value` in it: how much, and its first and last row and column (past the end)."""
-    best = (0, 0, 0, 0, 0)
-    to = np.pad(value, ((1, 0), (1, 0))).cumsum(axis=0).cumsum(axis=1).tolist()  # what's in it up to each corner
-    high = np.zeros(mask.shape[1], np.int64)
-    for row in range(mask.shape[0]):
-        high = np.where(mask[row], high + 1, 0)
-        stack: list[tuple[int, int]] = []  # where each still open rectangle starts, and its height
-        for col, h in enumerate([*high.tolist(), 0]):
-            start = col
-            while stack and stack[-1][1] >= h:
-                start, tall = stack.pop()
-                last, first = to[row + 1], to[row + 1 - tall]
-                if (n := last[col] - last[start] - first[col] + first[start]) > best[0]:
-                    best = (n, row + 1 - tall, row + 1, start, col)
-            if h:
-                stack.append((start, h))
-    return best
+    rows, cols = mask.shape
+    to = np.pad(value, ((1, 0), (1, 0))).cumsum(axis=0).cumsum(axis=1).ravel()  # what's in it up to each corner
+    # The widest that goes up from each square as far as it's open there: between which columns, and from which row.
+    here, shut = np.arange(cols), ~mask
+    left = np.maximum.accumulate(np.where(mask, 0, here + 1), axis=1)
+    right = np.minimum.accumulate(np.where(mask, cols, here)[:, ::-1], axis=1)[:, ::-1].copy()
+    left[shut], right[shut] = 0, cols
+    for r in range(1, rows):
+        np.maximum(left[r], left[r - 1], out=left[r], where=mask[r])
+        np.minimum(right[r], right[r - 1], out=right[r], where=mask[r])
+    down = np.arange(1, rows + 1)[:, None]
+    above = np.maximum.accumulate(np.where(shut, down, 0), axis=0)
+    a, b = above * (cols + 1), down * (cols + 1)
+    held = np.where(mask, to[b + right] - to[b + left] - to[a + right] + to[a + left], 0)
+    if not (most := int(held.max(initial=0))):
+        return 0, 0, 0, 0, 0
+    r, c = np.nonzero(held == most)
+    k = np.lexsort((above[r, c], right[r, c], r))[0]
+    r, c = r[k], c[k]
+    return most, int(above[r, c]), int(r + 1), int(left[r, c]), int(right[r, c])
 
 
 def _cut(need: np.ndarray, bad: np.ndarray, deg: float, small: int = SMALL, most: int = MOST_EACH,
