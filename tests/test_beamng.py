@@ -2970,7 +2970,7 @@ def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level,
 
     def made(work, settings, to, name, season, waypoints, lighter, joined):
         assert not lighter and joined == () and season is seasons.Season.WINTER and waypoints == ROUTE.waypoints
-        for folder in (f"levels/{name}", "ui"):
+        for folder in {n.split("/")[0] for n in zipfile.ZipFile(out / f"{name}.zip").namelist()}:  # and not what other tests put there
             shutil.copytree(out / folder, to / folder)
         shutil.copy(out / f"{name}.zip", to)
         return {"zip_mb": 1.0}
