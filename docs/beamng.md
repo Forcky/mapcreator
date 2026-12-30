@@ -552,7 +552,7 @@ how the game's own levels do it.
   - Along it the road's middle keeps its height but for humps and dips shorter than 40 m, which 1 m heights are full of: a car at the
     limit left the ground on some †. They're smoothed over the whole net of roads at once, so that one has no step where it goes on as
     another, and not beside the route or a bridge, which keep their heights.
-  - Beside the route it's level as far as the route's own edge there. The route's widest place was taken all the way along it, and in Sydney,
+  - One that meets the route is level as far as the route's own edge there. The route's widest place was taken all the way along it, and in Sydney,
     where that's 24 m, a bank 1 m high was left across a ramp onto a freeway: nothing got to its northbound side †.
   - A side road that runs down a wall or a bank, as its line or the height data is a few metres out, is a ramp there: no steeper than 20 %, or
     than its ground is over 60 m, with as much cut off the top of the step as is filled in at its foot (`no_steeper`). Streets went down by up to

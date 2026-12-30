@@ -2052,10 +2052,12 @@ def test_the_ground_is_level_under_a_ramp_as_far_as_the_route_is_wide_there():
     half = np.where(s < 20, 12.0, 4.5)
     route = beamng_level.Route({"s": s, "xy": np.column_stack([s, 0 * s]), "z": 0 * s, "bridge": s < 0, "tunnel": s < 0}, {"half_left": half, "half_right": half},
                                LocalFrame(0, 0, 0))
-    ramp = side_bridges.Way(np.array([[100.0, 30], [250, 0]]), (1, 2), 4.0, False)
-    mapped = beamng_level.Mapped([{"id": 1, "tags": {"highway": "motorway_link"}}], [ramp], {2})
+    ramp, past = side_bridges.Way(np.array([[100.0, 30], [250, 0]]), (1, 2), 4.0, False), side_bridges.Way(np.array([[300.0, 60], [300, 0]]), (3, 4), 6.0, False)
+    link = {"id": 1, "tags": {"highway": "motorway_link"}}
+    mapped = beamng_level.Mapped([link, link], [ramp, past], {2})
     lying = mapped.beds(ground.Grid(-50.0, -250.0, 1.0, 501), np.zeros((501, 501)), [SimpleNamespace(route=route, sec=route.sec)])
-    assert lying.xy[:, 1].min() == pytest.approx(4.5 + beamng_level.TRACK_OFF_M, abs=0.1)
+    # The end of a street's bridge over the route, on the bank of its cutting, goes no nearer than it's wide anywhere.
+    assert [lying.xy[lying.road == k, 1].min() for k in (0, 1)] == pytest.approx([4.5 + beamng_level.TRACK_OFF_M, 12 + beamng_level.TRACK_OFF_M], abs=0.1)
 
 
 def test_a_side_road_the_track_has_no_opening_for_gets_one():
