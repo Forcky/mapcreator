@@ -14,15 +14,15 @@ narrow angle, lies as high as that does."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
 import shapely
 from scipy import sparse
-from scipy.sparse.csgraph import connected_components
-from scipy.sparse.linalg import spsolve
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
@@ -43,6 +43,10 @@ JOINED_M = 0.75  # two roads meet where the end of one is this near the other
 WAVE_M = 40.0  # humps and dips along a road that are shorter than this are smoothed away, as the route's own are (`core.profile`)
 STRAIGHT = -0.5  # a way on that turns less than 60 degrees (the cosine between two ways out of a joint)
 HELD = 1e4  # and how much more a place that stays as it is weighs than another
+FIXED = 5.0  # what weighs more than this is somewhere that the road can't leave
+STEEP = 0.2  # a road climbs no more than this, unless its own ground does so
+STEEP_OVER_M = 60.0  # over this much of it: a street up a hill does, but not one down a wall or a bank that lies in its way
+STEEPER = 1.05  # and it may be this much steeper than its ground is over that much
 
 
 def share(apart: np.ndarray, past: np.ndarray | float) -> np.ndarray:
@@ -119,27 +123,89 @@ class Beds:
             most = LEAN * off[on] + BANK * np.maximum(off[on] - self.half[on], 0)
             self.z[on] = np.clip(self.z[on], at[on, 2] - most, at[on, 2] + most)
             weight[on] = np.maximum(weight[on], 1 + HOLDS * np.clip((self.half[on] + BESIDE_M - off[on]) / BESIDE_M, 0, 1) ** 2)
-        self.z = self.smooth(weight)
+        if np.isfinite(self.z).any():
+            smooth = self.smooth(weight)
+            self.z = smooth(self.z)
+            less = self.no_steeper(weight > FIXED)
+            if (abs(less - self.z) > 0.1).any():
+                self.z = smooth(less)
         return self
 
-    def smooth(self, weight: np.ndarray) -> np.ndarray:
-        """The middles' heights without their short humps and dips: the line that stays near them and bends least (Whittaker's),
-        over the whole network, so that it goes on where one road ends on another. `weight`: how much each counts."""
-        ends, known = np.flatnonzero(self.first | self.last), np.isfinite(self.z)
-        if not known.any():
-            return self.z
-        # Places where roads meet are one, as far as this goes.
+    @cached_property
+    def _joints(self) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
+        """The places where roads meet are one: how many that leaves, which of them each place is, the roads' ends, and the places
+        that are another road's as well."""
+        ends = np.flatnonzero(self.first | self.last)
         near = self._places.query_ball_point(self.xy[ends], JOINED_M, workers=cpus.count())
         i, j = np.repeat(ends, [len(n) for n in near]), np.concatenate([np.asarray(n, int) for n in near])
         other = (self.road[i] != self.road[j]) | (np.abs(i - j) > 2)  # or where one comes back to itself
-        n = len(self.z)
+        n = len(self.xy)
         count, node = connected_components(sparse.coo_matrix((np.ones(other.sum()), (i[other], j[other])), (n, n)), directed=False)
+        return count, node, ends, i[other]
+
+    def no_steeper(self, fixed: np.ndarray) -> np.ndarray:
+        """The middles' heights with no road over `STEEP`, or than its ground is over a longer way: half way between the highest
+        that would go down to them all and the lowest that would go up to them all, so that a step is cut at its top and filled at its
+        foot by as much. What's `fixed` stays where it is, and the road up to it gives way."""
+        count, node, _, _ = self._joints
+        k = np.flatnonzero(~self.last)
+        a, b, run = node[k], node[k + 1], self._run(k, k + 1)
+        known = np.bincount(node, np.isfinite(self.z), count) > 0
+        z = np.bincount(node, np.nan_to_num(self.z), count) / np.maximum(np.bincount(node, np.isfinite(self.z), count), 1)
+        on = known[a] & known[b] & (a != b)
+        a, b, run = a[on], b[on], run[on]
+        if not (np.abs(z[b] - z[a]) > STEEP * run).any():
+            return self.z
+        order = np.argsort(np.concatenate([a, b]), kind="stable")
+        to = np.concatenate([b, a])[order]
+        at, first = np.unique(np.concatenate([a, b])[order], return_index=True)
+
+        def most(value: np.ndarray) -> np.ndarray:
+            """The most of a value there is within half of `STEEP_OVER_M` along the roads."""
+            for _ in range(int(np.ceil(STEEP_OVER_M / 2 / self.every))):
+                value[at] = np.maximum(value[at], np.maximum.reduceat(value[to], first))
+            return value
+
+        climbs = STEEPER * (most(z.copy()) + most(-z)) / STEEP_OVER_M
+        grade = np.maximum(most(climbs), STEEP)
+        rise = np.minimum(grade[a], grade[b]) * run
+        if not (np.abs(z[b] - z[a]) > rise).any():
+            return self.z
+        # Each pair of places once, by the shorter way, and one more place that leads to them all.
+        lo, hi = np.minimum(a, b), np.maximum(a, b)
+        order = np.lexsort((rise, hi, lo))
+        once = np.concatenate([[True], (np.diff(lo[order]) != 0) | (np.diff(hi[order]) != 0)])
+        lo, hi, rise = lo[order][once], hi[order][once], rise[order][once]
+
+        def under(value: np.ndarray, only: np.ndarray) -> np.ndarray:
+            """The highest that's over none of the values and nowhere too steep."""
+            least = value[only].min() - 1.0  # no way has a length of nothing
+            ways = sparse.coo_matrix((np.concatenate([rise, value[only] - least]), (np.concatenate([lo, np.full(only.sum(), count)]),
+                                      np.concatenate([hi, np.flatnonzero(only)]))), (count + 1, count + 1)).tocsr()
+            return dijkstra(ways, directed=False, indices=count)[:count] + least
+
+        out = (under(z, known) - under(-z, known)) / 2
+        still = np.zeros(count, bool)
+        still[node[fixed & np.isfinite(self.z)]] = True
+        if still.any():
+            top, low = under(z, still), -under(-z, still)  # endless for a road that nothing fixed leads to
+            between = low > top
+            out = np.clip(out, low, np.maximum(low, top))
+            out[between] = (low[between] + top[between]) / 2
+            out[still] = z[still]
+        return np.where(np.isfinite(self.z), out[node], self.z)
+
+    def smooth(self, weight: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
+        """What takes the short humps and dips out of the middles' heights: the line that stays near them and bends least (Whittaker's),
+        over the whole network, so that it goes on where one road ends on another. `weight`: how much each counts."""
+        known = np.isfinite(self.z)
+        count, node, ends, met_at = self._joints
         # How much the line bends at each: from one place to the next but one, and from a road's end on into the straightest way.
         k = np.flatnonzero(~self.first & ~self.last)
         bends = [np.column_stack([node[k - 1], node[k], node[k + 1], self._run(k - 1, k), self._run(k, k + 1)])]
         out = np.where(self.first[ends], ends + 1, ends - 1)  # the place before each end
         ways: dict[int, list[tuple[int, np.ndarray, float]]] = {}
-        met = np.flatnonzero(np.isin(node, node[i[other]]) & ~self.first & ~self.last)  # and a road that goes on past it is two ways
+        met = np.flatnonzero(np.isin(node, node[met_at]) & ~self.first & ~self.last)  # and a road that goes on past it is two ways
         for here, there in (*zip(ends, out), *zip(met, met - 1), *zip(met, met + 1)):
             run = max(float(np.linalg.norm(self.xy[there] - self.xy[here])), EVERY_M / 4)
             ways.setdefault(int(node[here]), []).append((int(there), (self.xy[there] - self.xy[here]) / run, run))
@@ -154,9 +220,8 @@ class Beds:
                                   (np.tile(rows, 3), np.concatenate([a, b, c]).astype(int))), (len(rows), count)).tocsr()
         weight = np.where(known, weight, 1e-6)
         total = np.bincount(node, weight, count)
-        raw = np.bincount(node, weight * np.where(known, self.z, 0), count)
-        smooth = spsolve((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc(), raw)
-        return np.where(known, smooth[node], np.nan)
+        solve = splu((sparse.diags(total) + (WAVE_M / (2 * np.pi)) ** 4 / self.every**2 * (bend.T @ bend)).tocsc())
+        return lambda z: np.where(known, solve.solve(np.bincount(node, weight * np.where(known, z, 0), count))[node], np.nan)
 
     def _run(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         return np.maximum(np.linalg.norm(self.xy[b] - self.xy[a], axis=1), EVERY_M / 4)
