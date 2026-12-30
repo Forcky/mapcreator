@@ -676,6 +676,7 @@ def gate_problems(road: RoadSurface, left: np.ndarray, right: np.ndarray) -> lis
 LAP_GAP_M = 2 * ai_line.AI_POINT_SPACING_M  # the AI line's last point is this close to its first, at most
 LAP_TURN_DEG = 15.0  # and it turns no more across the start line than its bend there does, give or take this
 LAP_STEP_M = 0.1  # or a step up or down off the grade
+LAP_LEAD_OVER = 0.9 * ai_line.LAP_BLIND_OVER
 
 
 def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> None:
@@ -699,8 +700,16 @@ def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> 
     if all(ends):
         middle = (ends[0]["matrix"][3, :3] + ends[1]["matrix"][3, :3]) / 2
         width = float(np.linalg.norm(ends[0]["matrix"][3, :3] - ends[1]["matrix"][3, :3]))
-        off = float(np.hypot(*(pos[0] - middle)[[0, 2]]))
-        rep.check(off <= width / 2 + 1.0, f"{label}: AI line starts at the start/finish line ({off:.1f} m from its middle)")
+        off = np.hypot(*(pos - middle)[:, [0, 2]].T)
+        near = 0 if off[0] <= width / 2 + 1.0 else int(np.argmin(off))
+        before = float(line.length[near])
+        starts = f"{label}: AI line starts {f'{before:.0f} m before' if before else 'at'} the start/finish line"
+        rep.check(off[near] <= width / 2 + 1.0, f"{starts} ({off[near]:.1f} m from its middle)")
+        # Before it only where cars have to brake across it (`ai_line.build_lap`), read a little more freely than it was built.
+        rep.check(ai_line.lap_lead(line) == 0.0, f"{starts}, where cars needn't brake for a bend past its end")
+        if before:
+            rep.check(before <= ai_line.LAP_LEAD_MAX_M and ai_line.lap_lead(line, before, over=LAP_LEAD_OVER) > 0.0,
+                      f"{starts}, as they have to brake across that")
 
 
 # From a circuit's road's edge to the middle of a pit box, at least: half a car. They're placed 1.8 m out or more, but

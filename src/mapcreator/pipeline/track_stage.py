@@ -513,8 +513,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
     ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
     _clear_grids([road for _, road, *_ in logic], scenes, built_road)
-    lines = {lay.key: ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=ring_islands[lay.key],
-                                    start=placed[0] if job.circuit else None)
+    lines = {lay.key: ai_line.build_lap(road, scene.frame, placed[0], islands=ring_islands[lay.key]) if job.circuit else
+             ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=ring_islands[lay.key])
              for lay, road, _, _, _, placed in logic}
     lines |= {lay.key: race_track.on_ground(lines[lay.key], own) for lay, _, own in drives or [] if own is not race_ctx}
     hosts, off_road = [], False  # what ONLINE.txt says of each layout

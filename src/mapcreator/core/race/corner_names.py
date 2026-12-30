@@ -59,6 +59,6 @@ def layout(ctx: Context, lay) -> Built:
             last = lap
         elif last > lap:  # over the start line
             first, last = (first, lap) if lap - first >= last - lap else (0.0, last - lap)
-        found.append((along(first), along(last), r["name"]))
+        found.append((*max(cameras.on_line(along(first), along(last)), key=lambda part: part[1] - part[0]), r["name"]))
     return Built(data={FILE: ini([(f"SECTION_{k}", {"IN": f"{a:.4f}", "OUT": f"{b:.4f}", "TEXT": name})
                                   for k, (a, b, name) in enumerate(sorted(found))])})

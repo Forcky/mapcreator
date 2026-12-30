@@ -8,7 +8,7 @@ buildings, passing neither too close nor too far away. Trees aren't looked at.
 **The file.** `[HEADER]` with VERSION 3, the number of cameras and the set's name, then a `[CAMERA_n]` each from 0.
 IN_POINT and OUT_POINT are fractions of the AI line, end to end from 0 to 1. A camera on both sides of the start line is
 written twice, first and last, since a stretch that runs over the line can leave the game without a camera for a replay
-started there. The keys are those of modders' guides (site.hagn.io, "cameras.ini"; assettocorsamods.net, "How can I make
+started there. So is one on both sides of where the AI line begins, if that's before the start line (`on_line`). The keys are those of modders' guides (site.hagn.io, "cameras.ini"; assettocorsamods.net, "How can I make
 Track cams"; overtake.gg, "Track Cameras - a tutorial"). In game on 23 Dec 2026 they switched where the file says, with
 the cars in view.
 """
@@ -23,7 +23,7 @@ import shapely
 
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.package import ini
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, layouts
 
 FILE = "cameras.ini"
 SET_NAME = "Trackside"
@@ -37,6 +37,7 @@ TARMAC_CLEAR_M = 4.0
 CAR_M = 0.8  # the height looked at
 SAMPLE_M = 20.0
 RAY = np.linspace(0.08, 0.92, 8)
+BEGINS_BEFORE_M = 8.0  # an AI line that begins at the start line has its first point within this of it
 FRAME_M = 9.0  # what a view is high, at the car
 FOV_FAR, FOV_NEAR = (6.0, 30.0), (25.0, 55.0)  # degrees, least and most
 
@@ -110,10 +111,19 @@ def fov(distance: float, limits: tuple[float, float], frame_m: float = FRAME_M) 
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
-    """The cameras of both directions, `from_m` and `to_m` being metres on from the start line as each drives. None on a
-    road with two ends (a hillclimb), which gets any road's (`core.road_cameras`)."""
+    """The cameras of both directions, `from_m` and `to_m` being metres on from the start line as each drives, and then those
+    of each other layout, with its `layout`. None on a road with two ends (a hillclimb), which gets any road's
+    (`core.road_cameras`)."""
     if not is_closed(ctx.xy):
         return []
+    out = _planned(venue, ctx)
+    for walk in layouts.walks(venue, ctx):
+        if walk.swap is not None:
+            out += [{"layout": walk.key, **r} for r in _planned(venue, layouts.road(walk, ctx))]
+    return out
+
+
+def _planned(venue: Venue, ctx: Context) -> list[dict]:
     walls = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
     blocks = shapely.union_all(walls) if walls else None
     if blocks is not None:
@@ -159,7 +169,7 @@ def _views(records: list[dict], lap: float) -> list[tuple[dict, float, float]]:
 
 def line_fraction(ctx: Context, reverse: bool) -> Callable[[float], float]:
     """Metres on from the start line, as the layout drives (`_Way`), to how far along its AI line that is, 0 to 1: what
-    the game's data files go by."""
+    the game's data files go by. A line that begins before the start line (`ai_line.lap_lead`) goes on past 1 (`on_line`)."""
     way, line = _Way(ctx, reverse), ctx.line
     e, n, _ = ctx.frame.from_ac(line.pos)
     u = np.array([way.on(ctx.station(float(a), float(b))[0]) for a, b in zip(e, n)])
@@ -169,22 +179,36 @@ def line_fraction(ctx: Context, reverse: bool) -> Callable[[float], float]:
     u = np.unwrap(u, period=way.lap)
     u -= way.lap * round(u[0] / way.lap)
     u = np.maximum.accumulate(u)
-    return lambda x: float(np.interp(x, np.append(u, u[0] + way.lap), np.append(line.length, line.lap)) / line.lap)
+    u, length = np.append(u, u[0] + way.lap), np.append(line.length, line.lap)
+    if u[0] < -BEGINS_BEFORE_M:
+        u, length = np.append(u, u[1:] + way.lap), np.append(length, length[1:] + line.lap)
+    return lambda x: float(np.interp(x, u, length) / line.lap)
 
 
 def layout(ctx: Context, lay) -> Built:
     records = [r for r in ctx.records.get("cameras", []) if r["direction"] == ("reverse" if lay.reverse else "forward")]
+    key = lay.key.removesuffix(layouts.REVERSE)
+    records = [r for r in records if r.get("layout") == key] or [r for r in records if "layout" not in r]
     if not records:
         return Built()
     way = _Way(ctx, lay.reverse)
     along = line_fraction(ctx, lay.reverse)
     views = _views(records, way.lap)
-    cuts = [0.0, *(along(b * way.lap) for _, _, b in views[:-1]), 1.0]
+    first = along(0.0) if way.closed and along(way.lap) > 1.0 else 0.0  # the AI line can begin before the start line
+    cuts = [first, *(along(b * way.lap) for _, _, b in views[:-1]), first + 1.0]
     shown = []
     for k, (r, a, b) in enumerate(views):
         mid = way.points(np.array([(a + b) / 2 * way.lap]))[0]
-        shown.append((ctx.frame.to_ac(*r["at"]), ctx.frame.to_ac(*mid), r["fov"], cuts[k], cuts[k + 1]))
-    return Built(data={FILE: document(shown)})
+        for lo, hi in on_line(cuts[k], cuts[k + 1]):
+            shown.append((ctx.frame.to_ac(*r["at"]), ctx.frame.to_ac(*mid), r["fov"], lo, hi))
+    return Built(data={FILE: document(sorted(shown, key=lambda v: v[3]))})
+
+
+def on_line(a: float, b: float) -> list[tuple[float, float]]:
+    """A stretch of `line_fraction`s as the one or two from 0 to 1 it is in the game's files."""
+    if b <= 1.0:
+        return [(a, b)]
+    return [(a - 1.0, b - 1.0)] if a >= 1.0 else [(a, 1.0), (0.0, b - 1.0)]
 
 
 def document(views: Sequence[tuple[np.ndarray, np.ndarray, Sequence[float], float, float]]) -> str:

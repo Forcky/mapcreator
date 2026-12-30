@@ -13,7 +13,7 @@ from mapcreator.core.scene import LocalFrame
 
 R = 200.0
 LAP = 2 * np.pi * R
-FORWARD, REVERSE = types.SimpleNamespace(reverse=False), types.SimpleNamespace(reverse=True)
+FORWARD, REVERSE = (types.SimpleNamespace(key=k, reverse=r) for k, r in (("main", False), ("main_rev", True)))
 
 
 def context(ground=None, corners=()):
@@ -31,11 +31,11 @@ def venue(buildings=()):
     return race.Venue(1, "Made up", [], [], [], list(buildings), {})
 
 
-def with_line(ctx, reverse=False):
-    """`ctx` with an AI line from the start line round, as one layout drives it."""
+def with_line(ctx, reverse=False, lead=0.0):
+    """`ctx` with an AI line from the start line round, or from `lead` metres before it, as one layout drives it."""
     n = 400
     u = np.arange(n) * LAP / n
-    a = np.pi / 2 + (-u if reverse else u) / R
+    a = np.pi / 2 + (lead - u if reverse else u - lead) / R
     pos = np.column_stack([R * np.cos(a), np.zeros(n), -R * np.sin(a)])
     ctx.line = types.SimpleNamespace(pos=pos, length=u, lap=LAP)
     return ctx
@@ -52,9 +52,10 @@ def vector(text):
     return np.array([float(v) for v in text.split(",")])
 
 
+@pytest.mark.parametrize("lead", [0.0, 160.0])  # an AI line that begins before the start line (`ai_line.lap_lead`)
 @pytest.mark.parametrize("lay", [FORWARD, REVERSE])
-def test_the_stretches_run_end_to_end_round_the_lap(lay):
-    ctx = with_line(context(), lay.reverse)
+def test_the_stretches_run_end_to_end_round_the_lap(lay, lead):
+    ctx = with_line(context(), lay.reverse, lead)
     ctx.records["cameras"] = cameras.plan(venue(), ctx)
     ini = read(cameras.layout(ctx, lay).data["cameras.ini"])
     n = int(ini["HEADER"]["CAMERA_COUNT"])
@@ -68,11 +69,11 @@ def test_the_stretches_run_end_to_end_round_the_lap(lay):
         a, b = float(v["IN_POINT"]), float(v["OUT_POINT"])
         assert 0 < (b - a) * LAP <= cameras.MAX_GAP_M + cameras.AFTER_M
         # It stands by the road it shows, and looks at it.
-        angle = np.pi / 2 + (-1 if lay.reverse else 1) * (a + b) / 2 * 2 * np.pi
+        angle = np.pi / 2 + (-1 if lay.reverse else 1) * ((a + b) / 2 * LAP - lead) / R
         middle = np.array([R * np.cos(angle), 0.0, -R * np.sin(angle)])
         look = middle - vector(v["POSITION"])
         assert np.linalg.norm(look) < cameras.MAX_GAP_M
-        assert vector(v["FORWARD"]) @ look / np.linalg.norm(look) > 0.99
+        assert vector(v["FORWARD"]) @ look / np.linalg.norm(look) > (0.99 if not lead else 0.8)  # a stretch cut in two
         assert abs(vector(v["FORWARD"]) @ vector(v["UP"])) < 1e-3
         assert float(v["MIN_FOV"]) < float(v["MAX_FOV"])
 
