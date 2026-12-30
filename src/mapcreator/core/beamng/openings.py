@@ -10,9 +10,10 @@ as that: bits of it showed in the road as dark wedges (McRobies Road, Tasmania, 
 
 **What's drawn** (`Opening`). In plan, the side road's strip there with its two corners rounded, as kerbs are (`outline`). Its
 heights are a skin stretched over that outline (`skin`): at its rim it's as high as what's there, the road's edge, the footpath, the
-ground, so there's no step anywhere round it, and in between it's as even as that allows. A narrow `hem` goes on from its rim under what's
-round it: a road's edge isn't quite where the outline has it, and without one there was a slit a few centimetres wide between the
-two, as deep as the ground is under the road. What lay there is cut away by whoever draws it (`cut`)."""
+ground, so there's no step anywhere round it, and in between it's as even as that allows. It leans up no bank at its side
+(`SOFT`). A narrow `hem` goes on from its rim under what's round it: a road's edge isn't quite where the outline has it, and without one
+there was a slit a few centimetres wide between the two, as deep as the ground is under the road. What lay there is cut away by whoever
+draws it (`cut`)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import shapely
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator.core.beamng import formats
 
@@ -36,6 +37,8 @@ MOST_M = 40.0  # a longer one is a road along a footpath, not across it
 ALONG_M = 25.0  # and one goes on no further than this where only the road's edge is on it
 ROUND_M = 5.0  # its corners' radius
 RIM_M, GRID_M = 0.5, 0.75  # how far apart its points are, round it and inside
+BANK_M = 0.25  # what's at its side is a bank where it's this much higher or lower than the roads it joins have it there
+SOFT = 0.03  # and its heights follow a bank only so much, against all else round it
 STEEP = 0.35  # one that's mostly steeper than this is against a bank, and no way in
 OVER_M = 0.03  # and how far over the ground they are at least
 CUT_IN_M, FINE_M = 0.1, 0.2  # what's round it goes on this far under its rim, and is cut this finely
@@ -93,9 +96,11 @@ def outline(line: np.ndarray, a: float, b: float, width: float, road: shapely.Ge
     return max(parts, key=lambda p: p.area) if parts else None
 
 
-def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], floor: Callable[[np.ndarray], np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], floor: Callable[[np.ndarray], np.ndarray],
+         goes_on: shapely.Geometry | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Its points and triangles: at the `height` of what's round it along its rim, and stretched between, over the `floor`. Then
-    which way is out at each point of the rim, which come first, and the next one along."""
+    which way is out at each point of the rim, which come first, and the next one along. `goes_on`: the roads past the rim, in
+    plan. It follows a bank at its side only close by the rim, so it's as level across as they are, and the floor's to be lowered under it."""
     rim, tips = [], []
     for ring in (shape.exterior, *shape.interiors):
         n = max(int(np.ceil(ring.length / RIM_M)), 3)
@@ -125,9 +130,20 @@ def skin(shape: shapely.Polygon, height: Callable[[np.ndarray], np.ndarray], flo
         i, j = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]).T
         near = sparse.coo_matrix((np.ones(2 * len(i)), (np.concatenate([i, j]), np.concatenate([j, i]))), (n, n)).tocsr()
         near.data[:] = 1.0
-        free = (sparse.diags(np.asarray(near.sum(axis=1)).ravel() + 1e-9) - near).tocsr()[m:]
-        z[m:] = spsolve(free[:, m:].tocsc(), -free[:, :m] @ z[:m])
-        z[m:] = np.maximum(z[m:], np.max([floor(xy[m:] + off) for off in GRID_M / 2 * np.array([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)])], axis=0) + OVER_M)
+
+        def stretched(pull: np.ndarray) -> np.ndarray:  # between the rim's points, each of which it follows so much
+            each = sparse.diags(np.append(pull, np.ones(n - m)))
+            held = (each @ near @ each).tocsr()
+            free = (sparse.diags(np.asarray(held.sum(axis=1)).ravel() + 1e-9) - held).tocsr()[m:]
+            return spsolve(free[:, m:].tocsc(), -free[:, :m] @ z[:m])
+        z[m:] = stretched(np.ones(m))
+        if goes_on is not None and (to := shapely.contains_xy(goes_on, *(rim + 0.3 * out).T)).any():
+            level = stretched(np.where(to, 1.0, SOFT))
+            bank = ~to & (np.abs(z[:m] - level[cKDTree(inside).query(rim)[1]]) > BANK_M)
+            if bank.any():
+                z[m:] = stretched(np.where(bank, SOFT, 1.0))
+        else:
+            z[m:] = np.maximum(z[m:], np.max([floor(xy[m:] + off) for off in GRID_M / 2 * np.array([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)])], axis=0) + OVER_M)
     return np.column_stack([xy, z]), tri, out, after
 
 
@@ -145,9 +161,10 @@ def hem(pos: np.ndarray, out: np.ndarray, after: np.ndarray, height: Callable[[n
     return whole[k:], np.where(down[:, None], tri[:, ::-1], tri)
 
 
-def opening(shape: shapely.Polygon, road: shapely.Geometry, height: Callable, floor: Callable) -> Opening | None:
-    """What's drawn in an outline beside the `road`. `height` is of whatever is there now, and `floor` of the ground."""
-    pos, tri, out, after = skin(shape, height, floor)
+def opening(shape: shapely.Polygon, road: shapely.Geometry, height: Callable, floor: Callable, ways: shapely.Geometry | None = None) -> Opening | None:
+    """What's drawn in an outline beside the `road`. `height` is of whatever is there now, and `floor` of the ground. `ways`: the side
+    roads that it's for, in plan."""
+    pos, tri, out, after = skin(shape, height, floor, None if ways is None else shapely.union(road, ways))
     if not len(tri):
         return None
     up = np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]])
