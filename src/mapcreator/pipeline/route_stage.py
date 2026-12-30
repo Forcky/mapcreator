@@ -83,9 +83,10 @@ SPEED_HUMPS = "speed_humps.json"
 BRIDGE_RECORDS = "bridge_records.json"
 # The sources this stage used beyond OSM, for the track's ATTRIBUTION.txt (the bridge records', where one matched).
 ATTRIBUTIONS = "attributions.json"
-# How much road lies within NEAR_M of the route (`roads_near_km`). Above CITY_KM the stages that take the most memory run one
-# after the other (`pipeline.runner`): 51 km of Manchester's M60 has 384 km near it, 25 km of Glasgow's M8 260 and 8 km across
-# Dartmoor 11. Glasgow's took 3.5 GB with the two side by side.
+# How much road lies within NEAR_M of the route (`roads_near_km`), and whether the stages that take the most memory run one
+# after the other (`pipeline.runner`): above CITY_KM, or on a road longer than its region's `in_turn_km`. 51 km of
+# Manchester's M60 has 384 km near it, 25 km of Glasgow's M8 260 and 8 km across Dartmoor 11. Glasgow's took 3.5 GB with the
+# two side by side.
 ROADS_NEAR = "roads_near.json"
 NEAR_M = 300.0
 CITY_KM = 300.0
@@ -978,10 +979,16 @@ def roads_near_km(g: osm_graph.RoadGraph, xy: np.ndarray) -> float:
     return float(np.hypot(*(a - b).T)[far < NEAR_M].sum()) / 1000.0
 
 
-def in_a_city(work: WorkDir) -> bool:
-    """Whether the route has so many roads near it that the mesh and scenery stages can't be held in memory together."""
+def takes_turns(roads_km: float, length_m: float, region) -> bool:
+    """What `in_turn` says of a route of this length in `region`, with this much road near it."""
+    return roads_km > CITY_KM or (region.in_turn_km is not None and length_m > 1000.0 * region.in_turn_km)
+
+
+def in_turn(work: WorkDir) -> bool:
+    """Whether the mesh and scenery stages can't be held in memory together: the route has so many roads near it, or is
+    so long for its region."""
     path = work.root / STAGE / ROADS_NEAR
-    return path.exists() and work.read_json(STAGE, ROADS_NEAR)["km"] > CITY_KM
+    return path.exists() and work.read_json(STAGE, ROADS_NEAR).get("in_turn", False)
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -1080,7 +1087,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (work.stage(STAGE) / ATTRIBUTIONS).unlink(missing_ok=True)
     (work.stage(STAGE) / BRIDGE_RECORDS).unlink(missing_ok=True)
     summary["roads_near_km"] = round(roads_near_km(g, route.xy), 1)
-    work.write_json(STAGE, ROADS_NEAR, {"within_m": NEAR_M, "km": summary["roads_near_km"]})
+    work.write_json(STAGE, ROADS_NEAR, {"within_m": NEAR_M, "km": summary["roads_near_km"],
+                                       "in_turn": takes_turns(summary["roads_near_km"], length, region)})
     records, records_state = _bridge_records(route, region, settings)
     summary |= _write_crossings(g, route, region, work, records)
     road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02), moved) if raceway is None else (None, None)
