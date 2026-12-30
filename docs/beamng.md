@@ -572,7 +572,9 @@ how the game's own levels do it.
 - **Openings for side roads** (`core/beamng/openings.py`). The ordinary track leaves the kerb and the footpath across about one side
   road in four, where two arms of a street meet the road close together, one comes in at a flat angle, or a larger junction has no room.
   Here a car drives there. So what's laid across a side road is cut away, and asphalt or gravel is stretched over the place, as high
-  at its rim as whatever is round it. Where the road leaves at a flat angle that goes on for as long as the footpath is under its
+  at its rim as whatever is drawn round it. The track's own ground goes down on to the terrain at its edge, and with its height before
+  that, cars took a step of up to 17 cm at the end of an opening (past North Quay in Brisbane) †.
+  Where the road leaves at a flat angle that goes on for as long as the footpath is under its
   edge: a footpath doesn't show a `DecalRoad`, and its corners looked like dark wedges in the asphalt (McRobies Road, Tasmania) †.
   A hem 12 cm wide goes on from its rim just under what's round it. Without one there was a slit a few centimetres wide at the
   road's edge, up to 0.3 m deep, at about one opening in two.

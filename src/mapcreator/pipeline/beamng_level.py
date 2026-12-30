@@ -539,6 +539,12 @@ class Land:
     lakes: np.ndarray | None = None  # which of the far ground's lakes each post is in, by number (`ground.far_lakes`)
 
 
+def _own_ground(land: Land, m) -> np.ndarray:
+    """The triangles of one of the track's own ground's meshes as the level has them: those over the terrain, and down on it at their edge."""
+    part = ground.dipped(land.grid, land.z, _part(m, ""), land.over[m.name], land.ends)
+    return part.pos[part.tri]
+
+
 def _own(m) -> bool:
     return m.name.startswith(OWN) and not m.name.startswith(LID)
 
@@ -1474,8 +1480,7 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
     sealed, shut = [], []
     for m in scene.meshes:
         if len(m.triangles) and (_laid(m) or _own(m)):
-            tri = _corners([m])
-            tri = tri[land.over[m.name]] if m.name in land.over else tri[:0] if _own(m) else tri
+            tri = _own_ground(land, m) if m.name in land.over else np.zeros((0, 3, 3)) if _own(m) else _corners([m])
             middles = tri.mean(axis=1)
             tri = tri[land.grid.inside(tri).all(axis=1) & (np.abs(middles[:, 2] - land.grid.height(land.top, middles)) < STANDS_M)]
             (sealed if _driven(m) else shut).append((tri, _own(m)))
@@ -1725,16 +1730,17 @@ def _over_a_step(nodes: np.ndarray, floor: Callable[[np.ndarray], np.ndarray]) -
 def _floor(land: Land, meshes: Sequence[Mesh], away: shapely.Geometry | None) -> Callable[[np.ndarray], np.ndarray]:
     """How high a wheel stands at points in the level's plan: on the terrain, or on what's laid over it. Only a road is where the
     openings for the side roads cut the rest `away`."""
+    laid = [(_own_ground(land, m) if m.name in land.over else _corners([m]), _driven(m)) for m in meshes
+            if len(m.triangles) and (_laid(m) or m.name in land.over)]
+
     def at(xy: np.ndarray) -> np.ndarray:
         z, low, high = land.grid.height(land.z, xy), xy.min(axis=0), xy.max(axis=0)
         cut = shapely.contains_xy(away, *xy.T) if away is not None else np.zeros(len(xy), bool)
-        for m in meshes:
-            if len(m.triangles) and (_laid(m) or m.name in land.over):
-                tri = _corners([m])[land.over.get(m.name, slice(None))]
-                tri = tri[((tri[:, :, :2].max(axis=1) > low) & (tri[:, :, :2].min(axis=1) < high)).all(axis=1)]
-                if len(tri):
-                    top = validate._Cover(tri[:, :, [0, 2, 1]]).top(xy)
-                    z = np.where((np.abs(top - z) < STANDS_M) & (~cut | _driven(m)), np.fmax(z, top), z)
+        for whole, driven in laid:
+            tri = whole[((whole[:, :, :2].max(axis=1) > low) & (whole[:, :, :2].min(axis=1) < high)).all(axis=1)]
+            if len(tri):
+                top = validate._Cover(tri[:, :, [0, 2, 1]]).top(xy)
+                z = np.where((np.abs(top - z) < STANDS_M) & (~cut | driven), np.fmax(z, top), z)
         return z
     return at
 
