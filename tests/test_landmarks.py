@@ -270,6 +270,15 @@ def test_a_turbine_of_no_known_size_in_a_town_is_left_out():
     assert lm.out_of_town(found, np.zeros((0, 2)), far.town) == [sized, mast]
 
 
+def test_a_tall_mast_in_a_town_has_no_wires_unless_the_map_says_so():
+    """One in Melbourne had a wire down into a street, 58 m from its foot."""
+    mast, wired, low = (lm.Landmark(lm.MAST, at(0, 0), height=h, style=s) for h, s in ((97.0, ""), (97.0, "guyed"), (40.0, "")))
+    street = np.array([at(15.0 * k, 40.0) for k in range(lm.TOWN_BUILDINGS)])
+    assert [a.style for a in lm.complete(lm.out_of_town([mast, wired, low], street))] == ["lattice", "guyed", "lattice"]
+    assert "style" in lm.out_of_town([mast], street)[0].estimated and not mast.style
+    assert lm.complete(lm.out_of_town([mast], street[1:]))[0].style == "guyed"
+
+
 def test_a_source_that_fails_or_has_nothing_costs_the_track_nothing(tmp_path):
     job, c, sec, dem = stage_inputs()
     (tmp_path / scenery_stage.LANDMARKS).write_text("{}")
