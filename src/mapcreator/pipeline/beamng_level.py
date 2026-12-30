@@ -70,7 +70,7 @@ IN_STREET_M, PAST_WALL_M = 0.4, 1.15
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
 # No street is steeper than this over its steepest ten metres (Baldwin Street in Dunedin comes to 35 %): one that rises so much more, and
-# this far between two of its points, goes from the ground to a deck, or up a wall.
+# this far between two of its points, goes up a wall, or from the ground to a deck.
 STEEPEST, STEP_M = 0.36, 1.0
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
@@ -1428,9 +1428,8 @@ def _walled(roads: list[dict], walls: np.ndarray) -> dict[str, tuple[int, int] |
 
 
 def _stepped(roads: list[dict]) -> set[str]:
-    """The names of the side `roads` that jump up or down somewhere, as no real one does: one whose bridge the map doesn't tell of runs on
-    the ground to the deck it meets, and a bank or a wall that the heights have in a street's way is a step in it. A car that follows
-    one ends in what's under the deck."""
+    """The names of the side `roads` that jump up or down somewhere, as no real one does: at a bank or a wall that the heights have in
+    its way, or where the ground ends and a deck goes on. The game's cars don't see it, and drive over the edge."""
     out = set()
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0:
@@ -1656,7 +1655,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
     drawn, ways, of_route = mapped.drawn, mapped.ways, mapped.of_route
     bridges, road_z = mapped.bridges(grid, land.top, roads, ground.under_water(land.top, land.water, land.sea)), _route_z(roads)
     own = [b for b in bridges if not mapped.is_theirs(b)]
-    carried = {i: b for b in bridges for i in (*b.ways, *b.onto)}
+    carried = side_bridges.carrying(bridges)
     for w, (way, whole) in enumerate(zip(drawn, ways)):
         tags, line = way["tags"], shapely.LineString(whole.line)
         used = SIDE_ROADS[which := tags["highway"].removesuffix("_link")]
@@ -1665,8 +1664,10 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
 
         def heights(xy: np.ndarray) -> np.ndarray:
             z = grid.height(land.top, xy)
-            up = carried[w].height(xy) if w in carried else np.full(len(z), np.nan)
-            return np.where(np.isfinite(up), up, z)
+            for b in reversed(carried.get(w, ())):  # its own deck over the others that go on to it
+                up = b.height(xy)
+                z = np.where(np.isfinite(up), up, z)
+            return z
 
         def clear(part) -> bool:
             xy = shapely.get_coordinates(shapely.segmentize(part, 1.0))
@@ -1676,7 +1677,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
             if part.geom_type == "LineString":
                 pieces += _cut_where_met(part, shapely.line_locate_point(part, met[shapely.distance(part, met) < 0.01]), beside, clear) if (
                     beside.intersects(part)) else [(part, False, False)]
-        on_bridge = w in carried and w in carried[w].ways
+        on_bridge = w in carried and w in carried[w][0].ways
         for i, (piece, *meets) in enumerate(pieces):
             if piece.length < 5 and not on_bridge:
                 continue
