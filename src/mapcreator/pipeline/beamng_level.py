@@ -64,6 +64,9 @@ GUARD = "1WALL_RAIL"  # and at a guard rail (`core.beamng.guard_rails`)
 LOOSE = re.compile("SIGN_|LETTERBOX|PARKING|BUSSTOP|STREET_ITEMS|FURNITURE(?!_BRIDGE)")
 # What has no place where a side road has an opening (`core.beamng.openings`): what stands there as a whole, and what goes on past it.
 STANDS, CUT = ("SIGN_", "1WALL_SIGN", "FURNITURE", "LETTERBOX", "STREET_ITEMS"), ("TGSI", "FENC")
+WALLS, SILL_M, BONNET_M = "BUILDING_WALL", 0.3, 1.0  # a house's walls, and between what heights over a road they'd stop a car
+# Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
+CUT_OFF_M, JOINED_M = 200.0, 2.5
 # Paint, wear and other marks on the road, a hair over it: driven over without a bump, and drawn from as far as the road is.
 MARKS = ("WEAR", "LANES", "STARTLINE", "RACEPAINT", "RUBBER", "ROADFADE", "GROUND_HEMS")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
@@ -169,6 +172,7 @@ class Level:
     files: set[str] = field(default_factory=set)
     others: set[str] = field(default_factory=set)  # what goes in the zip beside the level, by its whole path there
     materials: dict[str, dict] = field(default_factory=dict)  # folder -> name -> material
+    named: set[str] = field(default_factory=set)  # its objects
     pictures: dict[str, str] = field(default_factory=dict)
     look: seasons.Look = seasons.Look(seasons.Season.SUMMER)
     mirrored: bool = False  # it's made in a mirror, and each file of it turned over (`core.beamng.turn_over`)
@@ -217,9 +221,14 @@ class Level:
         return made["name"]
 
     def objects(self, group: str, items: list[dict]) -> None:
-        """One group of the level's objects, `group` as "level_objects/water"."""
+        """One group of the level's objects, `group` as "level_objects/water". A name that's taken gets a number: the game wants
+        each once, and a clash nobody foresaw shouldn't cost a visitor their map."""
         parent = group.rsplit("/", 1)[-1]
         for o in items:
+            if (name := o["name"]) in self.named:
+                o["name"] = next(n for k in itertools.count(2) if (n := f"{name}_no_{k}") not in self.named)
+                log.warning("two objects are called %s: one in %s is now %s", name, group, o["name"])
+            self.named.add(o["name"])
             o.setdefault("persistentId", persistent_id(self.name, group, o["name"]))
             o["__parent"] = parent
         self.put(f"main/MissionGroup/{group}/items.level.json", formats.lines(items))
@@ -606,7 +615,7 @@ def _waters(scene: Scene, land: Land, on_land: Callable[[float], shapely.Geometr
             if held >= (LAKE_HELD if kind == water.LAKE else HELD):
                 held_to |= {seen_to[3]} if seen_to else set()
                 out += [water.block(f"{name}_{k}", b, kind) for k, b in enumerate(blocks)]
-                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_r{k}", line, kind)]
+                out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_shore_{k}", line, kind)]
                 done.add(n)
         elif lines := water.ribbons(tri):
             out += [o for k, line in enumerate(lines) for o in water.river(f"{name}_{k}", water.widened(line), water.RIVER)]
@@ -1361,6 +1370,47 @@ def _openings(scene: Scene, roads: list[dict], land: Land) -> tuple[Scene, shape
     here = LocalFrame(0, 0, 0)  # they're in the level's axes already
     return (Scene(scene.frame, [m for kind, some in pieces.items() for m in decks.meshes(f"1ROAD_OPEN_{kind.upper()}", kind, some, here)],
                   {k: scene.materials.get(k, Material(k, texture=t)) for k, t in look.items()}, textures=scene.textures), shapely.union_all(cut) if cut else None)
+
+
+def _walled(roads: list[dict], walls: np.ndarray) -> set[str]:
+    """The names of the side `roads` that a house's wall stands across, of these triangles: a covered street in a city, or a ramp that
+    comes out of a building. The track has the house as a whole."""
+    corners = walls[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3)
+    low, high = (np.repeat(f(walls[:, :, 2], axis=1), 3) for f in (np.min, np.max))
+    edges = shapely.linestrings(corners[:, :, :2])
+    near, out = shapely.STRtree(edges), set()
+    for o in roads:
+        if o["name"].startswith("road_") and o["drivability"] > 0:
+            nodes = np.array(o["nodes"])
+            line = shapely.LineString(nodes[:, :2])
+            hit = near.query(shapely.buffer(line, nodes[:, 3].min() / 4, cap_style="flat"), predicate="intersects")
+            s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
+            z = np.interp(shapely.line_locate_point(line, shapely.centroid(edges[hit])), s, nodes[:, 2])
+            if ((low[hit] < z + BONNET_M) & (high[hit] > z + SILL_M)).any():
+                out.add(o["name"])
+    return out
+
+
+def _cut_off(roads: list[dict]) -> set[str]:
+    """The names of the traffic's `roads` that lead nowhere: a short one that a building cuts off from the others, or one that the map's
+    edge does. The game puts cars there too, and they stand still. Two are joined where a point of one lies on the other."""
+    roads = [o for o in roads if o["drivability"] > 0]
+    nodes = [np.array(o["nodes"]) for o in roads]
+    if not nodes:
+        return set()
+    lines, half = np.array([shapely.LineString(n[:, :2]) for n in nodes]), np.array([n[:, 3].max() / 2 for n in nodes])
+    along = [np.append(0, np.cumsum(np.hypot(*np.diff(n[:, :2], axis=0).T))) for n in nodes]
+    every, of = np.concatenate(nodes), np.repeat(np.arange(len(nodes)), [len(n) for n in nodes])
+    points = shapely.points(every[:, :2])
+    at, on = shapely.STRtree(lines).query(points, "dwithin", half.max())
+    near = (of[at] != on) & (shapely.distance(points[at], lines[on]) <= half[on])
+    at, on = at[near], on[near]
+    up = [np.interp(s, along[k], nodes[k][:, 2]) for k, s in zip(on, shapely.line_locate_point(lines[on], points[at]))]
+    level = np.abs(every[at, 2] - np.array(up)) <= JOINED_M
+    _, piece = connected_components(coo_matrix((np.ones(level.sum()), (of[at[level]], on[level])), shape=(len(roads),) * 2), directed=False)
+    short = np.bincount(piece, shapely.length(lines)) < CUT_OFF_M
+    short[piece[[not o["name"].startswith("road_") for o in roads]]] = False  # the route's own stays
+    return {o["name"] for o, cut in zip(roads, short[piece]) if cut}
 
 
 def _route_z(roads: list[OneRoad]) -> Callable[[np.ndarray], np.ndarray]:
@@ -2422,6 +2472,13 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                 return openings.standing_clear(part, away)
             cut = away is not None and (m.name.startswith(CUT) or (_laid(m) or _own(m)) and not _driven(m))
             return ground.parted(part, away, openings.FINE_M)[0] if cut else part
+
+        if shut := _walled(drivable, _corners(m for m in (*scene.meshes, *far.meshes) if m.name.startswith(WALLS))):
+            log.info("side roads that a house stands across: %d", len(shut))
+            drivable = [o | {"drivability": -1.0} if o["name"] in shut else o for o in drivable]
+        if alone := _cut_off(drivable):
+            log.info("roads that lead to no other: %d", len(alone))
+            drivable = [o | {"drivability": -1.0} if o["name"] in alone else o for o in drivable]
 
         lines, edge = [shapely.LineString(r.route.xy) for r in roads], roadside.EDGE_M
         inside = shapely.box(grid.x0 + edge, grid.y0 + edge, grid.x0 + grid.side - edge, grid.y0 + grid.side - edge)

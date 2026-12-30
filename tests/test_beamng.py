@@ -433,8 +433,10 @@ PICTURES = beamng_pictures.Pictures(None, [], given=Image.new("RGB", (64, 64))) 
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
 
-def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, **more):
+def a_level(work, out, cells=ground.CELLS_M, snow_line=None, right=False, houses=(), fence=None, wall=None, **more):
     with pytest.MonkeyPatch.context() as m:
+        if wall is not None:
+            m.setattr(beamng_level.OneRoad, "read", with_a_wall(beamng_level.OneRoad.read, *wall))
         if fence is not None:
             m.setattr(beamng_level.OneRoad, "drawn", with_a_fence(beamng_level.OneRoad.drawn, fence, out))
         region = made_up_region(ROUTE.waypoints)
@@ -460,6 +462,19 @@ def with_a_fence(drawn, line, folder):
         scene.textures[fences.TEXTURE] = str(folder / "fence.png")
         made = fences.build(fences.Plan([fences.Run(line, "L", np.zeros(len(line)))]), scene.frame, lambda x, y: np.full(np.shape(x), 100.0))
         return [(scene, [*meshes, *made.meshes]), *rest]
+
+    return its
+
+
+def with_a_wall(read, a, b):
+    """What `read` gives, with a house's wall from `a` to `b` among the scenery stage's own, 90 to 120 m over the sea."""
+    def its(work):
+        road = read(work)
+        pos = np.array([road.scene.frame.to_ac(*e, h) for h in (90.0, 120.0) for e in (a, b)], np.float32)
+        road.far.materials["wall_brick_red"] = Material("wall_brick_red", texture="asphalt")
+        road.far.meshes.append(Mesh("BUILDING_WALL_BRICK_RED_1", "wall_brick_red", pos, np.tile(np.float32([0, 0, 1]), (4, 1)), np.zeros((4, 2), np.float32),
+                                    np.array([[0, 1, 2], [1, 3, 2]])))
+        return road
 
     return its
 
@@ -660,6 +675,15 @@ def test_a_square_is_under_water_where_most_of_it_is():
     wet = np.zeros((5, 5), bool)
     wet[1:3, 1:4] = True  # posts
     assert np.argwhere(ground.mostly(wet)).tolist() == [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2]]
+
+
+def test_a_name_that_two_objects_have_doesnt_stop_a_level(tmp_path, caplog):
+    made = beamng_level.Level("l", tmp_path / "levels" / "l")
+    made.objects("water", [{"class": "WaterBlock", "name": "water_0_0"}, {"class": "River", "name": "water_0_1"}])
+    made.objects("far", [{"class": "TSStatic", "name": "water_0_0"}, {"class": "TSStatic", "name": "water_0_0"}])
+    items = [json.loads(line) for g in ("water", "far") for line in (made.root / f"main/MissionGroup/{g}/items.level.json").read_text().splitlines()]
+    assert [o["name"] for o in items] == ["water_0_0", "water_0_1", "water_0_0_no_2", "water_0_0_no_3"]
+    assert len({o["persistentId"] for o in items}) == 4 and "two objects are called water_0_0" in caplog.text
 
 
 def test_a_square_with_nothing_drawn_leaves_its_posts_to_the_nearest(tmp_path):
@@ -1358,6 +1382,35 @@ def test_a_bridge_is_a_road_on_the_ground_where_it_is_level_with_a_street():
     assert [p.line[0, 0] for p in parts] == pytest.approx([200, c, z, a], abs=0.1) and parts[-1].line[-1, 0] == 90
     assert parts[0].nodes[0] == 3 and parts[-1].nodes[-1] == 2 and all(p.nodes[-1] == q.nodes[0] < 0 for p, q in itertools.pairwise(parts))
     assert len({way.get("key", way["id"]) for way in mapped.drawn}) == 9 and [way["id"] for way in mapped.drawn] == [0, 1, 1, 1, 1, 2, 3, 4, 5]
+
+
+def test_the_traffic_keeps_off_a_street_that_a_house_stands_across():
+    """In Brisbane the game's cars drove against the walls of the buildings that Parkland Crescent goes through."""
+    def road(name: str, x: float, z: float, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[x, -50.0, z, 6.0], [x, 0.0, z, 6.0], [x, 50.0, z, 6.0]]}
+    wall = np.array([[[-10, 20, 0], [10, 20, 0], [10, 20, 6]], [[-10, 20, 0], [10, 20, 6], [-10, 20, 6]]], float)  # from x -10 to 10
+    roads = [road("road_1_0", 0, 0), road("road_2_0", 11.3, 0), road("road_3_0", 12, 0), road("road_4_0", 5, 6.5), road("road_5_0", 5, -2.0),
+             road("route_1", 0, 0), road("road_6_0", 0, 0, -1.0)]
+    assert beamng_level._walled(roads, wall) == {"road_1_0", "road_2_0"}  # not beside it, nor over it or under it
+    assert not beamng_level._walled(roads, np.zeros((0, 3, 3)))
+
+
+def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
+    """At Parkland Crescent four cars stood still for as long as they were watched, on 17 m of street with no way out."""
+    def road(name: str, line: list, z: float = 0.0, drivability: float = 1.0) -> dict:
+        return {"name": name, "drivability": drivability, "nodes": [[*xy, z, 6.0] for xy in line]}
+    roads = [road("road_1_0", [(0, 0), (300, 0)]), road("road_2_0", [(100, 40), (100, 2.5)]),  # ends in the other's lane
+             road("road_3_0", [(200, 40), (200, 60)]), road("road_4_0", [(200, 60), (230, 60)]),  # 50 m of two
+             road("road_5_0", [(50, -40), (50, 0), (50, 40)], 5.0), road("road_6_0", [(500, 0), (700.5, 0)]),  # a bridge over it, and a long one
+             road("route_0", [(0, 500), (120, 500)]), road("road_7_0", [(60, 540), (60, 500)]), road("road_8_0", [(0, 900), (20, 900)], 0, -1.0)]
+    assert beamng_level._cut_off(roads) == {"road_3_0", "road_4_0", "road_5_0"}
+    assert not beamng_level._cut_off([]) and not beamng_level._cut_off(roads[-1:])
+
+
+def test_a_street_through_a_house_is_drawn_and_off_the_traffic_s_map(level, winter):
+    on, off = ([o["drivability"] for o in check.objects(out / "levels" / "the_block") if o["class"] == "DecalRoad" and o["name"].startswith("road_")
+                and "corner" not in o["name"]] for out in (level[0], winter[0]))
+    assert min(on) > 0 and set(off) == {-1.0} and len(on) == len(off)
 
 
 def test_a_ramp_rises_only_when_it_is_clear_of_the_road_it_forks_from():
@@ -2767,7 +2820,8 @@ def winter(built, tmp_path_factory):  # noqa: F811
     out, h0 = tmp_path_factory.mktemp("beamng_winter"), Scene.load(built[0].root / "04_mesh").frame.h0
     line = snow.Line((None,) * 4 + (h0,) * 4 + (None,) * 4, 40.0)
     fence = np.array([(E0 + 60, N0 - 60), (E0 + 60, N0)], float)
-    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence)
+    return out, a_level(built[0], out, season=seasons.Season.WINTER, snow_line=lambda xy: line, lighter=True, fence=fence,
+                        wall=((E0 + 200, N0 - 120), (E0 + 220, N0 - 120)))
 
 
 def test_a_paddock_s_fence_is_in_pieces_that_go_down(level, winter):
