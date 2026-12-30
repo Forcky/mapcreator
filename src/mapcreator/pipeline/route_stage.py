@@ -530,12 +530,14 @@ def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float,
     u = u_turn(route.xy, ring_spans(route), segment_names(route))
     if u is not None:
         return RouteTurnsBack(u_turn_message(float(s[u])), kind="u_turn", xy=route.xy[u], along_m=float(s[u]))
+    over = []
     if closed:
-        met = circuit_core.meets_itself(route.xy)
-        if met is not None:
+        meets, over = circuit_core.crosses_itself(route.xy, race_track.levels(route))
+        if meets:
+            met = meets[0]
             at = [float(np.interp(met[0], s, route.xy[:, k])) for k in (0, 1)]
             return RouteTurnsBack(meets_itself_message(), kind="crosses_itself", xy=(at[0], at[1]), along_m=met[0])
-    beside = alongside(route.xy, closed=closed)
+    beside = alongside(route.xy, closed=closed, over=over)
     if beside is not None:
         return RouteTurnsBack(alongside_message(float(s[beside[0]]), beside[1]), kind="alongside",
                               xy=route.xy[beside[0]], along_m=float(s[beside[0]]))
@@ -706,15 +708,18 @@ ALONGSIDE_STEP_M = 1.0
 # tight bend (which can be built on request) judges that. Going round even a small roundabout and back is longer.
 ALONGSIDE_GAP_M = 30.0
 ALONGSIDE_RUN_M = 10.0
+OVER_REACH_M = 15.0  # a road that passes over itself is within ALONGSIDE_M of itself this far from there, at 20 degrees or more
 
 
-def alongside(xy: np.ndarray, *, closed: bool = False) -> tuple[int, float] | None:
+def alongside(xy: np.ndarray, *, closed: bool = False,
+              over: Sequence[tuple[float, float]] = ()) -> tuple[int, float] | None:
     """Where the route first comes back alongside itself: another part of it within `ALONGSIDE_M`, as when it goes
     round a roundabout and back up the other carriageway of a divided road beside the way it came (Nov 2026: a
     test route down a one-way split, round the roundabout and back up the other side, 2 m from itself, failed
     validation as an internal error). No road is driven twice and every turn is round the ring, so `turn_back` and
     `u_turn` don't see it. Returns the index of the point (the later of the two parts) and the distance along the
-    route of the earlier part, or None. `closed`: a circuit, whose last metres run on into its first."""
+    route of the earlier part, or None. `closed`: a circuit, whose last metres run on into its first. `over`: where it
+    passes over itself on a bridge (`circuit.crosses_itself`), which isn't alongside."""
     xy = np.asarray(xy, dtype=float)
     s = cumulative(xy)
     if len(xy) < 2 or s[-1] <= 0:
@@ -728,6 +733,9 @@ def alongside(xy: np.ndarray, *, closed: bool = False) -> tuple[int, float] | No
     gap = circuit_core.gap(dense_s[pairs[:, 1]], dense_s[pairs[:, 0]], float(s[-1]), closed)
     far = pairs[(gap > junctions_core.OTHER_PART_RATIO * d + junctions_core.OTHER_PART_SLACK_M)
                 & (gap >= ALONGSIDE_GAP_M)]
+    for places in over:
+        a, b = (circuit_core.gap(dense_s, m, float(s[-1]), closed) <= OVER_REACH_M for m in places)
+        far = far[~((a[far[:, 0]] & b[far[:, 1]]) | (b[far[:, 0]] & a[far[:, 1]]))]
     later = np.unique(far.max(axis=1))
     if len(later) * ALONGSIDE_STEP_M < ALONGSIDE_RUN_M:
         return None

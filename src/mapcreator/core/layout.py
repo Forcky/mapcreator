@@ -84,6 +84,12 @@ AI_DIRT_PACE = 0.7
 SPAWN_BEFORE_GATE_M = 8.0
 HOTLAP_BEFORE_GATE_M = 30.0
 SPAWN_HEIGHT_M = 0.3
+# A spawn is level, whatever the road under it does. On a steep bank or hill that puts the wheels on the high side nearer
+# the road, and past 18 degrees of bank under it: at Bristol Motor Speedway, on 25 degrees, cars started 15 cm under the
+# road and were thrown onto their roofs (in the game, 30 Dec 2026). So a spawn there stands higher, for each wheel to be
+# this far over the road.
+SPAWN_WHEEL_CLEAR_M = 0.05
+SPAWN_WHEEL_ALONG_M, SPAWN_WHEEL_ACROSS_M = 1.35, 0.85  # from the middle of a car to its wheels
 GATE_OUTSIDE_EDGE_M = 0.5
 GRID_MAX = 8  # grid spots (pit boxes) with the start gate at its usual place: the player and up to seven AI opponents
 # And on a road with room for more: the start gate goes further in, so that up to this many cars stand behind it, for
@@ -536,13 +542,21 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
 
 
 def spawn_at(road: RoadModel, frame: LocalFrame, d: float, offset: float) -> list[float]:
-    """Where a spawn stands (AC x, y and z): SPAWN_HEIGHT_M above the road `offset` metres left of its centreline."""
+    """Where a spawn stands (AC x, y and z): SPAWN_HEIGHT_M above the road `offset` metres left of its centreline, or
+    higher on a steep one (SPAWN_WHEEL_CLEAR_M)."""
     p = road.at(d)
     left = np.array([-np.sin(p["heading"]), np.cos(p["heading"])])
     e, n = np.array([p["e"], p["n"]]) + left * offset
-    # The road falls from its crown to each edge: follow it, so an offset spot sits as high above the road.
-    fall = p["slope_left"] if offset > 0 else p["slope_right"]
-    return frame.to_ac(e, n, p["z"] - fall * abs(offset) + SPAWN_HEIGHT_M).tolist()
+
+    def surface(d: float, offset: float) -> float:
+        # The road falls from its crown to each edge: follow it, so an offset spot sits as high above the road.
+        p = road.at(d if road.closed else min(max(d, 0.0), road.length))
+        return p["z"] - (p["slope_left"] if offset > 0 else p["slope_right"]) * abs(offset)
+
+    highest = max(surface(d + along * SPAWN_WHEEL_ALONG_M, offset + across * SPAWN_WHEEL_ACROSS_M)
+                  for along in (-1, 1) for across in (-1, 1))
+    here = surface(d, offset)
+    return frame.to_ac(e, n, max(here + SPAWN_HEIGHT_M, highest + SPAWN_WHEEL_CLEAR_M)).tolist()
 
 
 def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:

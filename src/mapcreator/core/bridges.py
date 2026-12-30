@@ -220,6 +220,27 @@ def under_stations(c, crossings: list[dict]) -> np.ndarray:
     return out
 
 
+def own_meetings(s: np.ndarray, xy: np.ndarray, bridge: np.ndarray) -> list[tuple[np.ndarray, int, int]]:
+    """Where the route's line comes round to one of its own bridges: the place, its station there on the ground, and the
+    bridge's."""
+    out = []
+    for a, b in _runs(bridge):
+        if b <= a:
+            continue
+        deck = shapely.LineString(xy[a:b + 1])
+        round_m = np.abs(s - np.clip(s, s[a], s[b]))
+        if np.hypot(*(xy[-1] - xy[0])) < 1.0:  # a lap: its last metres run on into its first
+            round_m = np.minimum(round_m, np.minimum(s - s[0] + s[-1] - s[b], s[-1] - s + s[a] - s[0]))
+        away = round_m > UNDER_REACH_M  # not the bridge's own approaches
+        for i, j in _runs(away & ~bridge):
+            if j <= i:
+                continue
+            for p in shapely.get_coordinates(shapely.intersection(deck, shapely.LineString(xy[i:j + 1]))):
+                out.append((p, i + int(np.argmin(np.hypot(*(xy[i:j + 1] - p).T))),
+                            a + int(np.argmin(np.hypot(*(xy[a:b + 1] - p).T)))))
+    return out
+
+
 def own_crossings(c, half: np.ndarray | float = 5.0) -> list[dict]:
     """Where the route comes round and passes under its own bridge, as a loop ramp does: records as `crossings.json`
     has for other roads under it, for `under_stations` and `pier_keep_out`, with the bridge's station there (`row`:
@@ -228,23 +249,55 @@ def own_crossings(c, half: np.ndarray | float = 5.0) -> list[dict]:
     bridge = np.asarray(c["bridge"], bool) if "bridge" in c else np.zeros(len(s), bool)
     half = np.broadcast_to(np.asarray(half, float), s.shape)
     out = []
-    for a, b in _runs(bridge):
-        if b <= a:
-            continue
-        deck = shapely.LineString(xy[a:b + 1])
-        away = np.abs(s - np.clip(s, s[a], s[b])) > UNDER_REACH_M  # not the bridge's own approaches
-        for i, j in _runs(away & ~bridge):
-            if j <= i:
-                continue
-            hit = shapely.get_coordinates(shapely.intersection(deck, shapely.LineString(xy[i:j + 1])))
-            for p in hit:
-                k = i + int(np.argmin(np.hypot(*(xy[i:j + 1] - p).T)))
-                top = a + int(np.argmin(np.hypot(*(xy[a:b + 1] - p).T)))
-                if z[k] < z[top]:
-                    near = np.abs(s - s[k]) <= UNDER_REACH_M
-                    out.append({"relation": "under", "xy": p.tolist(), "row": top, "line": xy[near].tolist(),
-                                "half_m": float(half[near].max())})
+    for p, k, top in own_meetings(s, xy, bridge):
+        if z[k] < z[top]:
+            near = np.abs(s - s[k]) <= UNDER_REACH_M
+            out.append({"relation": "under", "xy": p.tolist(), "row": top, "line": xy[near].tolist(),
+                        "half_m": float(half[near].max())})
     return out
+
+
+OWN_CUT_M = 4.0  # past the hump along the lower road: a deck's edge runs on at an angle to it
+OWN_VERGE_M = 1.5  # the ground is level this far beside the lower road, then rises at BATTER
+OWN_REACH_M = 15.0  # out to this far from its middle
+
+
+class UnderOwnDecks:
+    """A DEM that holds the route's own bridge over a lower part of the route as a hump (`centreline.npz`'s `under`), with
+    the ground through it dug out: level with the lower road, then up a bank on either side, never above the DEM."""
+
+    def __init__(self, dem, holes: list[tuple[shapely.Geometry, np.ndarray, np.ndarray, float]]):
+        self._dem, self._holes = dem, holes
+
+    @classmethod
+    def of(cls, dem, c, half: np.ndarray | float):
+        """`dem` itself where it holds no such bridge."""
+        s, xy, z, under = (np.asarray(c[k]) for k in ("s", "xy", "z", "under"))
+        half = np.broadcast_to(np.asarray(half, float), s.shape)
+        holes = []
+        for _, k, top in own_meetings(s, xy, np.asarray(c["bridge"], bool)):
+            if not under[k] or z[k] >= z[top]:
+                continue
+            a, b = next((a, b) for a, b in _runs(under) if a <= k <= b)
+            rows = (s >= s[a] - OWN_CUT_M) & (s <= s[b] + OWN_CUT_M)
+            zone = shapely.LineString(xy[rows]).buffer(OWN_REACH_M, cap_style="flat")
+            shapely.prepare(zone)
+            holes.append((zone, xy[rows], z[rows], float(half[rows].max()) + OWN_VERGE_M))
+        return cls(dem, holes) if holes else dem
+
+    def __getattr__(self, name):
+        return getattr(self._dem, name)
+
+    def sample(self, x, y) -> np.ndarray:
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        h = np.array(self._dem.sample(x, y), dtype=float, copy=True)
+        flat, points = h.reshape(-1), np.column_stack([x.reshape(-1), y.reshape(-1)])
+        for zone, xy, z, level in self._holes:
+            hit = np.flatnonzero(shapely.contains_xy(zone, points[:, 0], points[:, 1]))
+            if len(hit):
+                off, k = cKDTree(xy).query(points[hit])
+                flat[hit] = np.fmin(flat[hit], z[k] + BATTER * np.maximum(off - level, 0.0))
+        return flat.reshape(h.shape)
 
 
 def _under_half(r: dict) -> float:

@@ -236,6 +236,19 @@ def test_baskervilles_strips_are_all_there():
     assert venues.attributions({"ripple_strips": strips})
 
 
+def test_a_strip_stops_at_a_bridge_whose_kerb_and_wall_stand_where_it_would():
+    ctx = oval()
+    whole = rs.plan(venue(), ctx)
+    r = next(r for r in whole if r["place"] == "inside")
+    mid = (r["from_m"] + r["to_m"]) / 2
+    # A bridge from the middle of the strip on, its kerb a metre wide along the road's edge.
+    ctx.bridge_kerbs = shapely.LineString([ctx.beside(d, HALF + 0.5) for d in np.arange(mid, mid + 60.0, 2.0)]).buffer(0.5)
+    left = [q for q in rs.plan(venue(), ctx) if q["side"] == r["side"] and q["from_m"] < mid + 60.0
+            and q["to_m"] > r["from_m"]]
+    assert [q["from_m"] for q in left] == [r["from_m"]] and mid - 3.0 < left[0]["to_m"] < mid
+    assert len(rs.plan(venue(), ctx)) == len(whole)
+
+
 def test_a_link_road_s_corners_have_strips_of_their_own_clear_of_the_loop():
     from tests import test_race_layouts as t
 

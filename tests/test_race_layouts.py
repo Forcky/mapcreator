@@ -131,7 +131,7 @@ def test_a_layout_is_a_closed_even_smooth_line_and_the_loop_s_own_away_from_the_
     at = layouts.line(walk, ctx)
     road = layouts.road(walk, ctx)
     step = ctx.s[1]
-    assert circuit.is_closed(road.xy) and circuit.meets_itself(road.xy) is None
+    assert circuit.is_closed(road.xy) and circuit.crosses_itself(road.xy) == ([], [])
     assert np.allclose(np.hypot(*np.diff(road.xy, axis=0).T), step, atol=0.01 * step)
     own = at.new == 0
     index = np.round(at.route_m[own] / step).astype(int)
