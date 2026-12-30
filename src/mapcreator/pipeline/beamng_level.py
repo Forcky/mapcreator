@@ -74,6 +74,7 @@ GABLE_M, INSIDE_M2 = 2.4, 1.0
 ROOF_M = 1.6  # a car is this high: a bridge lower than that over a road stops one
 BRIDGES = "SIDE_BRIDGE_", "BRIDGE_", "FURNITURE_BRIDGE_", "FOOTBRIDGE_"  # bridges with their barriers and columns
 PAST_WALL_M = 1.15  # the game's cars need this much from the middle of their lane to one
+TIGHT_LANE_M = 2 * PAST_WALL_M  # so a lane beside a step in the ground is no narrower
 # Roads that together come to less than this and lead to no other are off the traffic's map. What's joined is no further apart in height.
 CUT_OFF_M, JOINED_M = 200.0, 2.5
 # A street that ends where another is closed: a two-way one no longer than this has no room to turn round in, and no car turns by more
@@ -1460,21 +1461,30 @@ class Walls:
         return hit[(self.low[hit] < z + car_m) & (self.high[hit] > z + SILL_M)]
 
 
-def _between_houses(roads: list[dict], walls: Walls, known: set[str]) -> list[dict]:
-    """The side `roads`, those drawn on the ground as narrow as the gap between the houses (`core.beamng.narrows`), but for those whose
-    own width the map knows, by name."""
-    out, changed = [], 0
+def _between_houses(roads: list[dict], walls: Walls, known: set[str], ground_z: Callable[[np.ndarray], np.ndarray]) -> list[dict]:
+    """The side `roads`, those drawn on the ground as narrow as the gap between the houses, or between steps in the ground
+    (`core.beamng.narrows`), but for those whose own width the map knows, by name."""
+    out, changed, stepped = [], 0, 0
     for o in roads:
         if o["name"].startswith("road_") and _on_ground(o) and o["name"] not in known:
             nodes = np.array(o["nodes"])
-            made = narrows.between(nodes, walls.ends[walls.on(nodes, nodes[:, 3].max() / 2)])
+            steps = narrows.steps(nodes, ground_z)
+            made = narrows.between(nodes, np.concatenate([walls.ends[walls.on(nodes, nodes[:, 3].max() / 2)], steps]))
             if made is not nodes:
-                changed += 1
-                o = o | {"position": formats.rounded(made[0, :3]), "nodes": [formats.rounded(n) for n in made]}
+                changed, stepped = changed + 1, stepped + bool(len(steps))
+                lanes = o["lanesLeft"], o["lanesRight"]
+                while len(steps) and made[:, 3].min() < TIGHT_LANE_M * sum(lanes) and max(lanes) > 1:
+                    lanes = _one_less(lanes)
+                o = o | {"position": formats.rounded(made[0, :3]), "nodes": [formats.rounded(n) for n in made], "lanesLeft": lanes[0], "lanesRight": lanes[1]}
         out.append(o)
     if changed:
-        log.info("side roads as narrow as the gap between the houses: %d", changed)
+        log.info("side roads as narrow as the gap between the houses, or between steps in the ground: %d, %d by a step", changed, stepped)
     return out
+
+
+def _one_less(lanes: tuple[int, int]) -> tuple[int, int]:
+    """A lane less to either side, but for the last."""
+    return tuple(max(n - 1, min(n, 1)) for n in lanes)
 
 
 def _walled(roads: list[dict], walls: Walls, car_m: float = BONNET_M) -> dict[str, tuple[int, int] | None]:
@@ -1495,7 +1505,7 @@ def _walled(roads: list[dict], walls: Walls, car_m: float = BONNET_M) -> dict[st
                 s = np.append(0, np.cumsum(np.hypot(*np.diff(nodes[:, :2], axis=0).T)))
                 room, half = shapely.distance(line, some), np.interp(shapely.line_locate_point(line, some), s, nodes[:, 3]) / 2
                 while (out_from_middle(half, lanes) > room).any() and max(lanes) > 1:
-                    lanes = tuple(max(n - 1, min(n, 1)) for n in lanes)
+                    lanes = _one_less(lanes)
                 if (out_from_middle(half, lanes) > room).any():
                     out[o["name"]] = None
                 elif lanes != was:
@@ -1958,7 +1968,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
                                "width_m": width, "license": "ODbL-1.0"}})
     streets = [_named(r.work, r.c, r.sec, frame, title, [] if k else named) for k, r in enumerate(roads)]
-    out = _between_houses(out, walls, known)
+    out = _between_houses(out, walls, known, lambda xy: grid.height(land.top, xy))
     out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
     layouts, at = _layout_roads(level, roads[0].route, roads[0].ways, unseen)
     joins[0] += at
@@ -2002,8 +2012,10 @@ def _side_lines(level: Level, roads: list[OneRoad], drivable: list[dict], mapped
                     for gap in gaps:
                         gap.append((at - wide - LINES_OFF_M, at + wide + LINES_OFF_M))
         s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+        tight = np.flatnonzero(nodes[:, 3] < min(TIGHT_LANE_M * sum(_lanes(tags, width)), width - 0.01))  # no room for every lane: its edges alone
+        gaps[1].extend((s[max(i - 1, 0)], s[min(i + 1, len(s) - 1)]) for i in tight)
         for aside, how in paint:
-            moved, gap = side_lines.beside(xy, aside), gaps[1 if abs(aside) < width / 2 - 2 * side_lines.EDGE_INSET_M else 0 if aside > 0 else 2]
+            moved, gap = side_lines.beside(xy, aside * nodes[:, 3:4] / width), gaps[1 if abs(aside) < width / 2 - 2 * side_lines.EDGE_INSET_M else 0 if aside > 0 else 2]
             for a, b in side_lines.kept(line.length, gap):
                 if not _on_ground(o):
                     at = np.linspace(a, b, max(math.ceil(b - a), 1) + 1)
