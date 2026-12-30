@@ -489,6 +489,11 @@ def levels(route: osm_graph.Route) -> np.ndarray | None:
     return np.array([crossings.level(w["tags"]) for w in route.ways])[np.asarray(route.seg_way, dtype=int)]
 
 
+def planned(place) -> bool:
+    """Whether the track isn't built yet, so its road will be levelled and today's ground isn't it."""
+    return place is not None and bool((place.facts.get("planned") or {}).get("value"))
+
+
 def raised_since(place: race.Venue | None, xy: np.ndarray, keys: Sequence[str] = STRAIGHT_ON) -> np.ndarray:
     """The centreline's stations where the heights aren't the lap's: earth moved since it was last raced (Longford's flood
     levee, and a highway's embankment), from the venue's `raised_since`, or a bridge or a tunnel that the survey didn't
