@@ -86,11 +86,12 @@ Past them its heights come from the track's far ground, so a long road needs no 
 | Grasstree Hill Road, whole | 12.8 km | 89 s | 2.1 GB | 102 MB |
 | Lyell Highway | 63 km | 113 s | 3.2 GB | 154 MB |
 | Old Windsor Road, Sydney, with 2,700 km of side roads | 17.9 km | 343 s | 3.3 GB | 127 MB |
-| Right through Sydney, with 20,000 side roads | 45.3 km | 506 s | 3.7 GB | 190 MB |
+| Right through Sydney, with 20,000 side roads | 45.3 km | 642 s | 3.9 GB | 198 MB |
 
 The biggest steps (the terrain, the side roads' houses, the trees) take up to a gigabyte more than they keep, so what each frees
 goes back to the system as it ends (`memory.give_back`). Without that the last one took 4.1 GB, and held it to the end, when the
-level's own files are there twice, as they are and in the zip: a build server may keep those in memory too.
+level's own files are there twice, as they are and in the zip: a build server may keep those in memory too. Right through Sydney the most is
+4.1 GB with them.
 
 With a post every metre, the road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
 their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
