@@ -613,7 +613,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
-        for name, other in (extra.ai_lines if extra is not None else {}).items():
+        lane_lines = race_track.ai_lines(extra.ai_lines, extra.dummies, dummies) if extra is not None else {}
+        for name, other in lane_lines.items():
             ai_line.write(layout_dir / "ai" / name, other)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated

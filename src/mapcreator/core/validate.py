@@ -720,16 +720,17 @@ def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, 
                lane_line: ai_line.AiLine | None = None) -> None:
     """A circuit's pit boxes stand off the road, where the game can leave a stuck car (`core.pit_boxes`): a warning
     where they don't, since a road with no room beside it keeps them on the grid. `in_lane`: which of them stand in a race
-    track's pit lane, which has its own AI line (`lane_line`): that has to pass them, and the racing line's bends don't
-    matter. The rest stand beside the road, as where there's no pit lane."""
+    track's pit lane, where the racing line's bends don't matter. The rest stand beside the road, as where there's no
+    pit lane. The lane has its own AI line (`lane_line`) only where they all stand in it, and it has to pass them."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
     in_lane = np.broadcast_to(in_lane, len(pits))
-    if in_lane.any():
-        rep.check(lane_line is not None, f"{label}: the pit lane has an AI line of its own")
-        if lane_line is not None:
-            far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[in_lane][:, [0, 2]])[0].max())
-            rep.check(far <= PIT_LINE_REACH_M,
-                      f"{label}: the pit lane's AI line passes each pit box ({far:.1f} m at the most)")
+    if lane_line is not None:
+        rep.check(in_lane.all(), f"{label}: every pit box stands in the pit lane, where AI cars look for theirs")
+        far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[:, [0, 2]])[0].max())
+        rep.check(far <= PIT_LINE_REACH_M,
+                  f"{label}: the pit lane's AI line passes each pit box ({far:.1f} m at the most)")
+    else:
+        rep.check(not in_lane.any() or not in_lane.all(), f"{label}: a pit lane with every box in it has an AI line")
     i, left = pit_boxes.beside(line, pits[:, [0, 2]])
     clear = float(np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6]).min())  # past the road's edge
     if clear >= PIT_OFF_ROAD_M:

@@ -407,7 +407,7 @@ def test_with_too_few_boxes_the_grid_is_cut_to_match():
     assert race_track.with_dummies(whole, []) is whole
 
 
-def test_boxes_beside_the_road_make_up_for_a_short_pit_lane():
+def test_boxes_beside_the_road_make_up_for_a_short_pit_lane(monkeypatch):
     def dummy(name, x, z):
         return Dummy(name, [x, 0.0, z], [1.0, 0.0, 0.0])
 
@@ -426,6 +426,15 @@ def test_boxes_beside_the_road_make_up_for_a_short_pit_lane():
     assert [d.name for d in out if d.name.startswith("AC_START_")] == [f"AC_START_{k}" for k in range(4)]
     # As many as the grid has spots, and no more.
     assert sum(d.name.startswith("AC_PIT_") for d in race_track.with_dummies(grid[:2] + beside, own, grid[:2], lane)) == 2
+    # An AI car sent to the pits would never find a box that isn't in the lane: such a layout has no line through it.
+    lines = {"pit_lane.ai": lane, "other.ai": lane}
+    assert list(race_track.ai_lines(lines, own, out)) == ["other.ai"]
+    assert list(race_track.ai_lines(lines, [], grid + beside)) == ["other.ai"]
+    # A lane with room enough keeps every car in it.
+    monkeypatch.setattr(race_track, "LANE_CARS", 1)
+    out = race_track.with_dummies(grid[:4] + beside, own, grid, lane)
+    assert [d.name for d in out] == ["AC_START_0", "AC_PIT_0"]
+    assert list(race_track.ai_lines(lines, own, out)) == ["pit_lane.ai", "other.ai"]
 
 
 def test_a_grid_ends_where_its_cars_would_stand_across_the_lap_or_by_a_rail():
@@ -519,8 +528,10 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     assert len(failed(None)) == 1
     assert len(failed(line(60.0))) == 1
     assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
-    # One in the lane and one beside the road: each as its own kind is.
-    assert ["bends towards" in f for f in failed(line(25.0), in_lane=np.array([True, False]))] == [True]
+    # One in the lane and one beside the road: each as its own kind is, and no AI car may be sent down the lane.
+    mixed = np.array([True, False])
+    assert ["bends towards" in f for f in failed(None, in_lane=mixed)] == [True]
+    assert any("every pit box stands in the pit lane" in f for f in failed(line(25.0), in_lane=mixed))
 
 
 def test_a_step_in_a_race_track_s_road_and_a_way_to_the_pits_over_the_grass_fail():

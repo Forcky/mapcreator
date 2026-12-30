@@ -58,6 +58,9 @@ ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public 
 OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
 OFF_LANE_M = 3.0  # from the AI's line through the pits to a parked car's middle beside the road, at least: two cars pass
+LANE_CARS = 10  # a pit lane with room for this many cars keeps them all in it, where AI cars can stop for fuel.
+# One with less room gives up its AI line for a full field: an AI car whose box isn't in the lane drives through it,
+# finds no box and never finishes the race (PF International, in game, 30 Dec 2026)
 PITS_REACH_M = 150.0  # from the pit lane and the pit buildings to the paddock's far side
 OFF_GROUND_M = 0.5  # a layout's line further than this from the ground isn't on it: a bridge is over it, say
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
@@ -840,10 +843,10 @@ def matched(dummies: list, grid: Sequence) -> list:
 
 def with_dummies(dummies: list, own: list, whole: Sequence = (), lane: ai_line.AiLine | None = None) -> list:
     """The layout's dummies with the items' `own` in place of those of the same kind (every AC_PIT_, say). The game takes
-    no more cars than there are pit boxes. So where the pit lane has fewer than the grid has spots, the layout's own
-    beside the road (`core.pit_boxes`) make up the number, but for any in the way of its cars or of `lane`, the AI's line
-    through it: Whilton Mill's lane has room for one car. The grid is then as much of `whole` (`standing`) as has boxes,
-    however few there are beside the road."""
+    no more cars than there are pit boxes. So where the pit lane has fewer than LANE_CARS, the layout's own
+    beside the road (`core.pit_boxes`) make up the number, but for any in the way of its cars or of `lane`, the line
+    through it: Whilton Mill's lane has room for three cars. The grid is then as much of `whole` (`standing`) as has
+    boxes, however few there are beside the road."""
     if not own:
         return dummies
     kinds = {d.name.rstrip("0123456789") for d in own}
@@ -852,7 +855,7 @@ def with_dummies(dummies: list, own: list, whole: Sequence = (), lane: ai_line.A
     if not pits:
         return out
     grid = list(whole) or [d for d in dummies if d.name.startswith("AC_START_")]
-    if lane is not None:
+    if lane is not None and len(pits) < LANE_CARS:
         def far(d, places: Sequence, m: float) -> bool:
             places = np.asarray(places, dtype=float)
             return np.hypot(places[:, 0] - d.position[0], places[:, 2] - d.position[2]).min() >= m
@@ -863,3 +866,12 @@ def with_dummies(dummies: list, own: list, whole: Sequence = (), lane: ai_line.A
                 pits.append(dataclasses.replace(d, name=f"AC_PIT_{len(pits)}"))
                 out.append(pits[-1])
     return grid[:len(pits)] + [d for d in out if not d.name.startswith("AC_START_")]
+
+
+def ai_lines(lines: dict[str, ai_line.AiLine], own: list, dummies: list) -> dict[str, ai_line.AiLine]:
+    """The AI lines of the layout's items that it ships. The one through the pit lane goes unless every pit box among
+    its `dummies` is one of the lane's `own`: the game sends each AI car that wants fuel or tyres down it to its own
+    box."""
+    lane = {tuple(d.position) for d in own if d.name.startswith("AC_PIT_")}
+    every = all(tuple(d.position) in lane for d in dummies if d.name.startswith("AC_PIT_"))
+    return {name: line for name, line in lines.items() if every or name != "pit_lane.ai"}
