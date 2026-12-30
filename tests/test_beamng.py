@@ -2193,6 +2193,25 @@ def test_a_long_road_has_more_places_to_start_before_the_roads_that_join_it(tmp_
     assert not beamng_level._starts_on_the_way(long, mapped)
 
 
+def test_a_road_with_no_top_to_speak_of_has_a_place_to_start_halfway():
+    m = np.arange(2001.0)
+
+    def between(z, closed=False, along=False, others=(0, 2000)):
+        route = beamng_level.Route({"s": m, "xy": np.column_stack([m, 0 * m]), "z": z, "bridge": m < 0, "tunnel": m < 0},
+                                   {"half_left": 0 * m + 3, "half_right": 0 * m + 3}, LocalFrame(0, 0, 0))
+        return [(n, words, at[0]) for n, words, at, _ in beamng_level._start_between(route, "A road", closed, [np.array([x, 0.0]) for x in others], along)]
+
+    def hill(at, high):
+        return np.maximum(high - np.abs(m - at) / 50, 0)
+
+    top, halfway = [("spawns_top", "A road: the highest point", 600)], [("spawns_halfway", "A road: halfway along", 1000)]
+    assert between(hill(600, 6)) == top == between(hill(600, 6), along=True)
+    assert between(hill(600, 4)) == between(hill(200, 30)) == between(m / 20) == halfway  # flat, or its top is by an end
+    assert between(hill(600, 4), along=True) == []
+    assert between(hill(1900, 30), True, others=[0]) == [("spawns_halfway", "A road: halfway round", 1000)]  # a lap's end is its start
+    assert between(hill(1600, 30), True, others=[0])[0][0] == "spawns_top"
+
+
 def test_the_fullest_rectangle_is_found_among_all_there_are():
     rng = np.random.default_rng(1)
     for _ in range(40):

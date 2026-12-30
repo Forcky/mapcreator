@@ -125,6 +125,7 @@ OF_ONE_M2 = 0.5e6, 1.0e6  # and as much as is drawn of one material in a level
 LINES_OVER, SEAL_OVER, LOOSE_OVER = 2, 10, 11
 LEAST_LANE_M = 2.7
 START_EVERY_M, MOST_STARTS = 3000.0, 6  # how often there's one more place to start along a road, and at most how many
+TOP_OVER_M, TOP_OFF_M = 5.0, 300.0  # a road's highest point is one too if it's this far over the others and this far from them, along the road
 START_BEFORE_M, ON_ROUTE_M = 40.0, 10.0  # so far before the road that it's called after, which meets the route no further off than this
 MOST_LANES = 3  # of a one-way street the game's cars drive in: they obey a traffic light no further aside than a car is long
 BESIDE_M = 3.0  # a player this far off a street's seal is still on it, for its name
@@ -1901,8 +1902,8 @@ class OneRoad:
 
 def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool, key: str = "") -> list[tuple[str, str, np.ndarray, np.ndarray]]:
     """(object, its words, position, heading) of each place to start, the first the one a player gets unasked: where the
-    ordinary track's car waits for the start, each way it's driven, then the `pits` of a race track, and the road's highest
-    point. A race track's other layouts go by their own names. A road that joins the first has a `key`, and its ends alone."""
+    ordinary track's car waits for the start, each way it's driven, then the `pits` of a race track. A race track's other
+    layouts go by their own names. A road that joins the first has a `key`."""
     def start(way: beamng_track.Way) -> tuple[np.ndarray, np.ndarray]:
         # The ordinary track's car waits at its side of a race's grid, or in the middle of the road on a lap of streets. Here
         # traffic comes the other way, and a narrow road's edge is close: it's in its lane.
@@ -1914,10 +1915,19 @@ def _spawns(route: Route, title: str, ways: list[beamng_track.Way], pits: bool, 
             out.append((f"spawns_end{key}", f"{title}: {'the other way round' if way.closed else 'from the other end'}", *start(way)))
         else:
             out.append((f"spawns_{way.key}", way.title, *start(way)))
-    if key:
-        return out
-    out += [("spawns_pits", f"{title}: the pits", *ways[0].pits)] if pits else []
-    return [*out, ("spawns_top", f"{title}: the highest point", *route.in_lane(int(np.argmax(route.z)), False))]
+    return [*out, ("spawns_pits", f"{title}: the pits", *ways[0].pits)] if pits and not key else out
+
+
+def _start_between(route: Route, title: str, closed: bool, others: list[np.ndarray], along: bool) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """One more place to start, as `_spawns` has them, away from the `others` at the road's ends: its highest point. A flat
+    road, or one that climbs all the way, has the one halfway instead, unless it has some `along` it already."""
+    top, taken = int(np.argmax(route.z)), [route.nearest(at) for at in others]
+    off = np.abs(route.s[top] - route.s[taken])
+    if closed:
+        off = np.minimum(off, route.s[-1] - off)
+    if off.min() >= TOP_OFF_M and route.z[top] - route.z[taken].max() >= TOP_OVER_M:
+        return [("spawns_top", f"{title}: the highest point", *route.in_lane(top, False))]
+    return [] if along else [("spawns_halfway", f"{title}: halfway {'round' if closed else 'along'}", *route.in_lane(route.at_station(route.s[-1] / 2), False))]
 
 
 def _starts_on_the_way(r: OneRoad, mapped: Mapped) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
@@ -2592,7 +2602,10 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     memory.give_back()
     cover = _grass(level, scene, first.look, land.names)
     town = _sounds(level, land, roads, [*far.meshes, *beside.scene.meshes], first.look, trees, waters)
-    spawns = [s for r in roads for s in _spawns(r.route, r.title, r.ways, r.pits, r.key) + _starts_on_the_way(r, mapped)]
+    spawns = []
+    for r in roads:
+        ends, along = _spawns(r.route, r.title, r.ways, r.pits, r.key), _starts_on_the_way(r, mapped)
+        spawns += [*ends, *([] if r.key else _start_between(r.route, r.title, r.ways[0].closed, [at[:2] for *_, at, _ in ends], bool(along))), *along]
 
     level.objects("sky_and_sun", _sky(lat, lon, level.look))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "ground", bare, felt=True, px=SOLID_PX, drawn_on=True) + _statics(level, "marks", marks, felt=False, px=SOLID_PX)
