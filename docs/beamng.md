@@ -538,6 +538,8 @@ how the game's own levels do it.
   - Two decks that meet at an angle go on under each other as far as there's a gap at their outer edge (`side_bridges.laps`): 25 cm at one place on
     Newton Road, with 13 m under it. A ramp's end on the route's lanes lies under them as the rest of it does. It's in the middle of the
     route, which is up to 10 cm higher than what a ramp's width reaches to each side, and lay across the lane as a ridge.
+  - A deck comes up to its 8 cm over the ground within 6 m of its end, and the terrain under it goes down over as much. Both were done within
+    2 m, and a wheel went down 7 cm or more and up again within 3 m at half of the bridges in Auckland, and 9 cm in Sydney.
   - A deck that a wider road goes on to starts as wide as that road, and narrows over 12 m for each metre (`side_bridges.tapers`). Where
     three lanes part into a deck of two and a ramp of one, all three meet at one point on the map, so the barrier of the two stood in the third's
     way: 2 cars of 8 were wrecked on it †. No barrier stands in another road's lanes at its own height.

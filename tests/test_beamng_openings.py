@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core.beamng import fair, formats, ground, openings
+from mapcreator.core.beamng import fair, formats, ground, openings, side_bridges
 from mapcreator.core.scene import Mesh, Scene
 from mapcreator.pipeline import beamng_level
 
@@ -95,6 +95,19 @@ def test_the_ground_is_under_a_side_road_s_deck(place):
     step = land.block["maxHeight"] / formats.HEIGHT_STEPS
     assert stored * step + land.block["position"][2] == pytest.approx(land.z, abs=step)  # what the game reads
     assert not dug(0.2)
+
+
+def test_the_ground_goes_down_less_where_a_car_comes_on_to_a_bridge(place):
+    """As low at its start as further on, it was 6 to 9 cm down before most bridges in Auckland and Sydney, and up again."""
+    level, land = place
+    deck = side_bridges.Bridge(np.array([[-10.0, 0], [0, 0], [20, 0]]), np.full(3, 0.01), 7.0, np.zeros(3), [0], [], shapely.Polygon(), np.zeros(3))
+    ends = side_bridges.across_ends([deck])
+    assert ends.bounds == pytest.approx((-10, -side_bridges._wide(7) / 2, 20, side_bridges._wide(7) / 2))
+    assert beamng_level._dug_out(level, land, [_sheet("SIDE_BRIDGE_ROAD_SIDE_BRIDGE", "road_side_bridge", (-10, 20), 0.01, 3)], ends=ends)
+    z = 0.01 - land.z[32, 22:53]  # from its one end to the other
+    whole = beamng_level.UNDER_ROAD_M
+    assert z[1:-1].min() == pytest.approx(whole * beamng_level.AT_END, abs=0.002) and z[8:-8] == pytest.approx(whole, abs=0.002)
+    assert np.abs(np.diff(z[1:-1])).max() < 0.02  # in a metre
 
 
 def test_the_ground_is_under_an_opening_and_the_road_s_places_are_on_it(place):

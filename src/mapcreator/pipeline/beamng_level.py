@@ -174,6 +174,7 @@ BESIDE_LAID_M = 5.0  # the track's own ground goes this far from anything laid w
 TOUCHES_M = 0.1  # and a point of it this near something laid is part of that
 EASED = 0.08  # how steeply it comes down to the terrain, past what the land itself does
 UNDER_ROAD_M = 0.08  # the terrain under a piece of side road that's a shape of its own is this much lower
+AT_END = 0.25  # but only by this part of it at the end of a bridge, or a car went down before it and up again
 TRACK_OFF_M = 0.3  # past a side road's edge, before the bed of a railway that it crosses
 RAILS_UP_M = 0.02  # and how far its rails stand out of the road
 MEETS_M = 10.0  # a junction on the map is at most this far along a side road from where that comes up to the route
@@ -1003,18 +1004,24 @@ def _raised(level: Level, land: Land, higher: np.ndarray, scenes: Iterable[Scene
         _moved(level, land, row, column, land.z[row, column] + higher[row, column])
 
 
-def _dug_out(level: Level, land: Land, meshes: Iterable[Mesh], where: shapely.Geometry | None = None) -> int:
+def _dug_out(level: Level, land: Land, meshes: Iterable[Mesh], where: shapely.Geometry | None = None, ends: shapely.Geometry | None = None) -> int:
     """The terrain out of the way of the `meshes` of side road that lie on it or in it, `where` they do: how many of its posts had
-    to go down. Not one that's as much higher as a bridge would be."""
+    to go down. Not one that's as much higher as a bridge would be. By their `ends`, where a car comes on to them, it goes down less."""
     grid = land.grid
-    over = ground.rasterise(grid, _corners(meshes))[0] - UNDER_ROAD_M
+    over = ground.rasterise(grid, _corners(meshes))[0]
     with np.errstate(invalid="ignore"):
-        row, column = np.nonzero((land.z > over) & (land.z < over + beds.DECK_M))
+        row, column = np.nonzero((land.z > over - UNDER_ROAD_M) & (land.z < over + beds.DECK_M))
+    x, y = grid.x0 + column * grid.cell, grid.y0 + row * grid.cell
     if where is not None:
-        inside = shapely.contains_xy(where, grid.x0 + column * grid.cell, grid.y0 + row * grid.cell)
-        row, column = row[inside], column[inside]
+        inside = shapely.contains_xy(where, x, y)
+        row, column, x, y = row[inside], column[inside], x[inside], y[inside]
+    deep = np.full(len(row), UNDER_ROAD_M)
+    if ends is not None and len(row):
+        deep *= np.clip(shapely.distance(ends, shapely.points(x, y)) / side_bridges.UP_OVER_M, AT_END, 1)
+    lower = land.z[row, column] > over[row, column] - deep
+    row, column, deep = row[lower], column[lower], deep[lower]
     if len(row):
-        _moved(level, land, row, column, over[row, column])
+        _moved(level, land, row, column, over[row, column] - deep)
         land.top[row, column] = np.minimum(land.top[row, column], land.z[row, column])
     return len(row)
 
@@ -3228,7 +3235,8 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                 _raised(level, land, higher.of(grid), [scene, far])
             dug = _dug_out(level, land, opened.meshes, away)
             drivable = _over_openings(drivable, opened, away, higher.up if higher is not None else lambda xy: np.zeros(len(xy)))
-        dug += _dug_out(level, land, [m for m in bridges.meshes if m.name.startswith(f"SIDE_BRIDGE_{SIDE_BRIDGE.upper()}")])
+        dug += _dug_out(level, land, [m for m in bridges.meshes if m.name.startswith(f"SIDE_BRIDGE_{SIDE_BRIDGE.upper()}")],
+                        ends=side_bridges.across_ends(mapped.decks))
         if dug:
             log.info("ground that stood in side roads' openings and bridges: %d places lowered", dug)
 

@@ -1221,6 +1221,10 @@ def test_a_side_road_s_bridge_goes_from_bank_to_bank():
     assert (b.top >= creek(b.line)).all() and np.ptp(b.top) < 0.3 and b.gap.max() == pytest.approx(4, abs=0.3)
     up = b.height(np.array([(0, 0), (-9, 0), (0, 4), (-40, 0)]))
     assert np.isfinite(up[:2]).all() and np.isnan(up[2:]).all()  # on its middle line alone
+    # Its asphalt starts as low as the ground: 8 cm within 2 m was a bump at the start of each bridge.
+    seal = np.concatenate([p.pos for p in side_bridges.pieces(b)[0]])
+    out = np.minimum(seal[:, 0] - b.line[:, 0].min(), b.line[:, 0].max() - seal[:, 0])
+    assert (seal[:, 2] <= 0.005 + 0.08 * out / side_bridges.UP_OVER_M).all() and seal[:, 2].max() > 0.05
     # A barrier all along both sides.
     rails = np.concatenate([p.pos for p in side_bridges.pieces(b)[2]])
     for side in (rails[rails[:, 1] > 3], rails[rails[:, 1] < -3]):

@@ -44,6 +44,7 @@ STEP_M = 1.0
 LEAST_STEP, ROUNDINGS = 0.2, 60  # an edge goes on by this much of its middle's step at least, after so many goes at rounding a corner
 LIFT_M = 0.05  # the deck over the ground it's pulled tight across
 SEAL_M, UNDER_M = 0.03, 0.02  # the asphalt over that, and the concrete under it
+UP_OVER_M = 6.0  # both come up over so much of it: within 2 m a car felt a bump at the start of a bridge
 BESIDE_M = 0.25  # between a lane's edge and the barrier
 PAST_EDGE_M, LEDGE_M, OVER_BARRIER_M, DROP_M = 0.5, 0.5, 1.5, 1.0  # beside a deck's edge, what's level with it, what a barrier would stand up into, and a fall
 ON_M = 5.0  # a deck that the map's edge cuts off goes on this far past the end of its road, with room for a car to stop
@@ -119,6 +120,21 @@ def carrying(bridges: Sequence[Bridge]) -> dict[int, list[Bridge]]:
 
 def _along(line: np.ndarray) -> np.ndarray:
     return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+
+
+def _on_it(s: np.ndarray) -> np.ndarray:
+    """How much of its height over the ground a deck has at places so far along it: none at its ends."""
+    return np.clip(np.minimum(s, s[-1] - s) / UP_OVER_M, 0, 1)
+
+
+def across_ends(bridges: Sequence[Bridge]) -> shapely.Geometry:
+    """A line across each end of the bridges, as wide as they are."""
+    lines = []
+    for b in bridges:
+        for end, by in ((0, 1), (-1, -2)):
+            way = (b.line[by] - b.line[end]) / max(math.dist(b.line[by], b.line[end]), 1e-9)
+            lines.append(b.line[end] + np.outer((-0.5, 0.5), (-way[1], way[0])) * _wide(b.width))
+    return shapely.union_all(shapely.linestrings(lines)) if lines else shapely.MultiLineString()
 
 
 def _rounded(line: np.ndarray, width: float) -> np.ndarray:
@@ -538,7 +554,7 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
         met = [shapely.buffer(shapely.LineString(w.line), w.width / 2 + OFF_LANES_M) for i, w in enumerate(ways)
                if i not in chain and i not in onto and {nodes[0], nodes[-1]} & set(w.nodes)]
         met += [shapely.buffer(shapely.Point(line[end]), held[nodes[end]][1]) for end in (0, -1) if nodes[end] in held]
-        lift = LIFT_M * np.clip(np.minimum(s, s[-1] - s) / 2, 0, 1)
+        lift = LIFT_M * _on_it(s)
         last = np.array([line[end] for end in (0, -1) if nodes[end] in cut]).reshape(-1, 2)
         out.append(Bridge(line, top + lift, max(ways[i].width for i in chain), top - ground, chain, onto, shapely.union_all(met), z, last=last))
     return out
@@ -703,7 +719,7 @@ def pieces(b: Bridge, below=None, around: tuple[Asphalt, Callable[[np.ndarray], 
     b, more, shut = _gone_on(b, more)
     wide = _wide(b.width)
     w = b.width / 2 + BESIDE_M
-    over = SEAL_M * np.clip(np.minimum(b.s, b.s[-1] - b.s) / 2, 0, 1)
+    over = SEAL_M * _on_it(b.s)
     box = decks.sweep(b.line, b.top + over, ((-w, -SEAL_M), (w, -SEAL_M), (w, 0.0), (-w, 0.0)), caps=False, uv_m=4.0)
     seal = [replace(box, tri=box.tri[box.nrm[box.tri[:, 0], 2] > 0.9])]
     low = b.top - UNDER_M
