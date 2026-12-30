@@ -1526,14 +1526,33 @@ class Walls:
         return hit[(self.low[hit] < z + car_m) & (self.high[hit] > z + sill_m)]
 
 
-def _between_houses(roads: list[dict], walls: Walls, known: set[str], ground_z: Callable[[np.ndarray], np.ndarray]) -> list[dict]:
+def _with_decks(nodes: np.ndarray, decks: Sequence[side_bridges.Bridge], floor: Callable[[np.ndarray], np.ndarray]) -> Callable[[np.ndarray], np.ndarray]:
+    """The `floor` under a road with these `nodes`, which tells how high it is at points, with those of the `decks` that begin on that
+    road before its own end. Beside one the ground can be metres further down."""
+    line = shapely.LineString(nodes[:, :2])
+    mine = [b for b in decks if shapely.distance(line, shapely.LineString(b.line)) < 1 and
+            (np.abs(b.height(nodes[:, :2]) - nodes[:, 2]) < side_bridges.MEETS_M).sum() > 1]
+    if not mine:
+        return floor
+
+    def at(xy: np.ndarray) -> np.ndarray:
+        z = floor(xy)
+        for b in mine:
+            up = b.height(xy, b.width / 2 + side_bridges.BESIDE_M)
+            z = np.where(np.isfinite(up), up, z)
+        return z
+    return at
+
+
+def _between_houses(roads: list[dict], walls: Walls, known: set[str], ground_z: Callable[[np.ndarray], np.ndarray],
+                    decks: Sequence[side_bridges.Bridge] = ()) -> list[dict]:
     """The side `roads`, those drawn on the ground as narrow as the gap between the houses, or between steps in the ground
-    (`core.beamng.narrows`), but for those whose own width the map knows, by name."""
+    (`core.beamng.narrows`) and the `decks` they go on to, but for those whose own width the map knows, by name."""
     out, changed, stepped = [], 0, 0
     for o in roads:
         if o["name"].startswith("road_") and _on_ground(o) and o["name"] not in known:
             nodes = np.array(o["nodes"])
-            steps = narrows.steps(nodes, ground_z)
+            steps = narrows.steps(nodes, _with_decks(nodes, decks, ground_z))
             made = narrows.between(nodes, np.concatenate([walls.ends[walls.on(nodes, nodes[:, 3].max() / 2)], steps]))
             if made is not nodes:
                 changed, stepped = changed + 1, stepped + bool(len(steps))
@@ -1643,15 +1662,15 @@ def _folded(roads: list[dict]) -> set[str]:
     return out
 
 
-def _stepped(roads: list[dict], floors: Sequence[Callable[[np.ndarray], np.ndarray]] = ()) -> set[str]:
+def _stepped(roads: list[dict], floors: Sequence[Callable[[np.ndarray], np.ndarray]] = (), decks: Sequence[side_bridges.Bridge] = ()) -> set[str]:
     """The names of the side `roads` that jump up or down somewhere, as no real one does: at a bank or a wall that the heights have in
     its way, or where the ground ends and a deck goes on. Or what's under a wheel there does, by every one of the `floors`, which tell
-    how high it is at points. The game's cars don't see it, and drive over the edge."""
+    how high it is at points, and the `decks`. The game's cars don't see it, and drive over the edge."""
     out = set()
     for o in roads:
         if o["name"].startswith("road_") and o["drivability"] > 0:
             along, up = np.hypot(*np.diff(nodes := np.array(o["nodes"]), axis=0).T[:2]), np.abs(np.diff(nodes[:, 2]))
-            if ((up > STEP_M) & (up > STEEPEST * along)).any() or floors and _on_ground(o) and all(_over_a_step(nodes, f) for f in floors):
+            if ((up > STEP_M) & (up > STEEPEST * along)).any() or floors and _on_ground(o) and all(_over_a_step(nodes, _with_decks(nodes, decks, f)) for f in floors):
                 out.add(o["name"])
     return out
 
@@ -2134,7 +2153,7 @@ def _roads(level: Level, roads: list[OneRoad], mapped: Mapped, region, land: Lan
                 "properties": {"osm_way": way["id"], "name": tags.get("name", ""), "highway": tags["highway"],
                                "width_m": width, "license": "ODbL-1.0"}})
     streets = [_named(r.work, r.c, r.sec, frame, title, [] if k else named) for k, r in enumerate(roads)]
-    out = _between_houses(out, walls, known, _seen_ground(land, [m for r in roads for m in r.scene.meshes]))
+    out = _between_houses(out, walls, known, _seen_ground(land, [m for r in roads for m in r.scene.meshes]), own)
     out += _corners_filled(level, [o for o in out if _on_ground(o)], lambda xy: grid.height(land.top, xy))
     layouts, at = _layout_roads(level, roads[0].route, roads[0].ways, unseen)
     joins[0] += at
@@ -3061,7 +3080,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
         for which, told in ((_folded, "side roads that fold back over themselves"),
-                            (partial(_stepped, floors=(partial(grid.height, land.z), _floor(land, [*scene.meshes, *opened.meshes], away))), "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
+                            (partial(_stepped, floors=(partial(grid.height, land.z), _floor(land, [*scene.meshes, *opened.meshes], away)), decks=mapped.decks), "side roads with a step in them"), (partial(_ahead_of, before), "side roads that lead only to a closed one"),
                             (_cut_off, "roads that lead to no other")):
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))

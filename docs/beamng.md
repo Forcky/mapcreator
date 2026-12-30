@@ -501,6 +501,10 @@ how the game's own levels do it.
   - One that goes on over the map's edge is a deck as far as the map goes, level from what's known of it (`cut_off`). It lay on the
     ground there: Auckland's motorway fell 3 m off the bank before the Newmarket Viaduct, 90 m from the edge, and all that lead to it
     was off the traffic's map.
+  - A motorway's bridge begins at the top of its bank, up to 50 m before the map has it. The height data takes the bridge off and draws
+    the bank out: there it was no steeper than a street can be, and the deck began 5 m too low.
+  - Two that go on over the same road, towards each other, meet where no more than 15 m of it is left. The ground between was off both
+    decks, and cars took a step of 16 cm up on to the second (after North Quay in Brisbane †).
   - Where only bridges meet, each ends at that point, as high as the others. One used to go on over the next as far as the bank under
     both, and was up to a metre too low where they meet (Auckland). The two halves of a road that part on the route's bridge aren't taken
     for a ramp and its road, which had left one of them without traffic.

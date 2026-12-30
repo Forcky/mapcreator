@@ -1443,6 +1443,38 @@ def test_a_motorway_s_bridge_begins_where_its_bank_does():
     assert b.line[:, 0].min() > -10  # a street that's as steep is a street
 
 
+def test_two_bridges_with_a_little_ground_between_them_meet():
+    """The way on from North Quay in Brisbane goes from one bridge to the next over 58 m of road, whose banks took all but 10 m of it."""
+    two = lambda xy: np.interp(xy[:, 0], [-41, -40, -4, 14, 16, 40, 60, 61], [9, 0, 0, 6, 5.6, 0, 0, 3])  # noqa: E731
+    ways = [a_way([(-60, 0), (-40.5, 0)], (1, 2)), a_way([(-40.5, 0), (0, 0)], (2, 3), bridge=True), a_way([(0, 0), (30, 0)], (3, 4)),
+            a_way([(60.5, 0), (30, 0)], (5, 4), bridge=True), a_way([(60.5, 0), (80, 0)], (5, 6))]
+    one, other = sorted(side_bridges.find(ways, two), key=lambda b: b.line[:, 0].min())
+    ends = one.line[one.line[:, 0].argmax()], other.line[other.line[:, 0].argmin()]
+    assert ends[0] == pytest.approx(ends[1]) and 13 <= ends[0][0] <= 16  # on the top of the bank
+    assert np.ptp([float(b.height(ends[0][None])[0]) for b in (one, other)]) < 0.01 and set(one.onto) & set(other.onto) == {2}
+    # Not over a street that meets the road there.
+    apart = side_bridges.find([*ways[:2], a_way([(0, 0), (15, 0), (30, 0)], (3, 9, 4)), *ways[3:], a_way([(15, 0), (15, 50)], (9, 10))], two)
+    assert np.diff(sorted(x for b in apart for x in (b.line[:, 0].min(), b.line[:, 0].max()))[1:3])[0] > 5
+
+
+def test_a_road_that_goes_on_to_a_bridge_before_its_own_end_is_on_the_bridge():
+    """A motorway's bridge begins at the top of its bank, 40 m before the map's. The ground under those 40 m is no step in the road."""
+    drawn_out = lambda xy: np.interp(xy[:, 0], [-60, -40, -30, -8, 0, 1, 60, 61, 100], [51, 50.9, 50.2, 46.7, 46, 44, 44, 50, 50])  # noqa: E731
+    ways = [dataclasses.replace(w, even=True) for w in (a_way([(-90, 0), (0, 0)], (1, 2), 12), a_way([(0, 0), (61, 0)], (2, 3), 10, bridge=True))]
+    deck, = side_bridges.find(ways, drawn_out)
+    bank = lambda xy: drawn_out(xy) - 3 * (np.abs(xy[:, 1]) > 4) * (xy[:, 0] > -30)  # noqa: E731
+    x = np.arange(-90, 1, 5.0)
+    nodes = np.column_stack([x, 0 * x, np.where(np.isfinite(up := deck.height(np.column_stack([x, 0 * x]))), up, drawn_out(np.column_stack([x, 0 * x]))), 0 * x + 12])
+    road = {"name": "road_1_0", "material": "x_side_road", "nodes": nodes.tolist(), "drivability": 1.0, "lanesLeft": 0, "lanesRight": 3, "position": nodes[0, :3].tolist()}
+    assert beamng_level._stepped([road], [bank]) == {"road_1_0"} and not beamng_level._stepped([road], [drawn_out], [deck])
+    none = beamng_level.Walls(np.zeros((0, 3, 3)))
+    narrow, wide = (min(n[3] for n in beamng_level._between_houses([road], none, set(), bank, decks)[0]["nodes"]) for decks in ((), [deck]))
+    assert narrow < 7.9 < wide  # nearly as wide as the bridge
+    # A street under it has the ground, not the deck.
+    under = np.array([(-20.0, -40, 48, 6), (-20, 0, 48, 6), (-20, 40, 48, 6)])
+    assert beamng_level._with_decks(under, [deck], bank) is bank
+
+
 def test_two_bridges_that_a_road_forks_into_each_begin_on_its_ground():
     """As one, they were a deck from the one's far end to the other's: 5 m over the road that comes to them, by Turbot Street."""
     high = lambda xy: np.interp(xy[:, 0], [0, 10, 11, 49, 50], [2.0, 2.0, -4.0, -4.0, 7.0])  # noqa: E731

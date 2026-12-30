@@ -48,6 +48,7 @@ BESIDE_M = 0.25  # between a lane's edge and the barrier
 PAST_EDGE_M, LEDGE_M, OVER_BARRIER_M, DROP_M = 0.5, 0.5, 1.5, 1.0  # beside a deck's edge, what's level with it, what a barrier would stand up into, and a fall
 TAPER, STRAIGHT_ON = 12.0, 0.87  # metres along for each metre a deck narrows by, from a wider road that goes on to it: within 30 degrees of its line
 PARTED_M, PARTED_BY_M, UNDER_TAPER_M = 15.0, 0.1, 0.004  # where two that part are compared, and by how much
+BETWEEN_M = 15.0  # two decks with no more of a road on the ground between them than this meet
 LAST_M = 1.0  # two points of a road are no nearer than this where the map ends
 MEET_M, PAST_END_M = 1.0, 8.0  # where two ends are one point, and how far a deck goes on over the road past its own end
 FAR_M = 20.0  # as far as a taper and half a road reach
@@ -413,6 +414,29 @@ def _past_the_lip(z: np.ndarray, t: np.ndarray, first: int, slope: float) -> flo
     return float(t[first + int((bend + LIP_COST * 0.5 * np.arange(len(bend))).argmin())])
 
 
+def _up_to_the_next(past: dict[tuple[int, int], tuple[int, np.ndarray, float]], ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray],
+                    joined: set[int]) -> None:
+    """Has two decks that go on over the same road, towards each other, meet where no more than `BETWEEN_M` of it is left: at the highest
+    place there. The ground between was off both of them, and cars took a step of 16 cm up on to the second one (North Quay in Brisbane).
+    Not over a junction, at one of the nodes that are `joined`."""
+    by_road: dict[int, list[tuple[int, int]]] = {}
+    for key, (on, _, _) in past.items():
+        by_road.setdefault(on, []).append(key)
+    for on, keys in by_road.items():
+        if len(keys) != 2 or np.array_equal(past[keys[0]][1][0], past[keys[1]][1][0]):
+            continue
+        (_, path, one), (_, _, other) = (past[key] for key in keys)
+        s = _along(path)
+        low, high = sorted((one, s[-1] - other))
+        there = ways[on].nodes if np.array_equal(ways[on].line[0], path[0]) else ways[on].nodes[::-1]
+        if high - low > BETWEEN_M or any(low < at < high and n in joined for n, at in zip(there, s)):
+            continue
+        q = np.linspace(low, high, max(int(high - low), 1) + 1)
+        z = height(np.column_stack([np.interp(q, s, path[:, k]) for k in (0, 1)]))
+        meet = float(q[(z - np.interp(q, q[[0, -1]], z[[0, -1]])).argmax()])
+        past[keys[0]], past[keys[1]] = (on, path, meet), (on, path[::-1], s[-1] - meet)
+
+
 def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: dict[int, tuple[float, float]] | None = None,
          least: Callable[[np.ndarray], np.ndarray] | None = None) -> list[Bridge]:
     """The decks that the bridges among `ways` need over ground of this `height`. `held`: the height and half the width of the road
@@ -422,8 +446,9 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
     for i, w in enumerate(ways):
         for n in {w.nodes[0], w.nodes[-1]}:
             ending.setdefault(n, []).append(i)
-    found, on_chain = [], _chains(ways, ending)
-    for chain in on_chain:
+    chains: list[tuple[list[int], np.ndarray, tuple[int, ...]]] = []
+    past: dict[tuple[int, int], tuple[int, np.ndarray, float]] = {}  # by chain and end: the road it goes on over, from there, and how far
+    for chain in _chains(ways, ending):
         line, nodes = ways[chain[0]].line, ways[chain[0]].nodes
         if len(chain) > 1 and nodes[-1] not in (ways[chain[1]].nodes[0], ways[chain[1]].nodes[-1]):
             line, nodes = line[::-1], nodes[::-1]
@@ -431,7 +456,7 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             more = _outward(ways[i], nodes[-1])
             line = np.vstack([line, more[1:]])
             nodes = nodes + (ways[i].nodes[1:] if ways[i].nodes[0] == nodes[-1] else ways[i].nodes[::-1][1:])
-        ends, onto = [], []
+        chains.append((chain, line, nodes))
         for end in (0, -1):
             node, back = nodes[end], _heading(line if end == 0 else line[::-1])
             others = [i for i in ending[node] if i not in chain]
@@ -439,7 +464,6 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
             on = min(others, key=lambda i: float(_heading(along[i]) @ back), default=None)
             # Another deck that starts there is as high there as this one: it goes no further. On over that, it was half a metre off it.
             if node in held or on is None or ways[on].bridge or not _straight_on(_heading(along[on]), back):
-                ends.append(np.zeros((0, 2)))
                 continue
             path, there = along[on], ways[on].nodes if ways[on].nodes[0] == node else ways[on].nodes[::-1]
             s = _along(path)
@@ -454,7 +478,15 @@ def find(ways: Sequence[Way], height: Callable[[np.ndarray], np.ndarray], held: 
                 level = level[level > np.max(np.setdiff1d(np.arange(len(t)), level), initial=-1)]
             slope = (z[level[0]] - height(line[[-1 - end]])[0]) / max(_along(line)[-1], 1.0) if len(level) else 0.0
             to = _past_the_lip(z, t, level[0], slope) if len(level) else t[int(z[:len(t)].argmax())]
-            ends.append(np.column_stack([np.interp(np.append(s[(s > 0) & (s < to)], to), s, path[:, k]) for k in (0, 1)]) if to else np.zeros((0, 2)))
+            past[len(chains) - 1, end] = on, path, float(to)
+    _up_to_the_next(past, ways, height, {n for n, uses in used.items() if uses > 1} | held.keys())
+    found = []
+    for k, (chain, line, nodes) in enumerate(chains):
+        ends, onto = [], []
+        for end in (0, -1):
+            on, path, to = past.get((k, end), (-1, line, 0.0))
+            s = _along(path)
+            ends.append(np.column_stack([np.interp(np.append(s[(s > 0) & (s < to)], to), s, path[:, j]) for j in (0, 1)]) if to else np.zeros((0, 2)))
             onto += [on] * bool(to)
         whole = np.vstack([ends[0][::-1], line, ends[1]])
         found.append((chain, nodes, _rounded(whole, _wide(max(ways[i].width for i in chain))), onto))
