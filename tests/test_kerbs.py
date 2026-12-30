@@ -1216,3 +1216,37 @@ def test_a_council_s_edge_opens_out_along_the_road_not_at_once():
     half = plan_of(half=3.5, council=lambda boxes: KerbLines(lines, {"launceston"})).half["R"]
     assert half[300] == pytest.approx(4 - kerbs.CHANNEL_M, abs=0.05) and half[600] == pytest.approx(12 - kerbs.CHANNEL_M, abs=0.05)
     assert np.abs(np.diff(half[350:650])).max() <= kerbs.COUNCIL_TAPER + 1e-6
+
+
+def corner(radius_m: float, before_m: int = 120):
+    """A road that turns left by 90 degrees round a corner, a station a metre: (s, xy, heading)."""
+    turn = int(np.ceil(radius_m * np.pi / 2))
+    heading = np.concatenate([[0.0], np.cumsum(np.concatenate([np.zeros(before_m), np.full(turn, np.pi / 2 / turn), np.zeros(before_m)]))])
+    middle = (heading[1:] + heading[:-1]) / 2
+    xy = np.vstack([[0.0, 0.0], np.cumsum(np.column_stack([np.cos(middle), np.sin(middle)]), axis=0)])
+    return np.arange(len(xy), dtype=float), xy, heading
+
+
+def test_no_kerb_inside_a_corner_tighter_than_the_road_is_wide():
+    """Queen Street in Auckland: the route turns with a radius of 6 m on a road mapped 16 m wide. The kerb folded over itself, one leg's
+    footpath lay over the other's channel, and the build failed its check of the ground over the road."""
+    def planned(radius_m):
+        s, xy, heading = corner(radius_m)
+        n = len(s)
+        return kerbs.plan(s, xy, heading, np.zeros(n, int), [{"highway": "secondary", "lanes": "4"}], np.full(n, 8.0), np.full(n, 8.0),
+                          centroids=np.repeat(xy[::20], 40, axis=0) + 25.0)
+
+    p = planned(6.0)
+    assert (p.kerb["R"][10:-10] > 0.99).all()  # the outside of it keeps its kerb
+    bare = np.flatnonzero(p.kerb["L"] == 0)
+    assert set(range(118, 132)) <= set(bare) and bare[(bare > 10) & (bare < 240)].min() > 105 and bare[(bare > 10) & (bare < 240)].max() < 145
+    assert (p.kerb["L"][10:100] > 0.99).all() and (p.half["L"][10:-10] >= 8.0).all()  # and the road stays as wide as it's mapped
+    assert (planned(20.0).kerb["L"][10:-10] > 0.99).all()  # one that it fits round keeps its kerb
+
+
+def test_a_route_that_comes_by_again_is_no_fold():
+    s = np.arange(601.0)
+    xy = np.column_stack([np.where(s < 300, s, 600 - s), np.where(s < 300, 0.0, 6.0)])
+    heading = np.where(s < 300, 0.0, np.pi)
+    far = np.abs(s - 300) > 60
+    assert not kerbs.folded(s, xy, heading, {side: np.full(601, 10.0) for side in "LR"})["L"][far].any()
