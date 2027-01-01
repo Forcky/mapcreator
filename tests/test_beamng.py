@@ -1791,6 +1791,20 @@ def test_a_wide_road_is_narrow_by_the_time_it_goes_on_beside_a_platform():
     assert beamng_level._narrow_before(away, walls, set()) == away  # round a corner
 
 
+def test_a_slip_road_that_ends_in_a_car_park_is_off_the_traffic_s_map():
+    """On the A5 a car that took the exit to the car park Brühlgraben stopped at its end, and turned round on the motorway."""
+    def way(key: int, nodes: tuple, xy: list, **tags) -> tuple[dict, SimpleNamespace]:
+        return {"id": key, "tags": {"highway": "motorway_link", "oneway": "yes", **tags}}, SimpleNamespace(nodes=nodes, line=np.array(xy, float))
+    found = [way(1, (1, 2), [(0, 0), (40, 10)]), way(2, (3, 4), [(300, 10), (340, 0)]),  # into the car park, and out of it
+             way(3, (5, 6), [(500, 0), (600, 50)]), way(4, (6, 7), [(600, 50), (700, 90)], highway="secondary", oneway="no"),  # a real exit
+             way(5, (8, 9), [(800, 0), (1200, 50)]), way(6, (10, 11), [(900, 0), (940, 9)], oneway="no"),  # past the map's edge; both ways
+             way(7, (4, 1, 5, 8), [(340, 0), (0, 0), (500, 0), (800, 0)], highway="motorway")]
+    mapped = SimpleNamespace(drawn=[w for w, _ in found], ways=[w for _, w in found])
+    roads = [{"name": f"road_{k}_0", "drivability": 1.0} for k in range(1, 8)] + [{"name": "road_1_1", "drivability": -1.0}, {"name": "road_10_0", "drivability": 1.0}]
+    assert beamng_level._to_a_car_park(roads, mapped, shapely.box(-10, -10, 1000, 1000)) == {"road_1_0"}
+    assert not beamng_level._to_a_car_park(roads, SimpleNamespace(drawn=[], ways=[]), shapely.box(0, 0, 1, 1))
+
+
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
     """At Parkland Crescent four cars stood still for as long as they were watched, on 17 m of street with no way out."""
     def road(name: str, line: list, z: float = 0.0, drivability: float = 1.0) -> dict:

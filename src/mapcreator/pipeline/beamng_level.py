@@ -1967,6 +1967,17 @@ def _ahead_of(before: set[str], roads: list[dict]) -> set[str]:
     return out
 
 
+def _to_a_car_park(roads: list[dict], mapped: Mapped, box: shapely.Geometry) -> set[str]:
+    """The names of the traffic's `roads` that are one-way slip roads ending on no other road in the `box` the level has: at a
+    service area or a car park, whose own ways the traffic doesn't know. A car that took one came to its end, and turned round on the
+    motorway."""
+    shared = Counter(itertools.chain.from_iterable(set(w.nodes) for w in mapped.ways))
+    ends = tuple(f"road_{way.get('key', way['id'])}_" for way, w in zip(mapped.drawn, mapped.ways)
+                 if way["tags"]["highway"].endswith("_link") and signals.is_one_way(way["tags"]) and shared[w.nodes[-1]] < 2
+                 and box.contains(shapely.Point(w.line[-1])))
+    return {o["name"] for o in roads if o["drivability"] > 0 and o["name"].startswith(ends)} if ends else set()
+
+
 def _cut_off(roads: list[dict]) -> set[str]:
     """The names of the traffic's `roads` that lead nowhere: a short one that a building cuts off from the others, or one that the map's
     edge does. The game puts cars there too, and they stand still. Two are joined where a point of one lies on the other."""
@@ -3343,9 +3354,11 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
             drivable = [o | (dict(zip(("lanesLeft", "lanesRight"), lanes)) if (lanes := walled.get(o["name"], ())) else {"drivability": -1.0} if lanes is None
                              else {}) for o in drivable]
         floors = partial(grid.height, land.z), _floor(land, [*scene.meshes, *opened.meshes], away)
+        whole = shapely.box(grid.x0 + 8, grid.y0 + 8, grid.x0 + grid.side - 8, grid.y0 + grid.side - 8)
         dead_ends = (partial(_ahead_of, before), "side roads that lead only to a closed one"), (_cut_off, "roads that lead to no other")
         for which, told in ((_folded, "side roads that fold back over themselves"),
                             (partial(_stepped, floors=floors, decks=mapped.decks), "side roads with a step in them"),
+                            (partial(_to_a_car_park, mapped=mapped, box=whole), "slip roads that lead only to a car park"),
                             *dead_ends, *dead_ends):  # twice, as what's cut off can be all that another road led to
             if off := which(drivable):
                 log.info("%s: %d", told, len(off))
