@@ -30,7 +30,7 @@ from mapcreator.core import rail_and_paths, railways
 from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
-from mapcreator.core import lane_marks
+from mapcreator.core import lane_marks, motorway_signs, motorways
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import school_zones, speed_humps
@@ -70,6 +70,7 @@ SIGNALS = "signals.json"
 # The regulatory signs (GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY from `oneway`, pedestrian crossing
 # signs) and zebra crossings along the route (`core.signs`; the format is in docs/ac-format.md).
 SIGNS = "signs.json"
+MOTORWAY_EXITS = "motorway_exits.json"  # `core.motorway_signs.find`
 # The mapped bus stops beside the route (`core.bus_stops`).
 BUS_STOPS = "bus_stops.json"
 # The pedestrian crossings mapped on the route, where pram ramps go (`core.pram_ramps`; the format is in
@@ -874,7 +875,9 @@ KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "m
              "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right", "sidewalk:surface",
              "sidewalk:both:surface", "sidewalk:left:surface", "sidewalk:right:surface",
              # The lanes mapped one by one, for the painted arrows (`core.lane_marks`).
-             *lane_marks.TAGS)
+             *lane_marks.TAGS,
+             # Where the mapped line runs in a motorway, and whether it has a hard shoulder (`core.motorways`).
+             *motorways.TAGS)
 
 
 def _bbox(job: Job, margin_deg: float) -> tuple[float, float, float, float]:
@@ -1086,6 +1089,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                    "overpass_service_filter": osm_roads.SERVICE_SELECTION})
     (work.stage(STAGE) / ATTRIBUTIONS).unlink(missing_ok=True)
     (work.stage(STAGE) / BRIDGE_RECORDS).unlink(missing_ok=True)
+    (work.stage(STAGE) / MOTORWAY_EXITS).unlink(missing_ok=True)
     summary["roads_near_km"] = round(roads_near_km(g, route.xy), 1)
     work.write_json(STAGE, ROADS_NEAR, {"within_m": NEAR_M, "km": summary["roads_near_km"],
                                        "in_turn": takes_turns(summary["roads_near_km"], length, region)})
@@ -1130,6 +1134,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             work.write_json(STAGE, OSM_SELECTION, {**work.read_json(STAGE, OSM_SELECTION),
                                                    "overpass_details_filter": osm_roads.DETAILS_SELECTION})
         summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"], details)
+        summary |= _write_motorway_exits(road_nodes, g, route, region, work)
         summary |= _write_bus_stops(g, route, region, work, details)
         summary |= _write_pedestrian_crossings(road_nodes, route, region, work)
     else:
@@ -1279,6 +1284,22 @@ def _write_signs(road_nodes: tuple[list | None, str | None], g: osm_graph.RoadGr
     kinds = [s["kind"] for s in found["signs"]]
     return {"signs": {k: kinds.count(k) for k in sorted(set(kinds))} | {"zebras": len(found["zebras"]),
                                                                        "skipped": len(found["skipped"])}}
+
+
+def _write_motorway_exits(road_nodes: tuple[list | None, str | None], g: osm_graph.RoadGraph, route: osm_graph.Route,
+                          region, work: WorkDir) -> dict:
+    """Write motorway_exits.json (`core.motorway_signs.find`): the exits and service areas of the motorways the route
+    drives, in a country whose signs there are drawn. Nothing for a route without one."""
+    rules = getattr(getattr(region, "rules", None), "motorway", None)
+    if rules is None or not rules.blue_signs:
+        return {}
+    found = motorway_signs.find(g, route, road_nodes[0] or [], cumulative(route.xy))
+    if not found:
+        return {}
+    work.write_json(STAGE, MOTORWAY_EXITS, {"version": motorway_signs.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
+                                            "exits": found})
+    kinds = [e["kind"] for e in found]
+    return {"motorway_exits": {k: kinds.count(k) for k in sorted(set(kinds))}}
 
 
 def _write_bus_stops(g: osm_graph.RoadGraph, route: osm_graph.Route, region, work: WorkDir,
@@ -1634,6 +1655,11 @@ def signs(work: WorkDir, job: Job) -> dict:
     if job.junctions != Junctions.CLOSED or not path.exists():
         return {"signs": [], "zebras": []}
     return work.read_json(STAGE, SIGNS)
+
+
+def motorway_exits(work: WorkDir) -> list[dict]:
+    """The exits and service areas of the motorways the route drives (`core.motorway_signs.find`), where there are any."""
+    return work.read_json(STAGE, MOTORWAY_EXITS)["exits"] if (work.root / STAGE / MOTORWAY_EXITS).exists() else []
 
 
 def bus_stops(work: WorkDir, job: Job) -> dict:

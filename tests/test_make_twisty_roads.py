@@ -18,7 +18,8 @@ from mapcreator.regions import region_for
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "src/mapcreator/service/static"
-TWISTY, BRITISH = STATIC / "vendor/osm-twisty", STATIC / "vendor/osm-twisty-gb"
+TWISTY, BRITISH, GERMAN = (STATIC / "vendor" / folder for folder in ("osm-twisty", "osm-twisty-gb", "osm-twisty-de"))
+FILES = pytest.mark.parametrize("folder", [TWISTY, BRITISH, GERMAN], ids=["australia and new zealand", "britain", "germany"])
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 import find_twisty_roads as finder  # noqa: E402
 import make_twisty_roads as maker  # noqa: E402
@@ -222,7 +223,7 @@ console.log(JSON.stringify(process.argv.slice(3).map((text) => page.find(roads, 
 
 def test_the_page_offers_the_countries_the_service_builds_in():
     boxes = {"australia": [112, -44, 154, -10], "tasmania": [143.5, -44, 149, -39], "new zealand": [166, -47.5, 179, -34],
-             "britain": [-8.7, 49.8, 1.8, 60.9]}
+             "britain": [-8.7, 49.8, 1.8, 60.9], "germany": [5.8, 47.2, 15.1, 55.1]}
     code = """const boxes = JSON.parse(process.argv[2]);
 const all = page.offered(boxes);
 console.log(JSON.stringify([all.map((c) => c.name), [...new Set(all.map((c) => c.file))].length,
@@ -231,6 +232,8 @@ console.log(JSON.stringify([all.map((c) => c.name), [...new Set(all.map((c) => c
     assert in_node(code, json.dumps(shut)) == [["Australia", "New Zealand"], 1, "Australia", "New Zealand", "Australia"]
     assert in_node(code, json.dumps([*shut, boxes["britain"]])) == \
         [["Australia", "New Zealand", "Britain"], 2, "Britain", "New Zealand", "Australia"]
+    assert in_node(code, json.dumps([*shut, boxes["britain"], boxes["germany"]]))[:2] == \
+        [["Australia", "New Zealand", "Britain", "Germany"], 3]
 
 
 def test_the_roads_of_several_files_are_one_list():
@@ -266,7 +269,7 @@ def roads():
     return listed(TWISTY)
 
 
-@pytest.mark.parametrize("folder", [TWISTY, BRITISH], ids=["australia and new zealand", "britain"])
+@FILES
 def test_every_road_in_the_file_can_be_sent_as_a_job(folder):
     for name, where, score, bends, km, whole_km, points, line in listed(folder):
         at = np.array(points).reshape(-1, 2).cumsum(axis=0) / 1e5
@@ -277,7 +280,7 @@ def test_every_road_in_the_file_can_be_sent_as_a_job(folder):
         if folder == TWISTY:
             assert re.search(r"(^| )(NSW|VIC|QLD|TAS|SA|WA|ACT|NT|NZ)$", where), (name, where)
         else:
-            assert region_for(*at[0]).country == "Britain" and where, name
+            assert region_for(*at[0]).country == {BRITISH: "Britain", GERMAN: "Germany"}[folder] and where, name
         # Its line on the map is the road its points are on.
         drawn = shapely.LineString(np.array(line).reshape(-1, 2).cumsum(axis=0) / 1e4)
         assert max(drawn.distance(shapely.Point(p)) for p in at) < 0.001, name
@@ -301,12 +304,23 @@ def test_britain_s_file_has_its_well_known_roads():
     assert (BRITISH / "roads.json").stat().st_size < 700_000
 
 
-@pytest.mark.parametrize("TWISTY", [TWISTY, BRITISH], ids=["australia and new zealand", "britain"])
-def test_the_file_goes_into_the_package_with_its_licence(TWISTY):
+def test_germany_s_file_has_its_well_known_roads():
+    roads = listed(GERMAN)
+    assert len(roads) > 3000 and [r[2] for r in roads] == sorted((r[2] for r in roads), reverse=True)
+    assert {"Kesselbergstraße (B 11)", "Jochstraße (B 308)", "B 500", "B 307"} <= {r[0] for r in roads}
+    states = Counter(r[1].rsplit(", ", 1)[-1] for r in roads)
+    assert all(states[name] > 50 for name in ("Baden-Württemberg", "Bavaria", "Hesse", "Rhineland-Palatinate", "Saxony", "Thuringia"))
+    for name, _, _, _, _, _, points, _ in roads:  # ASTRAY, by the middle of the road
+        assert not maker.left_out({"name": name, "points": (np.array(points).reshape(-1, 2).cumsum(axis=0) / 1e5).tolist()}), name
+    assert (GERMAN / "roads.json").stat().st_size < 1_000_000
+
+
+@FILES
+def test_the_file_goes_into_the_package_with_its_licence(folder):
     package = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]["package-data"]
-    for path in (TWISTY / "roads.json", TWISTY / "LICENCE.txt", STATIC / "twisty.js"):
+    for path in (folder / "roads.json", folder / "LICENCE.txt", STATIC / "twisty.js"):
         inside = PurePosixPath(path.relative_to(STATIC.parent).as_posix())
         assert any(len(inside.parts) == len(PurePosixPath(g).parts) and inside.match(g)
                    for g in package["mapcreator.service"]), inside
-    notice = (TWISTY / "LICENCE.txt").read_text(encoding="utf-8")
+    notice = (folder / "LICENCE.txt").read_text(encoding="utf-8")
     assert "OpenStreetMap contributors" in notice and "opendatacommons.org/licenses/odbl/1-0" in notice

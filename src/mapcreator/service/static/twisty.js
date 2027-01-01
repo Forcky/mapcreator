@@ -20,6 +20,7 @@ const twistyFile = (() => {
     { name: "Australia", box: [[112.5, -44], [154, -10]], file: "vendor/osm-twisty/roads.json" },
     { name: "New Zealand", box: [[166.2, -47.4], [178.7, -34.3]], file: "vendor/osm-twisty/roads.json" },
     { name: "Britain", box: [[-8.7, 49.8], [1.8, 60.9]], file: "vendor/osm-twisty-gb/roads.json" },
+    { name: "Germany", box: [[5.8, 47.2], [15.1, 55.1]], file: "vendor/osm-twisty-de/roads.json" },
   ];
 
   function inside([[west, south], [east, north]], lon, lat) {

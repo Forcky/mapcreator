@@ -5,6 +5,7 @@ stand: give way, stop, roundabout and turn signs, the yellow diamonds, and the p
 state's lists use, and the few of Western Australia's own (`MR-...`) that are common there. Anything else is left out and
 counted, never drawn as something it isn't:
 - **The towns ahead and how far they are** (`core.distance_signs`), the same way.
+- **A German motorway's** at its exits and service areas (`core.motorway_signs`), which stand further out and higher.
 - **A town's or a creek's name** (`core.town_names`): South Australia's own, and elsewhere a town's by a rule.
 - **A school zone's** (`core.school_zones`), with its limit and hours, where OpenStreetMap has the zone.
 - **Plates that say something of their own** (an advisory speed, a distance, a street name) take it from the record's
@@ -41,7 +42,7 @@ from scipy.spatial import cKDTree
 from shapely.affinity import rotate, scale, translate
 from shapely.ops import substring
 
-from mapcreator.core import distance_signs, lettering, posted_signs, school_zones, signals, signs, town_names
+from mapcreator.core import distance_signs, lettering, motorway_signs, posted_signs, school_zones, signals, signs, town_names
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.posted_signs import Placed, Sign
 from mapcreator.core.scene import LocalFrame, Mesh
@@ -71,7 +72,7 @@ KN5_PROPERTIES = {MATERIAL: signs.KN5_PROPERTIES[signs.MATERIAL],
 NIGHT_DIFFUSE = {RETRO_MATERIAL: signs.NIGHT_DIFFUSE[signs.RETRO_MATERIAL]}
 SIZE_M = (0.15, 2.5)  # a recorded side outside this is a slip
 WIDE_M = 1.4  # a board on the route's verge wider than this has two posts, 0.6 of its width apart
-WIDE = (*town_names.KINDS, distance_signs.KIND)  # which may be
+WIDE = (*town_names.KINDS, distance_signs.KIND, motorway_signs.KIND)  # which may be
 OVER_SPEED_M = 2.45  # a name's bottom, over a speed sign (its top is 2.3 m up at most: `core.furniture`)
 BY_SPEED_M = 6.0
 WIDE_SHIFT_M = 30.0  # as far as one of them moves to stand clear: a wide side road's mouth
@@ -91,6 +92,7 @@ class Face:
     words: tuple = ()  # (x0, y0, x1, y1, text), black
     lines: tuple = ()  # of a big board: (x, y, text, "l" or "r", colour), the end each line keeps and its foot
     edge: tuple = BLACK  # the line just inside its edge
+    draw: Callable | None = field(default=None, compare=False)  # its whole picture, from its width and height in pixels
 
 
 @dataclass
@@ -382,6 +384,9 @@ def face_of(sign: Sign) -> Face | None:
         return _school_face(sign)
     if sign.kind == distance_signs.KIND:
         return _distance_face(text) if text else None
+    if sign.kind == motorway_signs.KIND:
+        size, draw = motorway_signs.layout(text)
+        return Face(f"motorway:{text}", "rect", size, draw=draw)
     if sign.kind in town_names.KINDS:  # a town's or a creek's name, one line, black on white
         name = town_names.name_on(text)
         if name is None:
@@ -493,6 +498,8 @@ def _px(face: Face, size) -> tuple[int, int]:
     w, h = size
     if face.lines:  # read from far off, and big: as sharp as its cell has room for
         return int(round(w * min(LINES_PX_M, ATLAS_W / 2 / w))), int(round(h * min(LINES_PX_M, ATLAS_W / 2 / w)))
+    if face.draw is not None:
+        return int(round(w * motorway_signs.PX_M)), int(round(h * motorway_signs.PX_M))
     k = CELL_PX / max(w, h) if face.shape != "rect" else CELL_PX / 0.9 / max(1.0, max(w, h) / 1.6)
     return max(int(round(w * k)), 16), max(int(round(h * k)), 16)
 
@@ -504,6 +511,8 @@ def _draw_face(f: Face, w: int, h: int, stock: signals.Atlas) -> Image.Image:
         a, b = stock.image.size
         return stock.image.crop((round(u0 * a), round(v0 * b), round(u1 * a), round(v1 * b))).resize(
             (w, h), Image.Resampling.LANCZOS)
+    if f.draw is not None:
+        return f.draw(W, H).resize((w, h), Image.Resampling.LANCZOS)
     img = Image.new("RGB", (W, H), f.ground)
     d = ImageDraw.Draw(img)
 
@@ -697,7 +706,7 @@ def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mo
     others = np.asarray(standing, float).reshape(-1, 2)
     second = []  # a wide board's other post: e, n, the ground's height, its top
     for q in boards:
-        got = _on_route(q, road, registry, blocked, taken, others) if q.junction is None else _on_side(
+        got = _on_route(q, road, registry, blocked, taken, others, height) if q.junction is None else _on_side(
             q, (mouths or {}).get(q.junction), registry, keep, tree, half_max, height, paved)
         if got is None:
             stats["left_out"] += 1
@@ -744,10 +753,10 @@ def _record(q: Board) -> dict:
             "faces": [f.key for f, _ in q.faces]} | ({"junction": q.junction} if q.junction is not None else {})
 
 
-def _on_route(q: Board, road, registry, blocked, taken, others):
+def _on_route(q: Board, road, registry, blocked, taken, others, height=None):
     """A place on the route's verge at the board's station, or the nearest clear one within `signs.MAX_SHIFT_M`
     (WIDE_SHIFT_M for a wide one), upstream first: (post, the boards' bottom, the way they face)."""
-    i0, side = q.placed.station, q.placed.side
+    i0, side, motorway = q.placed.station, q.placed.side, q.placed.sign.kind == motorway_signs.KIND
     step = float(road.s[1] - road.s[0]) if len(road.s) > 1 else 1.0
     for k in range(int((WIDE_SHIFT_M if q.placed.sign.kind in WIDE else signs.MAX_SHIFT_M) / step) + 1):
         for i in dict.fromkeys((i0 - k * q.placed.facing, i0 + k * q.placed.facing)):
@@ -755,11 +764,13 @@ def _on_route(q: Board, road, registry, blocked, taken, others):
                 continue
             if any(sd == side and abs(at - road.s[i]) < APART_M for at, sd in taken):
                 continue
-            e, n, h = road.place(i, side, signs.SIGN_OFFSET_M)
+            e, n, h = road.place(i, side, motorway_signs.OFFSET_M if motorway else signs.SIGN_OFFSET_M)
+            if motorway and height is not None:
+                h = float(height(np.array([e]), np.array([n]))[0])
             if len(others) and np.hypot(*(others - (e, n)).T).min() < APART_M:
                 continue
             facing = -road.tangent(i) * q.placed.facing
-            got = registry.mount(e, n, h, q.height, facing, top=POST_TOP_M)
+            got = registry.mount(e, n, h, q.height, facing, top=motorway_signs.TOP_M if motorway else POST_TOP_M)
             if got is not None:
                 return got[0], got[1], facing
     return None

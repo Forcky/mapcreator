@@ -77,7 +77,8 @@ NORWAY, BELGIUM, LUXEMBOURG and SLOVAKIA drive on the right too, and are from th
 
 GERMANY drives on the right as well. Its rule books are sold, not published, so its figures are from what quotes them, read 29
 Dec 2026:
-- **Limits:** 50 km/h in towns, 100 outside, none on motorways (europa.eu, "Your Europe").
+- **Limits:** 50 km/h in towns, 100 outside, none on motorways (europa.eu, "Your Europe"). Where one ends there stands the
+  sign that ends them all (sign 282 of the road traffic act, annex 2). Motorways' own are in `core.motorways`.
 - **Lines** (a guide of the Deutscher Verkehrssicherheitsrat): 3 m dashes and 6 m gaps in towns, 4 and 8 outside, 3 and 1.5, 4 and
   2 before an unbroken line, 12 cm wide. A road of 5.5 m or more has a centre line and two unbroken edge lines (the Federal
   Highway Research Institute, BASt, report V249). The centre line is unbroken where drivers see less than twice the distance
@@ -163,7 +164,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from mapcreator.core import usual_roads, zebra_marks
+from mapcreator.core import motorways, usual_roads, zebra_marks
+from mapcreator.core.motorways import MotorwayRules
 from mapcreator.core.usual_roads import MILE_KM as MILE_KM
 from mapcreator.core.usual_roads import UsualRoads
 
@@ -242,6 +244,8 @@ class RoadRules:
     # Limits (as signed) that the sign for the country's own limit stands for, a white disc with a black stripe, unless the
     # map says a road was given that number.
     national_limits: tuple[int, ...] = ()
+    # Whether a road mapped with no limit (`maxspeed=none`) has the sign that ends them all: a white disc, five thin stripes.
+    no_limit: bool = False
     chevron: tuple[tuple[int, int, int], tuple[int, int, int]] = ((250, 210, 0), (15, 15, 15))  # its board, its arrow
     # The made-up signs that are drawn to Australian standards (`core.town_names`, `core.distance_signs`,
     # `core.school_zones`, `core.bus_stops`, `core.police_car`) and stand in Australia only.
@@ -257,9 +261,12 @@ class RoadRules:
     tactile: str = "tgsi"  # the bumps at a dropped kerb (`textures.tgsi`)
     bus_words: tuple[str, ...] = ("BUS", "STOP")  # on a bus stop's sign; () for a bus and no words
     closed_words: str = "ROAD CLOSED"  # on the sign across a closed side road (`core.closures`)
+    # On the notice tied to its tape: four lines on the front, and what's to be filled in on the back.
+    closed_notice: tuple[str, ...] = ("DANGER", "HIGH SPEED", "CAR RALLY", "IN PROGRESS", "DATE", "TIME", "PHONE")
     street_paints: tuple[tuple[str, tuple[int, int, int]], ...] = ()  # its post and phone boxes (`core.street_items.COLOURS`)
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
+    motorway: MotorwayRules | None = None  # a motorway's own cross-section and lines (`core.motorways`)
     # Whether they drive on the right. Such a road is built in a mirror (`core.keep_right`), where they drive on the left, so
     # everything else here is as it is in the mirror: `post_left` is the post on the driver's own side.
     right: bool = False
@@ -337,7 +344,8 @@ GERMANY = replace(
     post_roads=("motorway", "trunk", "primary", "secondary", "tertiary"),
     centre=replace(LUXEMBOURG.centre, warn_m=tuple((v, 0.0 if v < 60.0 else far + 110.0) for v, far in _GERMAN_SIGHT),
                    solid_m=_GERMAN_SIGHT),
-    give_way=GiveWay(0.5, 0.5, 0.25, everywhere=True, lower_only=True), closed_words="GESPERRT")
+    give_way=GiveWay(0.5, 0.5, 0.25, everywhere=True, lower_only=True), closed_words="GESPERRT",
+    closed_notice=("ACHTUNG", "RALLYE", "STRECKE", "GESPERRT", "DATUM", "ZEIT", "TEL."), motorway=motorways.GERMANY, no_limit=True)
 _FRENCH_SIGHT = ((41.0, 40.0), (51.0, 60.0), (61.0, 90.0), (71.0, 120.0), (81.0, 160.0), (999.0, 200.0))
 _FRENCH_DASHES = (39.0, 78.0, 117.0, 156.0, 195.0, 234.0)  # how long the dashes before an unbroken line go on
 FRANCE = replace(
@@ -348,7 +356,8 @@ FRANCE = replace(
                    warn_m=tuple((v, 0.0 if v < 60.0 else far + dashes)
                                 for (v, far), dashes in zip(_FRENCH_SIGHT, _FRENCH_DASHES)),
                    solid_from_m=5.2, edge=(3.0, 3.5), edge_width_m=0.15, edges_broken=True),
-    give_way=GiveWay(0.5, 0.5, 0.5, everywhere=True, lower_only=True), closed_words=AUSTRALIA.closed_words)
+    give_way=GiveWay(0.5, 0.5, 0.5, everywhere=True, lower_only=True), closed_words=AUSTRALIA.closed_words,
+    closed_notice=AUSTRALIA.closed_notice, motorway=None, no_limit=False)
 _RED = ("post", "reflector_red")
 PORTUGAL = replace(
     GERMANY, usual=usual_roads.PORTUGAL, street_paints=(), chevron=BRITAIN.chevron,
@@ -357,7 +366,8 @@ PORTUGAL = replace(
                    lane=((2.0, 5.0), (4.0, 10.0)), solid_m=_FRENCH_SIGHT,
                    warn_m=tuple((v, 0.0 if v < 60.0 else far + 84.0) for v, far in _FRENCH_SIGHT), solid_from_m=5.5,
                    edge_width_m=0.15),
-    give_way=GiveWay(0.3, 0.4, 0.3, everywhere=True, lower_only=True), closed_words=AUSTRALIA.closed_words)
+    give_way=GiveWay(0.3, 0.4, 0.3, everywhere=True, lower_only=True), closed_words=AUSTRALIA.closed_words,
+    closed_notice=AUSTRALIA.closed_notice, motorway=None, no_limit=False)
 _DANISH_SIGHT = ((41.0, 80.0), (51.0, 110.0), (61.0, 150.0), (71.0, 180.0), (81.0, 230.0), (91.0, 280.0), (999.0, 330.0))
 DENMARK = replace(
     BELGIUM, usual=usual_roads.DENMARK, post_height_m=1.05, post_straight_m=100.0, post_band=(196, 30, 34),

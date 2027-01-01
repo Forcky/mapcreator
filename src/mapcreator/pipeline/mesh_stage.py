@@ -42,7 +42,7 @@ from mapcreator.core import closures as closures_core
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
-from mapcreator.core import lane_marks
+from mapcreator.core import lane_marks, motorway_signs, motorways
 from mapcreator.core import field_edges
 from mapcreator.core import mapped_fences as mapped_core
 from mapcreator.core import paved as paved_core
@@ -1392,12 +1392,18 @@ def _no_posts(c, runs, rules) -> np.ndarray | None:
 
 def _no_edges(sec, rules) -> np.ndarray:
     """The stations with no painted edge lines: on streets with no lines at all, and where the country's rules have a
-    centre line alone, or broken ones (`_centre_lines`)."""
+    centre line alone, or broken ones (`_centre_lines`), or a motorway's own (`core.motorways`)."""
     none = np.asarray(sec["bare"], bool) if "bare" in sec else np.zeros(len(sec["half_left"]), bool)
     if "own_lines" in sec:
         none = none | np.isin(sec["own_lines"], [usual_roads.KINDS.index(k) for k in (
             usual_roads.NONE, usual_roads.CENTRE, *_broken_edges(rules))])
-    return none
+    return none | np.asarray(sec["own_edges"], bool) if "own_edges" in sec else none
+
+
+def _either(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarray] | None:
+    """Stations per side in any of `masks`, or None without one."""
+    masks = [m for m in masks if m is not None]
+    return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in masks]) for k in "LR"} if masks else None
 
 
 def _broken_edges(rules) -> tuple[str, ...]:
@@ -1432,6 +1438,11 @@ def _centre_lines(work: WorkDir, region, c, sec, runs, rb, frame: LocalFrame, no
         work.write_json(STAGE, centre_lines.FILE, {"version": centre_lines.FORMAT_VERSION, "metres": built.stats,
                                                    "drawn": built.records})
     return built
+
+
+def _limits_back(sec, limits_back):
+    """The limits of the traffic against the stations, for its signs: there's none on a motorway's carriageway."""
+    return np.where(sec["own_edges"], np.nan, limits_back) if "own_edges" in sec and limits_back is not None else limits_back
 
 
 def _one_way(c, runs) -> np.ndarray:
@@ -1656,12 +1667,12 @@ def _combined_boards(region, drawn: list[dict], real: list[dict], recorded: post
                      ) -> list[combined.Item]:
     """The signs drawn other than speed signs, for the track's combined data: OpenStreetMap's (`drawn`, `core.signs`'
     records), the road authority's own (`real`, `core.sign_boards`' records of `recorded`), and among those the made-up
-    ones with a town's name and those at school zones."""
+    ones with a town's name, those at school zones and those at a motorway's exits."""
     by_id = {r.id: r for r in recorded.signs} if recorded is not None else {}
     return [combined.Item(shapely.Point(r["e"], r["n"]), [OSM], {"kind": r["kind"]}) for r in drawn if "e" in r] + [
         combined.Item(shapely.Point(by_id[r["id"]].xy), [region.posted_signs_attributions[by_id[r["id"]].source]],
                       {"kind": by_id[r["id"]].kind, "faces": r["faces"]}) for r in real if r["id"] in by_id] + [
-        combined.Item(shapely.Point(r["e"], r["n"]), [OSM if _at_school(r) else OSM_PLACES],
+        combined.Item(shapely.Point(r["e"], r["n"]), [OSM if _at_school(r) or r["id"].startswith(motorway_signs.KIND) else OSM_PLACES],
                       {"kind": "made up", "faces": r["faces"]}) for r in real if r["id"] not in by_id and "e" in r]
 
 
@@ -1671,7 +1682,8 @@ def _at_school(record: dict) -> bool:
 
 def _closure_picture(region, name: str, image):
     """A closure's texture as a region needs it: the sign in its country's words, and words that read the right way."""
-    drawn = closures_core.atlas(getattr(region, "rules", AUSTRALIA).closed_words)
+    rules = getattr(region, "rules", AUSTRALIA)
+    drawn = closures_core.atlas(rules.closed_words, rules.closed_notice)
     return keep_right.drawn(region, name, drawn.image if name == closures_core.TEXTURE else image, drawn.cells)
 
 
@@ -2194,7 +2206,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             rb, pair, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_for(stubs_now), gmap, settings,
                                                               region, rings=rings_now, crossing=crossing,
                                                               crossed=crossed, decks=decks, ramps=ramps_now,
-                                                              ramp_out=ramp_state, kerb=kerb, tunnels=tun, walls=walls,
+                                                              ramp_out=ramp_state, kerb=kerb, tunnels=tun,
+                                                              unpainted=unpainted, walls=walls,
                                                               shoulder=shoulder, stays=stays)
             closed = None
             every = stubs_now + rb_core.exit_stubs(rings_now) + ramps_now
@@ -2343,6 +2356,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     rail_kinds, survey_stats = None, None
     if survey is not None:
         masks, rail_kinds, survey_stats = road_survey.rails(c["s"], survey, masks)
+    median = no_rail
+    if "own_edges" in sec and place is None:  # a motorway's median has a rail where no barrier is mapped (`core.motorways`)
+        median = motorways.medians(c["xy"], c["heading"], c["run"], runs, sec["own_edges"]) & ~masks["R"]
+        masks = {**masks, "R": masks["R"] | median}
+        if rail_kinds is not None:
+            rail_kinds = {**rail_kinds, "R": np.where(median, road_survey.CODES[road_survey.RAIL], rail_kinds["R"])}
     # The route's own bridges: rails on both sides wherever the deck stands clear of the ground, on any DEM.
     on_bridge = roadside.bridge_mask(c["s"], c["bridge"], c["z"] - c["z_raw"]) if "bridge" in c else no_rail
     if on_bridge.any():
@@ -2352,7 +2371,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if tun:  # and in a tunnel its wall
         masks = {side: mask & ~tun.walls[side] for side, mask in masks.items()}
     driveway_stats = {"found": len(drive)} if drive else None
-    if fine.any() or on_bridge.any() or survey is not None:
+    if fine.any() or on_bridge.any() or survey is not None or median.any():
         if crossing_plan.masks is not None:
             masks, _ = roadside.clear_mouths(masks, crossing_plan.masks, c["s"])
         if mouths is not None:
@@ -2411,7 +2430,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_l=furn_mouths["L"] if furn_mouths is not None else None,
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **_no_cams(rings, c, sec, rules), no_posts=_no_posts(c, runs, rules),
-        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back, shoulder=shoulder,
+        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=_limits_back(sec, limits_back), shoulder=shoulder,
+        unlimited=furniture.no_limit(c["run"], runs) if rules.no_limit else None,
         ramps=ramp_zone, rules=rules, ground=_TopNear(meshes, frame, ("1GRASS",)),
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
         **({"legs": {"L": sec["leg_left"], "R": sec["leg_right"]}} if "leg_left" in sec else {}),
@@ -2464,10 +2484,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                 _beside_route(speed_posts, c),
                                 getattr(region, "school_zone_end_signs", None)
                                 ) if place is None and rules.australian_signs else []
+    exits = route_stage.motorway_exits(work) if place is None and "own_edges" in sec else []
+    blue = motorway_signs.plan(exits, c["s"], c["xy"], sec["own_edges"], post_mouths,
+                               {"L": sec["half_left"], "R": sec["half_right"]},
+                               [f.line for f in mapped_fences(region, settings, c, sec)[0]]) if exits else []
     sgn, real = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
-                       names=names + schools + far, standing=speed_posts, yards=getattr(gmap, "yards", None),
+                       names=names + schools + far + blue, standing=speed_posts, yards=getattr(gmap, "yards", None),
                        look=rules.signs, paint=rules.zebra, crossing=rules.crossing, runs=runs, give_way=rules.give_way,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
@@ -2485,6 +2509,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if far:
         ids = {q.sign.id for q in far}
         real.stats["made_up_distances"] = sum(r["id"] in ids and "e" in r for r in real.records)
+    if blue:
+        ids = {q.sign.id for q in blue}
+        real.stats["motorway_signs"] = sum(r["id"] in ids and "e" in r for r in real.records)
     if schools:
         real.stats["school_zones"] = sum(_at_school(r) and "e" in r for r in real.records)
     if real.records:
@@ -2493,7 +2520,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        region.to_lonlat())
     if real.atlas is not None:
         textures[sign_boards.TEXTURE] = str(out / f"{sign_boards.TEXTURE}.png")
-        real.atlas.image.save(textures[sign_boards.TEXTURE])
+        keep_right.drawn(region, sign_boards.TEXTURE, real.atlas.image, real.atlas.cells).save(textures[sign_boards.TEXTURE])
         posted_credits += [a for a in (region.posted_signs_attributions[k] for k in sorted(
             {r.source for r in (recorded.signs if recorded is not None else ())})) if a not in posted_credits]
         posted_credits += [OSM_PLACES] * bool(real.stats.get("made_up_names") or real.stats.get("made_up_distances"))
@@ -2544,7 +2571,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         zones=section_stage.kerb_use(work),
         crossings=crossings_at + [r["station_m"] for r in humps.records if "station_m" in r],
         middle_paint=centre_lines.material(getattr(region, "rules", AUSTRALIA).centre),
-        twin_m=_twin_m(getattr(region, "rules", AUSTRALIA).centre))
+        twin_m=_twin_m(getattr(region, "rules", AUSTRALIA).centre), aside=sec["aside_left"] if "aside_left" in sec else None,
+        edges_off=_either(mouths, drive_masks))
     meshes += lane_paint.meshes
     centre_paint = _centre_lines(work, region, c, sec, runs, rb, frame, no_lines, in_mouth, limits, kerb, mouths)
     meshes += centre_paint.meshes

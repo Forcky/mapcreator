@@ -28,7 +28,7 @@ from mapcreator.core import yard_fences as yards_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
-from mapcreator.core import lane_marks
+from mapcreator.core import lane_marks, motorways
 from mapcreator.core import own_legs
 from mapcreator.core import parking as parking_core
 from mapcreator.core import retaining_walls as retaining_walls_core
@@ -233,6 +233,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     aside_l, aside_r = _passing_places(region, settings, work, job, c, runs, half_l, half_r,
                                        (kerb_plan.kerb["L"] > 0) | (kerb_plan.kerb["R"] > 0), dem.sample, fine)
     half_l, half_r = half_l + aside_l, half_r + aside_r
+    # A motorway as its country builds one: its hard shoulder, and where the mapped line runs in it (`core.motorways`).
+    motorway_plan = motorways.plan(c["run"], runs, raw_width / 2, getattr(getattr(region, "rules", None), "motorway", None),
+                                   lambda a: wrap.back(sec.eased(wrap.s, wrap.out(a))), unsealed) if place is None else None
+    if motorway_plan is not None:
+        half_l, half_r = half_l + motorway_plan.more_left, half_r + motorway_plan.more_right
+        aside_l = aside_l + motorway_plan.shoulder
     joined = joins.load(work)
     if joined is not None:
         half_l, half_r, slope_l, slope_r = joined.across(c["s"], half_l, half_r, slope_l, slope_r)
@@ -241,7 +247,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
                               [jn._station(c["xy"], c["s"], np.asarray(j["xy"], float), float(j["at_m"]))
-                               for j in route_stage.junctions(work, job)])
+                               for j in route_stage.junctions(work, job)],
+                              motorway=motorway_plan)
               if job.junctions == Junctions.CLOSED else {"stretches": [], "skipped": []})
     if marked["stretches"] or marked["skipped"]:
         work.write_json(STAGE, LANES, marked)
@@ -252,6 +259,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
+                        # Where a motorway's own edge lines are painted too (`core.lane_marks`).
+                        **({"own_edges": motorway_plan.on & lane_marks.rows(marked, c["s"], edged=True)}
+                           if motorway_plan is not None else {}),
                         **({"bare": bare} if bare.any() else {}),
                         **({"paving": paving} if paving.any() else {}),  # `cobbles.KINDS`
                         **({"aside_left": aside_l, "aside_right": aside_r} if (aside_l + aside_r).any() else {}),

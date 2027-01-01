@@ -1791,6 +1791,20 @@ def test_a_wide_road_is_narrow_by_the_time_it_goes_on_beside_a_platform():
     assert beamng_level._narrow_before(away, walls, set()) == away  # round a corner
 
 
+def test_a_slip_road_that_ends_in_a_car_park_is_off_the_traffic_s_map():
+    """On the A5 a car that took the exit to the car park Brühlgraben stopped at its end, and turned round on the motorway."""
+    def way(key: int, nodes: tuple, xy: list, **tags) -> tuple[dict, SimpleNamespace]:
+        return {"id": key, "tags": {"highway": "motorway_link", "oneway": "yes", **tags}}, SimpleNamespace(nodes=nodes, line=np.array(xy, float))
+    found = [way(1, (1, 2), [(0, 0), (40, 10)]), way(2, (3, 4), [(300, 10), (340, 0)]),  # into the car park, and out of it
+             way(3, (5, 6), [(500, 0), (600, 50)]), way(4, (6, 7), [(600, 50), (700, 90)], highway="secondary", oneway="no"),  # a real exit
+             way(5, (8, 9), [(800, 0), (1200, 50)]), way(6, (10, 11), [(900, 0), (940, 9)], oneway="no"),  # past the map's edge; both ways
+             way(7, (4, 1, 5, 8), [(340, 0), (0, 0), (500, 0), (800, 0)], highway="motorway")]
+    mapped = SimpleNamespace(drawn=[w for w, _ in found], ways=[w for _, w in found])
+    roads = [{"name": f"road_{k}_0", "drivability": 1.0} for k in range(1, 8)] + [{"name": "road_1_1", "drivability": -1.0}, {"name": "road_10_0", "drivability": 1.0}]
+    assert beamng_level._to_a_car_park(roads, mapped, shapely.box(-10, -10, 1000, 1000)) == {"road_1_0"}
+    assert not beamng_level._to_a_car_park(roads, SimpleNamespace(drawn=[], ways=[]), shapely.box(0, 0, 1, 1))
+
+
 def test_a_short_road_that_leads_to_no_other_is_off_the_traffic_s_map():
     """At Parkland Crescent four cars stood still for as long as they were watched, on 17 m of street with no way out."""
     def road(name: str, line: list, z: float = 0.0, drivability: float = 1.0) -> dict:
@@ -3501,6 +3515,14 @@ def test_a_build_s_last_stage_leaves_the_checked_zip_and_nothing_unpacked(level,
         beamng_level.run(job, None, copy)
 
 
+def test_letters_beyond_english_are_written_themselves():
+    # The game drops the stroke of "\\u00df" and shows "Strau00dfe".
+    streets = [("Schermcker Straße", 1, shapely.LineString([(0, 0), (90, 0)]), 6.0), ("Ōtaki Road", 2, shapely.LineString([(0, 50), (90, 50)]), 6.0)]
+    flat = formats.as_json({"description": [name for name, *_ in streets]})
+    for text in (flat, turn_over.turned("info.json", flat), turn_over.turned("info.json", json.dumps(json.loads(flat))), formats.lines([json.loads(flat)])):
+        assert "Straße" in text and "Ōtaki" in text and not check.ESCAPED.search(text)
+
+
 def test_the_check_finds_what_s_wrong(level, tmp_path):
     root = tmp_path / "the_block"
     shutil.copytree(level[0] / "levels" / "the_block", root)
@@ -3517,8 +3539,9 @@ def test_the_check_finds_what_s_wrong(level, tmp_path):
     path = root / "art/road/main.materials.json"
     path.write_text(path.read_text(encoding="utf-8").replace("the_block_side_road_gravel", "the_block_texture_set"), encoding="utf-8")
     (root / "art/broken.json").write_text(json.dumps({"scale": [1.0, float("nan")]}), encoding="utf-8")
+    (root / "art/spelt.json").write_text(json.dumps({"description": "Straße"}), encoding="utf-8")
     found = "\n".join(check.problems(root))
-    for words in ("broken.json has a number that isn't one (NaN)", "nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
+    for words in ("broken.json has a number that isn't one (NaN)", "spelt.json has a letter the game would misspell (\\u00df)", "nothing uses art/shapes/world/spare.color.dds", "white.data.png, which isn't there", f"{first.name}.imposter.dds is older than its tree",
                   f"{other.name}.asset.json, which isn't there", "ground's texture set says", "side_road.color.dds, which can't be read",
                   "two objects are called theTerrain", "has no material gone", "its speed limit as a number", "one way, against its own points", "DecalRoad road_1_0 has its width measured", "two materials are called the_block_texture_set"):
         assert words in found

@@ -44,7 +44,7 @@ def is_plan(crs) -> bool:
 
 # By texture, how the names begin of the cells that have words in them, or a bar that always falls the same way.
 WORDED = {"furniture": ("speed_", "area_", "floodway", "gauge", "hump_speed"),
-          "signals": ("blade:",),
+          "signals": ("blade:",), "sign_boards": ("motorway:",),
           "signs": ("stop", "give_way", "no_entry", "one_way_", "no_left_turn", "no_right_turn", "no_u_turn"),
           "level_crossing": ("railway", "crossing", "stop", "give_way", "red_signal", "tracks"),
           "bus_stop": ("blade",), "closure": ("road_closed", "tag_"), "stageboard": ("control_end", "stop"),
@@ -94,6 +94,7 @@ def _partner(name: str) -> str:
 OTHER = {"left": "right", "right": "left"}
 _TURN = {**OTHER, "clockwise": "anticlockwise", "anticlockwise": "clockwise", "counterclockwise": "clockwise"}
 _SIDES = re.compile(r"(?<![a-z])(?:left|right)(?![a-z])")
+_LANE = re.compile(r"(left_of|middle_of|right_of):(\d+)")  # `placement`
 _COMPASS = str.maketrans("EW", "WE")
 WORDS = ("name", "ref", "destination", "operator", "brand", "description", "note", "inscription", "addr")  # people's own
 
@@ -112,7 +113,11 @@ def _swapped(text: str) -> str:
 def tags(of: Mapping[str, str]) -> dict[str, str]:
     """OpenStreetMap's tags of a thing as it is in a mirror: `sidewalk:left` is its right, the lanes of `turn:lanes` are
     counted from the other edge, and what faces east faces west. Twice gives them back."""
-    return {(k if k.split(":")[0] in WORDS else _swapped(k)): _said(k, v) for k, v in of.items()}
+    out = {(k if k.split(":")[0] in WORDS else _swapped(k)): _said(k, v) for k, v in of.items()}
+    at, lanes = _LANE.fullmatch(out.get("placement", "")), str(of.get("lanes") or "")
+    if at is not None and lanes.isdigit():  # the lane its line runs in, counted from the other edge
+        out["placement"] = f"{at[1]}:{int(lanes) + 1 - int(at[2])}"
+    return out
 
 
 def _said(key: str, value: str) -> str:

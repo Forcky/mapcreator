@@ -211,7 +211,7 @@ def objects(things: Sequence[Thing], shape: Callable[[int], str]) -> list[dict]:
 
 def listed(things: Sequence[Thing], kinds: Sequence[Kind], fences: dict | None = None) -> str:
     """The level's `FILE`, which its script reads. `fences`: `core.beamng.wire_fences.listed`."""
-    return json.dumps({"kinds": [{"high": round(k.high, 2), "halfLong": round(k.low[0], 2), "halfWide": round(k.low[1], 2), "metal": k.metal,
+    return formats.as_json({"kinds": [{"high": round(k.high, 2), "halfLong": round(k.low[0], 2), "halfWide": round(k.low[1], 2), "metal": k.metal,
                                   "takes": round(k.takes, 3)} for k in kinds],
                        "things": [{"name": t.name, "kind": t.kind, "normal": formats.rounded(t.normal)} for t in things],
                        **({"fences": fences} if fences else {})}, separators=(",", ":"))

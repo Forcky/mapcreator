@@ -65,6 +65,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from mapcreator.core.furniture import Atlas
+from mapcreator.core.road_rules import RoadRules
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Material, Mesh
 from mapcreator.core.textures import tileable_noise
 
@@ -214,7 +215,7 @@ BANDS = {"tape": (0, 32, TAPE_TILE_M), "stripes": (32, 64, STRIPE_TILE_M), "stra
 CELLS = {"road_closed": (0, 352, 768, 480), "tag_front": (768, 352, 858, 480), "tag_back": (858, 352, 948, 480),
          "picket": (948, 352, 980, 480), "trestle": (0, 480, 32, 512), "white": (32, 480, 64, 512),
          "black": (64, 480, 96, 512)}
-LEGEND = "ROAD CLOSED"
+LEGEND = RoadRules.closed_words
 
 WHITE = (244, 244, 240)
 # The sign's white, a light grey: at 246 the white round the legend clipped in the beam and bloomed into the letters,
@@ -330,9 +331,9 @@ def _tag(d: ImageDraw.ImageDraw, box, lines) -> None:
 
 
 @lru_cache(maxsize=2)
-def atlas(legend: str = LEGEND) -> Atlas:
-    """Every face the closures need, in one texture (shared by every closure: don't draw on it). `legend`: the sign's words
-    (`road_rules.RoadRules.closed_words`)."""
+def atlas(legend: str = LEGEND, notice: tuple[str, ...] = RoadRules.closed_notice) -> Atlas:
+    """Every face the closures need, in one texture (shared by every closure: don't draw on it). `legend`: the sign's words,
+    and `notice` those of the notice on the tape (`road_rules.RoadRules`)."""
     w, h = ATLAS_SIZE
     img = Image.new("RGB", (w, h), (128, 128, 128))
     noise = tileable_noise((h, w), 0.8, 51)
@@ -352,10 +353,9 @@ def atlas(legend: str = LEGEND) -> Atlas:
 
     d = ImageDraw.Draw(img)
     _sign_face(d, CELLS["road_closed"], legend)
-    _tag(d, CELLS["tag_front"], [("DANGER", TAPE_RED, 0.16), ("HIGH SPEED", BLACK, 0.11), ("CAR RALLY", BLACK, 0.11),
-                                  ("IN PROGRESS", BLACK, 0.11)])
-    _tag(d, CELLS["tag_back"], [(legend, BLACK, 0.12), ("DATE ______", BLACK, 0.1),
-                                 ("TIME ______", BLACK, 0.1), ("PHONE _____", BLACK, 0.1)])
+    first, *lines = notice[:4]
+    _tag(d, CELLS["tag_front"], [(first, TAPE_RED, 0.16), *((line, BLACK, 0.11) for line in lines)])
+    _tag(d, CELLS["tag_back"], [(legend, BLACK, 0.12), *((f"{word} ".ljust(11, "_"), BLACK, 0.1) for word in notice[4:])])
     x0, y0, x1, y1 = CELLS["picket"]
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=PICKET)
     d.rectangle([x0 + 13, y0, x0 + 18, y1 - 1], fill=tuple(c + 26 for c in PICKET))  # the star's ridge

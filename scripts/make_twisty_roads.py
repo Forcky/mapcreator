@@ -17,7 +17,7 @@ as several stretches (`twistiness.stretches`), and a hill road with houses on it
 - score `LEAST` or more, which is a clear bend every 300 m or so;
 - be open to anyone, sealed, and joined to a public network of roads by open ways and gates (`reached`): one that isn't is
   on an island nobody can take a car to, or behind an estate's gate;
-- not be in `LEFT_OUT`, for what the map's tags don't say.
+- not be in `LEFT_OUT` or `ASTRAY`, for what the map's tags don't say.
 
 Contains information from OpenStreetMap, © OpenStreetMap contributors, made available under the Open Database Licence
 (ODbL) 1.0: https://www.openstreetmap.org/copyright
@@ -90,6 +90,33 @@ LEFT_OUT: tuple[tuple[str, float, float, str], ...] = (
 )
 LEFT_OUT_DEG = 0.5
 
+# Germany's, by the middle of the road: a route from the points the page would send turns back on itself, goes over 5% further
+# or less far, or spends over a quarter of its length on other roads. Its districts use the same numbers, so these are to the
+# nearest kilometre.
+ASTRAY: tuple[tuple[str, float, float], ...] = (
+    ("Andorf", 7.32, 52.23), ("Averesch", 6.96, 52.1), ("B 319", 13.06, 47.63), ("Besterfeld", 7.82, 51.96),
+    ("Deichstraße", 7.57, 53.22), ("Dernekamp", 7.31, 51.81), ("Eschlohn", 6.91, 51.96), ("Gerwinghook", 6.89, 52.13),
+    ("Goxel", 7.1, 51.93), ("Greiner Straße (K 36)", 8.85, 49.41), ("Gröblingen", 8.0, 51.99), ("Hanrorup", 7.26, 51.92),
+    ("Hauptstraße (L 34)", 6.51, 50.06), ("Hoesterfeld", 8.06, 51.83), ("Holtkämpe", 7.1, 51.8), ("Holtrup", 7.88, 51.88),
+    ("Hölmerweg", 8.24, 52.06), ("Hörste", 7.94, 52.0), ("Hörsteloe", 6.9, 52.09), ("K 134", 6.45, 50.1),
+    ("K 149", 9.74, 50.71), ("K 200", 9.07, 50.38), ("K 2035", 9.21, 49.29), ("K 2120", 11.76, 51.65),
+    ("K 215", 9.59, 51.38), ("K 228", 10.2, 51.45), ("K 2382", 9.67, 49.33), ("K 309", 11.78, 50.42), ("K 39", 7.62, 49.65),
+    ("K 39", 7.92, 50.32), ("K 47", 8.79, 50.71), ("K 48", 7.39, 50.67), ("K 501", 10.25, 51.2), ("K 6", 6.74, 50.12),
+    ("K 60", 9.91, 54.56), ("K 61", 6.34, 50.04), ("K 6104", 9.04, 47.87), ("K 63", 6.29, 49.99), ("K 63", 7.41, 50.39),
+    ("K 6309", 7.76, 47.71), ("K 6533", 8.0, 47.67), ("K 69", 6.69, 50.38), ("K 7712", 13.38, 50.95), ("K 7788", 9.2, 47.84),
+    ("K 7846", 12.21, 50.32), ("K 7905", 9.95, 47.76), ("K 7910", 9.97, 47.81), ("K 8031", 13.38, 51.12),
+    ("K 8738", 14.29, 50.94), ("Kapfenburger Straße (L 1076)", 10.24, 48.87), ("L 1135", 8.93, 48.89),
+    ("L 155", 7.93, 47.62), ("L 201", 9.31, 47.81), ("L 2062", 10.56, 51.52), ("L 212", 7.62, 50.18),
+    ("L 234", 11.08, 51.62), ("L 307", 7.47, 51.01), ("L 310", 7.68, 50.43), ("L 321", 7.49, 50.95), ("L 322", 7.15, 49.56),
+    ("L 323", 7.96, 50.32), ("L 358", 7.44, 49.44), ("L 704", 7.48, 51.42), ("L 870", 8.82, 51.41),
+    ("Lackenhäuser", 13.81, 48.74), ("Landhagen", 8.11, 51.98), ("Lauberbühlweg", 8.95, 48.46), ("NM 3", 11.55, 49.07),
+    ("Rechede", 7.39, 51.73), ("S 32", 13.05, 51.03), ("Schottenhöfen", 8.1, 48.38), ("Schwend", 8.11, 48.56),
+    ("Schüttwich", 6.52, 51.69), ("Sehnsen", 9.02, 52.54), ("Stiegstraße", 8.12, 47.65), ("Sülsen", 7.38, 51.69),
+    ("Thiebrink", 7.01, 52.11), ("Welte", 7.25, 51.88), ("Wentruper Mark", 7.63, 52.12), ("Weskerhok", 7.06, 51.82),
+    ("Wester", 7.16, 52.25), ("Wiewelhook", 7.74, 52.04), ("Wulferhook", 7.18, 51.89), ("Überwasser", 7.85, 52.01),
+)
+ASTRAY_DEG = 0.01
+
 # Any road a car can come by, and what stops it on the way.
 ANY_ROAD = finder.ROADS | {"motorway", "living_street", "service", "track", "road", "motorway_link", "trunk_link",
                            "primary_link", "secondary_link", "tertiary_link"}
@@ -148,7 +175,8 @@ def sealed(road: dict, tags: dict[int, dict], unless_said: bool = False) -> bool
 def left_out(road: dict) -> bool:
     lon, lat = road["points"][len(road["points"]) // 2]
     return any(road["name"] == name and abs(lon - x) < LEFT_OUT_DEG and abs(lat - y) < LEFT_OUT_DEG
-               for name, x, y, _ in LEFT_OUT)
+               for name, x, y, _ in LEFT_OUT) \
+        or any(road["name"] == name and abs(lon - x) < ASTRAY_DEG and abs(lat - y) < ASTRAY_DEG for name, x, y in ASTRAY)
 
 
 def whole_road(road: finder.Followed, start: float, end: float) -> tuple[float, float]:

@@ -16,8 +16,9 @@ There are two plates to draw, the only ones its cars have: 305 x 152 mm, and the
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
+
+from mapcreator.core.beamng import formats
 
 BESIDE = "vehicles/common/licenseplates/{}/licensePlate-default.sktemplate.json"
 SIZES = {"30-15": (512, 256), "52-11": (1024, 196)}  # pixels; the game's names for its two plates
@@ -81,7 +82,7 @@ def _sheet(size: tuple[int, int], d: Design) -> dict:
 def sheet(place: str) -> str:
     """The file for a level in `place`."""
     d = design(place)
-    return json.dumps({
+    return formats.as_json({
         "name": f"mapcreator: {place}", "type": "licenseplate", "version": 3,
         "vars": {"plate": {"type": "string", "minLength": 0, "maxLength": MOST, "default": list(d.patterns),
                            "charsets": {"c": CONSONANTS, "d": "0123456789", **{k: v if isinstance(v, str) else list(v) for k, v in d.sets.items()}}}},

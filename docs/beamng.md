@@ -675,6 +675,8 @@ how the game's own levels do it.
   road †.
 - **Street names** are zones in `city.sites.json` (`core/beamng/street_names.py`). A zone's priority has to be named in all of its
   `customFields`' `names`, `types` and `values` †.
+- **Letters** such as ß and ō are written themselves, in UTF-8 (`formats.as_json`). Python would write `\u00df`, and the game drops the
+  stroke and shows "Strau00dfe".
 - **Wind** moves a tree by its points' colours: red for how far a branch lifts and drops, green for when, blue for how much a leaf
   trembles. Wood is black †. One `ForestWindEmitter` makes the wind. On the one PC
   tried so far no tree moves whatever the numbers, those of the game's own levels neither.

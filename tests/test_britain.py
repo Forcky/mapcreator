@@ -34,7 +34,7 @@ def test_a_job_file_can_ask_for_britain_and_the_service_offers_it(monkeypatch):
     points = [SimpleNamespace(lon=lon, lat=lat) for lon, lat in (SNAKE_PASS, (-1.85, 53.44))]
     assert regions.job_region(points) is britain.BRITAIN
     assert regions.region_for(*SNAKE_PASS) is britain.BRITAIN
-    assert regions.supported() == "Australia, New Zealand and Britain"
+    assert "Britain" in regions.supported()
     monkeypatch.setitem(regions.COUNTRIES, "britain", False)  # a service without its maps
     with pytest.raises(regions.OutOfArea):
         regions.region_for(*SNAKE_PASS)

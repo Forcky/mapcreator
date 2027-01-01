@@ -7,7 +7,6 @@ each dot is what's seen. How the game reads them was measured in it, on a shape 
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -131,7 +130,7 @@ def files(parts: Sequence[formats.Part], pictures: Mapping[str, Image.Image], lo
     normals = [np.where(a[..., 3:] > 0, a[..., :3] * 127.5 + 127.5, 128)[..., [2, 1, 2, 0]] * (0, 1, 0, 1) for a in sizes(normal)]
     how = {"detailLevel": 1, "dimension": PX, "equatorSteps": STEPS, "includePoles": False, "polarAngle": 0, "polarSteps": 0, "size": 25}
     return dict(zip(ENDINGS, (dds.dxt(map(np.asarray, colours), "DXT3"), dds.dxt(map(_bytes, normals), "DXT5"),
-                              json.dumps({"imposters": [how]}).encode()), strict=True))
+                              formats.as_json({"imposters": [how]}).encode()), strict=True))
 
 
 def _bytes(a: np.ndarray) -> np.ndarray:

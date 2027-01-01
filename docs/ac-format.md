@@ -1008,6 +1008,10 @@ Written by the route stage when the job's junctions are `closed`, removed otherw
 - `turn_bans_unavailable`: why no turn ban was looked at (an OSM index from before layout 7, or Overpass not answering).
 - `unavailable`, beside any ONE WAY and NO ENTRY (which come from the roads' `oneway`), says why no tagged node was looked at: an OSM index without the tagged road nodes, or Overpass not answering.
 
+### `01_route/motorway_exits.json`
+
+A German motorway's exits and service areas (`core/motorway_signs.py`), in order along the route: `version` (1), `crs` and `exits`, each with `at_m` and `xy` (where the roads part), `starts_m` (where the lane that leaves begins), `node`, `kind` (`exit`, `crossing` with another motorway, or `rest`), `name`, `number`, `to` and `refs` (the places and roads it leads to), `symbols` (what a service area has), `ahead` and `ahead_refs` (the way straight on), `taken` (the route leaves there), and `other` and `other_half_m` (the line of the road that parts from the route, and how far its seal reaches).
+
 ### `04_mesh/signs.json`
 
 The signs and zebras as drawn: `version` (1) and `drawn`, a record per sign and side (`kind`, `on`, `node`, `junction`, `at_m`, `repeater` as in `01_route/signs.json`; the post's `e` and `n`; `post`: `own` or `signal_or_blade_post`; `faces`), per zebra (`kind` `zebra`, `stripes`), or `left_out` with the reason (`no_clear_place`, `side_road_without_stub` or, for a zebra, `no_road_under_it`).

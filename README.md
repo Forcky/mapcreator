@@ -2,11 +2,11 @@
 
 [![tests](https://github.com/Forcky/mapcreator/actions/workflows/tests.yml/badge.svg)](https://github.com/Forcky/mapcreator/actions/workflows/tests.yml)
 
-**Pick a real road in Australia, New Zealand or Britain and drive it in [Assetto Corsa](https://www.assettocorsa.it/) or [BeamNG.drive](https://www.beamng.com/).**
+**Pick a real road in Australia, New Zealand, Britain or Germany and drive it in [Assetto Corsa](https://www.assettocorsa.it/) or [BeamNG.drive](https://www.beamng.com/).**
 
 Click a start and a finish on the map, and MapCreator builds that stretch of road as a track for Assetto Corsa or a map for BeamNG.drive: its bends, hills and camber, with the signs, fences, trees and buildings beside it. Most builds take a few minutes, and then you install it and drive. It builds real race tracks and hillclimbs too, and circuits on public roads with counted laps.
 
-It's free, there's no account to make, and it's built only from open data, so you can share what you make. It covers Australia, New Zealand and Britain today, and [more countries are coming soon](#countries).
+It's free, there's no account to make, and it's built only from open data, so you can share what you make. It covers Australia, New Zealand, Britain and Germany today, and [more countries are coming soon](#countries).
 
 **[Build a track](https://app.mapcreator.com.au/)** · [Download a ready-made one](https://app.mapcreator.com.au/tracks.html) · [Help pages](https://mapcreator.com.au/help/) · [Report a problem](https://github.com/Forcky/mapcreator/issues)
 
@@ -42,6 +42,7 @@ The aim is to cover the whole world, one country at a time. More are coming soon
 | Australia | ✅ Included | The whole country. The detail [depends on the state](#how-close-it-is-to-the-real-road). |
 | [New Zealand](docs/new-zealand.md) | ✅ Included | The North Island, the South Island and Stewart Island. |
 | [Britain](docs/britain.md) | ✅ Included | England, Wales and Scotland, not Northern Ireland. About half of the Highlands has heights on a 30 m grid only, so roads come out smoother there. |
+| [Germany](docs/europe.md) | ✅ Included | All but a few small gaps: Hamburg's harbour and strips along the border. |
 | [Cyprus](docs/cyprus.md) | 🛠️ In progress | The south of the island, as far as its laser survey goes. |
 | [Switzerland and Liechtenstein](docs/alps.md) | 🛠️ In progress | All of both. |
 | [Austria](docs/alps.md) | 🛠️ In progress | The whole country. |
@@ -49,7 +50,6 @@ The aim is to cover the whole world, one country at a time. More are coming soon
 | [Norway](docs/europe.md) | 🛠️ In progress | The mainland. |
 | [Luxembourg](docs/europe.md) | 🛠️ In progress | The whole country. |
 | [Belgium](docs/europe.md) | 🛠️ In progress | The whole country. |
-| [Germany](docs/europe.md) | 🛠️ In progress | All but a few small gaps. |
 | [France](docs/europe.md) | 🛠️ In progress | The mainland and Corsica, and Monaco. |
 | [Slovakia](docs/europe.md) | 🛠️ In progress | The whole country. |
 | [Portugal](docs/europe.md) | 🛠️ In progress | The 82% of the mainland that has been surveyed. The north-east hasn't been yet. |
@@ -79,7 +79,7 @@ For Assetto Corsa:
 - **A road with two ends,** sealed or gravel, from 130 m to 64 km on the hosted site, in either direction or both. It takes up to 24 cars where there's room for them behind the start, against the computer or [online](docs/online.md). It's set up like a rally stage: boards stand at the start and finish, side roads are closed off with barriers, tape and the odd police car, and CSP's Rally Stage mode can run it. Replays have trackside cameras.
 - **A circuit on public roads,** with a start/finish line and counted laps.
 - **Several joined roads,** up to 6 of them and 40 km in one track, to explore: turn from one onto another at their real junctions. Each road is a layout to pick, and the timing and the computer's cars keep to it. [docs/joined-roads.md](docs/joined-roads.md) has the details.
-- **A real race track or hillclimb.** The map page offers more than 140 in Australia, New Zealand and Britain by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. A bit over a quarter of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
+- **A real race track or hillclimb.** The map page offers more than 160 in Australia, New Zealand, Britain and Germany by name: permanent circuits, street circuits, old laps on today's roads, the two planned for Adelaide from 2027, hillclimbs and kart tracks. For one that isn't there, put your points on any raceway in OpenStreetMap. A race track gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals and its other layouts, each where the data or a published rule supports it. About a third of the named ones have been driven in the game so far, and the map page says which haven't. [docs/race-tracks.md](docs/race-tracks.md) has the details.
 
 For BeamNG.drive you get the same road, or the same race track, as a map to explore. Its side roads are open to turn into, and the game's own traffic uses them and stops at the traffic lights. Each way along the road has a timed run, a race against the computer's cars and, on a longer road, a rally stage with a co-driver. You pick the season it's drawn in. Joined roads come as one map, where the traffic turns from one onto another. [docs/beamng.md](docs/beamng.md) has the details.
 
@@ -131,6 +131,8 @@ Where the table has nothing for a road, the build goes by OpenStreetMap or by a 
 **In New Zealand**, heights come from the national 1 m LiDAR model, or an 8 m model from contours where no survey has been flown. Each tree stands where the LiDAR has it. The road and most of what's mapped beside it come from OpenStreetMap. Buildings, farm fences, footpath widths and speed limits come from New Zealand's own records where a site keeps a copy of them, and otherwise OpenStreetMap stands in. Signs and paint follow New Zealand's rules. [docs/new-zealand.md](docs/new-zealand.md) has what's still missing.
 
 **In Britain**, heights come from the 1 m laser surveys of England, Wales and about half of Scotland. Where nobody has flown one, as in much of the Highlands, they come from a 30 m model of the whole world, and the road is smoother than the real one. The road and what's mapped beside it come from OpenStreetMap. Most hedges, stone walls and fences along fields are estimates. Signs and paint follow British rules. [docs/britain.md](docs/britain.md) has what's still missing.
+
+**In Germany**, heights come from the 1 m laser surveys of its sixteen states. The road and what's mapped beside it come from OpenStreetMap, trees stand where there's 10 m tree cover, and signs, paint and marker posts follow German rules. An Autobahn has its hard shoulder, its blue signs at exits and service areas, and the service areas themselves. The yellow signs with a town's name aren't drawn yet. [docs/europe.md](docs/europe.md) has the details.
 
 The help page [Data in each state](https://mapcreator.com.au/help/state-data) says what the site uses today. A copy you run yourself reads several of these from local files that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

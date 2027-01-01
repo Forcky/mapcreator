@@ -20,7 +20,7 @@ To update: download the same three files for the new version, delete the `source
 
 ### Names of roads, suburbs and towns, from OpenStreetMap
 
-- Where: `src/mapcreator/service/static/vendor/osm-names/` and, for Britain, `osm-names-gb/` beside it (what the map page's search box looks through)
+- Where: `src/mapcreator/service/static/vendor/osm-names/` and, for Britain, `osm-names-gb/` beside it (what the map page's search box looks through). Germany's are made the same way and kept by the service, not here
 - Source: OpenStreetMap, as in the planet files of 14 December 2026 (Australia and New Zealand) and 21 December 2026 (Britain), https://planet.openstreetmap.org/
 - © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
 - Licence: Open Database Licence (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/, with a notice in `LICENCE.txt` beside the files. The licence of this repository's code doesn't cover them.
@@ -36,10 +36,10 @@ To update: run that script on a newer extract (its docstring says how) and commi
 - Licence: BSD-2-Clause. Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer. 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - Change: read every 10 km as its difference from PROJ's single shift, by `scripts/make_british_grid.py`
 
-### The twisty roads of Australia, New Zealand and Britain, from OpenStreetMap
+### The twisty roads of Australia, New Zealand, Britain and Germany, from OpenStreetMap
 
-- Where: `src/mapcreator/service/static/vendor/osm-twisty/` and, for Britain, `osm-twisty-gb/` beside it (the map page's map of twisty roads)
-- Source: OpenStreetMap, as in the planet files of 14 December 2026 (Australia and New Zealand) and 21 December 2026 (Britain), https://planet.openstreetmap.org/
+- Where: `src/mapcreator/service/static/vendor/osm-twisty/` and, beside it, `osm-twisty-gb/` for Britain and `osm-twisty-de/` for Germany (the map page's map of twisty roads)
+- Source: OpenStreetMap, as in the planet files of 14 December 2026 (Australia and New Zealand) and 21 December 2026 (Britain and Germany), https://planet.openstreetmap.org/
 - © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
 - Licence: Open Database Licence (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/, with a notice in `LICENCE.txt` beside the file. The licence of this repository's code doesn't cover it.
 - Change: sealed public roads picked out, scored by how far they turn, cut into stretches and simplified, by `scripts/make_twisty_roads.py`

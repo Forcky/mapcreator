@@ -11,7 +11,6 @@ and the rest of `app.json` come from reading the game's own apps (version 0.41).
 from __future__ import annotations
 
 import io
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -20,6 +19,7 @@ import shapely
 from PIL import Image, ImageDraw
 
 from mapcreator.core import lettering
+from mapcreator.core.beamng import formats
 
 FILE = "road_names.json"  # in the level
 FOLDER = "ui/modules/apps/mapCreatorRoads"
@@ -50,9 +50,9 @@ def names(roads: Sequence[Road], mph: bool = False) -> str:
         along = np.concatenate([[0], np.hypot(*np.diff(r.line[:, :2], axis=0).T).cumsum()])
         return np.column_stack([kept, np.interp(s, along, r.line[:, 2])]).round(1).tolist()
 
-    return json.dumps({"version": 1, "unit": "mph" if mph else "km/h", "roads": [
+    return formats.as_json({"version": 1, "unit": "mph" if mph else "km/h", "roads": [
         {"name": r.name, "number": r.number, "wide": round(r.wide_m, 1), "ahead": limit(r.ahead), "back": limit(r.back), "nodes": line(r)}
-        for r in roads]}, ensure_ascii=False, separators=(",", ":"))
+        for r in roads]}, separators=(",", ":"))
 
 
 def app() -> dict[str, bytes]:
@@ -62,7 +62,7 @@ def app() -> dict[str, bytes]:
              "types": ["ui.apps.categories.info"], "category": "Dashboard", "isAuxiliary": False, "preserveAspectRatio": True,
              "interactive": "no",  # or it takes the mouse's clicks
              "css": {"width": "340px", "height": "80px", "top": "20px", "left": "20px"}}
-    return dict(zip(FILES, (SCRIPT.encode(), json.dumps(about, indent=1).encode(), _icon())))
+    return dict(zip(FILES, (SCRIPT.encode(), formats.as_json(about, indent=1).encode(), _icon())))
 
 
 def _icon() -> bytes:

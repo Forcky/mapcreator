@@ -53,6 +53,7 @@ from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import motorways
 from mapcreator.core import mapped_trees as mapped_core
 from mapcreator.core import over_streets, parked_cars, police_car
 from mapcreator.core import pram_ramps as pram_core
@@ -103,6 +104,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         road_clear, building_clear = kerbs_core.clear_zones(xy, c["heading"], sec["half_left"], sec["half_right"],
                                                             kerbed, base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M,
                                                             scenery.BUILDING_CLEAR_M)
+    if "own_edges" in sec:  # a motorway's sides are kept clear of trees further out (`core.motorways`)
+        sides = motorways.cleared(xy, c["run"], work.read_json(route_stage.STAGE, "runs.json"), sec["own_edges"], half)
+        road_clear = road_clear if sides is None else road_clear.union(sides)
+        if kerbed is None:
+            building_clear = motorways.beside(xy, np.maximum(sec["half_left"], sec["half_right"]), scenery.BUILDING_CLEAR_M)
     attributions = []
     # Side roads (`core.junctions`): trees, buildings and power-line supports are kept off each for its first 100 m
     # as they are off the road, and off its stub, flares included (`core.stubs`). They're taken out after everything

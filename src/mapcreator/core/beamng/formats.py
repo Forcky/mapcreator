@@ -194,9 +194,15 @@ def read_dae(text: str) -> dict[str, Part]:
 
 # -- items and materials ---------------------------------------------------------------
 
+def as_json(doc, **how) -> str:
+    """`doc` as the game can read it: a letter such as ß is written itself. Python would write \\u00df, and the game drops
+    the stroke and shows "Strau00dfe"."""
+    return json.dumps(doc, ensure_ascii=False, **how)
+
+
 def lines(objects: Iterable[dict]) -> str:
     """An item file: one JSON object a line."""
-    return "".join(json.dumps(o, separators=(",", ":")) + "\n" for o in objects)
+    return "".join(as_json(o, separators=(",", ":")) + "\n" for o in objects)
 
 
 def rounded(values, digits: int = 3) -> list[float]:
@@ -315,7 +321,7 @@ def terrain_material(name: str, ground: str, textures: dict[str, str], tile_m: f
 
 
 def materials_json(materials: Iterable[dict]) -> str:
-    return json.dumps({m["name"]: m for m in materials}, indent=1) + "\n"
+    return as_json({m["name"]: m for m in materials}, indent=1) + "\n"
 
 
 # -- pictures ------------------------------------------------------------------------
