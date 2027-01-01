@@ -21,10 +21,13 @@ OUTSIDE = {"Strasbourg": (7.74, 48.58), "Basel": (7.59, 47.55), "Salzburg": (13.
            "Tønder": (8.87, 54.94), "Szczecin": (14.55, 53.43), "Venlo": (6.17, 51.37), "Eupen": (6.03, 50.63), "Cheb": (12.37, 50.08)}
 
 
-def test_each_place_is_in_germany_and_it_isn_t_offered_yet():
+def test_each_place_is_in_germany_and_the_service_offers_it(monkeypatch):
     got = {name: regions.job_region([SimpleNamespace(lon=x, lat=y)]).key for name, (x, y) in INSIDE.items()}
     assert got == dict.fromkeys(INSIDE, "de")
     assert [name for name, p in OUTSIDE.items() if germany.GERMANY.contains(*p)] == []
+    assert regions.region_for(*INSIDE["Freiburg"]) is germany.GERMANY
+    assert regions.supported() == "Australia, New Zealand, Britain and Germany"
+    monkeypatch.setitem(regions.COUNTRIES, "germany", False)  # a service without its maps
     with pytest.raises(regions.OutOfArea):
         regions.region_for(*INSIDE["Freiburg"])
     assert germany.GERMANY.mirrored and keep_right.is_plan(germany.GERMANY.epsg)

@@ -1,8 +1,8 @@
 # From Norway to Poland
 
-For now a road there is built from a job file only, as in Britain (`docs/britain.md`, which says how a country is filled in and what offering one takes). Each country has a file of its own under `regions/`. They drive on the right, which `core/keep_right.py` explains, and `regions/borders.py` says which country a road is in.
+Germany is offered to visitors ("Hosting Germany", below). For now a road in the others is built from a job file only (`docs/britain.md` says how a country is filled in and what offering one takes). Each country has a file of its own under `regions/`. They drive on the right, which `core/keep_right.py` explains, and `regions/borders.py` says which country a road is in.
 
-Ninety-five roads were built on 29 Dec 2026 and pass their checks: nine in Norway, ten in Belgium, five in Luxembourg, seven in Slovakia, sixteen in Germany, sixteen in France, seven in Portugal, six in Denmark, six in Sweden, five in Estonia and eight in Poland. Trollstigen, the Atlantic Road, Lysevegen, La Roche-en-Ardenne, the Muur of Geraardsbergen, the Čertovica pass, Schauinsland, the Kesselberg, the Col du Galibier, the Calanques de Piana, the N222 along the Douro, Stekenjokk and the road of a hundred bends at Kudowa are among them; the rest were mostly picked at random. Each took 28 s to 4 min 44 s and 0.5 to 1.8 GB of memory. **None has been driven in the game yet.**
+Ninety-five roads were built on 29 Dec 2026 and pass their checks: nine in Norway, ten in Belgium, five in Luxembourg, seven in Slovakia, sixteen in Germany, sixteen in France, seven in Portugal, six in Denmark, six in Sweden, five in Estonia and eight in Poland. Trollstigen, the Atlantic Road, Lysevegen, La Roche-en-Ardenne, the Muur of Geraardsbergen, the Čertovica pass, Schauinsland, the Kesselberg, the Col du Galibier, the Calanques de Piana, the N222 along the Douro, Stekenjokk and the road of a hundred bends at Kudowa are among them; the rest were mostly picked at random. Each took 28 s to 4 min 44 s and 0.5 to 1.8 GB of memory. **Driven in the game and passed:** Schauinsland and Trollstigen (30 Dec 2026) and five more German roads, each with four computer-driven cars, by day and at night (31 Dec 2026): the L126 to Notschrei, the B244 to Wernigerode, Quedlinburg's old town, one by Breisach and the B31 by Hinterzarten.
 
 | | Heights from |
 |---|---|
@@ -24,7 +24,7 @@ Norway is built in UTM zone 33, as its own maps are, and France in zone 31. A ro
 
 ## Race tracks
 
-Sixty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. Le Mans' 24 hours' lap, Dijon, Ring Djursland, Spa, Portimão and the Nürburgring's 24 hours lap have been driven in the game (29 and 30 Dec 2026), and races of six cars finish on all of them, at Spa with pit stops. The others are built and looked over. Laps are as built.
+Sixty are in the catalogue by name (`providers/venues/catalogue.py`, `docs/race-tracks.md`), and the page offers each once its country is on. Until then their job files are in `examples/`. Germany's are offered, and all fourteen have been raced in the game with six computer-driven cars (30 and 31 Dec 2026); 77 of 78 finished. Le Mans' 24 hours' lap, Dijon, Ring Djursland, Spa, Portimão and the Nürburgring's 24 hours lap have been driven in the game (29 and 30 Dec 2026), and races of six cars finish on all of them, at Spa with pit stops. The others are built and looked over. Laps are as built.
 
 | | |
 |---|---|
@@ -65,6 +65,15 @@ Five hillclimbs are in the catalogue too. Each is on a public road and built as 
 Left out so far: Haute Saintonge (nothing found says where its start line is), the Nürburgring's 24.36 km lap, Bilster Berg's two loops and Magny-Cours' club circuit. The hillclimbs at Rossfeld, in Germany, and Dobšiná, in Slovakia: nothing found says where they start and finish. Denmark's Padborg Park stands where the survey has no heights. Sturup's lap is 7% short of the published one, nothing found says where the Gotland Ring starts or which way it goes, and Kielce, Modlin, Jastrząb, Słomczyn and Toruń are practice grounds, or partly on a main road.
 
 Where OpenStreetMap doesn't say which way a lap goes, a race's regulations do (Audru, Tor Poznań), or the bends are matched to a description of the lap (Kinnekulle, Knutstorp).
+
+## Hosting Germany
+
+Beside what `docs/britain.md` lists under "Hosting it", most of it done the same way:
+
+1. **The map index** is too big to build in one go. Cut the country into pieces of whole states, build each, and join them (`docs/deploy.md`). A piece needs 2.4 to 4 GB of memory for each GB of its extract, and the index comes to about four times the extract's size.
+2. **The worker's allowlist** needs nothing new: heights come from `download.mapterhorn.com`, as Britain's do.
+3. **The search box's names** are too big for the repository, so the service keeps them itself (`MAPCREATOR_NAMES_DIR`, `docs/deploy.md`). Without them the page says it has no list for that part of the map, and everything else works.
+4. **The twisty roads** come with the code (`osm-twisty-de/`).
 
 ## Their rules of the road
 
@@ -107,6 +116,7 @@ Shares and shapes are estimates, and so are the lines round the Ardennes and Slo
 - Norway's yellow line at the left edge of a one-way road, which is white here. So are the lines at the mouth of a side street.
 - Slovakia's blue posts beside bridges.
 - The red top a French bend post has in snow country, and the red band of those at junctions.
+- The yellow signs with a town's name at its edges, in Germany and elsewhere.
 - The slanting black band on a German marker post, and a German bus stop's yellow and green H.
 - Sweden's snow poles, and the plain sticks of Estonia's winter roads.
 - A road that winds over itself inside a hill, as Lysevegen does at its foot. The track has to start above it.

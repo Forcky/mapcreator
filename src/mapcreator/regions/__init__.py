@@ -2143,7 +2143,7 @@ def australia(zone: int) -> Region:
 # in place for a country to be True.
 COUNTRIES = {"new_zealand": True, "britain": True, "cyprus": False, "switzerland": False, "austria": False,
              "slovenia": False, "norway": False, "belgium": False, "luxembourg": False, "slovakia": False,
-             "germany": False, "france": False, "portugal": False, "denmark": False, "sweden": False, "estonia": False,
+             "germany": True, "france": False, "portugal": False, "denmark": False, "sweden": False, "estonia": False,
              "poland": False, "usa": False, "canada": False, "netherlands": False}
 
 
