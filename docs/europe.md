@@ -94,6 +94,18 @@ Beside what `docs/britain.md` lists under "Hosting it", most of it done the same
 
 `core/usual_roads.py` has how wide roads are, from the widths OpenStreetMap maps, and what lines a road of that width has.
 
+### The Autobahn
+
+A German motorway is built as its own guidelines have it (`core/motorways.py`, which names each source):
+
+- **Across:** lanes of 3.5 to 3.75 m, a hard shoulder of 2.5 or 3 m on the right, and strips of seal at both edges. A lane that leaves or joins lies outside the others, and there's no shoulder where OpenStreetMap says so (`shoulder=no`). The computer's cars stay off the shoulder.
+- **Lines:** dashes of 6 m and gaps of 12 between lanes, short broad blocks beside a lane that leaves or joins, and broad lines at the edges.
+- **The median** has a guard rail where no barrier is mapped, and trees keep 9 m off both carriageways.
+- **Blue signs** (`core/motorway_signs.py`): an exit is announced at 1,000 m, with its number and name, and has a direction sign at 500 m, the boards with three, two and one stripes at 300, 200 and 100 m, its own sign where its lane begins, and "Ausfahrt" between the two roads. One that would stand on a slip road or in a noise wall moves along, or is left out. Service areas have theirs, with what they offer, and car parks a P. The names, numbers and places are OpenStreetMap's. What the boards look like is drawn from descriptions, and their sizes are estimates, because the guideline with them is sold.
+- **Limits:** a sign ends them all where a road with a limit goes on without one.
+
+**Service areas** have their real car parks, buildings, fuel roofs and service roads where OpenStreetMap maps them. A route can be drawn through one, slip roads and all. Lorries aren't drawn: cars stand in their bays too.
+
 ## What grows and stands there
 
 Shares and shapes are estimates, and so are the lines round the Ardennes and Slovakia's mountains.
@@ -117,6 +129,7 @@ Shares and shapes are estimates, and so are the lines round the Ardennes and Slo
 - Slovakia's blue posts beside bridges.
 - The red top a French bend post has in snow country, and the red band of those at junctions.
 - The yellow signs with a town's name at its edges, in Germany and elsewhere.
+- On the Autobahn: parked lorries, the sign after an exit with how far the next cities are, signs on gantries over the road, and lines on the other carriageway.
 - The slanting black band on a German marker post, and a German bus stop's yellow and green H.
 - Sweden's snow poles, and the plain sticks of Estonia's winter roads.
 - A road that winds over itself inside a hill, as Lysevegen does at its foot. The track has to start above it.

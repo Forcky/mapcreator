@@ -1411,9 +1411,12 @@ def _route_roads(level: Level, work: WorkDir, c, sec, frame, joins: list[float],
     s, closed = c["s"], race_track.is_closed(c["xy"])
     d = np.column_stack([np.cos(c["heading"]), np.sin(c["heading"])])
     # The game shares a road's width out among its lanes, so its points are in the middle of all of them.
-    aside = (sec["half_left"] - sec["half_right"]) / 2
+    # A motorway's hard shoulder isn't one of them (`core.motorways`).
+    left = sec["half_left"] - (np.where(sec["own_edges"], sec["aside_left"], 0.0)
+                               if "own_edges" in sec and "aside_left" in sec else 0.0)
+    aside = (left - sec["half_right"]) / 2
     xy = c["xy"] - (frame.e0, frame.n0) + aside[:, None] * np.column_stack([-d[:, 1], d[:, 0]])
-    width = sec["half_left"] + sec["half_right"]
+    width = left + sec["half_right"]
     lanes = [_lanes(r["tags"], np.median(width[c["run"] == k]) if (c["run"] == k).any() else 0, not r.get("reversed"))
              for k, r in enumerate(work.read_json("01_route", "runs.json"))]
     # A wide one-way street's traffic has its middle two or three lanes (`MOST_LANES`), each as wide as it's painted.

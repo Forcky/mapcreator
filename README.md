@@ -132,7 +132,7 @@ Where the table has nothing for a road, the build goes by OpenStreetMap or by a 
 
 **In Britain**, heights come from the 1 m laser surveys of England, Wales and about half of Scotland. Where nobody has flown one, as in much of the Highlands, they come from a 30 m model of the whole world, and the road is smoother than the real one. The road and what's mapped beside it come from OpenStreetMap. Most hedges, stone walls and fences along fields are estimates. Signs and paint follow British rules. [docs/britain.md](docs/britain.md) has what's still missing.
 
-**In Germany**, heights come from the 1 m laser surveys of its sixteen states. The road and what's mapped beside it come from OpenStreetMap, trees stand where there's 10 m tree cover, and signs, paint and marker posts follow German rules. The yellow signs with a town's name aren't drawn yet. [docs/europe.md](docs/europe.md) has the details.
+**In Germany**, heights come from the 1 m laser surveys of its sixteen states. The road and what's mapped beside it come from OpenStreetMap, trees stand where there's 10 m tree cover, and signs, paint and marker posts follow German rules. An Autobahn has its hard shoulder, its blue signs at exits and service areas, and the service areas themselves. The yellow signs with a town's name aren't drawn yet. [docs/europe.md](docs/europe.md) has the details.
 
 The help page [Data in each state](https://mapcreator.com.au/help/state-data) says what the site uses today. A copy you run yourself reads several of these from local files that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

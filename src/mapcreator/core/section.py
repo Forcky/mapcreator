@@ -387,7 +387,8 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     """Whether a run looks like one lane.
 
     - On a seal that means no centre line: `lanes=1`, or `lane_markings=no` on a road that isn't a local street
-      (`unmarked_street`: as wide as two lanes, and drawn as such with no lines). The edge lines stay.
+      (`unmarked_street`: as wide as two lanes, and drawn as such with no lines). The edge lines stay. Nor has a one-way
+      service road one, as through a motorway's service area, unless its lanes are counted.
     - On gravel it means one pair of wheel paths with a grass strip between them: `lanes=1`, `narrow=yes`, or no
       `lanes` tag and narrower than SINGLE_LANE_BELOW_M as mapped (the unclassified default, 5.0 m, is; tertiary,
       5.5 m, isn't). OSM's lanes page likewise assumes one lane for unclassified roads and tracks.
@@ -400,7 +401,8 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     if not unsealed and usual_roads.LINES in tags:
         return False  # its own lines, or none at all (`unmarked_street`)
     if not unsealed:
-        return lanes == "1" or tags.get("lane_markings") == "no" and tags.get("highway") not in LOCAL_STREETS
+        return lanes == "1" or tags.get("lane_markings") == "no" and tags.get("highway") not in LOCAL_STREETS or (
+            tags.get("highway") == "service" and tags.get("oneway") in usual_roads.ONE_WAY and not lanes)
     if lanes.isdigit():
         return int(lanes) == 1
     return tags.get("narrow") == "yes" or width_m < SINGLE_LANE_BELOW_M

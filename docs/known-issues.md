@@ -715,7 +715,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **A two-way road with three lanes, and no tag for which way the third runs,** keeps its single dashed centre line.
 - **A local street that does have a centre line** is drawn without one unless that's mapped (`lane_markings=yes`): most have none (`section.unmarked_street`).
 - **Where the number of lanes changes, the lines stop and start square.** No taper is mapped, so none is painted.
-- **Only on the route.** A side road's own approach lanes aren't painted.
+- **Only on the route.** A side road's own approach lanes aren't painted, nor are those of a motorway's other carriageway.
 - **Give way and stop lines** (`core/hold_lines.py`) are painted at roundabouts, and elsewhere only where OSM has the sign, so most side roads have none. Real entries often have a painted or raised splitter island, which is drawn only where the road is mapped as two carriageways. Not seen in the game yet.
 - **The lines at signals are one width for the whole country,** and square to the road even where the junction is skewed. Not seen in the game yet.
 - **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.

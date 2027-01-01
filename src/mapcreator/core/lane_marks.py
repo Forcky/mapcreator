@@ -190,10 +190,11 @@ def lanes_of(tags: dict, reversed_: bool) -> tuple[list[tuple[int, tuple[str, ..
     return lanes, None
 
 
-def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequence[float] = ()) -> dict:
+def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequence[float] = (), motorway=None) -> dict:
     """The stretches with lanes to mark, for `03_section/lanes.json`: `{"version", "stretches", "skipped"}`. `run` is
     each station's run in `runs` (`runs.json`). `junctions`: the side roads' stations; two runs with the same lanes
-    that meet at one are two approaches, each with its own arrows."""
+    that meet at one are two approaches, each with its own arrows. `motorway`: the route's motorways (`motorways.Plan`), or
+    None; a stretch of one has its own places and sizes for the lines, under `motorway`."""
     s, run = np.asarray(s, float), np.asarray(run, int)
     width = np.asarray(half_l, float) + np.asarray(half_r, float)
     unsealed = np.asarray(unsealed, bool)
@@ -203,6 +204,9 @@ def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequ
         r = runs[run[a]]
         tags = r.get("tags") or {}
         lanes, why = lanes_of(tags, bool(r.get("reversed")))
+        own = motorway.runs[run[a]] if motorway is not None and motorway.on[a:b].all() else None
+        if own is not None and (lanes is None or len(lanes) != own.lanes):  # two lanes, or arrows that can't be read
+            lanes, why = [(1, ())] * own.lanes, None
         last = min(b, len(s) - 1)  # up to the next run's first station
         if lanes is not None:
             wide = width[a:b] >= len(lanes) * MIN_LANE_M
@@ -221,22 +225,27 @@ def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequ
                                        "to_m": round(float(s[last]), 2), "reason": why})
             continue
         rows = [[d, list(t)] for d, t in lanes]
+        drawn = None if own is None else motorway.rules.marking(own)
         prev = out["stretches"][-1] if out["stretches"] else None
-        if (prev is not None and prev["lanes"] == rows and abs(prev["to_m"] - s[a]) < 0.02
+        if (prev is not None and prev["lanes"] == rows and prev.get("motorway") == drawn and abs(prev["to_m"] - s[a]) < 0.02
                 and not any(abs(j - s[a]) <= SAME_NODE_M for j in junctions)):
             prev["to_m"] = round(float(s[last]), 2)
             prev["way_ids"].append(r.get("way_id"))
         else:
             out["stretches"].append({"from_m": round(float(s[a]), 2), "to_m": round(float(s[last]), 2),
-                                     "way_ids": [r.get("way_id")], "lanes": rows})
+                                     "way_ids": [r.get("way_id")], "lanes": rows,
+                                     **({"motorway": drawn} if drawn is not None else {})})
     return out
 
 
-def rows(found: dict, s) -> np.ndarray:
-    """The stations a stretch covers: the road's own centre line isn't drawn between two of one stretch."""
+def rows(found: dict, s, edged: bool = False) -> np.ndarray:
+    """The stations a stretch covers: the road's own centre line isn't drawn between two of one stretch. `edged`: only those
+    whose edge lines are painted here too, a motorway's."""
     s = np.asarray(s, float)
     out = np.zeros(len(s), bool)
     for st in found.get("stretches") or []:
+        if edged and "motorway" not in st:
+            continue
         out |= (s >= st["from_m"] - 0.02) & (s <= st["to_m"] + 0.02)
     return out
 
@@ -366,18 +375,25 @@ def _margins(st: dict, zones: Sequence[dict], width: float) -> tuple[float, floa
 def block(st: dict, zones: Sequence[dict], left: np.ndarray, right: np.ndarray, inside) -> tuple[np.ndarray, np.ndarray]:
     """How wide each lane of a stretch is by station, and the middle of the lanes side by side, in metres left of the
     centreline. `left` and `right`: the carriageway's halves; `inside`: the stretch's own stations."""
+    own = st.get("motorway")
+    if own is not None:
+        return (np.full(len(left), own["lane_m"]),
+                np.full(len(left), own["from_m"] - len(st["lanes"]) * own["lane_m"] / 2))
     m_l, m_r = _margins(st, zones, float((left + right)[inside].min()))
     return np.minimum((left + right - m_l - m_r) / len(st["lanes"]), MAX_LANE_M), (left - m_l - right + m_r) / 2
 
 
 def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zones: Sequence[dict] = (),
-          crossings: Sequence[float] = (), middle_paint: str = MATERIAL, twin_m: float = 0.0) -> Built:
+          crossings: Sequence[float] = (), middle_paint: str = MATERIAL, twin_m: float = 0.0,
+          aside: np.ndarray | None = None, edges_off: dict[str, np.ndarray] | None = None) -> Built:
     """The lines and arrows of `found` (`plan`) on the ribbon `rb`, whose rows are at stations `s`. `blocked`: the
     stations in a side road's, ramp's or roundabout's mouth on either side; `ring`: those of them on a roundabout or
     between a set of signals' lines, which end the lines of a stretch without arrows too (`_bare`); `zones`: the
     parking zones (`core.parking`); `crossings`: the stations of the pedestrian crossings, which an arrow keeps clear
     of; `middle_paint`: the material of the lines between opposing lanes, MATERIAL or YELLOW; `twin_m`: how far either side
-    of there two lines run, for a country with two: unbroken, but for dashes on the inside of a lane both ways turn from."""
+    of there two lines run, for a country with two: unbroken, but for dashes on the inside of a lane both ways turn from.
+    `aside`: how much of the road's left half is a motorway's hard shoulder, per station; `edges_off`: per side, the stations
+    where a motorway's edge line stops, for a side road's or a ramp's mouth."""
     s = np.asarray(s, float)
     stats = {"stretches": 0, "arrows": 0, "lines_m": 0.0, "left_out": 0}
     records: list = []
@@ -391,18 +407,19 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
     middle_line = paint if middle_paint == MATERIAL else Paint()
     dividers = []
 
-    def line(t0: float, t1: float, offset, put=put):
+    def line(t0: float, t1: float, offset, put=put, wide: float = LINE_W_M):
         ts = np.unique(np.concatenate([[t0, t1], s[(s > t0) & (s < t1)]]))
         o = offset(ts)
         k = np.arange(len(ts) - 1) * 2
-        put(np.stack([surf.at(ts, o + LINE_W_M / 2), surf.at(ts, o - LINE_W_M / 2)], axis=1).reshape(-1, 3),
+        put(np.stack([surf.at(ts, o + wide / 2), surf.at(ts, o - wide / 2)], axis=1).reshape(-1, 3),
             np.concatenate([np.column_stack([k, k + 1, k + 3]), np.column_stack([k, k + 3, k + 2])]))
         stats["lines_m"] += t1 - t0
 
     bare = _bare(s, stretches, blocked, ring)
     for st in [piece for st in stretches for piece in _split(s, st, bare)]:
         record = {"from_m": st["from_m"], "to_m": st["to_m"], "way_ids": st["way_ids"], "lanes": len(st["lanes"])}
-        free = _free(s, st["from_m"], st["to_m"], blocked if _arrowed(st) else bare)
+        own = st.get("motorway")
+        free = _free(s, st["from_m"], st["to_m"], blocked if _arrowed(st) and own is None else bare)
         if free is None:
             stats["left_out"] += 1
             records.append({**record, "left_out": "in_a_mouth"})
@@ -417,13 +434,15 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
             """The offset of the line `k` lanes from the block's left edge, as a function of the station."""
             return lambda ts: np.interp(ts, s, middle + (n / 2 - k) * lane_w)
 
+        if own is not None:
+            _motorway(own, n, a, b, s, (left - (0.0 if aside is None else aside), right), across, edges_off, line)
         solid_m = SOLID_M if _arrowed(st) else 0.0
-        for k in range(1, n):
+        for k in range(1, n if own is None else 1):
             d0, d1 = lanes[k - 1][0], lanes[k][0]
             if d0 != d1:
-                for side, own in ((1.0, d0), (-1.0, d1)) if twin_m else ((0.0, 1),):
+                for side, whole in ((1.0, d0), (-1.0, d1)) if twin_m else ((0.0, 1),):
                     beside = _moved(across(k), side * twin_m)
-                    for t0, t1 in [(a, b)] if own else _dashes(a, b):
+                    for t0, t1 in [(a, b)] if whole else _dashes(a, b):
                         line(t0, t1, beside, middle_line.put)
                 dividers.append((a, b, across(k)))
                 continue
@@ -462,6 +481,31 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
     if middle_line is not paint:
         meshes += middle_line.meshes(frame, f"{MESH_PREFIX}M0", material=middle_paint)
     return Built(meshes, stats, records, dividers)
+
+
+def _motorway(own: dict, n: int, a: float, b: float, s, half: tuple, across, edges_off, line) -> None:
+    """A motorway's lines from `a` to `b` (`core.motorways`): dashes between its lanes, closer and broader beside one that
+    leaves or joins, and a broad line along each edge. `half`: how far out its edge is on each side, the hard shoulder not
+    counted, which a lane's line stops short of where the road narrows."""
+    broad = own["broad_m"]
+    at = {"L": half[0] - own["strip_m"][0] + broad / 2, "R": -(half[1] - own["strip_m"][1]) - broad / 2}
+    for k in range(1, n):
+        beside = k <= own["aside"]
+        dash, gap = own["block_m"] if beside else own["dash_m"]
+        here = across(k)(s)
+        fits = (s >= a - 0.02) & (s <= b + 0.02) & (here < at["L"] - 1.0) & (here > at["R"] + 1.0)
+        for j in range(int(a // (dash + gap)), int(b // (dash + gap)) + 1):
+            t0, t1 = max(j * (dash + gap), a), min(j * (dash + gap) + dash, b)
+            if t1 - t0 > 1.0 and fits[np.searchsorted(s, [t0, t1]).clip(0, len(s) - 1)].all():
+                line(t0, t1, across(k), wide=broad if beside else own["line_m"])
+    for side, offset in at.items():
+        clear = (s >= a - 0.02) & (s <= b + 0.02)
+        if edges_off is not None:
+            clear &= ~np.asarray(edges_off[side], bool)
+        rows = np.flatnonzero(clear)
+        for part in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+            if len(part) > 1:
+                line(float(s[part[0]]), float(s[part[-1]]), lambda ts, offset=offset: np.interp(ts, s, offset), wide=broad)
 
 
 def _moved(offset, by: float):

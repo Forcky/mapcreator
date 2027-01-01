@@ -85,6 +85,7 @@ DISC_SIDES = 24  # a round speed sign's (`RoadRules.disc_m`)
 DISC_BORDER = 0.1  # its red border's width, of the sign's (an estimate)
 NATIONAL = 0  # in place of a number: the sign for the country's own limit (`RoadRules.national_limits`)
 NATIONAL_STRIPE = 0.17  # its black stripe's width, of the sign's (an estimate)
+FIVE_STRIPES, STRIPE_EVERY = 0.035, 0.075  # each of the five on the sign that ends every limit, and from one to the next
 SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
 NARROWS_M, NARROWS_MOST_M = 20.0, 1.0  # `narrowing` (estimates)
@@ -205,7 +206,7 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), hum
     for i, (name, limit) in enumerate(faces):
         area = name.startswith("area")
         if rules.disc_m and limit == NATIONAL:
-            _national_disc(img, *cell(name, i % COLS, 1 + i // COLS))
+            _national_disc(img, *cell(name, i % COLS, 1 + i // COLS), five=rules.no_limit)
             continue
         if rules.disc_m:
             x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS)
@@ -276,12 +277,16 @@ def _worded_board(d: ImageDraw.ImageDraw, box, limit: int, words: tuple[str, ...
     d.text((cx, y0 + h * 0.69), str(limit), fill=(15, 15, 15), anchor="mm", font=lettering.fit(d, str(limit), w * 0.7, h * 0.4))
 
 
-def _national_disc(img: Image.Image, x0: int, y0: int, x1: int, y1: int) -> None:
-    """The sign for the country's own limit: a black stripe from the lower left to the upper right of a white disc."""
+def _national_disc(img: Image.Image, x0: int, y0: int, x1: int, y1: int, five: bool = False) -> None:
+    """The sign for the country's own limit: a black stripe from the lower left to the upper right of a white disc, or
+    `five` thin ones."""
     side = x1 - x0
     face = Image.new("RGB", (side, side), (250, 250, 250))
-    d, wide = ImageDraw.Draw(face), side * NATIONAL_STRIPE / 2 ** 0.5
-    d.polygon([(-wide, side), (side - wide, 0), (side + wide, 0), (wide, side)], fill=(15, 15, 15))
+    d = ImageDraw.Draw(face)
+    for k in (-2, -1, 0, 1, 2) if five else (0,):
+        wide, off = ((FIVE_STRIPES, k * STRIPE_EVERY * 2 ** 0.5) if five else (NATIONAL_STRIPE, 0.0))
+        wide, off = side * wide / 2 ** 0.5, side * off
+        d.polygon([(off - wide, side), (off + side - wide, 0), (off + side + wide, 0), (off + wide, side)], fill=(15, 15, 15))
     img.paste(face, (x0, y0))
 
 
@@ -318,8 +323,15 @@ def speed_limits(run: np.ndarray, runs: list[dict]) -> np.ndarray:
     return np.asarray(per_run, dtype=float)[np.asarray(run, dtype=int)] if per_run else np.full(len(run), np.nan)
 
 
+def no_limit(run: np.ndarray, runs: list[dict]) -> np.ndarray:
+    """The stations on a road mapped as having no limit (`maxspeed=none`)."""
+    return np.array([(r.get("tags") or {}).get("maxspeed") == "none" for r in runs], bool)[np.asarray(run, dtype=int)]
+
+
 def signed(limit_kmh: float, rules: RoadRules) -> int:
-    """The number on a limit's sign, or NATIONAL for the one that stands for the country's own limit."""
+    """The number on a limit's sign, or NATIONAL for the one that stands for the country's own limit, or for none."""
+    if np.isinf(limit_kmh):
+        return NATIONAL
     value = int(round(limit_kmh / MILE_KM)) if rules.mph else int(limit_kmh)
     return NATIONAL if value in rules.national_limits else value
 
@@ -357,7 +369,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
               floodways=(), posted=None, ramps=None, legs=None, humps=(), no_posts=None,
-              rules: RoadRules = AUSTRALIA, ground=None) -> tuple[list[Mesh], dict, Atlas]:
+              rules: RoadRules = AUSTRALIA, ground=None, unlimited=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -379,6 +391,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
     `posted`: the authority's own speed signs (`core.posted_signs.Board`s) and the stations where it has them all, which
     get no made-up ones; or None.
+    `unlimited`: the stations with no limit at all (`no_limit`), or None: a sign ends the limit before them.
     `humps`: the stations of the speed humps with a sign (`core.speed_humps.signed`), one facing each way's traffic.
     `legs`: {"L", "R"}, half way to another leg of the route beside the road (`core.own_legs.half_way`), or None: in the
     narrow median between them everything stands short of half way, not on the other leg's road.
@@ -407,7 +420,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     sign = {"L": 1.0, "R": -1.0}
     limits = np.asarray(limits, dtype=float)
     back = limits if limits_reverse is None else np.asarray(limits_reverse, dtype=float)
-    known = sorted({signed(v, rules) for v in np.concatenate([limits, back]) if np.isfinite(v)})
+    shown, shown_back = (v if unlimited is None else np.where(unlimited, np.inf, v) for v in (limits, back))
+    known = sorted({signed(v, rules) for v in np.concatenate([shown, shown_back]) if not np.isnan(v)})
     floods = sorted(int(np.argmin(np.abs(np.asarray(s) - f))) for f in floodways)
     boards, complete = posted if posted is not None else ((), np.zeros(n, bool))
     tex = atlas(sorted({*known, *(b.value for b in boards if b.kind == posted_signs.SPEED)}), bool(floods),
@@ -579,18 +593,18 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     signs = 0
     standing = {"L": [], "R": []}  # the stations of the signs put up on each side
     sign_posts = []  # (e, n) of each speed sign
-    known_at, back_at = np.isfinite(limits), np.isfinite(back)
-    changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and limits[i] != limits[i - 1]]
-    back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
-    placements = [(i, "L", float(limits[i]), 1.0) for i in changes]  # forward traffic, entering the new zone
-    placements += [(i - 1, "R", float(back[i - 1]), -1.0) for i in back_changes]  # reverse traffic, the other way
+    known_at, back_at = ~np.isnan(shown), ~np.isnan(shown_back)
+    changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and shown[i] != shown[i - 1]]
+    back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and shown_back[i] != shown_back[i - 1]]
+    placements = [(i, "L", float(shown[i]), 1.0) for i in changes]  # forward traffic, entering the new zone
+    placements += [(i - 1, "R", float(shown_back[i - 1]), -1.0) for i in back_changes]  # reverse traffic, the other way
     if rules.both_sides:
         placements += [(i, "R" if side == "L" else "L", value, facing) for i, side, value, facing in placements]
     first = int(np.searchsorted(s, s[0] + SIGN_FROM_START_M))
     last = int(np.searchsorted(s, s[-1] - SIGN_FROM_START_M))
-    if 0 < first < n and known_at[first]:
+    if 0 < first < n and np.isfinite(limits[first]):
         placements.append((first, "L", float(limits[first]), 1.0))
-    if 0 < last < n and back_at[last]:
+    if 0 < last < n and np.isfinite(back[last]):
         placements.append((last, "R", float(back[last]), -1.0))
     made_up = [(i, side, f"speed_{signed(value, rules)}", facing, rules.limit_board_m) for i, side, value, facing in placements
                if posted_signs.made_up_ok(i, int(facing), s, boards, complete)]

@@ -141,10 +141,14 @@ ROAD_NODE_BARRIERS = frozenset({"gate", "swing_gate", "lift_gate", "cattle_grid"
 ROAD_NODE_FORD = "ford"
 # And with layout 8, the level crossings (`railway` with one of these), for what controls each (`core.railways`).
 ROAD_NODE_RAILWAY = frozenset({"level_crossing", "tram_level_crossing"})
+# And since January 2027 a motorway's exits, with their names and numbers (`core.motorway_signs`). Not in the metadata, so
+# that an index from before can still be joined with a new one; what reads them does without where there are none.
+MOTORWAY_JUNCTION = "motorway_junction"
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
                   "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth",
                   TRAFFIC_CALMING)
+MOTORWAY_JUNCTION_TAGS = ("ref", "name")
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
 # The bus stops the index keeps (layout 7), and what it keeps of their tags: which stop it is and what stands at it.
 BUS_STOP = "bus_stop"
@@ -231,7 +235,7 @@ def is_road_node(tags) -> bool:
     """Whether a node with these tags is one the index keeps, if it's on a drivable road (or, from layout 6, a track
     a route may use)."""
     return (tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS)
-            or tags.get("railway") in ROAD_NODE_RAILWAY or is_track_node(tags))
+            or tags.get("railway") in ROAD_NODE_RAILWAY or tags.get("highway") == MOTORWAY_JUNCTION or is_track_node(tags))
 
 
 def is_track_node(tags) -> bool:
@@ -242,8 +246,10 @@ def is_track_node(tags) -> bool:
 
 
 def road_node_tags(tags) -> dict[str, str]:
-    """What the index keeps of a road node's tags (`ROAD_NODE_TAGS`, and keys starting with `ROAD_NODE_PREFIXES`)."""
-    return {k: v for k, v in tags.items() if k in ROAD_NODE_TAGS or k.startswith(ROAD_NODE_PREFIXES)}
+    """What the index keeps of a road node's tags (`ROAD_NODE_TAGS`, and keys starting with `ROAD_NODE_PREFIXES`; a
+    motorway's exit its `MOTORWAY_JUNCTION_TAGS` too)."""
+    keys = ROAD_NODE_TAGS + (MOTORWAY_JUNCTION_TAGS if tags.get("highway") == MOTORWAY_JUNCTION else ())
+    return {k: v for k, v in tags.items() if k in keys or k.startswith(ROAD_NODE_PREFIXES)}
 
 
 def turn_ban(tags, members) -> tuple[int, int, int] | None:
