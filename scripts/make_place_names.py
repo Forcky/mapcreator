@@ -498,13 +498,14 @@ def all_names(tags, other: str = "alt_name") -> list[str]:
     return [n for n in dict.fromkeys(n.strip() for n in names) if words(n)]
 
 
-def _roads_and_places(path: str) -> tuple[list, list, list]:
-    """The named roads, the places, and the main roads by their numbers."""
+def _roads_and_places(path: str, roads_too: bool = True) -> tuple[list, list, list]:
+    """The named roads, the places, and the main roads by their numbers; the places alone where the roads aren't wanted."""
     import osmium
 
     roads, places, numbered = [], [], []
-    for o in (osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY).with_locations("flex_mem")
-              .with_filter(osmium.filter.KeyFilter("highway", "place"))):
+    found = osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY).with_locations("flex_mem") if roads_too \
+        else osmium.FileProcessor(path, osmium.osm.NODE)
+    for o in found.with_filter(osmium.filter.KeyFilter("highway", "place")):
         t = o.tags
         name = t.get("name")
         number = t.get("ref", "") if t.get("highway") in MAIN_ROADS else ""
@@ -523,10 +524,11 @@ def _roads_and_places(path: str) -> tuple[list, list, list]:
     return roads, places, numbered
 
 
-def read(path: str) -> Extract:
+def read(path: str, roads_too: bool = True) -> Extract:
+    """What an extract has. Without its roads (`roads_too`), what's left takes far less memory."""
     with concurrent.futures.ProcessPoolExecutor(2) as pool:
         areas = pool.submit(_boundaries, path)
-        roads, places, numbered = pool.submit(_roads_and_places, path).result()
+        roads, places, numbered = pool.submit(_roads_and_places, path, roads_too).result()
         suburbs, states, drawn, abroad = areas.result()
     land = [shape for state, shape in states if state == "NZ" or not state.isupper()]
     if land:  # New Zealand's or Britain's: some places are only drawn as areas, and the suburbs have no boundaries

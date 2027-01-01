@@ -249,7 +249,7 @@ def country(path: str, numbered: str = "") -> list[list]:
     ways, streets = finder.read(path, numbered)
     roads = find(ways, streets, networks, bool(numbered))
     del ways, streets, networks
-    where = Where(make_place_names.read(path))
+    where = Where(make_place_names.read(path, roads_too=False))
     return [row(r, where.of(r["points"])) for r in roads]
 
 
