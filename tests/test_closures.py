@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from mapcreator.core import closures as C
-from mapcreator.core import furniture, kn5, package, textures, validate
+from mapcreator.core import furniture, kn5, package, road_rules, textures, validate
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame
 from mapcreator.pipeline import track_stage
 
@@ -351,6 +351,15 @@ def test_the_straw_is_darker_so_bales_dont_glow_in_the_headlights():
 def test_texture_size():
     dds = textures.to_dds(C.atlas().image, "DXT1")
     assert len(dds) < 360_000  # 1024 x 512 DXT1 with its mips
+
+
+def test_the_sign_is_in_its_country_s_words():
+    english, german = C.atlas(), C.atlas(road_rules.GERMANY.closed_words)
+    assert road_rules.GERMANY.closed_words == "GESPERRT" and english.cells == german.cells
+    changed = np.argwhere((np.asarray(english.image) != np.asarray(german.image)).any(2))
+    boxes = [C.CELLS[name] for name in ("road_closed", "tag_back")]
+    assert all(any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in boxes) for y, x in changed) and len(changed) > 500
+    assert all(r.closed_words == C.LEGEND for r in (road_rules.AUSTRALIA, road_rules.BRITAIN, road_rules.FRANCE, road_rules.PORTUGAL))
 
 
 def test_no_arrows_chevrons_or_detour_signs():

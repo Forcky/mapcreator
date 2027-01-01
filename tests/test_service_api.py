@@ -441,6 +441,25 @@ def test_health_and_config(make):
     assert cfg["max_length_km"] == 64.0 and cfg["turnstile_site_key"] == "site-key"
 
 
+def test_lists_of_names_the_server_keeps_itself(make, tmp_path):
+    """A country's names that are too big for the code: the page is told which are there, and only those folders are served."""
+    assert make()().get("/api/config").json()["names"] == []
+    folder = tmp_path / "names"
+    for name in ("osm-names-de", "osm-names-half", "other"):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "index.json").write_text('{"first":["a"]}', encoding="utf-8")
+    (folder / "osm-names-fr").mkdir()  # still being copied
+    (folder / "notes.txt").write_text("private", encoding="utf-8")
+    c = make(names_dir=folder)()
+    assert c.get("/api/config").json()["names"] == ["osm-names-de"]
+    got = c.get("/names/osm-names-de/index.json")
+    assert got.json() == {"first": ["a"]} and got.headers["cache-control"] == "no-cache"
+    assert c.get("/names/osm-names-de/index.json", headers={"If-None-Match": got.headers["etag"]}).status_code == 304
+    for path in ("notes.txt", "other/index.json", "osm-names-de/../notes.txt", "osm-names-de/%2e%2e/notes.txt", "osm-names-de/"):
+        assert c.get(f"/names/{path}").status_code == 404, path
+    assert ServiceSettings.from_env({"MAPCREATOR_NAMES_DIR": str(folder)}).names_dir == folder
+
+
 def finished_download(tmp_path, **overrides) -> tuple[TestClient, str, bytes]:
     """An app serving its own downloads, with one finished job whose zip is in place."""
     settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads",

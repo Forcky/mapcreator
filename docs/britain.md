@@ -103,7 +103,7 @@ What a service needs before it can offer Britain.
 
    ```
    python scripts/make_place_names.py great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-names-gb
-   python scripts/make_twisty_roads.py --britain great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-twisty-gb
+   python scripts/make_twisty_roads.py --country britain great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-twisty-gb
    ```
 
    The ones here have 849,000 roads, 76,000 places and 979 twisty roads, from the planet file of 21 December 2026.

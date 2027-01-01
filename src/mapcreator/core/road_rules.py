@@ -256,6 +256,7 @@ class RoadRules:
     street_names: tuple[tuple[int, int, int], tuple[int, int, int]] = ((246, 246, 242), (12, 12, 12))  # a plate, its letters
     tactile: str = "tgsi"  # the bumps at a dropped kerb (`textures.tgsi`)
     bus_words: tuple[str, ...] = ("BUS", "STOP")  # on a bus stop's sign; () for a bus and no words
+    closed_words: str = "ROAD CLOSED"  # on the sign across a closed side road (`core.closures`)
     street_paints: tuple[tuple[str, tuple[int, int, int]], ...] = ()  # its post and phone boxes (`core.street_items.COLOURS`)
     channels: bool = True  # whether a kerb has a concrete channel along its foot
     chevrons_unlined: bool = True  # whether curve markers stand on a road with no centre line
@@ -336,7 +337,7 @@ GERMANY = replace(
     post_roads=("motorway", "trunk", "primary", "secondary", "tertiary"),
     centre=replace(LUXEMBOURG.centre, warn_m=tuple((v, 0.0 if v < 60.0 else far + 110.0) for v, far in _GERMAN_SIGHT),
                    solid_m=_GERMAN_SIGHT),
-    give_way=GiveWay(0.5, 0.5, 0.25, everywhere=True, lower_only=True))
+    give_way=GiveWay(0.5, 0.5, 0.25, everywhere=True, lower_only=True), closed_words="GESPERRT")
 _FRENCH_SIGHT = ((41.0, 40.0), (51.0, 60.0), (61.0, 90.0), (71.0, 120.0), (81.0, 160.0), (999.0, 200.0))
 _FRENCH_DASHES = (39.0, 78.0, 117.0, 156.0, 195.0, 234.0)  # how long the dashes before an unbroken line go on
 FRANCE = replace(
@@ -347,7 +348,7 @@ FRANCE = replace(
                    warn_m=tuple((v, 0.0 if v < 60.0 else far + dashes)
                                 for (v, far), dashes in zip(_FRENCH_SIGHT, _FRENCH_DASHES)),
                    solid_from_m=5.2, edge=(3.0, 3.5), edge_width_m=0.15, edges_broken=True),
-    give_way=GiveWay(0.5, 0.5, 0.5, everywhere=True, lower_only=True))
+    give_way=GiveWay(0.5, 0.5, 0.5, everywhere=True, lower_only=True), closed_words=AUSTRALIA.closed_words)
 _RED = ("post", "reflector_red")
 PORTUGAL = replace(
     GERMANY, usual=usual_roads.PORTUGAL, street_paints=(), chevron=BRITAIN.chevron,
@@ -356,7 +357,7 @@ PORTUGAL = replace(
                    lane=((2.0, 5.0), (4.0, 10.0)), solid_m=_FRENCH_SIGHT,
                    warn_m=tuple((v, 0.0 if v < 60.0 else far + 84.0) for v, far in _FRENCH_SIGHT), solid_from_m=5.5,
                    edge_width_m=0.15),
-    give_way=GiveWay(0.3, 0.4, 0.3, everywhere=True, lower_only=True))
+    give_way=GiveWay(0.3, 0.4, 0.3, everywhere=True, lower_only=True), closed_words=AUSTRALIA.closed_words)
 _DANISH_SIGHT = ((41.0, 80.0), (51.0, 110.0), (61.0, 150.0), (71.0, 180.0), (81.0, 230.0), (91.0, 280.0), (999.0, 330.0))
 DENMARK = replace(
     BELGIUM, usual=usual_roads.DENMARK, post_height_m=1.05, post_straight_m=100.0, post_band=(196, 30, 34),

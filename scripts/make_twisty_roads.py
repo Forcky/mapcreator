@@ -5,8 +5,9 @@ turns enough, with its place, its bends and the points that build it.
     python scripts/make_twisty_roads.py australia-latest.osm.pbf new-zealand-latest.osm.pbf
 
 It takes about four minutes and 8 GB of memory for Australia, and a minute for New Zealand, and writes
-`src/mapcreator/service/static/vendor/osm-twisty/`. Britain's are a file of their own, which the page reads only where the
-service offers Britain (docs/britain.md, "Hosting it"): `--britain`, with `--out`. Commit what it writes. Run it again when
+`src/mapcreator/service/static/vendor/osm-twisty/`. Every other country's are a file of their own, which the page reads only
+where the service offers that country (docs/britain.md, "Hosting it"): `--country`, with `--out`. Germany's extract needs
+cutting down first, or it takes too much memory (`make_place_names.py` says how). Commit what it writes. Run it again when
 the roads' names are refreshed (`make_place_names.py`), then preview every road with the router, route it as a build does, and build a sample.
 
 **Which roads.** Those `find_twisty_roads.py` finds, ranked by the same score (`core/twistiness.py`), with a wider net:
@@ -50,6 +51,9 @@ Contains information from OpenStreetMap, (c) OpenStreetMap contributors (https:/
 made available here under the Open Database Licence (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
 """
 OUT = Path(__file__).parent.parent / "src/mapcreator/service/static/vendor/osm-twisty"
+
+# The countries with a file of their own: whose roads those are in words, and the numbers its roads go by.
+COUNTRIES = {"britain": ("Britain", make_place_names.NUMBER), "germany": ("Germany", make_place_names.NUMBER_ABROAD)}
 
 LEAST = 120  # the score a road needs
 LENGTHS_M = (20_000.0, 12_000.0, 8_000.0)  # how long a stretch of a long road is
@@ -183,8 +187,8 @@ def two_way_points(road: finder.Followed, start: float, end: float) -> list[list
     return [[round(float(np.interp(s, road.along, road.lonlat[:, k])), 6) for k in (0, 1)] for s in at]
 
 
-def find(ways: list, streets: Counter, networks: dict[int, int], british: bool = False) -> list[dict]:
-    """Every stretch that belongs on the map, as `finder.describe` gives it, twistiest first."""
+def find(ways: list, streets: Counter, networks: dict[int, int], unless_said: bool = False) -> list[dict]:
+    """Every stretch that belongs on the map, as `finder.describe` gives it, twistiest first. `unless_said`: as `sealed` has it."""
     tags = {way[0]: way[1] for way in ways}
     found = []
     for group in finder._roads(ways):
@@ -196,7 +200,7 @@ def find(ways: list, streets: Counter, networks: dict[int, int], british: bool =
             start, end = whole_road(road, start, end)
             got = finder.describe(road, streets, start, end)
             if (got is not None and got["km"] * 1000 >= SHORTEST_M and got["score"] >= LEAST
-                    and got["closed"] == 0 and sealed(got, tags, british)
+                    and got["closed"] == 0 and sealed(got, tags, unless_said)
                     and got["one_way"] <= MOST_ONE_WAY and got["street"] <= MOST_STREET
                     and got["streets_per_km"] <= MOST_STREETS_PER_KM
                     and min(networks.get(w, 0) for w in got["ways"]) >= NETWORK_NODES and not left_out(got)):
@@ -237,11 +241,13 @@ def row(road: dict, where: str) -> list:
             steps(road["points"], 1e-5), [int(v) for v in road["line"].split()]]
 
 
-def country(path: str, british: bool = False) -> list[list]:
+def country(path: str, numbered: str = "") -> list[list]:
+    """One extract's rows. `numbered`: what a number looks like that its roads go by (`finder.read`), in a country where all
+    public roads are sealed unless the map says otherwise; "" in Australia and New Zealand."""
     with ProcessPoolExecutor(1) as apart:  # what each step reads is freed as its process ends
         networks = apart.submit(reached, path).result()
-    ways, streets = finder.read(path, make_place_names.NUMBER if british else "")
-    roads = find(ways, streets, networks, british)
+    ways, streets = finder.read(path, numbered)
+    roads = find(ways, streets, networks, bool(numbered))
     del ways, streets, networks
     where = Where(make_place_names.read(path))
     return [row(r, where.of(r["points"])) for r in roads]
@@ -250,17 +256,18 @@ def country(path: str, british: bool = False) -> list[list]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("extract", nargs="+", help="OpenStreetMap's extract for Australia (.osm.pbf), and New Zealand's")
-    ap.add_argument("--britain", action="store_true", help="the extract is Britain's: its roads go by their numbers, and "
+    ap.add_argument("--country", choices=COUNTRIES, help="the extract is another country's: its roads go by their numbers, and "
                     "all are sealed unless the map says otherwise")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--source", help="what to call the extracts in LICENCE.txt, if not by their files' names and dates")
     args = ap.parse_args(argv)
-    rows = sorted((r for path in args.extract for r in country(path, args.britain)), key=lambda r: (-r[2], r[0], r[1]))
+    named, numbered = COUNTRIES.get(args.country, ("", ""))
+    rows = sorted((r for path in args.extract for r in country(path, numbered)), key=lambda r: (-r[2], r[0], r[1]))
     args.out.mkdir(parents=True, exist_ok=True)
     lines = ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows)
     (args.out / "roads.json").write_text(f'{{"roads":[\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
     here = {r[1].endswith("NZ") for r in rows}
-    countries = "Britain" if args.britain else " and ".join(
+    countries = named or " and ".join(
         name for name, nz in (("Australia", False), ("New Zealand", True)) if nz in here)
     (args.out / "LICENCE.txt").write_text(NOTICE.format(
         countries=countries, source=args.source or " and ".join(map(make_place_names.source, args.extract))),
