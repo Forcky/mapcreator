@@ -9,6 +9,18 @@ names are in a folder of their own, which the page reads only for someone lookin
 
     python scripts/make_place_names.py great-britain-latest.osm.pbf --out src/mapcreator/service/static/vendor/osm-names-gb
 
+A country bigger than that has lists too big for the repository, and too much in its extract to read at once. Cut the extract
+down to what has a name first, and to the country's own land, so that no neighbour's towns are in it (a mapped country's is
+`LAND` in its module under `regions/`):
+
+    osmium tags-filter germany-latest.osm.pbf w/highway n/place -o 1.osm.pbf
+    osmium extract -s simple -p germany.geojson 1.osm.pbf -o 2.osm.pbf
+    osmium tags-filter 2.osm.pbf w/name,ref,alt_name n/place -o 3.osm.pbf
+    osmium tags-filter germany-latest.osm.pbf r/ISO3166-2=DE-BW,DE-BY,... r/boundary=place -o 4.osm.pbf
+    osmium merge 3.osm.pbf 4.osm.pbf -o germany-names.osm.pbf
+
+Then the files go in a folder the service keeps itself (`MAPCREATOR_NAMES_DIR`, docs/deploy.md), not in the repository.
+
 It takes about three minutes for Australia, a minute more for New Zealand and six for Britain, with 8 GB of memory, and
 writes `src/mapcreator/service/static/vendor/osm-names/` unless told otherwise. Commit what it writes. Run it again every
 few months: OpenStreetMap's names change slowly.
