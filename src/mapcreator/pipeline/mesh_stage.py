@@ -1671,7 +1671,8 @@ def _at_school(record: dict) -> bool:
 
 def _closure_picture(region, name: str, image):
     """A closure's texture as a region needs it: the sign in its country's words, and words that read the right way."""
-    drawn = closures_core.atlas(getattr(region, "rules", AUSTRALIA).closed_words)
+    rules = getattr(region, "rules", AUSTRALIA)
+    drawn = closures_core.atlas(rules.closed_words, rules.closed_notice)
     return keep_right.drawn(region, name, drawn.image if name == closures_core.TEXTURE else image, drawn.cells)
 
 

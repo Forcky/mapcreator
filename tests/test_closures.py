@@ -354,12 +354,13 @@ def test_texture_size():
 
 
 def test_the_sign_is_in_its_country_s_words():
-    english, german = C.atlas(), C.atlas(road_rules.GERMANY.closed_words)
+    english, german = C.atlas(), C.atlas(road_rules.GERMANY.closed_words, road_rules.GERMANY.closed_notice)
     assert road_rules.GERMANY.closed_words == "GESPERRT" and english.cells == german.cells
     changed = np.argwhere((np.asarray(english.image) != np.asarray(german.image)).any(2))
-    boxes = [C.CELLS[name] for name in ("road_closed", "tag_back")]
+    boxes = [C.CELLS[name] for name in ("road_closed", "tag_front", "tag_back")]
     assert all(any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in boxes) for y, x in changed) and len(changed) > 500
-    assert all(r.closed_words == C.LEGEND for r in (road_rules.AUSTRALIA, road_rules.BRITAIN, road_rules.FRANCE, road_rules.PORTUGAL))
+    assert all((r.closed_words, r.closed_notice) == (C.LEGEND, road_rules.AUSTRALIA.closed_notice)
+               for r in (road_rules.AUSTRALIA, road_rules.BRITAIN, road_rules.FRANCE, road_rules.PORTUGAL))
 
 
 def test_no_arrows_chevrons_or_detour_signs():
