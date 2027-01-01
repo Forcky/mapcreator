@@ -7,7 +7,7 @@ import pytest
 from test_beamng_loose import GAME, Game
 
 from mapcreator.core import fences
-from mapcreator.core.beamng import formats, from_ac, ground, loose, wire_fences
+from mapcreator.core.beamng import formats, from_ac, ground, loose, turn_over, wire_fences
 from mapcreator.core.scene import LocalFrame
 
 MORE = """
@@ -96,6 +96,16 @@ def test_what_a_track_without_fences_has():
     parts, _ = strung([(0, 0), (0, 40)])
     made, posts, wires = wire_fences.found(parts[wire_fences.POSTS], [], rise)
     assert made is None and wires is None and len(posts.tri)
+
+
+def test_what_the_script_is_told_is_turned_over_where_cars_keep_right():
+    (made, *_) = strung([(0, 0), (30, 5), (60, 0)])[1]
+    told = loose.listed([], [], wire_fences.listed(made, str))
+    over = turn_over.turned(loose.FILE, told)
+    was, now = json.loads(told)["fences"], json.loads(over)["fences"]
+    assert len(was["posts"]) > 5 and np.allclose(np.array(now["posts"]), np.array(was["posts"]) * (-1, 1, 1, -1, 1, 1, 1, 1))
+    assert now | {"posts": 0} == was | {"posts": 0}
+    assert json.loads(turn_over.turned(loose.FILE, over)) == json.loads(told)
 
 
 class Paddock(Game):

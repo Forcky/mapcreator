@@ -26,9 +26,11 @@ PLACES = {"position", "pos", "normal", "dir", "nodes", "vertices", "nmls", "ripp
           "playerTransformPos", "suspectTransformPos", "hideoutPos", "fleeTriggerPos", "targetPos"}  # x comes first
 TURNS = {"rot", "playerTransformRot", "suspectTransformRot", "hideoutRot", "fleeTriggerRot", "targetRot"}  # quaternions, the real part last
 RIVER_NODE, RIVER_UP = 8, 5  # a river's node has a way up too, from here
+POST = (0, 3)  # a wire fence's post (`wire_fences.listed`): where its place begins, and the way the ground there faces
 # Lists of numbers that aren't places.
 PLAIN = {"scale", "scl", "size", "color", "baseColor", "underwaterColor", "billboardUVs", "distanceFade", "startEndFade", "sidePadding",
-         "widths", "controllerIds", "rippleTexScale", "playerTransformScl", "suspectTransformScl"}
+         "widths", "controllerIds", "rippleTexScale", "playerTransformScl", "suspectTransformScl",
+         "wires", "tall", "bays"}
 AS_THEY_ARE = re.compile(r"^art/(shapes/trees|forest)/|\.materials\.json$|\.terrain\.json$|\.geojson$|signalControllerDefinitions\.json$")
 _NUMBERS = re.compile(r'(<float_array id="g\d+-[pn]-a"[^>]*>)([^<]*)')
 _CORNERS = re.compile(r"(<p>)([^<]*)")
@@ -76,6 +78,8 @@ def _over(o, across: float, key: str = ""):
         return o[::-1] if key == "vertices" else o  # an outline goes on round the same way
     if key in PLACES:
         return [_minus(v) if i == 0 or (len(o) == RIVER_NODE and i == RIVER_UP) else v for i, v in enumerate(o)]
+    if key == "posts":
+        return [_minus(v) if i in POST else v for i, v in enumerate(o)]
     if key == "rotationMatrix":
         return [_minus(v) if s < 0 else v for v, s in zip(o, _MIRROR, strict=True)]
     if key in TURNS:
