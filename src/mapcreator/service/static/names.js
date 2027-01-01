@@ -1,7 +1,8 @@
 /*
  * Finds roads, suburbs and towns by name, for the map page's search box.
  *
- * The names are plain files on this site (vendor/osm-names, written by scripts/make_place_names.py), so no search
+ * The names are plain files on this site (vendor/osm-names, written by scripts/make_place_names.py, and names/ for the
+ * countries whose files are too big for the repository: a service keeps those itself), so no search
  * company sees what people look up. They're in order of the words in the names, like the volumes of an encyclopaedia,
  * and index.json has the first word of each: a search fetches the few that hold the words typed. A part of the world has a
  * folder of its own (`SETS`), so that nobody fetches another's.
@@ -9,10 +10,11 @@
 "use strict";
 
 const placeNames = (() => {
-  // The files, and the box they're for: [west, south, east, north].
+  // The files, and the box they're for: [west, south, east, north]. `held`: as the service names a list it keeps itself.
   const SETS = [
     { folder: "vendor/osm-names/", box: [112, -48, 179, -9] },
     { folder: "vendor/osm-names-gb/", box: [-8.7, 49.8, 1.8, 60.9], village: "Village" },
+    { folder: "names/osm-names-de/", held: "osm-names-de", box: [5.8, 47.2, 15.1, 55.1], village: "Village", umlauts: true },
   ];
   const MAX_FILES = 3; // for one word: the rest come as more of it is typed
   const MAX_WORDS = 8;
@@ -35,6 +37,7 @@ const placeNames = (() => {
     ["northern territory", "nt"], ["australian capital territory", "act"], ["new zealand", "nz"]];
 
   let offered = SETS.slice(0, 1); // those for the places the service builds in (`offer`)
+  let missing = []; // and those of them it hasn't got
 
   // Letters that are no plain letter with an accent, as people without them on the keyboard type them.
   const LETTERS = { ø: "o", æ: "ae", œ: "oe", ß: "ss", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i", ς: "σ" };
@@ -49,9 +52,16 @@ const placeNames = (() => {
     return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
   }
 
-  // Say where the service builds roads, as boxes: nothing is looked up anywhere else.
-  function offer(boxes) {
-    offered = SETS.filter((set) => boxes.some((box) => meet(box, set.box)));
+  // Say where the service builds roads, as boxes: nothing is looked up anywhere else. `held`: the lists it keeps itself.
+  function offer(boxes, held = []) {
+    const wanted = SETS.filter((set) => boxes.some((box) => meet(box, set.box)));
+    offered = wanted.filter((set) => !set.held || held.includes(set.held));
+    missing = wanted.filter((set) => !offered.includes(set));
+  }
+
+  // Whether what's on the map is a country whose names the service hasn't got.
+  function lacks(view) {
+    return Boolean(view) && missing.some((set) => meet(view, set.box)) && !offered.some((set) => meet(view, set.box));
   }
 
   // The sets for what's on the map (a box, or null for anywhere), and the others.
@@ -190,7 +200,9 @@ const placeNames = (() => {
     for (const [state, code] of STATES) plain = plain.replace(` ${state} `, ` ${code} `);
     // "A 57" is the A57 too: the map writes a road's number in one piece, but "D 189 Track" in two.
     const joined = plain.replace(/ ([a-z]) (?=\d{1,4} )/g, " $1");
-    const ways = [...new Set([plain, joined])].map((way) => way.trim().split(" ").filter(Boolean).slice(0, MAX_WORDS));
+    // Without an umlaut on the keyboard, "Münchner" is typed "Muenchner".
+    const bare = set.umlauts ? joined.replace(/([aou])e/g, "$1") : joined;
+    const ways = [...new Set([plain, joined, bare])].map((way) => way.trim().split(" ").filter(Boolean).slice(0, MAX_WORDS));
     let more = false;
     const wanted = new Set();
     for (const typed of ways) {
@@ -212,7 +224,7 @@ const placeNames = (() => {
     return more;
   }
 
-  return { offer, open, search, words };
+  return { lacks, offer, open, search, words };
 })();
 
 if (typeof module !== "undefined") module.exports = placeNames; // for tests/test_place_names.py

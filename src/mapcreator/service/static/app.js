@@ -895,6 +895,8 @@
         "Add the suburb or town to narrow it down.";
     } else if (found.more) {
       el.placeStatus.textContent = n ? "Keep typing to find more." : "Keep typing.";
+    } else if (!n && placeNames.lacks(mapBox())) {
+      el.placeStatus.textContent = "There's no list of names for this part of the map yet. You can still find the road on the map.";
     } else {
       el.placeStatus.textContent = n ? "" : "No road, suburb or town has that name on OpenStreetMap. It may be spelled another way.";
     }
@@ -1717,7 +1719,7 @@
 
     try {
       Object.assign(state.config, await api("/api/config"));
-      if (typeof placeNames !== "undefined") placeNames.offer(state.config.regions.map((region) => region.bbox));
+      if (typeof placeNames !== "undefined") placeNames.offer(state.config.regions.map((region) => region.bbox), state.config.names);
     } catch (err) {
       showError(err.message);
     }

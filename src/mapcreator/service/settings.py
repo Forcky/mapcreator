@@ -38,6 +38,9 @@ class ServiceSettings:
     graphhopper_url: str | None = None
     # An OSM index of Australia's raceways alone, for previews on racing circuits (`routing.CircuitRouter`).
     raceway_index: Path | None = None
+    # A folder with the search box's names for countries whose lists are too big to ship with the code: in it, a folder for
+    # each as `scripts/make_place_names.py --out` writes it, `osm-names-de` for Germany's. None: only the lists in the code.
+    names_dir: Path | None = None
     # Hand each job the preview's path to follow (`Job.guide`, `routing.guide`), so the build drives the road the
     # person saw. Off until every worker understands a guide: an older one refuses such a job as not valid.
     route_guide: bool = False
@@ -146,6 +149,7 @@ class ServiceSettings:
             ("router", "ROUTER", str.lower),
             ("graphhopper_url", "GRAPHHOPPER_URL", str),
             ("raceway_index", "RACEWAY_INDEX", Path),
+            ("names_dir", "NAMES_DIR", Path),
             ("route_guide", "ROUTE_GUIDE", _flag),
             ("example_tracks", "EXAMPLE_TRACKS", _flag),
             ("reports_token", "REPORTS_TOKEN", str),

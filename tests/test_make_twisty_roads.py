@@ -71,8 +71,8 @@ def test_in_britain_a_road_is_sealed_unless_the_map_says_otherwise():
         return both
 
     assert maker.find(ways(), Counter(), BIG) == []
-    assert len(maker.find(ways(), Counter(), BIG, british=True)) == 1
-    assert maker.find(ways(surface="gravel"), Counter(), BIG, british=True) == []
+    assert len(maker.find(ways(), Counter(), BIG, unless_said=True)) == 1
+    assert maker.find(ways(surface="gravel"), Counter(), BIG, unless_said=True) == []
 
 
 ROADS = """<?xml version="1.0"?><osm version="0.6">

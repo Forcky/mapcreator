@@ -211,6 +211,47 @@ const [victoria, derbyshire] = [[144, -38, 146, -36], [-2, 53, -1, 54]];
     assert home[0] == ["Westham: Suburb near Eastham, VIC"]
 
 
+def test_a_country_whose_names_the_service_keeps_itself(tmp_path):
+    """Germany's, which the page looks in only where the service says it has them (`MAPCREATOR_NAMES_DIR`). Its umlauts can be
+    typed as they are, left out, or with an e."""
+    bavaria = shapely.box(11.0, 48.0, 12.0, 49.0)
+    places = [("village", "Aying", 11.78, 47.97), ("town", "Dachau", 11.43, 48.26), ("village", "Höhenkirchen", 11.7, 48.02)]
+    files = make_place_names.make(make_place_names.Extract(
+        [way("Münchner Straße", 11.69, 48.02, 11.71, 48.02, "secondary")], places,
+        make_place_names.shares(places, [bavaria]), [("Bavaria", bavaria)], ["Germany"]))
+    (tmp_path / "osm-names-de").mkdir()
+    for name, text in files.items():
+        (tmp_path / "osm-names-de" / name).write_text(text, encoding="utf-8")
+    script = """
+const fs = require("fs");
+const [names, folder] = process.argv.slice(1);
+globalThis.fetch = async (url) => {
+  const text = url.startsWith("names/") && fs.readFileSync(`${folder}/${url.slice("names/".length)}`, "utf8");
+  return { ok: Boolean(text), json: async () => JSON.parse(text) };
+};
+const places = require(names);
+const germany = [5.9, 47.3, 15.0, 55.1];
+(async () => {
+  places.offer([[144, -38, 146, -36], germany], []);
+  const out = [[places.lacks(germany), places.lacks([144, -38, 145, -37]), places.lacks(null)]];
+  places.offer([[144, -38, 146, -36], germany], ["osm-names-de"]);
+  out.push([places.lacks(germany), false, false]);
+  for (const text of ["Münchner Straße", "munchner strasse", "muenchner str", "hohenkirchen", "hoehenkirchen bavaria"]) {
+    out.push((await places.search(text, null, germany)).rows.map((r) => `${r.name}: ${r.where}`));
+  }
+  console.log(JSON.stringify(out));
+})();"""
+    if shutil.which("node") is None:
+        pytest.skip("node isn't installed")
+    done = subprocess.run(["node", "-e", script, str(STATIC / "names.js"), str(tmp_path)],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    without, having, *found = json.loads(done.stdout)
+    assert without == [True, False, False] and having == [False, False, False]
+    assert found[:3] == [["Münchner Straße: Höhenkirchen, Bavaria"]] * 3
+    assert found[3:] == [["Höhenkirchen: Village near Dachau, Bavaria"]] * 2
+
+
 def rows(files, part):
     return [row for name, text in files.items() if name[0].isdigit() for row in json.loads(text)[part]]
 

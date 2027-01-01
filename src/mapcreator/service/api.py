@@ -464,6 +464,16 @@ def asset_versions(static_dir: Path) -> dict[str, str]:
     return out
 
 
+def name_sets(names_dir: Path | None) -> dict[str, Path]:
+    """The search box's lists kept on this server (`ServiceSettings.names_dir`), by their folder's name."""
+    if names_dir is None:
+        return {}
+    found = {p.parent.name: p.parent for p in names_dir.glob("osm-names-??/index.json")}
+    if not found:
+        log.warning("MAPCREATOR_NAMES_DIR holds no lists of names: the search box finds nothing in the countries that need one")
+    return found
+
+
 def versioned_page(html: str, versions: dict[str, str]) -> str:
     """The page with each local script and stylesheet reference carrying its hash."""
     def tag(m: re.Match) -> str:
@@ -625,6 +635,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     max_length_km = Job.model_fields["max_length_km"].default
     last_prune = [float("-inf")]
     example_jobs = {e.name: e.job() for e in example_tracks.EXAMPLES}
+    names = name_sets(settings.names_dir)
 
     def maybe_prune() -> None:
         """Retention, at most hourly, piggy-backed on traffic so no scheduler is needed."""
@@ -707,6 +718,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "regions": [{"key": r.key, "name": r.name, "bbox": list(r.bbox)} for r in REGIONS],
             "max_waypoints": MAX_WAYPOINTS,
             "max_length_km": max_length_km,
+            "names": sorted(names),  # the search box's lists kept on this server, by folder (`names.js`)
             # Each off until a worker that builds them asks for work: the web app can be updated before the worker.
             "circuits": store.builds("circuit"),
             # Whether a circuit's points can go on any raceway in OpenStreetMap, not only the tracks offered by name.
@@ -1066,6 +1078,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(404)
         return HTMLResponse(reports_page, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
+    for name, folder in names.items():
+        app.mount(f"/names/{name}", StaticFiles(directory=folder), name=name)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     app.add_middleware(CacheHeaders, versions=versions)
     return app

@@ -308,13 +308,13 @@ def _fit_font(d: ImageDraw.ImageDraw, text: str, width: float, height: float, st
     return ImageFont.load_default(size=6)
 
 
-def _sign_face(d: ImageDraw.ImageDraw, box) -> None:
+def _sign_face(d: ImageDraw.ImageDraw, box, legend: str) -> None:
     """T2-4: black legend and border on white (SIGN_WHITE)."""
     x0, y0, x1, y1 = box
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=SIGN_WHITE)
     d.rectangle([x0 + 6, y0 + 6, x1 - 7, y1 - 7], outline=BLACK, width=5)
-    font = _fit_font(d, LEGEND, 0.84 * (x1 - x0), 0.5 * (y1 - y0), stroke=2)
-    d.text(((x0 + x1) / 2, (y0 + y1) / 2), LEGEND, fill=BLACK, font=font, anchor="mm", stroke_width=2,
+    font = _fit_font(d, legend, 0.84 * (x1 - x0), 0.5 * (y1 - y0), stroke=2)
+    d.text(((x0 + x1) / 2, (y0 + y1) / 2), legend, fill=BLACK, font=font, anchor="mm", stroke_width=2,
            stroke_fill=BLACK)
 
 
@@ -329,9 +329,10 @@ def _tag(d: ImageDraw.ImageDraw, box, lines) -> None:
         y += h + 3
 
 
-@lru_cache(maxsize=1)
-def atlas() -> Atlas:
-    """Every face the closures need, in one texture (shared by every closure: don't draw on it)."""
+@lru_cache(maxsize=2)
+def atlas(legend: str = LEGEND) -> Atlas:
+    """Every face the closures need, in one texture (shared by every closure: don't draw on it). `legend`: the sign's words
+    (`road_rules.RoadRules.closed_words`)."""
     w, h = ATLAS_SIZE
     img = Image.new("RGB", (w, h), (128, 128, 128))
     noise = tileable_noise((h, w), 0.8, 51)
@@ -350,10 +351,10 @@ def atlas() -> Atlas:
     img.paste(_straw(rows, BALE[2], 62, twines=True), (0, row))
 
     d = ImageDraw.Draw(img)
-    _sign_face(d, CELLS["road_closed"])
+    _sign_face(d, CELLS["road_closed"], legend)
     _tag(d, CELLS["tag_front"], [("DANGER", TAPE_RED, 0.16), ("HIGH SPEED", BLACK, 0.11), ("CAR RALLY", BLACK, 0.11),
                                   ("IN PROGRESS", BLACK, 0.11)])
-    _tag(d, CELLS["tag_back"], [("ROAD CLOSED", BLACK, 0.12), ("DATE ______", BLACK, 0.1),
+    _tag(d, CELLS["tag_back"], [(legend, BLACK, 0.12), ("DATE ______", BLACK, 0.1),
                                  ("TIME ______", BLACK, 0.1), ("PHONE _____", BLACK, 0.1)])
     x0, y0, x1, y1 = CELLS["picket"]
     d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=PICKET)

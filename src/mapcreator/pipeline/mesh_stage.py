@@ -1669,6 +1669,12 @@ def _at_school(record: dict) -> bool:
     return record["id"].startswith(school_zones.KINDS)
 
 
+def _closure_picture(region, name: str, image):
+    """A closure's texture as a region needs it: the sign in its country's words, and words that read the right way."""
+    drawn = closures_core.atlas(getattr(region, "rules", AUSTRALIA).closed_words)
+    return keep_right.drawn(region, name, drawn.image if name == closures_core.TEXTURE else image, drawn.cells)
+
+
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
              blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None,
              clear: dict[str, np.ndarray] | None = None, blade=AUSTRALIA.street_names) -> signals.Built:
@@ -2641,7 +2647,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes += closed.meshes
         for name, image in closed.textures.items():
             textures[name] = str(out / f"{name}.png")
-            keep_right.drawn(region, name, image, closures_core.atlas().cells).save(textures[name])
+            _closure_picture(region, name, image).save(textures[name])
         work.write_json(STAGE, CLOSURES, {"version": 1, "closures": closed.records})
         junction_stats["closures"] = closed.stats
 
@@ -2794,7 +2800,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes += taped.meshes
         for name, image in taped.textures.items():
             textures[name] = str(out / f"{name}.png")
-            keep_right.drawn(region, name, image, closures_core.atlas().cells).save(textures[name])
+            _closure_picture(region, name, image).save(textures[name])
         work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
         junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 
