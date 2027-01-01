@@ -693,6 +693,7 @@ OFF_ROAD_FALL = 0.20  # cross-fall over the road strip's width about the line ab
 OFF_ROAD_MIN_M = 30.0  # shorter stretches may be the road's own ground (a driveway cutting, a culvert headwall)...
 OFF_ROAD_CLIP_M = 10.0  # ...but from this long, the line clips a bank if...
 OFF_ROAD_CLIP_GAIN_M = 1.0  # ...the way beside it is this much less uneven (`_unevenness`): a false hump of 0.5 m
+OFF_ROAD_WORSE_M = 1.0  # a way beside the line this much more uneven than the line isn't the road: a terrace
 OFF_ROAD_PAD_M = 15.0
 OFF_ROAD_JOIN_M = 35.0  # past the pad, how much further along the road's own heights are looked for, either end
 # A road strip is 2 x half + 1 one-metre samples across, where half is the road's width halved, in whole metres
@@ -767,7 +768,10 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     4. A stretch with too few strips on that way (under a third of its cross-sections) stays as it is but is marked
        `coarse`, to be profiled like a coarse DEM: harder smoothing and the grade cap. So is OFF_ROAD_MIN_M or more
        within a stretch where the way is the line itself: it's on a bank with no road in reach, and its heights as
-       they are put 2 m rises along Lady Wakehurst Drive that aren't there.
+       they are put 2 m rises along Lady Wakehurst Drive that aren't there. And so is a stretch whose way is
+       OFF_ROAD_WORSE_M more uneven than the line's own heights (`_unevenness`). Where a road narrower than mapped lies
+       sunk between two banks, its floor is too narrow for a strip: a road that climbs an even 7% between the vineyard
+       terraces of the Kaiserstuhl went 4 m up onto one at 24%, and back. Ways that are the road are more even.
     5. Under OFF_ROAD_MIN_M between two such stretches is `coarse` too. The line is on the hillside either side
        of it, and pinning both to a reading or two there bent Macquarie Pass to 36% on a 5 m DEM.
     6. A stretch of OFF_ROAD_CLIP_M or more, but under OFF_ROAD_MIN_M, may be the road's own, or its line may clip a
@@ -811,6 +815,9 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     def joined(mask):
         return (np.convolve(mask, np.ones(2 * more + 1), "same") > 0) & fine
 
+    def joined_on(z, ends):  # the step onto a terrace is between the road's own height and the way's first
+        return np.r_[ends[0], z, ends[1]][1 - np.isfinite(ends[0]): len(z) + 1 + np.isfinite(ends[1])]
+
     near = joined(flagged)
     clips = joined(clips) & ~near  # the road is looked for beside those near a longer one with it
     for a, b in [*_runs(near), *_runs(clips)]:
@@ -830,13 +837,15 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
             way_s, way_z = np.r_[s[a - 1], way_s], np.r_[ends[0], way_z]
         if np.isfinite(ends[1]):
             way_s, way_z = np.r_[way_s, s[b]], np.r_[way_z, ends[1]]
+        line = z_raw[idx[sel]]
+        way = np.interp(s[idx[sel]], way_s, way_z) if beside.any() else line
         if clips[a]:  # the line's own ground may be the road here: only for a clearly gentler way
-            line = z_raw[idx[sel]]
             if (bridge[a:b].any() or not beside.any() or not np.isfinite([*ends, *line]).all()
-                    or _unevenness(line) - _unevenness(np.interp(s[idx[sel]], way_s, way_z)) < OFF_ROAD_CLIP_GAIN_M):
+                    or _unevenness(line) - _unevenness(way) < OFF_ROAD_CLIP_GAIN_M):
                 continue
-        # Enough of them: use them. Otherwise profile it as coarse.
-        elif beside[flagged[idx[sel[rows]]]].sum() < max(3, flagged[idx[sel]].sum() // 3):
+        # Enough of them, and not up on a terrace: use them. Otherwise profile it as coarse.
+        elif (beside[flagged[idx[sel[rows]]]].sum() < max(3, flagged[idx[sel]].sum() // 3)
+                or _unevenness(joined_on(way, ends)) - _unevenness(joined_on(line, ends)) > OFF_ROAD_WORSE_M):  # not at a gap
             out.coarse[a:b] = flagged[a:b]
             continue
         stations = np.arange(a, b)

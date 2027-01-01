@@ -74,6 +74,25 @@ def test_the_road_at_a_cutting_s_foot_is_taken_not_the_nearer_terrace_above_it()
     assert np.nanmax(got.strip_offset[mid]) < -7.0
 
 
+@pytest.mark.parametrize("starts", [0.0, 130.0])  # with the road's own height to start from, and at the route's start
+def test_a_sunken_road_s_even_climb_isn_t_left_for_the_terrace_beside_it(starts):
+    # A lane 4 m across, sunk between two banks, climbs an even 7%; the line keeps to its left edge, and its floor is too
+    # narrow for a strip as wide as it's mapped. A terrace 12 m to the right lies level, 4 m above it at first and met by
+    # the lane 60 m on, so going over it climbs no further in all. At Schelingen in the Kaiserstuhl the road went up
+    # onto it at 24%.
+    def lane(above):
+        return [(-20.0, above), (-9.0, above), (-4.3, 0.0), (-0.3, 0.0), (6.0, 5.0), (20.0, 9.0)]
+
+    shape = across({0.0: [(o, 0.0) for o, _ in lane(0.0)], 125.0: [(o, 0.0) for o, _ in lane(0.0)], 130.0: lane(4.2),
+                    190.0: lane(0.1), 195.0: [(o, 0.0) for o, _ in lane(0.0)], 400.0: [(o, 0.0) for o, _ in lane(0.0)]})
+    s, on = S[S >= starts], S >= starts
+    z_raw = shape(XY[on, 0], XY[on, 1]) + 0.07 * s
+    got = profile.road_strip_heights(s, XY[on], HEADING[on], lambda x, y: shape(x, y) + 0.07 * np.asarray(x), z_raw,
+                                     np.ones(len(s), bool), width=np.full(len(s), 6.0))
+    assert got.off_road[(s > 135) & (s < 180)].all() and got.coarse[(s > 135) & (s < 180)].all()
+    assert np.abs(got.z - 0.07 * s).max() < 0.5
+
+
 def test_a_river_beside_a_road_on_a_slope_isn_t_the_road():
     # A 4 m bench on a 25% slope, too narrow for a strip its width, with a river 3 m below it 10 m to the right.
     flat = [(-20.0, 3.0), (-9.0, 3.0), (-3.0, 3.0), (3.0, 3.0), (20.0, 3.0)]
