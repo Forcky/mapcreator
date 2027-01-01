@@ -1,4 +1,4 @@
-"""Germany, for now by a job file only (`regions.job_region`); the service doesn't offer it.
+"""Germany.
 
 `regions.mapped` is most of it. Its own:
 - Heights 1 m apart over the whole country, the laser surveys of its sixteen states, through Mapterhorn's tiles. A road credits
@@ -27,23 +27,24 @@ LAND = borders.land("germany")
 CC_BY = ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")
 DL_BY = ("Datenlizenz Deutschland – Namensnennung – Version 2.0", "https://www.govdata.de/dl-de/by-2-0")
 DL_ZERO = ("Datenlizenz Deutschland – Zero – Version 2.0", "https://www.govdata.de/dl-de/zero-2-0")
-# Each state by its ISO code: who surveyed it, in the words they ask for, and on what terms.
+# Each state by its ISO code: who surveyed it, in the words they ask for, and on what terms (docs/data-sources.md, "Germany and
+# France"). A year is the one Mapterhorn fetched the heights in (its attribution.json, `access_year`), where a state asks for one.
 OWNERS = {
     "BB": ("Brandenburg", "© GeoBasis-DE/LGB, dl-de/by-2-0", DL_BY),
     "BE": ("Berlin", "Senatsverwaltung für Stadtentwicklung, Bauen und Wohnen Berlin", DL_ZERO),
-    "BW": ("Baden-Württemberg", "LGL, www.lgl-bw.de, dl-de/by-2-0", DL_BY),
-    "BY": ("Bayern", "Bayerische Vermessungsverwaltung – www.geodaten.bayern.de", CC_BY),
+    "BW": ("Baden-Württemberg", "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0", DL_BY),
+    "BY": ("Bayern", "Geobasisdaten: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de", CC_BY),
     "HB": ("Bremen", "Landesamt GeoInformation Bremen", CC_BY),
     "HE": ("Hessen", "Hessische Verwaltung für Bodenmanagement und Geoinformation", DL_ZERO),
     "HH": ("Hamburg", "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)", DL_BY),
-    "MV": ("Mecklenburg-Vorpommern", "© GeoBasis-DE/M-V", CC_BY),
-    "NI": ("Niedersachsen", "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)", CC_BY),
+    "MV": ("Mecklenburg-Vorpommern", "© GeoBasis-DE/M-V 2025", CC_BY),
+    "NI": ("Niedersachsen", "© GeoBasis-DE/LGLN 2025", CC_BY),
     "NW": ("Nordrhein-Westfalen", "Geobasis NRW", DL_ZERO),
     "RP": ("Rheinland-Pfalz", "© GeoBasis-DE / LVermGeoRP, dl-de/by-2-0, www.lvermgeo.rlp.de", DL_BY),
     "SH": ("Schleswig-Holstein", "© GeoBasis-DE/LVermGeo SH/CC BY 4.0", CC_BY),
-    "SL": ("Saarland", "© GeoBasis DE/LVGL-SL", DL_BY),
+    "SL": ("Saarland", "© GeoBasis DE/LVGL-SL 2025", DL_BY),
     "SN": ("Sachsen", "GeoSN, dl-de/by-2-0", DL_BY),
-    "ST": ("Sachsen-Anhalt", "© GeoBasis-DE / LVermGeo LSA, dl-de/by-2-0", DL_BY),
+    "ST": ("Sachsen-Anhalt", "© GeoBasis-DE / LVermGeo ST 2025, dl-de/by-2-0", DL_BY),
     "TH": ("Thüringen", "© GDI-Th, dl-de/by-2-0", DL_BY),
 }
 SURVEYS = {code: Attribution(dataset=f"Digitales Geländemodell 1 m (DGM1), {name}", holder=holder, licence=terms[0],
