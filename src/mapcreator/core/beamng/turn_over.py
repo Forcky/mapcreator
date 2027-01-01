@@ -51,7 +51,7 @@ def turned(path: str, data: bytes | str, across: float = 0.0) -> bytes | str:
         text = data.decode("utf-8") if isinstance(data, bytes) else data
         if path.endswith((".level.json", ".forest4.json", ".audioSFX.json", ".prefab.json")):
             return formats.lines(_over(json.loads(line), across) for line in text.splitlines())
-        return json.dumps(_over(json.loads(text), across), indent=1)
+        return formats.as_json(_over(json.loads(text), across), indent=1)
     return data
 
 

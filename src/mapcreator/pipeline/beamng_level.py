@@ -936,7 +936,7 @@ def _levelled(grid: ground.Grid, z: np.ndarray, side: beds.Beds, still: np.ndarr
 
 def _put_terrain(level: Level, stored: np.ndarray, layers: np.ndarray, called: list[str]) -> None:
     level.put(TERRAIN, formats.ter(stored, layers, called))
-    level.put("theTerrain.terrain.json", json.dumps(formats.ter_json(level.name, TERRAIN, len(stored), called), indent=1))
+    level.put("theTerrain.terrain.json", formats.as_json(formats.ter_json(level.name, TERRAIN, len(stored), called), indent=1))
 
 
 def _snow_on(at: seasons.Look, grid: ground.Grid, z: np.ndarray, layers: np.ndarray, names: list[str]) -> None:
@@ -1238,7 +1238,7 @@ def _forest(level: Level, roads: list[OneRoad], land: Land, side_roads: list[dic
                 {"type": name, "pos": formats.rounded(pos[i]), "rotationMatrix": formats.turned(p["angle"][i]),
                  "scale": round(float(p["size"][i]), 3)} for i in these))
         count[kind] = len(mine)
-    level.put("art/forest/managedItemData.json", json.dumps(definitions, indent=1))
+    level.put("art/forest/managedItemData.json", formats.as_json(definitions, indent=1))
     return count, np.column_stack([pos[:, :2], p["size"]])
 
 
@@ -2743,7 +2743,7 @@ def _petrol_stations(level: Level, pumps: list[tuple[np.ndarray, np.ndarray]]) -
     near = cKDTree([at[:2] for at, _ in pumps]).query_pairs(ONE_STATION_M, output_type="ndarray")
     count, which = connected_components(coo_matrix((np.ones(len(near)), near.T), shape=(len(pumps),) * 2), directed=False)
     objects, listed = freeroam.stations([[p for p, w in zip(pumps, which) if w == k] for k in range(count)])
-    level.put(freeroam.STATIONS_FILE, json.dumps(listed, indent=1))
+    level.put(freeroam.STATIONS_FILE, formats.as_json(listed, indent=1))
     return objects
 
 
@@ -2786,9 +2786,9 @@ def _timed_runs(level: Level, route: Route, title: str, ways: list[beamng_track.
         else:
             words = f"{length / 1000:.1f} km against the clock, from one end to the other, with {times}."
         folder = f"gameplay/missions/{level.name}/{timed_runs.KIND}/{way.key}"
-        level.beside(f"{folder}/info.json", json.dumps(timed_runs.info(level.name, way.key, name, words, gates[0], way.seconds, laps, when=when),
+        level.beside(f"{folder}/info.json", formats.as_json(timed_runs.info(level.name, way.key, name, words, gates[0], way.seconds, laps, when=when),
                                                       indent=1))
-        level.beside(f"{folder}/race.race.json", json.dumps(timed_runs.race(gates, name, laps, when), indent=1))
+        level.beside(f"{folder}/race.race.json", formats.as_json(timed_runs.race(gates, name, laps, when), indent=1))
         for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
     return len(ways)
@@ -2815,7 +2815,7 @@ def _rally_stages(level: Level, route: Route, title: str, ways: list[beamng_trac
                             way.seconds * length / max(stations[-1] - stations[0], 1.0), when)
         folder = f"gameplay/missions/{level.name}/{rally.KIND}/{way.key}"
         for file, doc in files.items():
-            level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
+            level.beside(f"{folder}/{file}", formats.as_json(doc, indent=1))
         for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
         made += 1
@@ -2873,7 +2873,7 @@ def _races(level: Level, route: Route, title: str, ways: list[beamng_track.Way],
         files = races.files(gates, [(road.on_road(at), faces) for at, faces in way.grid], mark, level.name, way.key, f"{way.title or title}: race", words, way.seconds, laps, when)
         folder = f"gameplay/missions/{level.name}/{races.KIND}/{way.key}"
         for file, doc in files.items():
-            level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
+            level.beside(f"{folder}/{file}", formats.as_json(doc, indent=1))
         for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
         made += 1
@@ -2901,7 +2901,7 @@ def _chases(level: Level, route: Route, title: str, ways: list[beamng_track.Way]
                              f"{way.title or title}: police chase", words, way.seconds * length / (length + escape.AHEAD_M), when)
         folder = f"gameplay/missions/{level.name}/{escape.KIND}/{way.key}"
         for file, doc in files.items():
-            level.beside(f"{folder}/{file}", json.dumps(doc, indent=1))
+            level.beside(f"{folder}/{file}", formats.as_json(doc, indent=1))
         for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
         made += 1
@@ -2926,7 +2926,7 @@ def _runaways(level: Level, route: Route, title: str, ways: list[beamng_track.Wa
         about = runaway.info(gate("Start", 0, timed_runs.BEHIND_M), gate("Runaway", runaway.AHEAD_M), route.gate("Finish", route.at_station(finish), back),
                              gate("Mark", RUNAWAY_MARK_M), level.name, way.key, f"{way.title or title}: stop the runaway", words, way.seconds, when, level.mirrored)
         folder = f"gameplay/missions/{level.name}/{runaway.KIND}/{way.key}"
-        level.beside(f"{folder}/info.json", json.dumps(about, indent=1))
+        level.beside(f"{folder}/info.json", formats.as_json(about, indent=1))
         for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
         made += 1
@@ -2966,7 +2966,7 @@ def _deliveries(level: Level, route: Route, title: str, ways: list[beamng_track.
         about = deliveries.info(level.name, way.key, f"{way.title or title}: {'fuel for the petrol station' if fuel else 'a delivery'}", words, mark,
                                 goal.at, max(goal.half + 2, deliveries.within(s[:end + 1], xy[:end + 1], rig)), takes, when)
         folder = f"gameplay/missions/{level.name}/{deliveries.KIND}/{way.key}"
-        level.beside(f"{folder}/info.json", json.dumps(about, indent=1))
+        level.beside(f"{folder}/info.json", formats.as_json(about, indent=1))
         level.beside(f"{folder}/{deliveries.VEHICLES}", formats.lines(deliveries.vehicles(rig, at, along, level.mirrored)))
         for file, data in _seen(pictures, route, way).items():
             level.beside(f"{folder}/{file}", data)
@@ -3027,8 +3027,8 @@ def _bus_routes(level: Level, roads: list[OneRoad], pictures: beamng_pictures.Pi
             lines.append(bus_routes.Line(r.title, number, back, stops, *route.by_kerb(np.clip(first, BUS_M, last - BUS_M), back, bus_routes.KERB_M)))
     if not lines:
         return [], 0
-    level.put(bus_routes.FILE, json.dumps(bus_routes.routes(lines), indent=1))
-    level.put(bus_routes.TEMPLATE, json.dumps(bus_routes.template(), indent=1))
+    level.put(bus_routes.FILE, formats.as_json(bus_routes.routes(lines), indent=1))
+    level.put(bus_routes.TEMPLATE, formats.as_json(bus_routes.template(), indent=1))
     level.put(bus_routes.PICTURE, pictures.run(np.concatenate([[s.at for s in line.stops] for line in lines]))["preview.jpg"])
     return bus_routes.stops(lines), len(lines)
 
@@ -3058,7 +3058,7 @@ def _drift_zones(level: Level, roads: list[OneRoad], pictures: beamng_pictures.P
         files = drift_zones.files(f"{r.title}: drift zone {k}", gates, route.gate("Approach", route.at_station(a - drift_zones.APPROACH_M), False),
                                   np.column_stack([route.xy, route.z])[whole], marks, level.path(f"{drift_zones.FOLDER}/{key}"))
         for file, doc in files.items():
-            level.put(f"{drift_zones.FOLDER}/{key}/{file}", json.dumps(doc, indent=1))
+            level.put(f"{drift_zones.FOLDER}/{key}/{file}", formats.as_json(doc, indent=1))
         level.put(f"{drift_zones.FOLDER}/{key}/preview.jpg", pictures.run(route.xy[(route.s >= a) & (route.s <= b)], gates[0].at, gates[-1].at)["preview.jpg"])
     return painted, len(found)
 
@@ -3175,8 +3175,8 @@ def _traffic_lights(level: Level, junctions: list[traffic_lights.Junction]) -> l
                         "collisionType": "None", "decalType": "None", "dynamic": True,
                         "signalInstance": traffic_lights.instance(j, group, kind), "useInstanceRenderData": True,
                         **{k: [0, 0, 0, 1] for k in formats.INSTANCE_COLOURS}})
-    level.put(traffic_lights.FILE, json.dumps(made, indent=1))
-    level.put(traffic_lights.DEFINITIONS_FILE, json.dumps(walkers, indent=1))
+    level.put(traffic_lights.FILE, formats.as_json(made, indent=1))
+    level.put(traffic_lights.DEFINITIONS_FILE, formats.as_json(walkers, indent=1))
     return out
 
 
@@ -3408,7 +3408,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     log.info("posts and signs that fall over: %d of %d kinds, and %d bays of wire fence", len(fallen), len(kinds), len(fences.bays) if fences else 0)
     layers = _under_side_roads(level, land, drivable, first.look)
     if (bays := _bays(roads, land)) or streets:
-        level.put(street_names.FILE, json.dumps(street_names.sites(name, streets, bays)))
+        level.put(street_names.FILE, formats.as_json(street_names.sites(name, streets, bays)))
     memory.give_back()
     trees, trunks = _forest(level, roads, land, drivable, lighter, strip, [replace(b, poly=shapely.transform(b.poly, lambda xy: xy - (frame.e0, frame.n0))) for b in beside.chosen])
     memory.give_back()
@@ -3469,7 +3469,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
     length = f"{km} of {'real roads' if joined else 'a real road'}"
     where = _whereabouts(region, c)
     level.beside(plates.BESIDE.format(level.name), plates.sheet(where))
-    level.put("info.json", json.dumps({
+    level.put("info.json", formats.as_json({
         # With its length, as the game has all levels of one title on one card: two maps of a road couldn't be told apart.
         "title": f"{title}{f' in {season}' if season != seasons.Season.SUMMER else ''}, {km}", "description": f"{length} in {where}, made from open data.", "authors": "mapcreator",
         "size": [int(grid.side), int(grid.side)], "previews": ["preview.jpg"], "defaultSpawnPointName": "spawns_default",
@@ -3478,7 +3478,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
         "defaultDate": _date(level.look),  # what the game's menu starts a level with, whatever its sky says. Without one it's a day in June
         "biome": "Temperate", "roads": "Rural", "suitablefor": "Cruising", "features": ""}, indent=1))
     level.put("ATTRIBUTION.txt", _notes(work, title, beside.credits(region), ("buildings",) if mixed else (), road_app.FILE in level.files))
-    level.put("side_roads.geojson", json.dumps(side_roads))
+    level.put("side_roads.geojson", formats.as_json(side_roads))
     for local, data in sorted(lists.items()):
         level.put(local, data)
 
