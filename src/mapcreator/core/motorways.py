@@ -172,3 +172,16 @@ def cleared(xy: np.ndarray, run: np.ndarray, runs: Sequence[dict], on: np.ndarra
     other = [shapely.LineString(line) for k in np.unique(np.asarray(run)[rows]) for line in runs[k].get("other_carriageway") or []
              if len(line) > 1]
     return shapely.union_all([*parts, *other]).buffer(half_m + CLEARED_M) if parts else None
+
+
+NEAR_ROWS = 10  # stations to either side whose width counts too, where a slip road parts from the motorway
+
+
+def beside(xy: np.ndarray, half: np.ndarray, beyond_m: float) -> shapely.Geometry:
+    """The ground within `beyond_m` of the road's edge, which a building may not reach, by how wide the road is there
+    (`half`, the wider side's at each station). Along any other road its widest half does for the whole of it. A slip road
+    through a service area is a third as wide as the motorway, and the roof over the fuel pumps stands right beside it."""
+    xy, half = np.asarray(xy, float)[:, :2], np.asarray(half, float)
+    n = len(xy)
+    return shapely.union_all([shapely.LineString(xy[a:a + NEAR_ROWS + 1]).buffer(
+        float(half[max(a - NEAR_ROWS, 0):a + 2 * NEAR_ROWS + 1].max()) + beyond_m) for a in range(0, n - 1, NEAR_ROWS)])

@@ -107,6 +107,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if "own_edges" in sec:  # a motorway's sides are kept clear of trees further out (`core.motorways`)
         sides = motorways.cleared(xy, c["run"], work.read_json(route_stage.STAGE, "runs.json"), sec["own_edges"], half)
         road_clear = road_clear if sides is None else road_clear.union(sides)
+        if kerbed is None:
+            building_clear = motorways.beside(xy, np.maximum(sec["half_left"], sec["half_right"]), scenery.BUILDING_CLEAR_M)
     attributions = []
     # Side roads (`core.junctions`): trees, buildings and power-line supports are kept off each for its first 100 m
     # as they are off the road, and off its stub, flares included (`core.stubs`). They're taken out after everything

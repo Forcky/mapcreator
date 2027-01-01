@@ -97,6 +97,13 @@ def test_the_median_is_where_the_other_carriageway_runs_beside_it_and_trees_keep
     assert clear.contains(shapely.Point(500, 16)) and clear.contains(shapely.Point(500, -36)) and not clear.contains(shapely.Point(500, 20))
 
 
+def test_a_building_stands_as_near_a_slip_road_as_that_road_is_narrow():
+    half = np.where(S < 1000, 12.0, 2.0)
+    zone = motorways.beside(XY, half, 2.0)
+    assert zone.contains(shapely.Point(500, 13.5)) and zone.contains(shapely.Point(2000, 3.5)) and zone.contains(shapely.Point(3000, 0))
+    assert not zone.contains(shapely.Point(2000, 4.5)) and not zone.contains(shapely.Point(500, 14.5))
+
+
 def test_placement_counts_from_the_other_edge_in_a_mirror():
     said = {"highway": "motorway", "lanes": "4", "placement": "left_of:1"}
     assert keep_right.tags(said)["placement"] == "right_of:4"
