@@ -296,7 +296,7 @@ _EXT_PERLIN_PERSISTENCE=0.5
     - **Why it doesn't follow the game's temperature:** CSP's `[CONDITION_...]` has no input for it. A track script can read it, but CSP 0.2.11's script library documents no way to change a surface's friction while driving. The nearest, `physics.setGripDecrease`, acts on a car's tyres and invalidates the lap, and it needs extended track physics, on which vanilla AC crashes.
     - **Size:** 9 km of the Murchison Highway, both ways, is a 34 MB download with all four layouts. It was 49 MB with two, each carrying the scenery.
 - **CSP's keys** (`_EXT_*`, cup.acstuff.club/docs/csp/tracks/surface-tweaks) say what the surface is for CSP's SurfacesFX, which a player turns on (offline only; off in CSP's shipped config). Vanilla AC ignores them, so the plain numbers above must make a good gravel road on their own.
-- **No `WAV_PITCH=extended-0`.** That switches on CSP's extended track physics, on which vanilla AC crashes by design, and none of it is needed here.
+- **No `WAV_PITCH=extended-0`.** That switches on CSP's extended track physics, on which vanilla AC crashes by design, and none of it is needed here. The one exception is the trial layout with two-way traffic, which no build makes ([traffic.md](traffic.md)).
 - **All of it is to confirm in game** (`docs/known-issues.md`).
 
 `DIRT`'s, on a track with gravel and footpaths (its section number follows whatever comes before it):

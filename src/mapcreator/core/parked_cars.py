@@ -85,9 +85,11 @@ def _end_uv(b: int, c: int, end: str, x, y) -> np.ndarray:
 
 
 @lru_cache(maxsize=None)
-def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def model(b: int, c: int, far: bool = False,
+          wheels: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """A car of body `b` in colour `c`: positions, normals, texture coordinates and triangles, in its own frame. `far`: with
-    about a third of the triangles, for one that's never seen from near by."""
+    about a third of the triangles, for one that's never seen from near by. `wheels`: False leaves them out, for a car
+    whose wheels turn."""
     body = BODIES[b]
     st = body.stations
     if far:
@@ -143,7 +145,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
     sides = 5 if far else WHEEL_SIDES
     theta = np.linspace(0, 2 * np.pi, sides + 1)[:-1] - np.pi / 2 + (0 if far else np.pi / sides)
     x0, y0, x1, y1 = _cell("wheel")
-    for z in body.axles:
+    for z in body.axles if wheels else ():
         for side in (1.0, -1.0):
             at = len(pos)
             out = side * (body.width / 2 + 0.005)
@@ -209,7 +211,11 @@ def pick(u: np.ndarray, shares) -> np.ndarray:
 # -- the texture -------------------------------------------------------------------------------------------------------
 
 def texture() -> Image.Image:
-    k = 2  # drawn at twice the size, then scaled down
+    return drawn(2).resize((SIZE, SIZE), Image.Resampling.LANCZOS)  # drawn at twice the size, then scaled down
+
+
+def drawn(k: int) -> Image.Image:
+    """Every car's sides, ends, paint, glass and wheels, at `k` times the texture's size."""
     img = Image.new("RGB", (SIZE * k, SIZE * k), DARK)
     d = ImageDraw.Draw(img)
     for c, (paint, _) in enumerate(COLOURS):
@@ -227,7 +233,7 @@ def texture() -> Image.Image:
         d.ellipse((*(m - r * share), *(m + r * share)), fill=fill)
     for a in np.arange(5) * 2 * np.pi / 5:
         d.line((*m, *(m + 0.6 * r * np.array([np.cos(a), np.sin(a)]))), fill=(150, 154, 158), width=int(0.18 * r))
-    return img.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    return img
 
 
 def _shade(colour, by: float):
