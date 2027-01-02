@@ -883,7 +883,7 @@ def test_footway_is_road_s_grip_and_not_valid_track_written_only_when_used():
     assert "FOOTWAY" not in plain
     text = package.surfaces_ini(footway=True)
     blocks = {b.split("KEY=")[1].split("\r\n")[0]: b for b in text.split("[SURFACE_")[1:]}
-    assert "IS_VALID_TRACK=0" in blocks["FOOTWAY"] and "FRICTION=0.98" in blocks["FOOTWAY"]
+    assert "IS_VALID_TRACK=0" in blocks["FOOTWAY"] and "FRICTION=1\r\n" in blocks["FOOTWAY"]
     assert "IS_VALID_TRACK=1" in blocks["ROAD"]
     assert validate.undefined_surfaces(["1FOOTWAY_000A"], plain) == ["1FOOTWAY_000A"]
     assert validate.undefined_surfaces(["1FOOTWAY_000A"], text) == []

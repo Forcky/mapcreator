@@ -244,7 +244,7 @@ Every layout has `data/cameras.ini`, a set of trackside cameras for replays. A r
 
 A race track (`docs/race-tracks.md`) adds, after all of the below and only those it has: `KERB` (ripple strips: friction 0.92, `kerb.wav`, `FF_EFFECT=1`, vibration, valid track), `SAND` (gravel traps: friction 0.70, `DAMPING=0.15`, not valid track), `RUNOFF` (sealed run-off: ROAD's values, not valid track) `PITLANE` (ROAD's values, `IS_PITLANE=1`), `PADDOCK` (sealed yards and service roads: ROAD's values, not valid track), `ACCESS` (loose ones: GRAVEL's values, not valid track), and `LINK` and `BYPASS` (the road only some layouts drive, and the piece of loop those leave out: ROAD's values, valid track only in the layouts that drive them). All are starting values. **To tune in game.**
 
-`ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not `KERB`, a race track's ripple strip with its sound and vibration. GRAVEL's:
+`ROAD` (friction 1) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not `KERB`, a race track's ripple strip with its sound and vibration. GRAVEL's:
 
 ```ini
 [SURFACE_2]
@@ -269,9 +269,11 @@ _EXT_PERLIN_OCTAVES=3
 _EXT_PERLIN_PERSISTENCE=0.5
 ```
 
+- **The sealed road's friction is 1** (the maintainer's choice, 2 Jan 2027, after a player found the grip a little low; 0.98 before). It's what the game's own `system/data/surfaces.ini` gives `ROAD`. Read from an installed copy, the main road surface of 17 of the game's own tracks is between 0.96 and 1: 9 over 0.98, 5 at it and 3 under. Everything sealed takes it: footpaths, a race track's run-off, pit lane, yards and links. Damp road keeps its share of the dry road's grip.
+  - **The game's track grip setting is separate,** and no track file sets it. It starts a session at 86% (Dusty), 89% (Old), 95% (Green), 96% (Slow), 98% (Fast) or 100% (Optimum), by the game's `cfg/templates/tracks.ini`, so it can take far more than this number gives.
 - **Two unsealed KEYs** since the forestry tracks research's phase 2 (Q6, accepted 29 Nov 2026): `GRAVEL`, and the looser `DIRT` for `dirt`, `earth`, `ground`, `mud` and `sand` and for soft tracks (below). `unpaved` and `gravel` are 92% of the unsealed length on the routable roads of the Derwent Valley and the Huon; on tracks, `dirt` and `ground` are 17% of the tagged length statewide, mostly on grade 4 and 5.
 - **Why these numbers.** Kunos's own loose surfaces are run-off, built to slow a car down: friction 0.7-0.8 with dirt 1 (Laguna Seca's and Zandvoort's `GRAVEL`, Black Cat County's `OFF`, as copied in third-party server repositories). People building gravel road stages settle on friction 0.87-0.90, damping 0-0.02 and dirt 0.8-1 (assettocorsamods.net threads "new CSP +Gravel" and "How to use surfaces in surfaces.ini", 2019-2024). This is a road to drive at pace, so its damping and dirt sit in the second range. Its friction no longer does:
-  - **Friction 0.80**, the maintainer's choice (5 Nov 2026), not yet tried by hand. It started at 0.88, in the community range, but in game (5 Nov) AC's AI read that as only 10% less grip than the seal's 0.98: wheel slip as on a seal, about 106 km/h on average over Hartz Road's two-lane gravel (up to 140), and a median of 93-96 km/h on Lower Swamp Road's one lane (up to 156).
+  - **Friction 0.80**, the maintainer's choice (5 Nov 2026), not yet tried by hand. It started at 0.88, in the community range, but in game (5 Nov) AC's AI read that as only 10% less grip than the seal's 0.98 (1 since): wheel slip as on a seal, about 106 km/h on average over Hartz Road's two-lane gravel (up to 140), and a median of 93-96 km/h on Lower Swamp Road's one lane (up to 156).
   - 0.80 is the top of the range of Kunos's own loose surfaces. Like 0.88, it's under the 0.89 above which one modder found gravel made the tyres squeal, and under 0.9, below which CSP 0.2.5's ParticlesFX makes "dusty tracks". Dirt on the tyres takes off about another 20% (one community skidpad test).
   - The AI also gets a pace hint of 0.8 over unsealed road (see the AI line's hints below). Only an AI re-test is planned for now (`docs/known-issues.md`); how 0.80 feels at the wheel is still to judge.
   - Dirt additive 0.8: dirt builds up on the tyres, progressively. At 0.7 or more, CSP's SurfacesFX treats the surface as loose even without the type (CSP's surface-tweaks page).
@@ -285,13 +287,13 @@ _EXT_PERLIN_PERSISTENCE=0.5
 
     | Road | Dry | Steps | Fully damp |
     |---|---|---|---|
-    | Sealed | 0.98 | `DAMPA` 0.93, `DAMPB` 0.875 | `DAMPC` 0.82 |
+    | Sealed | 1 | `DAMPA` 0.95, `DAMPB` 0.895 | `DAMPC` 0.84 |
     | Gravel | 0.80 | `MOISTA` 0.76 | `MOISTB` 0.72 |
     | Dirt | 0.72 | `MUDDYA` 0.685 | `MUDDYB` 0.65 |
 
   - **Sources:** Michelin's "The Tyre: Grip" gives a damp road 0.8 of a dry one's grip at 60 km/h and 0.7 at 100 km/h. Paige-Green measured 5.9 m/s² of braking on dry unsealed roads and 5.3 on wet ones (0.90), as quoted in "Skid Resistance of Magnesium Chloride Roads".
-  - **Our estimate:** 0.82 is 0.84 of the seal's 0.98, a little over Michelin's figure, since a shaded road is damp in patches and its wheel paths dry first. Gravel and dirt take the 0.90.
-  - The AI's pace hints are multiplied by the square root of the grip ratio (0.915 on a seal), from 20 m before the change.
+  - **Our estimate:** 0.84 of the dry seal's grip, a little over Michelin's figure, since a shaded road is damp in patches and its wheel paths dry first. Gravel and dirt take the 0.90.
+  - The AI's pace hints are multiplied by the square root of the grip ratio (0.917 on a seal), from 20 m before the change.
   - **Damp and dry layouts:** a track with damp road has each layout twice, and the player picks the one that suits the day. The damp one keeps the layout's folder (`forward`, `reverse`) and is the default; the dry one is `forward_dry` or `reverse_dry`. A job for one direction gets `damp` and `dry`. Dry, the road has its usual grip, look and AI pace throughout.
     - **Why it doesn't follow the game's temperature:** CSP's `[CONDITION_...]` has no input for it. A track script can read it, but CSP 0.2.11's script library documents no way to change a surface's friction while driving. The nearest, `physics.setGripDecrease`, acts on a car's tyres and invalidates the lap, and it needs extended track physics, on which vanilla AC crashes.
     - **Size:** 9 km of the Murchison Highway, both ways, is a 34 MB download with all four layouts. It was 49 MB with two, each carrying the scenery.

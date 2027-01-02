@@ -167,7 +167,7 @@ def test_the_textures_join_up(road):
 
 
 def test_the_ai_slows_on_top_of_its_other_hints():
-    assert damp.pace("ROAD") == pytest.approx(0.915, abs=0.001) and damp.pace("GRAVEL") > damp.pace("ROAD")
+    assert damp.pace("ROAD") == pytest.approx(0.917, abs=0.001) and damp.pace("GRAVEL") > damp.pace("ROAD")
     out = damp.slower([(0.2, 0.4, 0.8), (0.9, 1.0, 0.0)], [(0.3, 0.6, 0.9)])
     assert out == [(0.2, 0.3, 0.8), (0.3, 0.4, 0.72), (0.4, 0.6, 0.9), (0.9, 1.0, 0.0)]
     doc = {"runs": [[936.0, 1992.0]], "snap_m": 24.0}

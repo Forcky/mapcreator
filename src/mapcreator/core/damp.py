@@ -18,7 +18,7 @@ its edges and litter on it. No dataset maps that, so it's an estimate, and ATTRI
 - On unsealed roads Paige-Green measured 5.9 m/s2 of braking dry (45 sections) and 5.3 wet (6 sections), so 0.90 (quoted
   in "Skid Resistance of Magnesium Chloride Roads").
 
-The seal's 0.82 is 0.84 of the open road's 0.98, a little over Michelin's figures: a shaded road is damp in patches, and
+The seal's 0.84, against the open road's 1, is a little over Michelin's figures: a shaded road is damp in patches, and
 its wheel paths dry first. That step is our estimate. Gravel and dirt take the 0.90. AC has one grip per surface, so the
 change is made in steps over 48 m (`textures.DAMP_M`), each its own KEY (`STEPS`), none over 0.06.
 
@@ -72,10 +72,10 @@ SNAP_M = textures.DAMP_M / 2
 SLOW_BEFORE_M = 20.0  # the AI slows this far ahead of the change
 
 # Each surface's steps, from dry to damp: (KEY, friction). No KEY contains another, nor any other surface's.
-STEPS = {"ROAD": (("DAMPA", 0.93), ("DAMPB", 0.875), ("DAMPC", 0.82)),
+STEPS = {"ROAD": (("DAMPA", 0.95), ("DAMPB", 0.895), ("DAMPC", 0.84)),
          "GRAVEL": (("MOISTA", 0.76), ("MOISTB", 0.72)),
          "DIRT": (("MUDDYA", 0.685), ("MUDDYB", 0.65))}
-DRY = {"ROAD": 0.98, "GRAVEL": 0.80, "DIRT": 0.72}  # `package`'s own
+DRY = {"ROAD": 1.0, "GRAVEL": 0.80, "DIRT": 0.72}  # `package`'s own
 KEYS = tuple(k for steps in STEPS.values() for k, _ in steps)
 
 SUFFIX = {"full": "_damp", "ends": "_damp_ends"}
