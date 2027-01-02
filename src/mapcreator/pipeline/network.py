@@ -253,6 +253,20 @@ def _called(road: Road, number: int) -> str:
     return f"Road {number}" + (f" ({max(names, key=names.get)})" if names else "")
 
 
+def _too_short(name: str, xy: np.ndarray, error: route_stage.RouteTooShort, ends: int) -> JoinError:
+    """Why one of the roads is too short, by its name, where `error` says only how long what was left of it is. `xy` is
+    its line from junction to junction and `ends` how many of its ends are joined, whose corners take their part of it."""
+    need, left = route_stage.MIN_LENGTH_M, error.length_m or 0.0
+    whole = float(cl.cumulative(xy)[-1])
+    lines = f"at least {need:.0f} m has to be left for its start and finish lines"
+    why = (f"it's {whole:.0f} m long, the junction{'s' if ends > 1 else ''} it's joined at take{'' if ends > 1 else 's'} "
+           f"{whole - left:.0f} m of that, and {lines}" if ends else
+           f"it's {left:.0f} m long, and a track needs at least {need:.0f} m of road for its start and finish lines")
+    middle = shapely.LineString(xy).interpolate(0.5, normalized=True)
+    return JoinError(f"{name} is too short: {why}. Make it {joins.long_enough(whole - left + need)} or longer",
+                     kind="joined_too_short", xy=(middle.x, middle.y))
+
+
 def plan_roads(roads: list[Road], settings: Settings, told: Callable[[str], None] = lambda text: None,
                max_length_km: float | None = None) -> list[Joint]:
     """Each road's route, profile and cross-section, with every joint's row settled: the road joined first, then the
@@ -303,9 +317,12 @@ def _plan_roads(roads: list[Road], settings: Settings, told: Callable[[str], Non
         while True:
             Joins(tuple(j.arm for j in opened), ends.get("start"), ends.get("finish"), None, (),
                   tuple(joins.JOIN_M[reach[j]] for j in opened)).write(r.work)
-            if ends:
-                route_stage.run(r.job, settings, r.work)
-            profile_stage.run(r.job, settings, r.work)
+            try:
+                if ends:
+                    route_stage.run(r.job, settings, r.work)
+                profile_stage.run(r.job, settings, r.work)
+            except route_stage.RouteTooShort as e:
+                raise _too_short(names[k], lines[k], e, len(ends)) from e
             section_stage.run(r.job, settings, r.work)
             missing = [j for j in opened if _stub_at(r, j.arm, section_stage.STAGE) is None]
             if not missing:

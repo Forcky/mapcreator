@@ -100,6 +100,7 @@ class RouteTooLong(osm_graph.RouteError):
 
 class RouteTooShort(osm_graph.RouteError):
     """A user-facing error: the route between the waypoints is too short for a layout's start and finish gates."""
+    length_m: float | None = None  # how long it is (`too_short`)
 
 
 class RouteTurnsBack(osm_graph.RouteError):
@@ -126,6 +127,13 @@ def too_short_message(length_m: float, *, closed: bool = False) -> str:
                 "Move the points further apart.")
     return (f"The route is {_distance(length_m)} long; a track needs at least {_distance(MIN_LENGTH_M)} of road "
             "for its start and finish gates. Move the points further apart.")
+
+
+def too_short(length_m: float, *, closed: bool = False) -> RouteTooShort:
+    """The refusal of a route this long (`too_short_message`)."""
+    error = RouteTooShort(too_short_message(length_m, closed=closed), kind="circuit_too_short" if closed else "too_short")
+    error.length_m = length_m
+    return error
 
 
 # The preview refuses a corner this much short of the build's limit: its line is rounded on the way from the router, and
@@ -520,7 +528,7 @@ def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float,
     if length > max_length_km * 1000:
         return RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {max_length_km:g} km.", kind="too_long")
     if length < (MIN_CIRCUIT_M if closed else MIN_LENGTH_M):
-        return RouteTooShort(too_short_message(length, closed=closed), kind="circuit_too_short" if closed else "too_short")
+        return too_short(length, closed=closed)
     back = turn_back(route.xy)
     if back is not None:
         # A circuit's last point is its first again: name it as the first.

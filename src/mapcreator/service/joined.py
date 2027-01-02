@@ -17,6 +17,8 @@ import shapely
 from mapcreator.core import road_joints
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Waypoint
+from mapcreator.pipeline.joins import JOIN_M, USUAL_JOIN_M, long_enough
+from mapcreator.pipeline.route_stage import MIN_LENGTH_M
 from mapcreator.regions import job_region
 from mapcreator.service.routing import RoutePreview, line_ends
 
@@ -106,6 +108,18 @@ def preview(route: Callable[[list[Waypoint]], RoutePreview], waypoints: Sequence
     return _judged(found, xy, lines, [r.get("rings") or [] for r in roads])
 
 
+def _too_short(length_m: float, joins: list[dict]) -> str | None:
+    """Why a road has no room between the corners it's joined at, or None where it may have. Each takes at least the
+    first of JOIN_M, and the build knows whether it takes more, so one that passes here may still be too short."""
+    ends = len(joins)
+    if length_m >= MIN_LENGTH_M + ends * JOIN_M[0]:
+        return None
+    where = (f"Where it joins road {joins[0]['road'] + 1}, about {USUAL_JOIN_M:.0f} m of it becomes part of the junction"
+             if ends == 1 else f"About {USUAL_JOIN_M:.0f} m at each end becomes part of the junction there")
+    return (f"This road is {length_m:.0f} m long. {where}, and at least {MIN_LENGTH_M:.0f} m has to be left for its start "
+            f"and finish lines. Make it {long_enough(MIN_LENGTH_M + ends * USUAL_JOIN_M)} or longer.")
+
+
 def _angle(road: shapely.LineString, at: float, mine: shapely.LineString) -> float:
     """The angle (degrees, up to 90) between a road and one that leaves it, `at` metres along."""
     def way(line, a, b):
@@ -155,5 +169,8 @@ def _judged(found: RoutePreview, xy: np.ndarray, lines: list[np.ndarray],
         return _not_joined(found, f"This road crosses or runs along road {k + 1} at the marked spot, and two roads can only "
                                   f"meet where one of them ends. Finish it at road {k + 1}, then draw the rest as another "
                                   "road.", coords[at])
+    short = _too_short(found["length_m"], joins)
+    if short is not None:
+        return _not_joined(found, short)
     found["joins"] = joins
     return found

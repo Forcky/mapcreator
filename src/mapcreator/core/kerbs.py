@@ -285,6 +285,8 @@ FOOTWAY = "1FOOTWAY_"
 RAMP_NAME = re.compile(r"^1ROAD_\w*?KB\d{3}")
 # A pram ramp's drawn and physical surface: 1ROAD_KP### along the route, 1ROAD_<tag>KP### on a return.
 PRAM_NAME = re.compile(r"^1ROAD_\w*?KP\d{3}")
+# The grass from a kerb's back, or its footpath's, to the reserve's edge: 1GRASS_K### along the route, 1GRASS_<tag>K###.
+GRASS_NAME = re.compile(r"^1GRASS_\w*?K\d{3}")
 TGSI = "TGSI_"
 
 
@@ -296,6 +298,11 @@ def is_ramp(name: str) -> bool:
 def is_pram(name: str) -> bool:
     """A pram ramp's surface mesh (`meshes`): drawn, and road."""
     return bool(PRAM_NAME.match(name))
+
+
+def is_grass(name: str) -> bool:
+    """A kerb's strip of grass (`meshes`), whose points are the kerb's own rows."""
+    return bool(GRASS_NAME.match(name))
 
 
 # -- which stretches --------------------------------------------------------------------------------------------------

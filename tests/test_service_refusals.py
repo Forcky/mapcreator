@@ -35,6 +35,9 @@ CASES = [
      "crosses_joined"),
     (JoinError("Road 2 (Lenah Street) can't join Road 1 (Main Road) at Lenah Street: it's at a roundabout"), "join_blocked"),
     (JoinError("Road 2's finish is on Road 1 (Main Road), but there's no junction there that can join them"), "join_blocked"),
+    (JoinError("Road 2 (Lenah Street) is too short: it's 152 m long, the junctions it's joined at take 59 m of that, and at "
+               "least 130 m has to be left for its start and finish lines. Make it 190 m or longer", kind="joined_too_short"),
+     "joined_too_short"),
     (JoinError("The roads are 41.2 km long together; the limit is 40 km", kind="joined_too_long"), "joined_too_long"),
     (route_stage.RouteTooShort(route_stage.too_short_message(27.6)), "too_short"),
     (route_stage.RouteTooLong("The route is 71.3 km; the limit is 64 km."), "too_long"),

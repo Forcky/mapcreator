@@ -20,7 +20,7 @@ Draw a road, press "Add a road that joins this one", and draw the next. The page
 
 The job carries the first road as its own `waypoints` and the others in `joined`, all with the same options. `layouts` has to be `forward`: each road is a layout driven one way. The worker builds it as a network whose roads are `road_1`, `road_2` and so on (`network.of_job`).
 
-The page refuses what the build is known to refuse: a road that doesn't start or finish on an earlier one, crosses or runs along one elsewhere, joins it within 25 m of its end, at a roundabout, along a track, a driveway or a service road, or at less than 15 degrees. The build knows more about each junction, so it can still refuse one, with the reason and the spot marked on the map. On 28 joints picked at random round Hobart it refused 3 the page had taken, all at big divided roads (December 2026).
+The page refuses what the build is known to refuse: a road that doesn't start or finish on an earlier one, crosses or runs along one elsewhere, joins it within 25 m of its end, at a roundabout, along a track, a driveway or a service road, or at less than 15 degrees, and a road with no room left between its junctions. Each junction takes 25 to 100 m of the road joined there (`joins.JOIN_M`; 35 m in most towns), and what's left needs the 130 m that any track does, so the page asks for at least 155 m of a road joined at one end and 180 m of one joined at both. The build knows more about each junction, so it can still refuse one, with the reason and the spot marked on the map. On 28 joints picked at random round Hobart it refused 3 the page had taken, all at big divided roads (December 2026).
 
 ## What it's like to drive
 
@@ -46,7 +46,7 @@ roads".
 3. **The later road starts on the stub's last row** (`pipeline/joins.py`): the same place, heading, height, slope, width, cross-falls and kerb, to the last digit. It eases into its own line over 40 m, its own height over 60 m and its own width over 30 m. So there's no step and no kink.
 4. **Each road is then built and checked on its own**, by the ordinary stages.
 5. **The finished tracks are put together** (`core/network.py`, `pipeline/network_track.py`):
-   - Two roads near a junction have both built the country round it. Each place goes to the road it's nearest, and the ground, with whatever's painted on it, is cut along the line between them. That line runs straight across the road at a joint. A house or a sign goes whole to one side, and a tree by where it stands.
+   - Two roads near a junction have both built the country round it. Each place goes to the road it's nearest, and the ground, with whatever's painted on it, is cut along the line between them. That line runs straight across the road at a joint, where the road, its kerbs and the grass behind them aren't cut: each road's end on the same row. A house or a sign goes whole to one side, and a tree by where it stands.
    - The two grounds were each shaped to their own road, so along that line the later road's is moved up or down to meet the earlier one's, less and less towards its own road, which never moves. A strip hangs under each cut edge, so no sky shows through a hairline.
    - Materials and textures that are the same are there once. A later road's meshes have `_R2`, `_R3` and so on after their names.
    - What's judged over a whole road, how dry its grass is, is judged over all of the roads together, so its colour doesn't change at a joint.
