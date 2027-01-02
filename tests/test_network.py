@@ -17,7 +17,7 @@ from mapcreator.core import stubs
 from mapcreator.core.scene import LocalFrame
 from mapcreator.core.section import CROWN
 from mapcreator.job import Job, Layouts, Waypoint
-from mapcreator.pipeline import beamng_level, joins, network, network_track
+from mapcreator.pipeline import beamng_level, joins, network, network_track, route_stage
 from mapcreator.pipeline.joins import Joins, Row
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph as osm_graph
@@ -280,6 +280,21 @@ def test_roads_may_only_meet_where_they_join():
     assert e.value.kind == "join_blocked"
 
 
+@pytest.mark.parametrize("ends, says", [
+    (2, "Road 3 (Lenah Street) is too short: it's 152 m long, the junctions it's joined at take 59 m of that, and at least "
+        "130 m has to be left for its start and finish lines. Make it 190 m or longer"),
+    (1, "Road 3 (Lenah Street) is too short: it's 152 m long, the junction it's joined at takes 59 m of that, and at least "
+        "130 m has to be left for its start and finish lines. Make it 190 m or longer"),
+    (0, "Road 3 (Lenah Street) is too short: it's 93 m long, and a track needs at least 130 m of road for its start and "
+        "finish lines. Make it 190 m or longer"),
+])
+def test_a_road_too_short_between_its_junctions_is_named_and_marked(ends, says):
+    # It said "The route is 93 m long", a length nobody had drawn, not of which road, and marked nothing.
+    line = np.array([(0.0, 0.0), (0.0, 152.0)])
+    e = network._too_short("Road 3 (Lenah Street)", line, route_stage.too_short(93.0), ends)
+    assert str(e) == says and e.kind == "joined_too_short" and e.xy == (0.0, 76.0)
+
+
 def test_what_a_network_may_have():
     road = {"waypoints": [{"lon": 147.1, "lat": -42.9}, {"lon": 147.11, "lat": -42.9}]}
 
@@ -390,6 +405,24 @@ def test_no_sliver_of_ground_is_left_across_the_road_at_a_joint():
     p, hidden = net.under(strip("1GRASS_T002", 1.0, 3.04, -0.05, 0.05), road)
     kept = shapely.union_all(shapely.polygons(p.xz[p.tri[~hidden]]))
     assert kept.symmetric_difference(shapely.box(3.0, -0.05, 3.04, 0.05)).area < 1e-6 and np.allclose(p.pos[:, 1], 1.0)
+
+
+def test_a_kerb_and_the_grass_behind_it_both_end_on_the_joints_row():
+    # Out at the kerb the border can run a few centimetres short of the row the later road starts at. Its grass was cut
+    # there and its kerb wasn't, and the kerb's corner with no grass beside it failed the build (Jan 2027).
+    def strip(name, x0, x1):
+        pos = np.array([[x, 1.0, z] for z in (0.0, 1.0) for x in (x0, x1)])
+        return net.Piece(name, "m", pos, np.zeros((4, 8)), np.array([[0, 2, 1], [1, 2, 3]]))
+
+    kerb, grass, ground = strip("1ROAD_KB000", 3.0, 3.6), strip("1GRASS_K000ST", 3.6, 6.0), strip("1GRASS_T000ST", 6.0, 9.0)
+    land = shapely.Polygon([(-50, -0.5), (50, 0.5), (50, 50), (-50, 50)])  # from 3 cm past the row at the kerb
+    country = net.Country(land, shapely.LineString([(-50, -0.5), (50, 0.5)]), [[0.0, 0.0]])
+    kept = [p.only(mine) for p, mine in (net.cut(p, country) for p in (kerb, grass, ground))]
+    corners = {tuple(q) for q in kept[1].pos.round(6)}
+    assert all(tuple(q) in corners for q in kept[0].pos.round(6) if q[0] == 3.6)
+    assert kept[2].xz[:, 1].min() > 0.05  # the ground beside them is still cut along the line
+    far = net.Country(land, country.line, [[40.0, 0.0]])
+    assert net.cut(grass, far)[0].pos.shape[0] > 4  # and so is a kerb's grass anywhere else
 
 
 def test_a_house_goes_whole_to_one_road(lands):

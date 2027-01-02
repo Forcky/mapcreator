@@ -51,6 +51,7 @@ ROUTE_PATTERNS: list[tuple[str, re.Pattern]] = [(kind, re.compile(p)) for kind, 
     ("crosses_joined", r"Road \d+\b.* crosses or runs along Road \d+\b.* away from where they join\.$"),
     ("join_blocked", r"(Road \d+\b.* can't join Road \d+\b|Road \d+\b.*'s (start|finish) is on Road \d+\b|"
                      r"The road (is too short to join|runs \S+ m from where))"),
+    ("joined_too_short", r"Road \d+\b.* is too short: "),
     ("joined_too_long", r"The roads are \S+ km long together; the limit is \S+ km\.$"),
 ]]
 # Refusals of the route as drawn: the same road sent again soon after gets the same answer (`db.REFUSAL_REUSE_S`).
@@ -118,6 +119,9 @@ TEXT: dict[str, tuple[str, str]] = {
     "join_blocked": ("Two of the roads can't be joined there",
                      "The builder can't make a drivable corner at the marked spot. Join the road somewhere else, or leave "
                      "it out."),
+    "joined_too_short": ("One of the roads is too short to join",
+                         "Each junction takes some of a road's length, and what's left needs room for its start and finish "
+                         "lines. Make the road at the marked spot longer, or leave it out."),
     "joined_too_long": ("The roads are longer than the limit together",
                         "Leave one out, or make them shorter."),
     "out_of_area": ("This area isn't supported",

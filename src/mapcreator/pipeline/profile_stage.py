@@ -88,7 +88,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if not job.circuit and line.s[-1] < layout.MIN_LENGTH_M:
         # Long enough as mapped (`route_stage.refusal`), but smoothing took too much off its bends: 137 m of a winding
         # street came out at 107 m, and only the track stage said so, as an internal error.
-        raise route_stage.RouteTooShort(route_stage.too_short_message(float(line.s[-1])), kind="too_short")
+        raise route_stage.too_short(float(line.s[-1]))
     if race_track.venue(work) is None:  # a race track's layouts may each leave part of the line out
         from mapcreator.pipeline import validate_stage  # it reads this stage's output
 

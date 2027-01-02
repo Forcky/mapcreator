@@ -157,6 +157,25 @@ def test_a_road_too_short_once_cut_is_refused_as_any_other():
     assert out["too_short"]["message"] == "Too short." and "joins" not in out
 
 
+@pytest.mark.parametrize("far, to, says", [  # the far street crosses the side street this far up, or doesn't
+    (None, 150, "Where it joins road 1, about 35 m of it becomes part of the junction, and at least 130 m has to be left for "
+                "its start and finish lines. Make it 170 m or longer."),
+    (None, 160, None),
+    (175, 175, "About 35 m at each end becomes part of the junction there, and at least 130 m has to be left for its start "
+               "and finish lines. Make it 200 m or longer."),
+    (185, 185, None),
+])
+def test_a_road_with_no_room_between_its_junctions_is_refused_on_the_page(far, to, says):
+    # The page went by the whole road, and the build, which cuts it to its junctions, then refused what was left.
+    router = Streets(MAIN, SIDE, *([[(-1000, far), (1000, far)]] if far else []))
+    before = [main_road(router)] + ([router.preview(points((-900, far), (900, far)))] if far else [])
+    out = joined.preview(router.preview, points((0, 0), (0, to)), before)
+    if says is None:
+        assert "not_joined" not in out and len(out["joins"]) == len(before)
+    else:
+        assert out["not_joined"] == {"message": f"This road is {to} m long. {says}"} and "joins" not in out
+
+
 # -- the web app ---------------------------------------------------------------------------------------------------------
 
 def as_json(places):

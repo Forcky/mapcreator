@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import shapely
 
+from mapcreator.core import kerbs
 from mapcreator.core import mesh as mesh_core
 
 SAMPLE_M = 2.0  # how close together the points along each road that the country is shared out by
@@ -155,10 +156,11 @@ class Country:
 
 def cut(p: Piece, country: Country) -> tuple[Piece, np.ndarray]:
     """A flat mesh cut along the border, and which of its triangles are on this road's side. The road itself isn't cut at
-    a joint, where the border runs along a row of its points."""
+    a joint, where the border runs along a row of its points, and nor is the grass behind its kerb, which has the same
+    row: the border can be a few centimetres off it out there, and the kerb then reached past its grass."""
     xz = p.xz
     crossed = country.crossed(xz[p.tri])
-    if not p.name.startswith(GROUND):
+    if not p.name.startswith(GROUND) or kerbs.is_grass(p.name):
         crossed &= ~country.by_joint(p.centres())
     if crossed.any():
         corners = xz[p.tri[crossed]]

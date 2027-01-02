@@ -34,6 +34,7 @@ FORMAT_VERSION = 1
 # over: the sooner, the less of it is drawn as a side road is. A long, skewed corner takes more room, so the next is
 # tried where a stub won't fit.
 JOIN_M = (25.0, 35.0, 50.0, 70.0, 100.0)
+USUAL_JOIN_M = JOIN_M[1]  # what most corners in a town take, for telling a person how long to draw a road
 # The road's line, height, width and cross-fall ease from the stub's last row to its own over this.
 EASE_LINE_M = 40.0
 EASE_HEIGHT_M = 60.0
@@ -57,6 +58,11 @@ class JoinError(osm_graph.RouteError):
 
     def __init__(self, message: str, *, kind: str = "join_blocked", xy: tuple[float, float] | None = None):
         super().__init__(message, kind=kind, xy=xy)
+
+
+def long_enough(length_m: float) -> str:
+    """How long a road has to be to have room at its joined ends, in words for the person who drew it: to the next 10 m."""
+    return f"{math.ceil(round(length_m, 1) / 10) * 10} m"
 
 
 @dataclasses.dataclass(frozen=True)
