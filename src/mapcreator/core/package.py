@@ -16,10 +16,12 @@ MAP_MARGIN = 20
 MAP_MAX = 1600
 CRLF = "\r\n"
 
-# ROAD/GRASS values are the ones johnzara/ac-track-studio writes (MIT; see THIRD_PARTY_NOTICES.md).
+# ROAD/GRASS values are the ones johnzara/ac-track-studio writes (MIT; see THIRD_PARTY_NOTICES.md), but for the road's
+# friction: 1, as the game's own system/data/surfaces.ini gives ROAD (the maintainer's choice, 2 Jan 2027; 0.98 before).
+# The main road surface of 17 of the game's own tracks is between 0.96 and 1. A change here moves `damp.DRY` and its steps.
 # There is deliberately no WALL entry: defining one is reported to make walls driveable.
 SURFACES = [
-    {"KEY": "ROAD", "FRICTION": "0.98", "DAMPING": "0", "WAV": "", "WAV_PITCH": "0", "FF_EFFECT": "NULL",
+    {"KEY": "ROAD", "FRICTION": "1", "DAMPING": "0", "WAV": "", "WAV_PITCH": "0", "FF_EFFECT": "NULL",
      "DIRT_ADDITIVE": "0", "IS_VALID_TRACK": "1", "BLACK_FLAG_TIME": "0", "SIN_HEIGHT": "0", "SIN_LENGTH": "0",
      "IS_PITLANE": "0", "VIBRATION_GAIN": "0", "VIBRATION_LENGTH": "0"},
     {"KEY": "GRASS", "FRICTION": "0.75", "DAMPING": "0", "WAV": "grass.wav", "WAV_PITCH": "0", "FF_EFFECT": "NULL",
@@ -33,7 +35,7 @@ SURFACES = [
 # car down. Community gravel stages settle on friction 0.87-0.90, damping 0-0.02 and dirt 0.8-1
 # (assettocorsamods.net "new CSP +Gravel" and "How to use surfaces in surfaces.ini"):
 # - FRICTION 0.80, the maintainer's choice, not yet tried by hand. It started at 0.88, in the community range,
-#   but in game (5 Nov 2026) AC's AI read that as only 10% under the seal's 0.98 and drove the gravel at
+#   but in game (5 Nov 2026) AC's AI read that as only 10% under the seal's 0.98 of then and drove the gravel at
 #   near-tarmac pace, with wheel slip as on a seal. 0.80 is the top of the range of AC's own loose surfaces. Like
 #   0.88 it's under 0.89, above which one modder found gravel made the tyres squeal, and under 0.9, below which
 #   CSP's ParticlesFX makes "dusty tracks" (CSP 0.2.5 changelog). Dirt on the tyres takes off roughly another 20%

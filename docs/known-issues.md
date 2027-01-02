@@ -43,7 +43,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - **Raced on one road only.** Of the other places it marks, on Lawrence Hargrave Drive, the Murchison Highway, Lower Swamp Road and The Sideling among them, none has been raced with its hint.
 - damp road in the shade of wet forest (`core/damp.py`; "Damp road" in `docs/ac-format.md`). Driven on the Murchison Highway through Hellyer Gorge on 24 Dec 2026, against the same road without it:
   - **Look:** clearly darker in the shade, with moss and leaves, and only slightly damp in full sun. Its ends no longer show as a line. The damp stopped within about 2 m near two of them, visible from the driver's seat about 20 m ahead; it's spread over the 48 m since, and that reads right in game too.
-  - **Grip:** no snap at the ends at 55 to 78 km/h, and 14% less peak grip (0.82 g against 0.96 g).
+  - **Grip:** no snap at the ends at 55 to 78 km/h, and 14% less peak grip (0.82 g against 0.96 g). That was with the dry seal's friction at 0.98 and the damp one's at 0.82; they're 1 and 0.84 since 2 Jan 2027.
   - **AI (6 cars, one lap each way):** none left the road. Damp bends were 9 to 19% slower, and the lap about 12 s longer in 278.
   - **Frame rate:** no measurable cost (67.2 fps with it, 67.5 without; GTX 1660 Ti, two pairs of 30 s runs).
   - **Still to check:** whether CSP makes dust on it (its ParticlesFX makes "dusty tracks" under friction 0.9). None was seen, but none shows on the dry road there either.
