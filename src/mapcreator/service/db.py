@@ -46,7 +46,7 @@ STALE_ERROR = "The build stopped responding and was abandoned."
 # a person who'd had five of ours was turned away), but each still takes a worker. So that a script can't send them
 # without end, a client with this many times the limit in jobs in the last day, failed ones included, is held to the
 # limit too.
-REFUSALS_BACKSTOP = 5  # 50 jobs a day at the default limit of 10 (raised from 2 on 21 Dec 2026)
+REFUSALS_BACKSTOP = 5  # 75 jobs a day at the default limit of 15 (raised from 2 on 21 Dec 2026)
 # The same road sent again this soon after the build refused it as drawn (`is_route_refusal`) gets that refusal back
 # at once, as the existing job, instead of a new build that would refuse it again: on 21 Dec 2026 one road was sent
 # five times in three minutes, each refused with the same words. After this long it's built again, so a change to the
